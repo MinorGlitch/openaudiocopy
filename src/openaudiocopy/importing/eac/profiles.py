@@ -1,0 +1,56 @@
+"""Public one-way EAC profile reader returning only native preferences."""
+
+from pathlib import Path
+
+from openaudiocopy.importing.model import ImportNote, ProfileImport
+
+from .drives import read_drives
+from .encoding import read_encoding_presets
+from .profile_mapping import Mapping
+from .profile_reader import WireField, read_fields
+
+_STRUCTURAL = {
+    "InitialSettingsBlock",
+    "CodecCount",
+    "HostCount",
+    "ExcludedPluginCount",
+    "SavedDriveCount",
+    "SavedDriveRecords",
+    "SavedDriveExtras",
+    "SavedDriveNames",
+    "TypedDriveNames",
+    "TypedDriveSettings",
+    "TypedDriveAccurateRip",
+}
+
+
+def prepare_profile(path: Path) -> ProfileImport:
+    return map_fields(read_fields(path))
+
+
+def map_fields(fields: tuple[WireField, ...]) -> ProfileImport:
+    mapping = Mapping(fields)
+    settings = mapping.finish()
+    outputs = read_encoding_presets(mapping.fields, mapping.used, mapping.notes)
+    drives = read_drives(fields, mapping.notes)
+    unsupported = set(mapping.fields) - mapping.used - _STRUCTURAL
+
+    for name in sorted(unsupported):
+        message = {
+            "LegacyData": "Legacy storage and runtime flags are omitted.",
+            "CredentialBlock": (
+                "Credentials are omitted; enter them separately if needed."
+            ),
+            "CodecHighCompression": "Windows codec configuration is unsupported.",
+            "CodecAddNoHeader": "Windows codec configuration is unsupported.",
+            "UnsupportedExtension": "Unrecognized trailing extension was discarded.",
+            "ExcludedPluginNames": (
+                "Plugin exclusions need review against installed providers."
+            ),
+        }.get(
+            name,
+            "This EAC preference has no supported native equivalent and is omitted.",
+        )
+        mapping.notes.append(ImportNote(name, message))
+
+    return ProfileImport(settings, drives, tuple(mapping.notes), outputs)
