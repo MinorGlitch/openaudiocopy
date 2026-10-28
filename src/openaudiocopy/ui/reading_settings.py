@@ -1,0 +1,69 @@
+"""Resolve the same drive settings for extraction and read-only audio analysis."""
+
+from dataclasses import dataclass, replace
+
+from openaudiocopy.core.devices import AudioDrive
+from openaudiocopy.core.models.recovery import ReadMode, RecoveryQuality, SecureSettings
+from openaudiocopy.core.models.units import SampleFrameOffset
+from openaudiocopy.devices.hardware.drive import HardwareDrive
+from openaudiocopy.devices.offsets.store import OffsetStore
+from openaudiocopy.preferences import Preferences
+
+
+@dataclass(frozen=True, slots=True)
+class ReadingSettings:
+    mode: ReadMode
+    correction: SampleFrameOffset
+    secure: SecureSettings
+    offset_description: str
+
+
+def reading_settings(
+    preferences: Preferences,
+    drive: AudioDrive,
+    offsets: OffsetStore,
+    *,
+    cue_only: bool = False,
+) -> ReadingSettings:
+    mode = preferences.get("drive/extraction/mode")
+    if mode in ("paranoid", "fast") and not cue_only:
+        raise ValueError(
+            "This reading mode is not connected. Choose Secure or Burst mode."
+        )
+
+    key = (
+        "drive/offset/read_samples"
+        if preferences.get("drive/offset/mode") == "read"
+        else "drive/offset/combined_samples"
+    )
+    correction = SampleFrameOffset(int(preferences.get(key)))
+    secure = SecureSettings(
+        quality=RecoveryQuality(str(preferences.get("extraction/recovery_quality"))),
+        align_reads=not bool(preferences.get("drive/extraction/accurate_stream")),
+        bypass_cache=bool(preferences.get("drive/extraction/audio_cache")),
+        use_c2=bool(preferences.get("drive/extraction/c2_errors")),
+    )
+    description = "Manual extraction setting"
+    if isinstance(drive, HardwareDrive):
+        saved = offsets.load(drive.identity)
+        correction = SampleFrameOffset(
+            saved.frames if saved is not None and saved.frames is not None else 0
+        )
+        description = (
+            saved.description
+            if saved is not None
+            else "Unconfigured drive; zero correction applied"
+        )
+        features = drive.secure_settings or SecureSettings(
+            align_reads=True, bypass_cache=False
+        )
+        secure = replace(features, quality=secure.quality)
+
+    return ReadingSettings(
+        mode=ReadMode.SECURE
+        if mode == "secure" and not cue_only
+        else ReadMode.SEQUENTIAL,
+        correction=correction,
+        secure=secure,
+        offset_description=description,
+    )
