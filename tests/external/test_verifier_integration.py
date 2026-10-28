@@ -41,6 +41,7 @@ def test_slow_system_dns_cannot_hold_request_past_cancel_or_deadline(
 ) -> None:
     entered = threading.Event()
     completed = threading.Event()
+    release = threading.Event()
     resolver = socket.getaddrinfo
 
     def slow_resolve(
@@ -60,7 +61,7 @@ def test_slow_system_dns_cannot_hold_request_past_cancel_or_deadline(
         ]
     ]:
         entered.set()
-        time.sleep(0.8)
+        release.wait(5)
         try:
             return resolver(host, port, family, type, proto, flags)
         finally:
@@ -71,7 +72,6 @@ def test_slow_system_dns_cannot_hold_request_past_cancel_or_deadline(
 
     def cancel_after_start() -> None:
         if entered.wait(2):
-            time.sleep(0.04)
             cancel.cancel()
 
     canceller = None
@@ -79,17 +79,22 @@ def test_slow_system_dns_cannot_hold_request_past_cancel_or_deadline(
         canceller = threading.Thread(target=cancel_after_start, daemon=True)
         canceller.start()
 
+    # Give cancellation its own deadline so TLS/client setup cannot make the
+    # request timeout win before the cancellation thread observes DNS entry.
+    timeout = 5.0 if cancel_request else 1.0
     started = time.monotonic()
     try:
         expected = JobCancelled if cancel_request else TransportError
         with pytest.raises(expected):
             HttpxTransport().get(
-                Request("http://localhost:1/", max_bytes=100, timeout=0.15),
+                Request("http://localhost:1/", max_bytes=100, timeout=timeout),
                 cancel,
             )
         assert entered.is_set()
-        assert time.monotonic() - started < 0.5
+        assert not completed.is_set()
+        assert time.monotonic() - started < 2
     finally:
+        release.set()
         if canceller is not None:
             canceller.join(timeout=2)
         assert completed.wait(2)
