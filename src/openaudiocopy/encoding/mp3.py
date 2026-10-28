@@ -1,0 +1,166 @@
+"""Typed LAME encoding and independent mpg123/structure/ID3 validation."""
+
+import re
+from collections import Counter
+from collections.abc import Callable
+from pathlib import Path
+
+from openaudiocopy.audiofiles.mp3 import inspect_mp3, stream_mp3
+from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.models.codec import CodecValidation, ValidationKind
+from openaudiocopy.core.models.encoding import (
+    AudioPicture,
+    BitrateMode,
+    Mp3Settings,
+    OutputPreset,
+)
+from openaudiocopy.core.models.units import SampleFramePosition, SampleRange
+from openaudiocopy.core.pcm.checksums import PcmChecksums, PcmDigest
+from openaudiocopy.outputs.replacement import file_sha256
+
+from .adapter import EncoderIdentity
+from .id3 import grouped_tags, read_metadata, validate_metadata, write_metadata
+from .input import EncoderMetadata
+from .process import EncoderError, run_process
+
+
+class Mp3Adapter:
+    validate_metadata = staticmethod(validate_metadata)
+
+    @staticmethod
+    def resolve(preset: OutputPreset, cancel: CancellationToken) -> EncoderIdentity:
+        from openaudiocopy_mp3 import encoder
+
+        path = Path(preset.executable).expanduser() if preset.executable else encoder()
+        if not path.is_absolute():
+            raise EncoderError("Select an absolute LAME executable path")
+        path = path.resolve(strict=True)
+        result = run_process((str(path), "--version"), cancel, timeout=10)
+        version = result.stdout.decode("utf-8", errors="replace").partition("\n")[0]
+        match = re.search(r"LAME.*version (\d+)\.(\d+)", version)
+        if not match or tuple(map(int, match.groups())) < (3, 100):
+            raise EncoderError("Select LAME version 3.100 or newer")
+        return EncoderIdentity(
+            path, version, file_sha256(path, cancel), not bool(preset.executable)
+        )
+
+    @staticmethod
+    def audio_options(preset: OutputPreset) -> tuple[str, ...]:
+        settings = preset.settings
+        assert isinstance(settings, Mp3Settings)
+        options = (
+            "--silent",
+            "-r",
+            "-s",
+            "44.1",
+            "--bitwidth",
+            "16",
+            "--signed",
+            "--little-endian",
+            "--resample",
+            "44.1",
+            "-m",
+            "j",
+            "--noreplaygain",
+        )
+        if settings.mode == BitrateMode.CBR:
+            return options + ("--cbr", "-b", str(settings.bitrate_kbps))
+        if settings.mode == BitrateMode.ABR:
+            return options + ("--abr", str(settings.bitrate_kbps))
+        return options + ("-V", str(settings.vbr_quality))
+
+    @staticmethod
+    def encode(
+        source: Path,
+        destination: Path,
+        expected: PcmDigest,
+        tags: EncoderMetadata,
+        preset: OutputPreset,
+        identity: EncoderIdentity,
+        cancel: CancellationToken,
+        progress: Callable[[str, int], None],
+    ) -> CodecValidation:
+        if file_sha256(identity.executable, cancel) != identity.sha256:
+            raise EncoderError("Encoder executable changed after preparation")
+        progress("Encoding", 0)
+        run_process(
+            (
+                str(identity.executable),
+                *Mp3Adapter.audio_options(preset),
+                str(source),
+                str(destination),
+            ),
+            cancel,
+        )
+        cancel.check()
+        write_metadata(destination, tags)
+        progress("Checking decoded PCM", 0)
+        return Mp3Adapter.verify(
+            destination,
+            expected,
+            tags,
+            preset,
+            cancel,
+            lambda n: progress("Checking decoded PCM", n),
+        )
+
+    @staticmethod
+    def verify(
+        path: Path,
+        expected: PcmDigest,
+        tags: EncoderMetadata,
+        preset: OutputPreset,
+        cancel: CancellationToken,
+        progress: Callable[[int], None],
+    ) -> CodecValidation:
+        info = inspect_mp3(path, cancel)
+        if not info.gapless or info.music_crc is None or info.frames != expected.frames:
+            raise EncoderError("MP3 gapless length differs from the encoding plan")
+        settings = preset.settings
+        assert isinstance(settings, Mp3Settings)
+        if settings.mode == BitrateMode.CBR and (
+            info.mode != 1 or info.bitrates != (settings.bitrate_kbps,)
+        ):
+            raise EncoderError("MP3 constant bitrate differs from the preset")
+        if settings.mode == BitrateMode.ABR and (
+            info.mode != 2 or info.target_bitrate != min(255, settings.bitrate_kbps)
+        ):
+            raise EncoderError("MP3 average bitrate differs from the preset")
+        if settings.mode == BitrateMode.VBR and (
+            info.mode not in (3, 4, 5, 6)
+            or info.quality is None
+            or not 91 - 10 * settings.vbr_quality
+            <= info.quality
+            <= 100 - 10 * settings.vbr_quality
+        ):
+            raise EncoderError("MP3 variable bitrate mode differs from the preset")
+        actual, warnings = read_metadata(path)
+        wanted_pictures = tuple(
+            AudioPicture(p.data, p.role, p.description) for p in tags.pictures
+        )
+        if (
+            warnings
+            or grouped_tags(actual.values) != grouped_tags(tags.values)
+            or Counter(actual.pictures) != Counter(wanted_pictures)
+        ):
+            raise EncoderError("MP3 metadata differs from the encoding plan")
+        measured = PcmChecksums()
+
+        def consume(block: bytes) -> None:
+            cancel.check()
+            measured.update(block)
+            progress(measured.digest().frames)
+
+        stream_mp3(
+            path,
+            SampleRange(SampleFramePosition(0), SampleFramePosition(info.frames)),
+            cancel,
+            consume,
+        )
+        return CodecValidation(
+            ValidationKind.LOSSY_AUDIO,
+            expected.frames,
+            measured.digest(),
+            info.delay,
+            info.padding,
+        )
