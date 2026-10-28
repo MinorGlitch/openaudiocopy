@@ -1,0 +1,60 @@
+{
+  "rows": [
+    {
+      "sectors": 133,
+      "pregap": 0,
+      "tocid": "ZHcqbWIFNpO57juNWYLfi9TJ.kA-",
+      "checks": [
+        {
+          "offset": -5879,
+          "crc32": "04473567",
+          "syndrome": "9HxCJI/E5apcRXhX8tSFkBBlxbecnfY9beI0x2UARH4=",
+          "parity8": "p6nSIce79tZ+a6Wm+BOTRw==",
+          "recovery_sha256": "6557114a8ab1278fedff3b38b39bce26c33082011d2a64b78e9ee90ca36489ba"
+        },
+        {
+          "offset": -17,
+          "crc32": "E6D6C9A1",
+          "syndrome": "B+4/K5B1paaVROgHdtELLNiGgJH9yGgF+lkw1nBPkLQ=",
+          "parity8": "dYPHmYhggngcmvshuvrirQ==",
+          "recovery_sha256": "d50f6affe02a17bea09b7b1b52df349e26f7bb0aa244a8e6fb8a20618902162a"
+        },
+        {
+          "offset": -1,
+          "crc32": "54661EDA",
+          "syndrome": "XXd8UrfKrPMnRYnmh8UK4ScGJykcm8G7CeX87S6Q/l0=",
+          "parity8": "0RC3KxujZ+kK12GY4hXOXA==",
+          "recovery_sha256": "e3a9c68428db355ed4ddef538c5867a746c11a75ca5a08b8abedbaba4f865f45"
+        },
+        {
+          "offset": 0,
+          "crc32": "C2337F95",
+          "syndrome": "mOiH4AEcIKwe57WUT1AH0pJs7Ap4D6IRpQqF0QM4gD4=",
+          "parity8": "oE/WdtTAdQ7GHd9FITJ3dQ==",
+          "recovery_sha256": "0e3652df95d1f80235d44e0b5ce5749c9bccee21df20b9ad777665daa47cd4af"
+        },
+        {
+          "offset": 1,
+          "crc32": "83B8287A",
+          "syndrome": "zf9yxJRFgsjRPeBEsAW+ahWJnZ9TPvOJ9Ch5B4dSP2s=",
+          "parity8": "9s4ttivRRnKY/VQb4fxWPg==",
+          "recovery_sha256": "ac6df96a61d0b019f1e2b610acba601dba0ca7b4fb7cbf27d32830782c1c0165"
+        },
+        {
+          "offset": 17,
+          "crc32": "E869C5DE",
+          "syndrome": "ZL0EqWsAGckaFFQZ6grQ8bhvNKA51BJ2UBvGbwVcWjw=",
+          "parity8": "x3Hb49c/RlJ0PJZusYG6kQ==",
+          "recovery_sha256": "34e1679e33e9465cd7aaa83487b4fe03c1f1281b87778aa5dd4c0e5551d1e52c"
+        },
+        {
+          "offset": 5879,
+          "crc32": "B2A6C236",
+          "syndrome": "d9Z40AoTW9a0z9rPMhPjpcnUI24Up4cMIXnd2z7W+Y4=",
+          "parity8": "PPq3Vovx4Vi6Y6pioIwmXg==",
+          "recovery_sha256": "c98e7693ec55b6d0966d1edd57841833ca098fc387822d1d06e34532d058e47f"
+        }
+      ]
+    }
+  ]
+}
