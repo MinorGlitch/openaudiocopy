@@ -50,7 +50,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential patchelf flatpak desktop-file-utils squashfs-tools \
+          sudo apt-get install -y build-essential patchelf flatpak dbus desktop-file-utils appstream squashfs-tools \
             libegl1 libopengl0 libgl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libfreetype6 \
             libpulse0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -65,11 +65,18 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $iscc)) { throw "The runner must provide Inno Setup 6" }
           uv run --locked --no-sync python scripts/build_installers.py --iscc "$iscc"
-      - name: Build macOS and Linux installers
-        if: runner.os != 'Windows'
+      - name: Build macOS installers
+        if: runner.os == 'macOS'
         run: uv run --locked --no-sync python scripts/build_installers.py
+      - name: Build Linux installers
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- uv run --locked --no-sync python scripts/build_installers.py
       - name: Verify installed artifacts
+        if: runner.os != 'Linux'
         run: uv run --locked --no-sync python scripts/check_installers.py dist/installers
+      - name: Verify installed Linux artifacts
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- uv run --locked --no-sync python scripts/check_installers.py dist/installers
       - uses: actions/upload-artifact@v4
         with:
           name: OpenAudioCopy-${{ matrix.artifact }}-${{ github.sha }}
