@@ -1,0 +1,4 @@
+[submodule "vendor/sqlce"]
+	path = vendor/sqlce
+	url = https://github.com/MinorGlitch/sqlce.git
+	branch = openaudiocopy
