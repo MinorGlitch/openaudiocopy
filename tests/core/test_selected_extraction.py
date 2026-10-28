@@ -1,0 +1,399 @@
+"""Range and index outputs checked against independent, explicitly addressed PCM."""
+
+import hashlib
+import json
+import wave
+import zlib
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.jobs.model import JobPhase, PassStatus, TrackStatus
+from openaudiocopy.core.jobs.runner import ExtractionJob
+from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
+from openaudiocopy.core.models.disc import (
+    DiscLayout,
+    DiscSession,
+    DiscTrack,
+    TrackIndex,
+    TrackKind,
+)
+from openaudiocopy.core.models.naming import NamingSettings
+from openaudiocopy.core.models.operation import ExtractionOperation
+from openaudiocopy.core.models.output import OutputMode
+from openaudiocopy.core.models.units import (
+    SampleFrameOffset,
+    SampleFramePosition,
+    SampleRange,
+    SectorAddress,
+    SectorCount,
+)
+from openaudiocopy.core.models.verification import VerificationStatus
+from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
+from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
+from openaudiocopy.outputs.logfile import read_report
+from openaudiocopy.outputs.report import result_text
+from openaudiocopy.outputs.workspace import JobWorkspace
+
+# Distinct sectors and distinct left/right words, including nonzero pregaps.
+PCM = b"".join(bytes((sector, 0, 255 - sector, 255)) * 588 for sector in range(12))
+
+
+def indexed_drive() -> VirtualDrive:
+    tracks = (
+        DiscTrack(
+            1,
+            SectorAddress(2),
+            SectorAddress(8),
+            indices=(
+                TrackIndex(0, SectorAddress(0)),
+                TrackIndex(1, SectorAddress(2)),
+                TrackIndex(2, SectorAddress(4)),
+            ),
+        ),
+        DiscTrack(
+            2,
+            SectorAddress(8),
+            SectorAddress(12),
+            indices=(
+                TrackIndex(0, SectorAddress(6)),
+                TrackIndex(1, SectorAddress(8)),
+                TrackIndex(2, SectorAddress(10)),
+            ),
+        ),
+    )
+    return VirtualDrive(
+        DiscLayout("index-fixture", tracks, SectorAddress(12)), MemoryPcm(PCM)
+    )
+
+
+def interval(start: int, end: int) -> SampleRange:
+    return SampleRange(SampleFramePosition(start * 588), SampleFramePosition(end * 588))
+
+
+def read_wave(path: Path) -> bytes:
+    with wave.open(str(path), "rb") as stream:
+        return stream.readframes(stream.getnframes())
+
+
+@pytest.mark.parametrize("block", [1, 3, 32])
+@pytest.mark.parametrize("gaps", list(GapPolicy))
+def test_indices_keep_own_gaps_and_read_real_tracks_once(
+    tmp_path: Path, block: int, gaps: GapPolicy
+) -> None:
+    drive = indexed_drive()
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [2, 1],
+        {1: "A", 2: "B"},
+        tmp_path,
+        ExtractionSettings(
+            read_sectors=SectorCount(block), use_accuraterip=False, gap_policy=gaps
+        ),
+        output_mode=OutputMode.INDICES,
+        operation=ExtractionOperation.TEST_COPY,
+    )
+    events = []
+    result = ExtractionJob(plan, drive, CancellationToken(), events.append).run()
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert [o.path.name for o in result.outputs] == [
+        "01.00 - A.wav",
+        "01.01 - A.wav",
+        "01.02 - A.wav",
+        "02.00 - B.wav",
+        "02.01 - B.wav",
+        "02.02 - B.wav",
+    ]
+    assert b"".join(read_wave(o.path) for o in result.outputs) == PCM
+    assert [t.number for t in result.tracks] == [1, 2]
+    assert all(
+        t.status == TrackStatus.WRITTEN and t.output_checked for t in result.tracks
+    )
+    assert all(len(t.passes) == 2 for t in result.tracks)
+    for output, start in zip(result.outputs, range(0, 12, 2), strict=True):
+        expected = PCM[start * 2352 : (start + 2) * 2352]
+        assert read_wave(output.path) == expected
+        for read in result.file_passes:
+            if read.file.filename == output.source_filename:
+                assert read.status == PassStatus.COMPLETE
+                assert read.digest is not None
+                assert read.digest.crc32 == f"{zlib.crc32(expected):08X}"
+    assert [e.work_done for e in events] == sorted(e.work_done for e in events)
+    assert events[-1].work_done == events[-1].work_total == 12 * 588 * 4
+    text = result_text(result)
+    assert "Track  1, Index  0" in text
+    assert "Gap handling" not in text
+    assert "Copy CRC" not in text  # EAC's index report has separate track verification.
+
+
+@pytest.mark.parametrize(("start", "end"), [(0, 1), (1, 11), (6, 8), (0, 12)])
+@pytest.mark.parametrize("correction", [-47, 0, 47])
+def test_range_exact_pcm_crc_and_direct_save_path(
+    tmp_path: Path, start: int, end: int, correction: int
+) -> None:
+    drive = indexed_drive()
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [],
+        {},
+        tmp_path,
+        ExtractionSettings(
+            read_offset_frames=SampleFrameOffset(correction),
+            missing_samples=MissingSamples.PAD_SILENCE,
+            use_accuraterip=False,
+        ),
+        output_mode=OutputMode.RANGE,
+        selection=interval(start, end),
+        range_name="My selection",
+        operation=ExtractionOperation.TEST_COPY,
+    )
+    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert result.directory == tmp_path
+    first, last = start * 588 + correction, end * 588 + correction
+    expected = (
+        bytes(max(0, -first) * 4)
+        + PCM[max(0, first) * 4 : min(12 * 588, last) * 4]
+        + bytes(max(0, last - 12 * 588) * 4)
+    )
+    assert result.outputs[0].path == tmp_path / "My selection.wav"
+    assert read_wave(result.outputs[0].path) == expected
+    assert result.log_path == tmp_path / "My selection.log"
+    assert result.log_path is not None
+    text = read_report(result.log_path)
+    assert "Range status and errors" in text
+    assert f"Sectors {start} - {end - 1}" in text
+    assert f"Test CRC {zlib.crc32(expected):08X}" in text
+    assert f"Copy CRC {zlib.crc32(expected):08X}" in text
+    assert "Gap handling" not in text
+    manifest = json.loads((tmp_path / "My selection.json").read_text())
+    assert (
+        manifest["result"]["file_passes"][0]["digest"]["sha256"]
+        == hashlib.sha256(expected).hexdigest()
+    )
+    assert not list(tmp_path.glob(".work*"))
+
+
+def test_range_keeps_following_pregap_in_real_track_verification(
+    tmp_path: Path,
+) -> None:
+    drive = indexed_drive()
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [],
+        {},
+        tmp_path,
+        ExtractionSettings(use_ctdb=True),
+        output_mode=OutputMode.RANGE,
+        selection=interval(0, 12),
+    )
+    assert plan.complete_program
+    assert plan.tracks[0].audio.output == interval(0, 8)
+    assert plan.tracks[1].audio.output == interval(8, 12)
+    assert all(plan.verifies_track(t) for t in plan.tracks)
+    assert sum(plan.read_range(t).frames for t in plan.tracks) == 12 * 588
+
+
+def test_partial_range_is_incomplete_without_extra_canonical_reads(
+    tmp_path: Path,
+) -> None:
+    drive = indexed_drive()
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [],
+        {},
+        tmp_path,
+        ExtractionSettings(use_ctdb=True),
+        output_mode=OutputMode.RANGE,
+        selection=interval(3, 11),
+    )
+    assert not plan.complete_program
+    assert sum(plan.read_range(t).frames for t in plan.tracks) == 8 * 588
+    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    assert result.phase == JobPhase.COMPLETED
+    assert all(
+        t.accuraterip.status == VerificationStatus.INCOMPLETE for t in result.tracks
+    )
+    assert read_wave(result.outputs[0].path) == PCM[3 * 2352 : 11 * 2352]
+
+
+@pytest.mark.parametrize("suffix", [".wav", ".log", ".json"])
+def test_range_refuses_existing_outputs_before_reading(
+    tmp_path: Path, suffix: str
+) -> None:
+    drive = indexed_drive()
+    existing = tmp_path / ("Range" + suffix)
+    existing.write_bytes(b"keep this")
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [],
+        {},
+        tmp_path,
+        output_mode=OutputMode.RANGE,
+        selection=interval(0, 1),
+    )
+    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    assert result.phase == JobPhase.FAILED
+    assert existing.read_bytes() == b"keep this"
+    assert list(tmp_path.iterdir()) == [existing]
+
+
+def test_concurrent_range_workspace_cannot_claim_same_manifest(tmp_path: Path) -> None:
+    drive = indexed_drive()
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [],
+        {},
+        tmp_path,
+        output_mode=OutputMode.RANGE,
+        selection=interval(0, 1),
+    )
+    first, second = JobWorkspace(plan), JobWorkspace(replace(plan, job_id="a" * 32))
+    first.create()
+    original = (tmp_path / "Range.json").read_bytes()
+    with pytest.raises(FileExistsError):
+        second.create()
+    assert (tmp_path / "Range.json").read_bytes() == original
+    first.cleanup()
+
+
+def test_index_naming_and_unknown_indices_fail_before_extraction(
+    tmp_path: Path,
+) -> None:
+    drive = indexed_drive()
+    with pytest.raises(ValueError, match="track-number token"):
+        make_plan(
+            drive.info,
+            drive.layout,
+            [1],
+            {},
+            tmp_path,
+            output_mode=OutputMode.INDICES,
+            naming=NamingSettings(track="%title%"),
+        )
+    layout = replace(
+        drive.layout,
+        tracks=(
+            replace(drive.layout.tracks[0], indices_complete=False),
+            drive.layout.tracks[1],
+        ),
+    )
+    with pytest.raises(ValueError, match="Discover gaps and indices"):
+        make_plan(drive.info, layout, [1], {}, tmp_path, output_mode=OutputMode.INDICES)
+
+
+def test_range_rejects_data_and_inter_session_space(tmp_path: Path) -> None:
+    drive = indexed_drive()
+    layouts = (
+        DiscLayout(
+            "mixed",
+            (
+                DiscTrack(1, SectorAddress(0), SectorAddress(4)),
+                DiscTrack(2, SectorAddress(4), SectorAddress(8), kind=TrackKind.DATA),
+            ),
+            SectorAddress(8),
+        ),
+        DiscLayout(
+            "sessions",
+            (
+                DiscTrack(1, SectorAddress(0), SectorAddress(4)),
+                DiscTrack(2, SectorAddress(10), SectorAddress(14)),
+            ),
+            SectorAddress(14),
+            sessions=(
+                DiscSession(1, 1, 1, SectorAddress(4)),
+                DiscSession(2, 2, 2, SectorAddress(14)),
+            ),
+        ),
+    )
+    for layout in layouts:
+        with pytest.raises(ValueError, match="crosses data"):
+            make_plan(
+                drive.info,
+                layout,
+                [],
+                {},
+                tmp_path,
+                output_mode=OutputMode.RANGE,
+                selection=interval(3, 6),
+            )
+
+
+def test_indices_clip_negative_first_pregap_without_losing_index_one(
+    tmp_path: Path,
+) -> None:
+    drive = indexed_drive()
+    first = replace(
+        drive.layout.tracks[0],
+        indices=(
+            TrackIndex(0, SectorAddress(-2)),
+            TrackIndex(1, SectorAddress(2)),
+            TrackIndex(2, SectorAddress(4)),
+        ),
+    )
+    drive = VirtualDrive(
+        replace(drive.layout, tracks=(first, drive.layout.tracks[1])), MemoryPcm(PCM)
+    )
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [1],
+        {},
+        tmp_path,
+        ExtractionSettings(use_accuraterip=False),
+        output_mode=OutputMode.INDICES,
+    )
+    assert plan.tracks[0].audio.output == interval(0, 6)
+    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    assert result.phase == JobPhase.COMPLETED
+    assert b"".join(read_wave(o.path) for o in result.outputs) == PCM[: 6 * 2352]
+
+
+@pytest.mark.parametrize("mode", [OutputMode.RANGE, OutputMode.INDICES])
+@pytest.mark.parametrize("failure", ["read", "cancel", "write"])
+def test_selected_failure_never_publishes_partial_audio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: OutputMode, failure: str
+) -> None:
+    from openaudiocopy.core.jobs import runner
+    from openaudiocopy.devices.virtual import FaultKind, ReadFault
+
+    source = indexed_drive()
+    faults = (ReadFault(2, FaultKind.READ_ERROR),) if failure == "read" else ()
+    drive = VirtualDrive(source.layout, MemoryPcm(PCM), faults=faults)
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [1],
+        {},
+        tmp_path,
+        ExtractionSettings(read_sectors=SectorCount(1), use_accuraterip=False),
+        output_mode=mode,
+        selection=interval(0, 6) if mode == OutputMode.RANGE else None,
+    )
+    token = CancellationToken()
+
+    def progress(event: object) -> None:
+        if failure == "cancel" and getattr(event, "track_done", 0):
+            token.cancel()
+
+    def fail_write(**kwargs: object) -> None:
+        raise OSError("output volume unavailable")
+
+    if failure == "write":
+        monkeypatch.setattr(runner, "publish_wave", fail_write)
+    result = ExtractionJob(plan, drive, token, progress).run()
+    assert result.phase == (
+        JobPhase.CANCELLED if failure == "cancel" else JobPhase.FAILED
+    )
+    assert not result.outputs
+    assert not list(plan.output_directory.rglob("*.wav"))
+    assert all(p.status != PassStatus.READING for p in result.file_passes)
+    assert all(t.status != TrackStatus.WRITTEN for t in result.tracks)

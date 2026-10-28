@@ -1,0 +1,400 @@
+"""Independent PCM expectations, device failures and output ownership contracts."""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import wave
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
+from openaudiocopy.core.jobs.model import (
+    TERMINAL_PHASES,
+    JobPhase,
+    JobProgress,
+    TrackStatus,
+)
+from openaudiocopy.core.jobs.runner import ExtractionJob
+from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackKind
+from openaudiocopy.core.models.units import SectorAddress, SectorCount
+from openaudiocopy.core.pcm.checksums import PcmChecksums
+from openaudiocopy.core.planning.plan import (
+    ExtractionSettings,
+    make_plan,
+    output_filename,
+)
+from openaudiocopy.devices.virtual import FaultKind, MemoryPcm, ReadFault, VirtualDrive
+from openaudiocopy.outputs.wave import OutputIntegrityError, check_wave
+from openaudiocopy.outputs.workspace import JobWorkspace
+
+# Four explicit signed stereo frames include silence, +/-1 and both extrema.
+# 147 repetitions make 588 frames, independent of the engine's unit constants.
+SECTOR_A = bytes.fromhex("00000000 0100ffff ff7f0080 0080ff7f") * 147
+SECTOR_B = bytes.fromhex("34127856") * 588
+SECTOR_C = bytes.fromhex("feff0200") * 588
+SOURCE_PCM = SECTOR_A + SECTOR_B + SECTOR_C + SECTOR_A + SECTOR_C
+
+
+def fixture_drive(
+    faults: tuple[ReadFault, ...] = (), *, latency: float = 0
+) -> VirtualDrive:
+    layout = DiscLayout(
+        "literal-pcm-fixture",
+        (
+            DiscTrack(1, SectorAddress(0), SectorAddress(2)),
+            DiscTrack(2, SectorAddress(2), SectorAddress(5)),
+        ),
+        SectorAddress(5),
+    )
+    return VirtualDrive(
+        layout, MemoryPcm(SOURCE_PCM), faults=faults, read_latency=latency
+    )
+
+
+def bitwise_crc32(data: bytes) -> str:
+    """Independent polynomial implementation, with no zlib or engine helper."""
+    crc = 0xFFFFFFFF
+
+    for value in data:
+        crc ^= value
+
+        for _ in range(8):
+            crc = (crc >> 1) ^ (0xEDB88320 if crc & 1 else 0)
+
+    return f"{crc ^ 0xFFFFFFFF:08X}"
+
+
+@pytest.mark.parametrize("block_sectors", [1, 2, 3, 32, 1024])
+def test_exact_pcm_and_checksums_are_independent_of_read_block_size(
+    tmp_path: Path, block_sectors: int
+) -> None:
+    drive = fixture_drive()
+    # Selection order is deliberately reversed. Geometry must still follow the disc.
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [2, 1],
+        {1: "A", 2: "B"},
+        tmp_path,
+        ExtractionSettings(SectorCount(block_sectors)),
+    )
+    events: list[JobProgress] = []
+    result = ExtractionJob(plan, drive, CancellationToken(), events.append).run()
+
+    assert result.phase == JobPhase.COMPLETED
+    assert [track.number for track in result.tracks] == [1, 2]
+
+    extracted = []
+
+    for track, expected in zip(
+        result.tracks, (SOURCE_PCM[:4704], SOURCE_PCM[4704:]), strict=True
+    ):
+        assert track.status == TrackStatus.WRITTEN
+        assert track.output is not None and track.digest is not None
+
+        with wave.open(str(track.output), "rb") as audio:
+            assert audio.getparams()[:4] == (2, 2, 44100, len(expected) // 4)
+
+            pcm = audio.readframes(audio.getnframes() + 1)
+
+        assert pcm == expected
+        assert track.digest.crc32 == bitwise_crc32(expected)
+        assert track.digest.sha256 == hashlib.sha256(expected).hexdigest()
+        assert {checksum.value for checksum in track.checksums} == {
+            track.digest.crc32,
+            track.digest.sha256,
+        }
+        assert all(checksum.run_id == result.job_id for checksum in track.checksums)
+        assert all(checksum.origin == "openaudiocopy" for checksum in track.checksums)
+
+        for checksum in track.checksums:
+            assert checksum.coverage is not None
+            assert checksum.coverage.disc_toc == plan.layout.toc_hash
+            assert checksum.coverage.frame_count == len(expected) // 4
+
+        assert track.output_checked
+        assert track.accuraterip.status.value == "Not run"
+
+        extracted.append(pcm)
+
+    assert b"".join(extracted) == SOURCE_PCM
+    assert [e.sequence for e in events] == list(range(1, len(events) + 1))
+    assert sum(e.phase in TERMINAL_PHASES for e in events) == 1
+    assert [e.work_done for e in events] == sorted(e.work_done for e in events)
+    assert events[-1].work_done == events[-1].work_total
+    assert result.directory is not None
+    assert not (result.directory / ".work").exists()
+
+    manifest = json.loads((result.directory / "job.json").read_text())
+
+    assert manifest["result"]["phase"] == "Completed"
+    assert manifest["plan"]["settings"]["read_sectors"] == block_sectors
+    assert (
+        manifest["result"]["tracks"][0]["passes"][0]["checksums"][0]["run_id"]
+        == result.job_id
+    )
+
+
+@pytest.mark.parametrize(
+    ("fault", "code"),
+    [
+        (FaultKind.SHORT_READ, "short_read"),
+        (FaultKind.READ_ERROR, "read_failed"),
+        (FaultKind.MEDIA_CHANGE, "media_changed"),
+    ],
+)
+def test_read_failures_never_publish_an_incomplete_wave(
+    tmp_path: Path,
+    fault: FaultKind,
+    code: str,
+) -> None:
+    drive = fixture_drive((ReadFault(1, fault),))
+    plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path)
+    result = ExtractionJob(plan, drive, CancellationToken()).run()
+
+    assert result.phase == JobPhase.FAILED
+    assert result.failure is not None and result.failure.code == code
+    assert result.tracks[0].status == TrackStatus.FAILED
+    assert result.tracks[1].status == TrackStatus.NOT_STARTED
+    assert not list(tmp_path.rglob("*.wav"))
+    assert not list(tmp_path.rglob("*.pcm"))
+    assert all(not track.output_checked for track in result.tracks)
+
+    with drive.open(drive.layout.media_id):
+        pass  # The failed job released its exclusive session.
+
+
+@pytest.mark.parametrize(
+    "phase", [JobPhase.READING, JobPhase.WRITING, JobPhase.CHECKING]
+)
+def test_cancellation_cleans_current_track_and_retains_completed_output(
+    tmp_path: Path, phase: JobPhase
+) -> None:
+    drive = fixture_drive()
+    plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path)
+    token = CancellationToken()
+    events: list[JobProgress] = []
+
+    def cancel_during_second_track(event: JobProgress) -> None:
+        events.append(event)
+
+        if event.track_number == 2 and event.phase == phase and event.track_done > 0:
+            token.cancel()
+
+    result = ExtractionJob(plan, drive, token, cancel_during_second_track).run()
+
+    assert result.phase == JobPhase.CANCELLED
+    assert result.tracks[0].status == TrackStatus.WRITTEN
+    assert result.tracks[0].output is not None and result.tracks[0].output.exists()
+
+    assert result.tracks[1].status == TrackStatus.CANCELLED
+    assert result.tracks[1].output is None
+
+    assert len(list(tmp_path.rglob("*.wav"))) == 1
+    assert not list(tmp_path.rglob("*.pcm"))
+
+    assert sum(e.phase in TERMINAL_PHASES for e in events) == 1
+
+    assert result.directory is not None
+    assert (
+        json.loads((result.directory / "job.json").read_text())["result"]["phase"]
+        == "Cancelled"
+    )
+
+
+def test_cancel_before_start_creates_no_files(tmp_path: Path) -> None:
+    drive = fixture_drive()
+    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    token = CancellationToken()
+    token.cancel()
+    result = ExtractionJob(plan, drive, token).run()
+
+    assert result.phase == JobPhase.CANCELLED
+    assert result.directory is None
+    assert not list(tmp_path.iterdir())
+
+
+def test_job_folder_collision_preserves_existing_content(tmp_path: Path) -> None:
+    drive = fixture_drive()
+    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    directory = tmp_path / f"OpenAudioCopy-{plan.job_id}"
+    directory.mkdir()
+    sentinel = directory / "job.json"
+    sentinel.write_text("user data")
+    result = ExtractionJob(plan, drive, CancellationToken()).run()
+
+    assert result.phase == JobPhase.FAILED
+    assert sentinel.read_text() == "user data"
+    assert list(directory.iterdir()) == [sentinel]
+
+
+def test_publish_refuses_existing_file_even_inside_owned_folder(tmp_path: Path) -> None:
+    drive = fixture_drive()
+    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    workspace = JobWorkspace(plan)
+    workspace.create()
+    staged = workspace.staging / "new.wav"
+    staged.write_bytes(b"new")
+    target = workspace.directory / "01 - Untitled.wav"
+    target.write_bytes(b"existing")
+
+    with pytest.raises(FileExistsError):
+        workspace.publish(staged, target.name)
+
+    assert target.read_bytes() == b"existing"
+
+    workspace.cleanup()
+
+
+def test_device_session_is_exclusive_and_cannot_outlive_its_context() -> None:
+    drive = fixture_drive()
+
+    with drive.open(drive.layout.media_id) as session:
+        with pytest.raises(DeviceError) as error, drive.open(drive.layout.media_id):
+            pass
+
+        assert error.value.code == DeviceErrorCode.BUSY
+
+    with pytest.raises(DeviceError, match="closed"):
+        session.read(SectorAddress(0), SectorCount(1), CancellationToken())
+
+
+def test_changed_layout_is_rejected_before_output(tmp_path: Path) -> None:
+    drive = fixture_drive()
+    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    changed = replace(drive.layout, media_id="replacement-disc")
+    replacement = VirtualDrive(changed, MemoryPcm(SOURCE_PCM))
+    result = ExtractionJob(plan, replacement, CancellationToken()).run()
+
+    assert result.failure is not None and result.failure.code == "media_changed"
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_corrupt_source_is_not_mislabeled_as_verified(tmp_path: Path) -> None:
+    drive = fixture_drive((ReadFault(1, FaultKind.CORRUPT),))
+    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    result = ExtractionJob(plan, drive, CancellationToken()).run()
+
+    assert result.phase == JobPhase.COMPLETED
+
+    track = result.tracks[0]
+
+    assert track.output is not None
+
+    with wave.open(str(track.output), "rb") as audio:
+        assert audio.readframes(audio.getnframes()) != SOURCE_PCM[:4704]
+
+    assert track.output_checked  # It matches the received stream, not the test oracle.
+    assert track.accuraterip.status.value == "Not run"
+
+
+def test_payload_corruption_is_detected_on_reopen(tmp_path: Path) -> None:
+    drive = fixture_drive()
+    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    track = result.tracks[0]
+
+    assert track.output is not None and track.digest is not None
+
+    content = bytearray(track.output.read_bytes())
+    content[-1] ^= 1
+    track.output.write_bytes(content)
+
+    with pytest.raises(OutputIntegrityError, match="payload"):
+        check_wave(track.output, track.digest, CancellationToken(), lambda _done: None)
+
+
+def test_job_cannot_be_executed_twice(tmp_path: Path) -> None:
+    drive = fixture_drive()
+    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    job = ExtractionJob(plan, drive, CancellationToken())
+    job.run()
+
+    with pytest.raises(RuntimeError, match="only run once"):
+        job.run()
+
+
+def test_planning_rejects_invalid_selection_and_data_tracks(tmp_path: Path) -> None:
+    drive = fixture_drive()
+
+    for selected in ([], [3], [1, 1]):
+        with pytest.raises(ValueError):
+            make_plan(drive.info, drive.layout, selected, {}, tmp_path)
+
+    data = replace(drive.layout.tracks[1], kind=TrackKind.DATA)
+    layout = replace(drive.layout, tracks=(drive.layout.tracks[0], data))
+
+    with pytest.raises(ValueError, match="audio"):
+        make_plan(drive.info, layout, [2], {}, tmp_path)
+
+
+def test_pcm_alignment_and_literal_crc_known_answer() -> None:
+    assert bitwise_crc32(b"123456789") == "CBF43926"
+
+    checksum = PcmChecksums()
+
+    assert checksum.digest().sha256 == (
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    )
+
+    with pytest.raises(ValueError, match="whole stereo"):
+        checksum.update(b"123")
+
+    checksum.update(SECTOR_A)
+
+    assert checksum.digest().crc32 == bitwise_crc32(SECTOR_A)
+
+
+def test_filenames_cannot_escape_destination() -> None:
+    name = output_filename(1, "../../CON:<bad>\\name?")
+
+    assert "/" not in name and "\\" not in name and ":" not in name
+    assert name.startswith("01 - ") and name.endswith(".wav")
+    assert len(output_filename(99, "🎵" * 200).encode("utf-8")) <= 255
+
+
+def test_output_failure_retains_earlier_track_and_records_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drive = fixture_drive()
+    plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path)
+    original = os.link
+
+    def fail_second(staged: Path, destination: Path) -> None:
+        if destination.name.startswith("02"):
+            raise OSError("Simulated destination failure")
+
+        original(staged, destination)
+
+    monkeypatch.setattr(os, "link", fail_second)
+    result = ExtractionJob(plan, drive, CancellationToken()).run()
+
+    assert result.phase == JobPhase.FAILED
+    assert result.failure is not None and result.failure.code == "output_io"
+    assert result.tracks[0].status == TrackStatus.WRITTEN
+    assert result.tracks[1].status == TrackStatus.FAILED
+    assert len(list(tmp_path.rglob("*.wav"))) == 1
+    assert not list(tmp_path.rglob("*.pcm"))
+    assert result.directory is not None
+
+    manifest = json.loads((result.directory / "job.json").read_text())
+
+    assert manifest["result"]["phase"] == "Failed"
+
+
+def test_headless_core_imports_do_not_load_qt() -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; import openaudiocopy.core.jobs.runner; "
+            "import openaudiocopy.devices.virtual; "
+            "assert not any(name.startswith('PySide6') for name in sys.modules)",
+        ],
+        check=True,
+    )
