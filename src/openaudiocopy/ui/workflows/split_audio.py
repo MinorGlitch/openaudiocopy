@@ -1,0 +1,298 @@
+"""CUE-first review and progress for file splitting, independent of the loaded CD."""
+
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import QTimer, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
+    QLabel,
+    QProgressBar,
+    QPushButton,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from openaudiocopy.application.splitting.job import run_split
+from openaudiocopy.application.splitting.model import (
+    MetadataPreference,
+    SplitOptions,
+    SplitPlan,
+    SplitProgress,
+    SplitResult,
+)
+from openaudiocopy.application.splitting.prepare import prepare_split
+from openaudiocopy.core.cue.model import SplitMode
+from openaudiocopy.core.models.processing import PcmProcessing
+from openaudiocopy.encoding.queue import EncodingQueue
+from openaudiocopy.preferences import Preferences
+from openaudiocopy.preferences.naming import naming_settings
+from openaudiocopy.preferences.normalization import normalization_settings
+from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
+
+if TYPE_CHECKING:
+    from openaudiocopy.ui.controller import WindowController
+
+
+class SplitAudioDialog(TaskDialog):
+    progressed = Signal(object)
+
+    def __init__(
+        self,
+        cue: Path,
+        destination: Path,
+        mode: SplitMode,
+        settings: Preferences,
+        queue: EncodingQueue,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.cue, self.destination, self.mode = cue, destination, mode
+        self.settings, self.queue = settings, queue
+        self.plan: SplitPlan | None = None
+        self.split_result: SplitResult | None = None
+        self._started = False
+        self._dismissed = False
+        self.setWindowTitle("Split Audio by CUE Sheet")
+        self.resize(740, 480)
+
+        self.heading = QLabel(f"{cue.name}\n{mode.value}")
+        self.heading.setWordWrap(True)
+        self.output = QComboBox()
+        self.output.addItem("WAV", False)
+        self.output.addItem("Enabled output presets", True)
+        self.text_encoding = QComboBox()
+        self.text_encoding.addItem("Unicode (automatic)", "auto")
+        self.text_encoding.addItem("Windows-1252", "cp1252")
+        self.create_cue = QCheckBox("Create a CUE sheet for the split files")
+        self.create_cue.setChecked(True)
+        self.cue_metadata = QCheckBox("Use CUE metadata instead")
+        self.cue_metadata.setToolTip(
+            "By default, keep embedded tags and fill missing fields from the CUE. "
+            "Select this to prefer fields supplied by the CUE."
+        )
+        self.processing = QLabel("None")
+        self.processing.setWordWrap(True)
+        self.files = QTreeWidget()
+        self.files.setHeaderLabels(("Output file", "Source length"))
+        self.files.setRootIsDecorated(False)
+        self.files.setSelectionMode(QTreeWidget.SelectionMode.NoSelection)
+        self.location = QLabel(str(destination))
+        self.location.setWordWrap(True)
+        self.browse = QPushButton("Change folder…")
+        self.status = QLabel("Reading CUE sheet…")
+        self.status.setWordWrap(True)
+        self.progress = QProgressBar()
+        self.progress.setVisible(False)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self.start_button = buttons.addButton(
+            "Split", QDialogButtonBox.ButtonRole.ActionRole
+        )
+        self.start_button.setEnabled(False)
+        self.close_button = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        form = QFormLayout()
+        form.addRow("Output", self.output)
+        form.addRow("CUE text", self.text_encoding)
+        form.addRow("Processing", self.processing)
+        form.addRow("Output folder", self.location)
+        form.addRow("", self.browse)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.heading)
+        layout.addLayout(form)
+        layout.addWidget(self.create_cue)
+        layout.addWidget(self.cue_metadata)
+        layout.addWidget(self.files, 1)
+        layout.addWidget(self.status)
+        layout.addWidget(self.progress)
+        layout.addWidget(buttons)
+
+        self.start_button.clicked.connect(self.start_split)
+        buttons.rejected.connect(self.reject)
+        self.output.currentIndexChanged.connect(self.prepare)
+        self.text_encoding.currentIndexChanged.connect(self.prepare)
+        self.create_cue.toggled.connect(self.prepare)
+        self.cue_metadata.toggled.connect(self.prepare)
+        self.browse.clicked.connect(self.choose_folder)
+        self.progressed.connect(self.update_progress)
+        QTimer.singleShot(0, self.prepare)
+
+    def done(self, result: int) -> None:
+        if self.busy:
+            self.reject()
+            return
+        self._dismissed = True
+        super().done(result)
+
+    def choose_folder(self) -> None:
+        selected = QFileDialog.getExistingDirectory(
+            self, "Choose output folder", str(self.destination)
+        )
+        if selected:
+            self.destination = Path(selected)
+            self.prepare()
+
+    def _controls(self, enabled: bool) -> None:
+        for control in (
+            self.output,
+            self.text_encoding,
+            self.create_cue,
+            self.cue_metadata,
+            self.browse,
+        ):
+            control.setEnabled(enabled)
+        self.start_button.setEnabled(enabled and self.plan is not None)
+
+    def prepare(self) -> None:
+        if self.busy or self._closing or self._dismissed or self._started:
+            return
+        self.plan = None
+        self.files.clear()
+        self._controls(False)
+        self.status.setText("Reading CUE sheet…")
+        try:
+            presets = (
+                tuple(p for p in self.settings.output_presets if p.enabled)
+                if self.output.currentData()
+                else ()
+            )
+            if self.output.currentData() and not presets:
+                raise ValueError(
+                    "Enable an output preset in Compression Options first."
+                )
+            options = SplitOptions(
+                mode=self.mode,
+                naming=naming_settings(self.settings.snapshot),
+                processing=PcmProcessing(
+                    normalization=normalization_settings(self.settings.snapshot),
+                    trim_silence=bool(self.settings.get("extraction/trim_silence")),
+                ),
+                encodings=presets,
+                keep_wave=bool(self.settings.get("encoding/keep_wave")),
+                create_cue=self.create_cue.isChecked(),
+                private_report_paths=bool(
+                    self.settings.get("tools/private_report_paths")
+                ),
+                metadata_preference=(
+                    MetadataPreference.CUE
+                    if self.cue_metadata.isChecked()
+                    else MetadataPreference.EMBEDDED
+                ),
+            )
+            encoding = str(self.text_encoding.currentData())
+        except ValueError as error:
+            self.status.setText(str(error))
+            self._controls(True)
+            return
+        self.runner.start(
+            lambda cancel: prepare_split(
+                self.cue, self.destination, options, cancel, encoding=encoding
+            )
+        )
+
+    def start_split(self) -> None:
+        if self.plan is None or self.busy or self._closing or self._started:
+            return
+        plan = self.plan
+        self._started = True
+        self._controls(False)
+        self.progress.setVisible(True)
+        self.runner.start(
+            lambda cancel: run_split(
+                plan, cancel, self.progressed.emit, queue=self.queue
+            )
+        )
+
+    def update_progress(self, event: object) -> None:
+        if not isinstance(event, SplitProgress):
+            return
+        self.status.setText(
+            event.stage + (f": {event.filename}" if event.filename else "")
+        )
+        self.progress.setRange(0, 1000 if event.total else 0)
+        if event.total:
+            self.progress.setValue(min(1000, event.done * 1000 // event.total))
+
+    def task_finished(self, result: TaskResult) -> None:
+        if isinstance(result.value, SplitPlan):
+            self.plan = result.value
+            processing = self.plan.layout.output.files[0].processing
+            transforms = []
+            if processing.normalization.enabled:
+                transforms.append(
+                    "Peak normalization "
+                    f"({processing.normalization.target_percent}% target)"
+                )
+            if processing.trim_silence:
+                transforms.append("Remove silent boundary blocks")
+            self.processing.setText("; ".join(transforms) or "None")
+            for item in self.plan.layout.files:
+                seconds = item.output.frames // 44100
+                names = []
+                if not self.plan.options.encodings or self.plan.options.keep_wave:
+                    names.append(item.output.filename)
+                names.extend(
+                    f"{preset.identifier}/{Path(item.output.filename).stem}.{preset.codec}"
+                    for preset in self.plan.options.encodings
+                )
+                for name in names:
+                    QTreeWidgetItem(
+                        self.files, (name, f"{seconds // 60}:{seconds % 60:02d}")
+                    )
+            self.files.resizeColumnToContents(0)
+            self.location.setText(str(self.plan.directory))
+            self.status.setText("\n".join(self.plan.warnings) or "Ready to split.")
+            self._controls(True)
+            return
+        if isinstance(result.value, SplitResult):
+            self.split_result = result.value
+            message = (
+                f"{self.split_result.status}. "
+                f"{len(self.split_result.outputs)} audio files saved."
+            )
+            if self.split_result.error:
+                message += "\n" + self.split_result.error
+            self.status.setText(message)
+        else:
+            self.status.setText(result.error or "Cancelled")
+        self.progress.setRange(0, 1000)
+        self.progress.setValue(
+            1000 if self.split_result and self.split_result.status == "Completed" else 0
+        )
+        if self._started:
+            self.close_button.setText("Close")
+        else:
+            self._controls(True)
+
+
+def show_split(controller: WindowController, mode: SplitMode) -> None:
+    window = controller.window
+    if window.closing or controller.engine.busy or window.active_dialog is not None:
+        return
+    filename, _ = QFileDialog.getOpenFileName(
+        window, "Open CUE Sheet", "", "CUE sheets (*.cue)"
+    )
+    if not filename or window.closing:
+        return
+    cue = Path(filename)
+    directory = QFileDialog.getExistingDirectory(
+        window, "Choose output folder", str(cue.parent)
+    )
+    if not directory or window.closing:
+        return
+    window.show_dialog(
+        SplitAudioDialog(
+            cue,
+            Path(directory),
+            mode,
+            controller.settings,
+            controller.engine.encoders,
+            window,
+        )
+    )

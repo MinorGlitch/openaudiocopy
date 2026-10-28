@@ -1,0 +1,78 @@
+"""Choose reproducible media and drive conditions without changing real devices."""
+
+from pathlib import Path
+
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from openaudiocopy.demo.catalog import ALBUMS, Scenario, album_by_key
+from openaudiocopy.demo.comparison import create_examples
+from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
+
+
+class VirtualDiscDialog(TaskDialog):
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Virtual CD drive")
+        self.setMinimumWidth(560)
+        self.album = QComboBox()
+        for item in ALBUMS:
+            self.album.addItem(item.label, item.key)
+        self.scenario = QComboBox()
+        for scenario in Scenario:
+            self.scenario.addItem(scenario.value, scenario.name)
+        self.description = QLabel("Test and debug the app with simulated CDs.")
+        self.description.setWordWrap(True)
+        self.examples = QPushButton("Create audio comparison examples…")
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Open
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+
+        form = QFormLayout()
+        form.addRow("Disc", self.album)
+        form.addRow("Condition", self.scenario)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.description)
+        layout.addLayout(form)
+        layout.addWidget(self.examples)
+        layout.addWidget(self.buttons)
+
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        self.examples.clicked.connect(self.create_examples)
+
+    def create_examples(self) -> None:
+        if self.busy or self._closing:
+            return
+        selected = QFileDialog.getExistingDirectory(self, "Save comparison examples")
+        if not selected or self._closing or not self.isVisible():
+            return
+        album = album_by_key(self.album.currentData())
+        self.description.setText("Creating comparison examples…")
+        self.runner.start(lambda cancel: create_examples(Path(selected), album, cancel))
+        self._controls(False)
+
+    def _controls(self, enabled: bool) -> None:
+        self.album.setEnabled(enabled)
+        self.scenario.setEnabled(enabled)
+        self.examples.setEnabled(enabled)
+        self.buttons.button(QDialogButtonBox.StandardButton.Open).setEnabled(enabled)
+
+    def task_finished(self, result: TaskResult) -> None:
+        if isinstance(result.value, Path):
+            self.description.setText(
+                f"Examples saved in {result.value}\n"
+                "Use Tools → Compare WAVs to compare them. README.txt lists the pairs."
+            )
+        else:
+            self.description.setText(result.error or "Example creation cancelled.")
+        self._controls(True)
