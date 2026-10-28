@@ -1,0 +1,179 @@
+"""Exclusive hardware sessions, media checks and validated sector reads."""
+
+import time
+from collections.abc import Callable, Generator
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import dataclass, replace
+from threading import Lock
+
+from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.devices import (
+    DeviceError,
+    DeviceErrorCode,
+    ReadSession,
+)
+from openaudiocopy.core.models.disc import DiscLayout, DriveInfo
+from openaudiocopy.core.models.recovery import SecureSettings
+
+from .capabilities import CacheRule, HardwareIdentity, configured_info
+from .contracts import HardwareBackend, HardwareConnection, MediaSnapshot
+from .session import HardwareSession
+
+
+@dataclass(frozen=True, slots=True)
+class HardwareDrive:
+    info: DriveInfo
+    layout: DiscLayout
+    _snapshot: MediaSnapshot
+    _backend: HardwareBackend
+    _lock: Lock
+    _native_info: DriveInfo
+    identity: HardwareIdentity | None
+    _cache_rule: CacheRule | None = None
+    secure_settings: SecureSettings | None = None
+    declared_features: SecureSettings | None = None
+
+    def with_declared_features(self, settings: SecureSettings) -> HardwareDrive:
+        """Apply adapter guarantees as defaults, separate from measured results.
+
+        Native adapters leave these unknown. A controlled source can guarantee
+        addressed positions, its C2 format and native cache handling. Detection
+        and explicit choices can override these defaults without erasing them.
+        """
+        declared = replace(self, declared_features=settings)
+        return declared.with_read_features(None, settings)
+
+    def with_layout(self, enriched: DiscLayout) -> HardwareDrive:
+        """Retain discovered indices without replacing the loaded TOC or lifetime."""
+        original_geometry = tuple(
+            (
+                track.number,
+                track.start,
+                track.end,
+                track.kind,
+                track.pre_emphasis,
+                track.copy_permitted,
+            )
+            for track in self.layout.tracks
+        )
+        enriched_geometry = tuple(
+            (
+                track.number,
+                track.start,
+                track.end,
+                track.kind,
+                track.pre_emphasis,
+                track.copy_permitted,
+            )
+            for track in enriched.tracks
+        )
+        if (
+            enriched.media_id != self.layout.media_id
+            or enriched.lead_out != self.layout.lead_out
+            or enriched.sessions != self.layout.sessions
+            or enriched_geometry != original_geometry
+        ):
+            raise ValueError("Discovered layout differs from the loaded TOC or media")
+
+        return replace(self, layout=enriched)
+
+    def with_cache_rule(self, rule: CacheRule | None) -> HardwareDrive:
+        """Configure this loaded drive directly, retaining its identity and lock.
+
+        The caller determines cache settings from drive detection. None leaves
+        the native adapter's capabilities unchanged. Configuration does not
+        itself detect cache behavior or grant C2 support.
+        """
+        return replace(
+            self,
+            info=configured_info(self._native_info, rule),
+            _cache_rule=rule,
+            secure_settings=None,
+        )
+
+    def with_read_features(
+        self, rule: CacheRule | None, settings: SecureSettings
+    ) -> HardwareDrive:
+        configured = self.with_cache_rule(rule)
+        return replace(
+            configured,
+            info=replace(configured.info, supports_c2=settings.use_c2),
+            secure_settings=settings,
+        )
+
+    def open(
+        self, media_id: str, *, cancel: CancellationToken | None = None
+    ) -> AbstractContextManager[ReadSession]:
+        return self._open(
+            media_id, cancel, self.info, self._cache_rule, time.perf_counter
+        )
+
+    def inspect(
+        self,
+        cancel: CancellationToken,
+        *,
+        clock: Callable[[], float] = time.perf_counter,
+    ) -> AbstractContextManager[HardwareSession]:
+        """Permit C2 command attempts without treating them as detected support."""
+        # Exclude configured eviction assumptions, while retaining any freshness
+        # guarantee actually supplied by the native adapter itself.
+        info = replace(
+            self._native_info,
+            supports_c2=True,
+            supports_cache_bypass=False,
+            requires_cache_bypass=False,
+        )
+        return self._open(self.layout.media_id, cancel, info, None, clock)
+
+    @contextmanager
+    def _open(
+        self,
+        media_id: str,
+        cancel: CancellationToken | None,
+        info: DriveInfo,
+        rule: CacheRule | None,
+        clock: Callable[[], float],
+    ) -> Generator[HardwareSession]:
+        cancel = cancel if cancel is not None else CancellationToken()
+        cancel.check()
+        if media_id != self.layout.media_id:
+            raise DeviceError(
+                DeviceErrorCode.MEDIA_CHANGED, "Loaded media differs from the plan"
+            )
+
+        if not self._lock.acquire(blocking=False):
+            raise DeviceError(
+                DeviceErrorCode.BUSY, "This drive already has an active session"
+            )
+
+        connection: HardwareConnection | None = None
+        session: HardwareSession | None = None
+        try:
+            connection = self._backend.connect(self.info.identifier, cancel)
+            if (
+                connection.info != self._native_info
+                or connection.identity(cancel) != self.identity
+            ):
+                raise DeviceError(
+                    DeviceErrorCode.MEDIA_CHANGED, "Drive capabilities have changed"
+                )
+
+            session = HardwareSession(
+                connection,
+                self.layout,
+                self._snapshot,
+                info,
+                rule,
+                clock,
+            )
+            session.check_media(cancel)
+            yield session
+        finally:
+            if session is not None:
+                session.closed = True
+
+            try:
+                if connection is not None:
+                    connection.close()
+            finally:
+                self._lock.release()
