@@ -1,0 +1,42 @@
+name: Checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.31"
+      - name: Install Qt system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libfontconfig1 libfreetype6 libpulse0
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - run: uv sync --locked
+      - run: uv run --locked python scripts/check.py
+      - name: Check native kernels with address and undefined behavior sanitizers
+        if: runner.os != 'Windows'
+        run: uv run --locked python scripts/check_native.py
+      - name: Check Darwin CD ioctl ABI
+        if: runner.os == 'macOS'
+        run: uv run --locked python scripts/check_macos_abi.py
+      - name: Check Linux optical ioctl ABI
+        if: runner.os == 'Linux'
+        run: uv run --locked python scripts/check_linux_abi.py
+      - name: Check Windows optical API ABI
+        if: runner.os == 'Windows'
+        run: uv run --locked python scripts/check_windows_abi.py
+      - run: uv build --all-packages
+      - run: uv run --locked python scripts/check_package.py
