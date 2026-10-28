@@ -18,7 +18,8 @@ def file_identity(path: Path) -> list[int]:
 
 
 def sync_file(path: Path) -> None:
-    with path.open("rb") as stream:
+    # Windows flushes require write access, even after the writer has closed.
+    with path.open("r+b") as stream:
         os.fsync(stream.fileno())
 
 
