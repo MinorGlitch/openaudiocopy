@@ -1,0 +1,82 @@
+"""Device selection remains responsive and hands real geometry to the controller."""
+
+from dataclasses import replace
+from pathlib import Path
+from threading import Event, get_ident
+
+import pytest
+from pytestqt.qtbot import QtBot
+
+from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.devices.hardware import HardwareService
+from openaudiocopy.devices.hardware.contracts import DeviceListing
+from openaudiocopy.preferences import Preferences
+from openaudiocopy.ui.main_window import MainWindow
+from openaudiocopy.ui.workflows.hardware import HardwareDialog
+
+from .fakes import FakeBackend, full_toc
+
+
+def test_load_hardware_through_menu_keeps_data_tracks_out_of_audio_selection(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    backend = FakeBackend()
+    backend.snapshot = replace(
+        backend.snapshot, toc=full_toc(((1, 0, False), (2, 4, True)))
+    )
+    window = MainWindow(
+        settings=Preferences(tmp_path / "current.cfg"),
+        library_path=tmp_path / "library.sqlite",
+    )
+    qtbot.addWidget(window)
+    window.controller.hardware = HardwareService(backend)
+    window.menus.actions["hardware_drives"].trigger()
+    dialog = window.active_dialog
+    assert isinstance(dialog, HardwareDialog)
+    qtbot.waitUntil(dialog.load_button.isEnabled)
+    dialog.load_button.click()
+    qtbot.waitUntil(lambda: window.controller.audio_drive is not None)
+
+    assert window.model.rowCount() == 1
+    assert window.drive.selector.currentText() == backend.info.name
+    assert window.controller.audio_drive is not None
+    assert len(window.controller.audio_drive.layout.tracks) == 2
+    assert all(connection.closed for connection in backend.connections)
+    window.close()
+
+
+def test_discovery_runs_off_gui_thread_and_close_waits_for_cleanup(
+    qtbot: QtBot,
+) -> None:
+    entered = Event()
+    worker_ids: list[int] = []
+    gui_thread = get_ident()
+
+    class WaitingBackend(FakeBackend):
+        def discover(self, cancel: CancellationToken) -> tuple[DeviceListing, ...]:
+            worker_ids.append(get_ident())
+            entered.set()
+            cancel.wait(5)
+            return ()
+
+    dialog = HardwareDialog(HardwareService(WaitingBackend()))
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(entered.is_set)
+    assert dialog.busy and worker_ids != [gui_thread]
+    dialog.reject()
+    qtbot.waitUntil(lambda: not dialog.busy and not dialog.isVisible())
+
+
+def test_unsupported_platform_reports_an_error_without_loading_a_source(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "openaudiocopy.devices.hardware.service.sys.platform", "unsupported-test-os"
+    )
+    dialog = HardwareDialog(HardwareService())
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: "not been implemented" in dialog.status.text())
+    assert dialog.selected_drive is None
+    assert not dialog.load_button.isEnabled()
+    dialog.reject()
