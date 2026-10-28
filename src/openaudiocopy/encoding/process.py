@@ -1,0 +1,124 @@
+"""Bounded binary process I/O and cancellable process-tree ownership."""
+
+import os
+import signal
+import subprocess
+import time
+from collections.abc import Callable, Sequence
+from contextlib import suppress
+from dataclasses import dataclass
+from pathlib import Path
+from threading import Thread
+from typing import BinaryIO
+
+from openaudiocopy.core.control import CancellationToken
+
+
+class EncoderError(Exception):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessResult:
+    stdout: bytes
+    stderr: bytes
+
+
+def run_process(
+    arguments: Sequence[str],
+    cancel: CancellationToken,
+    *,
+    cwd: Path | None = None,
+    stdout_sink: Callable[[bytes], None] | None = None,
+    timeout: float = 3600,
+) -> ProcessResult:
+    cancel.check()
+    if not arguments or not Path(arguments[0]).is_absolute():
+        raise ValueError("Encoder executable must have an absolute path")
+    if os.name == "nt" and Path(arguments[0]).suffix.lower() != ".exe":
+        raise ValueError("Select an encoder executable (.exe), not a shell script")
+    flags = 0x08000000 | 0x00000004 if os.name == "nt" else 0
+    process = subprocess.Popen(
+        list(arguments),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=cwd,
+        shell=False,
+        start_new_session=os.name != "nt",
+        creationflags=flags,
+    )
+    windows_job = None
+    outputs = [bytearray(), bytearray()]
+    errors: list[BaseException] = []
+    threads = []
+    terminated = False
+
+    def drain(stream: BinaryIO, index: int) -> None:
+        try:
+            while block := stream.read(64 * 1024):
+                if index == 0 and stdout_sink is not None:
+                    stdout_sink(block)
+                else:
+                    outputs[index].extend(block)
+                    del outputs[index][:-65536]
+        except BaseException as error:
+            errors.append(error)
+
+    def terminate() -> None:
+        nonlocal terminated
+        if terminated:
+            return
+        terminated = True
+        if windows_job is not None:
+            windows_job.close()
+        elif os.name != "nt":
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=10)
+
+    try:
+        if os.name == "nt":
+            import psutil
+
+            from .windows_job import WindowsJob
+
+            windows_job = WindowsJob(process.pid)
+            psutil.Process(process.pid).resume()
+        assert process.stdout is not None and process.stderr is not None
+        for index, stream in enumerate((process.stdout, process.stderr)):
+            thread = Thread(target=drain, args=(stream, index), daemon=True)
+            threads.append(thread)
+            thread.start()
+        deadline = time.monotonic() + timeout
+        while process.poll() is None:
+            cancel.check()
+            if errors:
+                raise errors[0]
+            if time.monotonic() >= deadline:
+                raise EncoderError("Encoder exceeded its time limit")
+            cancel.wait(0.025)
+        # A descendant must not keep redirected handles open after the encoder exits.
+        terminate()
+        for thread in threads:
+            thread.join(timeout=10)
+            if thread.is_alive():
+                raise EncoderError("Encoder output stream did not close")
+        cancel.check()
+        if errors:
+            raise errors[0]
+        if process.returncode:
+            detail = outputs[1].decode("utf-8", errors="replace").strip()
+            raise EncoderError(
+                f"Encoder exited with code {process.returncode}: {detail}"
+            )
+        return ProcessResult(bytes(outputs[0]), bytes(outputs[1]))
+    finally:
+        terminate()
+        for thread in threads:
+            thread.join(timeout=10)
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
