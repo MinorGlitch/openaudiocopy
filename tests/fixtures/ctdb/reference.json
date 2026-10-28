@@ -1,0 +1,151 @@
+{
+  "rows": [
+    {
+      "sectors": 83,
+      "pregap": 0,
+      "tocid": "7XsdPA9S5dM5XR2I9JT9vg6E_bA-",
+      "checks": [
+        {
+          "offset": -5879,
+          "crc32": "7ED39FD8",
+          "syndrome": "JQAC38rpW3lHZ/0pyT+QA0PielnRL/p7cdLahVxNiy0=",
+          "parity8": "DmTu3Uze4VPxtHbsewyUYA=="
+        },
+        {
+          "offset": -100,
+          "crc32": "BBBC94B4",
+          "syndrome": "MRNH2PP6wbKPh7rEvjNrWs+exaXdGkN61F3/WXJXn+M=",
+          "parity8": "9KOmR/EU8jmQVgp9VU+vvg=="
+        },
+        {
+          "offset": -1,
+          "crc32": "AFBD5C0A",
+          "syndrome": "zvBV6T/nkcL8JqDpPPjaBW1sEUTsicMg0s6yzvygjrM=",
+          "parity8": "8z59zyHdLiUf6t6LTmPA+w=="
+        },
+        {
+          "offset": 0,
+          "crc32": "AE0BEBFF",
+          "syndrome": "r0Fsi2jSnmn5D09bs6XdEq4/BpuOUOQKbCG6oGh/bmM=",
+          "parity8": "7TnlzhPmUXT9pDq6TNNu6Q=="
+        },
+        {
+          "offset": 1,
+          "crc32": "C72C2393",
+          "syndrome": "AE12SHQnGIRHzK+ySoYpfm4zFZDae+1NhqZSkx3kVjk=",
+          "parity8": "51FHS3qV25Dapi5YuGpNxg=="
+        },
+        {
+          "offset": 100,
+          "crc32": "F979473A",
+          "syndrome": "4JgAfVdiKIMDVWVm21ZbsDTcE4NnN5CsI85fagdWQW8=",
+          "parity8": "JN7E3yOSI8DHUHP4cRDFcw=="
+        },
+        {
+          "offset": 5879,
+          "crc32": "E1059F08",
+          "syndrome": "yg5Oi8fuwuTHOws59KVE4mCjte3hQ5tv35rPltdKwGg=",
+          "parity8": "FrJotaSDAfllol3fcvtb9Q=="
+        }
+      ]
+    },
+    {
+      "sectors": 80,
+      "pregap": 3,
+      "tocid": "zP7kmD267n5cvfG3qhrWs_t3mqY-",
+      "checks": [
+        {
+          "offset": -5879,
+          "crc32": "7C859E03",
+          "syndrome": "z/GNaMTG/DhPn1bmoq+Q5RMLhRsNaRsKl8r8sDFcPU4=",
+          "parity8": "045AhCgt1kJdUkkDWqLsZw=="
+        },
+        {
+          "offset": -100,
+          "crc32": "44501771",
+          "syndrome": "H8ink/Wb0W63s9mUBTCnDMS0a3Jx4QjCYZg5+LoNtec=",
+          "parity8": "Uus6do0vO8geJs59YgZz7w=="
+        },
+        {
+          "offset": -1,
+          "crc32": "B29F37EB",
+          "syndrome": "ML3B/wtz2V0ME55yOD5wxQHQyTQ2yBVcM7kHEwObKaQ=",
+          "parity8": "633YAPK0TGtTiSBP0w8d1g=="
+        },
+        {
+          "offset": 0,
+          "crc32": "CB05804B",
+          "syndrome": "7DlDQzlJl75+I37OanupdpVZxBFoKvqRkKKXcX4iW7Y=",
+          "parity8": "bX2u+599EEc5Aju+Rarnkw=="
+        },
+        {
+          "offset": 1,
+          "crc32": "2891357C",
+          "syndrome": "Bez7rc+NHqhhBzwEEvtRbCflnK33jDcH8sAc8p28/zY=",
+          "parity8": "qHfmxNFocbjsU46evHc1NQ=="
+        },
+        {
+          "offset": 100,
+          "crc32": "9C933C98",
+          "syndrome": "6JazL3kOHItThkSfl5+oMus9xZ5TMpT/wD1vIPjMuNo=",
+          "parity8": "Sanw2rah8DLs9BW0nDByBg=="
+        },
+        {
+          "offset": 5879,
+          "crc32": "9147A914",
+          "syndrome": "by60Yqu5kRZbWdwcfQvvRfekoRTYdH27QfyHxHvovmI=",
+          "parity8": "Wno2dU6yHLF4JvODKpPwFA=="
+        }
+      ]
+    },
+    {
+      "sectors": 41,
+      "pregap": 0,
+      "tocid": "nYl._H_XnUn7TS.Zo9Oe4925xgE-",
+      "checks": [
+        {
+          "offset": -5879,
+          "crc32": "C672C5BF",
+          "syndrome": "jtB0MovnflyfO1300nvHdO1quVYRLkHf6i232AYib8c=",
+          "parity8": "Bk5+CCe2pTES96DftBhyIQ=="
+        },
+        {
+          "offset": -100,
+          "crc32": "29D1EF94",
+          "syndrome": "Ugb0l7OkPcIhDxKFf4GliRGYebup/QlwQnvUbfhAoBo=",
+          "parity8": "cBbtyBQgFpNPJwF2XYjesg=="
+        },
+        {
+          "offset": -1,
+          "crc32": "080AEC08",
+          "syndrome": "qmDXZy1p2XQxT+E4QdcKGJeWppvEgQC1iNyYD7O57sU=",
+          "parity8": "5hkKvbnFVmfgx6ljZDOE8Q=="
+        },
+        {
+          "offset": 0,
+          "crc32": "4F386322",
+          "syndrome": "6SJOTgCXlzWyYPjKZ45ZBy4FwAEcCKQb1Dw0cvTvf8Q=",
+          "parity8": "ywniDfBmD41Vw4xPHcb7hw=="
+        },
+        {
+          "offset": 1,
+          "crc32": "B6C6E565",
+          "syndrome": "8a2SLl84xRXxTpn4QoT0fZOeVkjX9d6ezEjj9LacHEw=",
+          "parity8": "4emHbidR3h//etVs9EWwNw=="
+        },
+        {
+          "offset": 100,
+          "crc32": "9ED6902F",
+          "syndrome": "ulrObSYD9t5ddQAyurzFsTurx54/9c8iJJ358kMtPII=",
+          "parity8": "jGosak1Jyfw6H/H1ZFUxUA=="
+        },
+        {
+          "offset": 5879,
+          "crc32": "6FB0F9D6",
+          "syndrome": "YYLiJO959cPKp7RvQ++m/mzd+JrQFYsbPQdRPolMOak=",
+          "parity8": "k5u8LHgcpuWUnvgMgXZ9KA=="
+        }
+      ]
+    }
+  ]
+}
