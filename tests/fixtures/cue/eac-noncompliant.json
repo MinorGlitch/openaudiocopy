@@ -1,0 +1,181 @@
+{
+  "cases": {
+    "gaps-no-metadata": {
+      "tracks": [
+        [
+          0,
+          14850,
+          0,
+          [
+            750
+          ]
+        ],
+        [
+          15000,
+          29775,
+          3,
+          [
+            15100,
+            15200
+          ]
+        ],
+        [
+          30000,
+          45000,
+          0,
+          []
+        ]
+      ],
+      "first_gap": 0,
+      "metadata": false,
+      "output": "FILE \"Track 01.wav\" WAVE\r\n  TRACK 01 AUDIO\r\n    INDEX 01 00:00:00\r\n    INDEX 02 00:10:00\r\n  TRACK 02 AUDIO\r\n    FLAGS PRE DCP\r\n    INDEX 00 03:18:00\r\nFILE \"Track 02.wav\" WAVE\r\n    INDEX 01 00:00:00\r\n    INDEX 02 00:01:25\r\n    INDEX 03 00:02:50\r\n  TRACK 03 AUDIO\r\n    INDEX 00 03:17:00\r\nFILE \"Track 03.wav\" WAVE\r\n    INDEX 01 00:00:00\r\n",
+      "track_row_fields": [
+        "index01_sector",
+        "mutable_program_end_sector",
+        "control_flags",
+        "additional_index_sectors"
+      ],
+      "filenames": [
+        "Track 01.wav",
+        "Track 02.wav",
+        "Track 03.wav"
+      ],
+      "title_inputs": [],
+      "performer_inputs": [],
+      "composer_inputs": [],
+      "output_sha256": "709ac91c6ce8d4d3693ddd0848c41c0683487ffcd119f4b96be71f7bf301fbc0"
+    },
+    "gaps": {
+      "tracks": [
+        [
+          0,
+          14850,
+          0,
+          [
+            750
+          ]
+        ],
+        [
+          15000,
+          29775,
+          3,
+          [
+            15100,
+            15200
+          ]
+        ],
+        [
+          30000,
+          45000,
+          0,
+          []
+        ]
+      ],
+      "first_gap": 0,
+      "metadata": true,
+      "output": "FILE \"Track 01.wav\" WAVE\r\n  TRACK 01 AUDIO\r\n    TITLE \"Title '1'\"\r\n    PERFORMER \"Performer '1'\"\r\n    REM COMPOSER \"\"\r\n    INDEX 01 00:00:00\r\n    INDEX 02 00:10:00\r\n  TRACK 02 AUDIO\r\n    TITLE \"Title '2'\"\r\n    PERFORMER \"Performer '2'\"\r\n    REM COMPOSER \"\"\r\n    FLAGS PRE DCP\r\n    INDEX 00 03:18:00\r\nFILE \"Track 02.wav\" WAVE\r\n    INDEX 01 00:00:00\r\n    INDEX 02 00:01:25\r\n    INDEX 03 00:02:50\r\n  TRACK 03 AUDIO\r\n    TITLE \"Title '3'\"\r\n    PERFORMER \"Performer '3'\"\r\n    REM COMPOSER \"\"\r\n    INDEX 00 03:17:00\r\nFILE \"Track 03.wav\" WAVE\r\n    INDEX 01 00:00:00\r\n",
+      "track_row_fields": [
+        "index01_sector",
+        "mutable_program_end_sector",
+        "control_flags",
+        "additional_index_sectors"
+      ],
+      "filenames": [
+        "Track 01.wav",
+        "Track 02.wav",
+        "Track 03.wav"
+      ],
+      "title_inputs": [
+        "Title \"1\"",
+        "Title \"2\"",
+        "Title \"3\""
+      ],
+      "performer_inputs": [
+        "Performer \"1\"",
+        "Performer \"2\"",
+        "Performer \"3\""
+      ],
+      "composer_inputs": [
+        "",
+        "",
+        ""
+      ],
+      "output_sha256": "9f0199f32c7bda7e62436b4d6092d26b514f486af67c5c346fb80d66078b604a"
+    },
+    "no-gaps": {
+      "tracks": [
+        [
+          0,
+          15000,
+          0,
+          []
+        ],
+        [
+          15000,
+          30000,
+          0,
+          []
+        ],
+        [
+          30000,
+          45000,
+          0,
+          []
+        ]
+      ],
+      "first_gap": 0,
+      "metadata": false,
+      "output": "FILE \"Track 01.wav\" WAVE\r\n  TRACK 01 AUDIO\r\n    INDEX 01 00:00:00\r\nFILE \"Track 02.wav\" WAVE\r\n  TRACK 02 AUDIO\r\n    INDEX 01 00:00:00\r\nFILE \"Track 03.wav\" WAVE\r\n  TRACK 03 AUDIO\r\n    INDEX 01 00:00:00\r\n",
+      "track_row_fields": [
+        "index01_sector",
+        "mutable_program_end_sector",
+        "control_flags",
+        "additional_index_sectors"
+      ],
+      "filenames": [
+        "Track 01.wav",
+        "Track 02.wav",
+        "Track 03.wav"
+      ],
+      "title_inputs": [],
+      "performer_inputs": [],
+      "composer_inputs": [],
+      "output_sha256": "bdecba6bff3bb72deb2d709dfcb52f65f2f6b0b486d717443335849adc8eaa9c"
+    },
+    "first-pregap": {
+      "tracks": [
+        [
+          300,
+          14850,
+          0,
+          [
+            750
+          ]
+        ],
+        [
+          15000,
+          30000,
+          0,
+          []
+        ]
+      ],
+      "first_gap": 300,
+      "metadata": false,
+      "output": "FILE \"Track 01.wav\" WAVE\r\n  TRACK 01 AUDIO\r\n    PREGAP 00:04:00\r\n    INDEX 01 00:00:00\r\n    INDEX 02 00:06:00\r\n  TRACK 02 AUDIO\r\n    INDEX 00 03:14:00\r\nFILE \"Track 02.wav\" WAVE\r\n    INDEX 01 00:00:00\r\n",
+      "track_row_fields": [
+        "index01_sector",
+        "mutable_program_end_sector",
+        "control_flags",
+        "additional_index_sectors"
+      ],
+      "filenames": [
+        "Track 01.wav",
+        "Track 02.wav"
+      ],
+      "title_inputs": [],
+      "performer_inputs": [],
+      "composer_inputs": [],
+      "output_sha256": "4ca23f0e2c46248c887bc96ee99555b19ef6e61d8752dfe81f4123bbe426b796"
+    }
+  }
+}
