@@ -1,0 +1,130 @@
+"""Completed read results reach Qt before the next track is allowed to finish."""
+
+from pathlib import Path
+from threading import Event
+
+import pytest
+from core.test_selected_extraction import interval
+from pytestqt.qtbot import QtBot
+
+from openaudiocopy.core.jobs.model import JobPhase, PassStatus
+from openaudiocopy.core.models.catalog import CatalogSettings
+from openaudiocopy.core.models.operation import ExtractionOperation
+from openaudiocopy.core.models.output import OutputMode
+from openaudiocopy.core.models.units import SampleFrameCount, SampleFramePosition
+from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
+from openaudiocopy.devices.virtual import (
+    GeneratedPcm,
+    VirtualDrive,
+    demonstration_drive,
+)
+from openaudiocopy.ui.engine_bridge import EngineBridge
+from openaudiocopy.ui.workflows.engine_extraction import EngineExtractionDialog
+
+
+class PausedSecondTrack:
+    def __init__(self, boundary: int) -> None:
+        self.boundary = boundary
+        self.entered = Event()
+        self.release = Event()
+        self.source = GeneratedPcm()
+
+    def read(self, start: SampleFramePosition, count: SampleFrameCount) -> bytes:
+        if start >= self.boundary and not self.release.is_set():
+            self.entered.set()
+            if not self.release.wait(10):
+                raise ValueError("Timed out waiting to release the next track")
+        return self.source.read(start, count)
+
+
+def status_lines(dialog: EngineExtractionDialog) -> list[str]:
+    return [dialog.status.item(i).text() for i in range(dialog.status.count())]
+
+
+@pytest.mark.parametrize("operation", list(ExtractionOperation))
+@pytest.mark.parametrize("mode", list(OutputMode))
+def test_track_results_arrive_during_job_and_are_not_repeated_at_completion(
+    qtbot: QtBot,
+    tmp_path: Path,
+    operation: ExtractionOperation,
+    mode: OutputMode,
+) -> None:
+    layout = demonstration_drive(read_latency=0).layout
+    source = PausedSecondTrack(layout.tracks[1].start * 588)
+    drive = VirtualDrive(layout, source)
+    plan = make_plan(
+        drive.info,
+        layout,
+        [1, 2, 3],
+        {},
+        tmp_path,
+        ExtractionSettings(use_ctdb=False),
+        operation=operation,
+        output_mode=mode,
+        catalog=CatalogSettings(0, 9999, 0, 0) if mode == OutputMode.CATALOG else None,
+        selection=interval(0, layout.lead_out) if mode == OutputMode.RANGE else None,
+        accuraterip_file=Path(__file__).parent
+        / "fixtures/accuraterip/virtual-disc.bin",
+    )
+    bridge = EngineBridge()
+    dialog = EngineExtractionDialog(plan, drive, bridge)
+    bridge.setParent(dialog)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.start()
+
+    try:
+        qtbot.waitUntil(source.entered.is_set)
+        first_kind = operation.passes[0]
+        verification = (
+            f"{first_kind.value} AccurateRip"
+            if operation == ExtractionOperation.TEST_COPY
+            else "AccurateRip"
+        )
+        scope = "Source " if mode == OutputMode.CATALOG else ""
+        first_verification = f"Track 01: {scope}{verification} verified"
+        qtbot.waitUntil(lambda: first_verification in status_lines(dialog))
+        if mode == OutputMode.TRACKS:
+            qtbot.waitUntil(
+                lambda: f"{first_kind.value} Track 02" in status_lines(dialog)
+            )
+        assert dialog.job_result is None and dialog.running and bridge.busy
+        during = status_lines(dialog)
+        assert any(
+            line.startswith(f"Track 01: {scope}{first_kind.value} CRC ")
+            for line in during
+        ) == (mode != OutputMode.RANGE)
+        assert not any(line.startswith("Track 02:") for line in during)
+        if mode == OutputMode.TRACKS:
+            assert during.index(first_verification) < during.index(
+                f"{first_kind.value} Track 02"
+            )
+
+        source.release.set()
+        qtbot.waitUntil(lambda: dialog.job_result is not None)
+        result = dialog.job_result
+        assert result is not None and result.phase == JobPhase.COMPLETED
+        lines = status_lines(dialog)
+        for track in result.tracks:
+            for read in track.passes:
+                assert read.status == PassStatus.COMPLETE and read.digest is not None
+                assert lines.count(
+                    f"Track {track.number:02d}: {scope}{read.kind.value} CRC "
+                    f"{read.digest.crc32}"
+                ) == (0 if mode == OutputMode.RANGE else 1)
+                label = (
+                    f"{read.kind.value} AccurateRip"
+                    if operation == ExtractionOperation.TEST_COPY
+                    else "AccurateRip"
+                )
+                assert (
+                    lines.count(f"Track {track.number:02d}: {scope}{label} verified")
+                    == 1
+                )
+            if operation == ExtractionOperation.TEST_COPY and mode != OutputMode.RANGE:
+                assert lines.count(f"Track {track.number:02d}: Match") == 1
+    finally:
+        source.release.set()
+        qtbot.waitUntil(lambda: not bridge.busy)
+        bridge.encoders.close()
+        dialog.reject()
