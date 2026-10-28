@@ -1,0 +1,94 @@
+"""Portable layout discovery records and the optional addressed-Q read port."""
+
+import math
+from dataclasses import dataclass
+from typing import Protocol, runtime_checkable
+
+from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.models.disc import DiscLayout
+from openaudiocopy.core.models.units import SectorAddress, SectorCount
+
+from .subchannel import QPosition
+
+
+class SubchannelSession(Protocol):
+    @property
+    def layout(self) -> DiscLayout: ...
+
+    def read_subchannel(
+        self, start: SectorAddress, count: SectorCount, cancel: CancellationToken
+    ) -> bytes: ...
+
+
+@runtime_checkable
+class PositionSession(Protocol):
+    def read_position_samples(
+        self,
+        start: SectorAddress,
+        end: SectorAddress,
+        cancel: CancellationToken,
+        *,
+        play: bool,
+    ) -> tuple[QPosition, ...]: ...
+
+
+class PositionSource(Protocol):
+    def read(self, address: int, *, fresh: bool) -> QPosition: ...
+
+    def reset(self) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class DiscoveryPolicy:
+    attempts_per_sector: int = 3
+    max_queries: int = 12000
+    timeout_seconds: float = 180.0
+    confirmations: int = 2
+    boundary_repetitions: int = 1
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.attempts_per_sector) is not int
+            or not 1 <= self.attempts_per_sector <= 10
+            or type(self.max_queries) is not int
+            or not 1 <= self.max_queries <= 100000
+            or not math.isfinite(self.timeout_seconds)
+            or self.timeout_seconds <= 0
+            or type(self.confirmations) is not int
+            or not 1 <= self.confirmations <= 3
+            or type(self.boundary_repetitions) is not int
+            or self.boundary_repetitions not in (1, 3)
+        ):
+            raise ValueError("Invalid discovery work limits")
+
+
+@dataclass(frozen=True, slots=True)
+class LayoutIssue:
+    track_number: int
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class DiscoveryProgress:
+    track_number: int
+    stage: str
+    queries: int
+    index_number: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LayoutDiscoveryResult:
+    layout: DiscLayout
+    issues: tuple[LayoutIssue, ...] = ()
+    method: str | None = None
+
+    @property
+    def complete(self) -> bool:
+        return all(
+            track.pregap_known and track.indices_complete
+            for track in self.layout.tracks
+        )
+
+
+class InconclusiveLayout(Exception):
+    """Position evidence is insufficient; do not substitute a guessed boundary."""

@@ -1,0 +1,206 @@
+"""Calibrated position acquisition, separate from gap/index search.
+
+Method A searches requested-sector coordinates; B/C search reported positions.
+A measured INDEX01 correction aligns those positions with the TOC. Q timing is
+validated without inventing track/index values for invalid packets.
+"""
+
+import time
+from collections.abc import Callable
+from dataclasses import replace
+
+from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
+from openaudiocopy.core.models.units import SectorAddress, SectorCount
+
+from .contracts import (
+    DiscoveryPolicy,
+    InconclusiveLayout,
+    PositionSession,
+    SubchannelSession,
+)
+from .intervals import playback_bounds, session_bounds
+from .settings import GapMethod
+from .subchannel import QPosition, decode_position
+
+
+class Retrieval:
+    def __init__(
+        self,
+        session: SubchannelSession,
+        method: GapMethod,
+        cancel: CancellationToken,
+        policy: DiscoveryPolicy,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        deadline: float | None = None,
+    ) -> None:
+        self.session = session
+        self.method = method
+        self.cancel = cancel
+        self.policy = policy
+        self.clock = clock
+        self.deadline = (
+            deadline if deadline is not None else clock() + policy.timeout_seconds
+        )
+        self.queries = 0
+        self.correction = 0
+        self._samples: dict[int, QPosition] = {}
+        self._seek_hints: dict[tuple[int, int], tuple[int, int]] = {}
+
+    def reset(self) -> None:
+        self._samples.clear()
+
+    def bounds(self, address: int) -> tuple[int, int]:
+        if self.method == GapMethod.C:
+            return playback_bounds(self.session.layout, address)
+        return session_bounds(self.session.layout, address)
+
+    def sample_window(self, address: int) -> dict[int, QPosition]:
+        reason = "No position observations for calibration"
+        for _ in range(self.policy.attempts_per_sector):
+            self.reset()
+            self._seek_hints.clear()
+            try:
+                self._collect(address)
+            except DeviceError as error:
+                if error.code not in (
+                    DeviceErrorCode.READ_FAILED,
+                    DeviceErrorCode.TIMEOUT,
+                ):
+                    raise
+                reason = str(error)
+                continue
+            if self._samples:
+                return dict(self._samples)
+        raise InconclusiveLayout(reason)
+
+    def _check(self) -> None:
+        self.cancel.check()
+        if self.queries >= self.policy.max_queries or self.clock() >= self.deadline:
+            raise InconclusiveLayout("Layout discovery reached its work limit")
+
+    def _collect(self, center: int) -> dict[int, QPosition]:
+        self._check()
+        lower, upper = self.bounds(center)
+        self.queries += 1
+        if self.method == GapMethod.A:
+            start, end = max(lower, center - 12), min(upper, center + 13)
+            batch = max(1, min(25, getattr(self.session, "subchannel_batch_size", 1)))
+            chunks = []
+            for address in range(start, end, batch):
+                if chunks:
+                    self._check()
+                    self.queries += 1
+                chunks.append(
+                    self.session.read_subchannel(
+                        SectorAddress(address),
+                        SectorCount(min(batch, end - address)),
+                        self.cancel,
+                    )
+                )
+            raw = b"".join(chunks)
+            if len(raw) != (end - start) * 96:
+                raise DeviceError(
+                    DeviceErrorCode.INVALID_RESPONSE, "Incomplete subchannel window"
+                )
+            observations = []
+            for offset in range(end - start):
+                try:
+                    position = decode_position(raw[offset * 96 : (offset + 1) * 96])
+                except ValueError:
+                    continue
+                if position is not None:
+                    observations.append((start + offset, position))
+        else:
+            if not isinstance(self.session, PositionSession):
+                raise DeviceError(
+                    DeviceErrorCode.UNSUPPORTED,
+                    f"Method {self.method.upper()} is unavailable",
+                )
+            requested = center
+            start = (
+                max(lower, requested - 25) if self.method == GapMethod.C else requested
+            )
+            end = (
+                min(upper, requested + 25)
+                if self.method == GapMethod.C
+                else requested + 1
+            )
+            samples = self.session.read_position_samples(
+                SectorAddress(start),
+                SectorAddress(end),
+                self.cancel,
+                play=self.method == GapMethod.C,
+            )
+            observations = [(int(p.absolute), p) for p in samples]
+        self.cancel.check()
+        if self.clock() >= self.deadline:
+            raise InconclusiveLayout("Layout discovery reached its work limit")
+        for coordinate, position in observations:
+            known = self._samples.get(coordinate)
+            if known is not None and known != position:
+                raise DeviceError(
+                    DeviceErrorCode.INVALID_RESPONSE,
+                    "Conflicting position observations",
+                )
+            self._samples[coordinate] = position
+        return dict(observations)
+
+    def coordinate(
+        self, address: int, *, requested: int, fresh: bool = False
+    ) -> QPosition:
+        if fresh:
+            self._samples.clear()
+        lower, upper = self.bounds(requested)
+        origin = requested
+        if self.method == GapMethod.B:
+            adjustment, confirmations = self._seek_hints.get((lower, upper), (0, 0))
+            if confirmations >= 2:
+                requested = max(lower, min(upper - 1, requested + adjustment))
+        reason = "No position observation at the requested coordinate"
+        for _ in range(self.policy.attempts_per_sector):
+            self._check()
+            position = self._samples.get(address)
+            if position is not None:
+                return position
+            try:
+                observations = self._collect(requested)
+            except DeviceError as error:
+                if error.code not in (
+                    DeviceErrorCode.READ_FAILED,
+                    DeviceErrorCode.TIMEOUT,
+                ):
+                    raise
+                reason = str(error)
+                continue
+
+            if address in observations:
+                if self.method == GapMethod.B:
+                    # Carry a placement hint only after two independent requests
+                    # actually return their target. Cached hits cannot confirm it.
+                    adjustment = requested - origin
+                    previous, confirmations = self._seek_hints.get(
+                        (lower, upper), (adjustment, 0)
+                    )
+                    confirmations = confirmations + 1 if previous == adjustment else 1
+                    self._seek_hints[(lower, upper)] = (adjustment, confirmations)
+                return observations[address]
+
+            if self.method != GapMethod.A and observations:
+                # A seek may settle beside its target. Use the complete window
+                # only to steer a retry, never to calibrate reported coordinates.
+                # Keep retries inside the original physical session/audio interval.
+                nearest = min(observations, key=lambda value: abs(value - address))
+                requested = max(lower, min(upper - 1, requested + address - nearest))
+        if address in self._samples:
+            return self._samples[address]
+        raise InconclusiveLayout(reason)
+
+    def read(self, address: int, *, fresh: bool) -> QPosition:
+        coordinate = address + self.correction
+        requested = coordinate if self.method == GapMethod.A else address
+        position = self.coordinate(coordinate, requested=requested, fresh=fresh)
+        if self.method == GapMethod.A and position.absolute != address:
+            raise InconclusiveLayout("Calibrated Q addresses a different sector")
+        return replace(position, absolute=SectorAddress(address))
