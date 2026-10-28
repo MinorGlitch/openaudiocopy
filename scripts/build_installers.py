@@ -189,7 +189,10 @@ def flatpak(stem: str) -> Path:
     manifest = stage / f"{APP_ID}.json"
     shutil.copy2(ROOT / "packaging/linux/flatpak.json", manifest)
     run(
-        "flatpak-builder",
+        "flatpak",
+        "run",
+        "--command=flatpak-builder",
+        "org.flatpak.Builder",
         "--force-clean",
         "--user",
         "--disable-rofiles-fuse",
