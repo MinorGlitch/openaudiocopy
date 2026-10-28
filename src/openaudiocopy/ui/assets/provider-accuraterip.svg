@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">
+  <title>AccurateRip</title>
+  <g stroke="#536c64" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M23.5 19A11 11 0 1 0 14 25" fill="#eef2ed"/>
+    <path d="m5.5 17 3-8 3 8M6.5 14h4M15 17V9h3c4 0 4 4.5 0 4.5h-3m3 0 4 3.5" fill="none"/>
+    <path d="m17 22 3 3 5-6" fill="none" stroke="#608e80" stroke-width="2.2"/>
+  </g>
+</svg>

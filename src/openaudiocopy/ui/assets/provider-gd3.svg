@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">
+  <title>GD3</title>
+  <g stroke="#5b7899" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M3 4h17l6 6v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 1-2Z" fill="#edf1f7"/>
+    <path d="M20 4v6h6" fill="none"/>
+    <path d="M9.5 12c-6-3-7 10 0 7v-4H7M12.5 11.5v8h1.5c5 0 5-8 0-8ZM20 12h2c2 0 2 3.5 0 3.5h-1m1 0c2 0 2 4 0 4h-2" fill="none"/>
+  </g>
+</svg>

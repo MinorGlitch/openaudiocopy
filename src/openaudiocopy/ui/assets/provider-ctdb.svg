@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">
+  <title>CUETools DB</title>
+  <g stroke="#527e8c" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M3 6v15c0 4 22 4 22 0V6" fill="#eaf1f3"/>
+    <ellipse cx="14" cy="6" rx="11" ry="3" fill="#eaf1f3"/>
+    <path d="M12 12c-7-3-7 9 0 6M16 11.5v5c0 4 6 4 6 0v-5" fill="none" stroke-width="1.9"/>
+  </g>
+</svg>

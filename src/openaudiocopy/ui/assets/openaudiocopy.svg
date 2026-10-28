@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title description">
+  <title id="title">OpenAudioCopy</title>
+  <desc id="description">An open compact disc with an audio waveform emerging through its right edge.</desc>
+  <defs>
+    <!-- One diagonal specular band crosses both sides of the disc. -->
+    <linearGradient id="disc-sheen" x1="23" y1="96" x2="89" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#cbdeda"/>
+      <stop offset="0.3" stop-color="#dce9e3"/>
+      <stop offset="0.385" stop-color="#e2ece8"/>
+      <stop offset="0.425" stop-color="#f8fcf9"/>
+      <stop offset="0.48" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#fafffc"/>
+      <stop offset="0.595" stop-color="#e2ece8"/>
+      <stop offset="0.7" stop-color="#d6e6e0"/>
+      <stop offset="1" stop-color="#c8dddc"/>
+    </linearGradient>
+  </defs>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M92.77 33.15A48 48 0 1 0 92.77 94.85L69.02 74.93A17 17 0 1 1 69.02 53.07Z" fill="url(#disc-sheen)"/>
+    <!-- The rounded groove ends leave equal clearance from the cut edges. -->
+    <path d="M83.43 33.53A41 41 0 1 0 83.43 94.47" fill="none" stroke="#c4d4ce" stroke-width="1.5"/>
+    <path d="M69.19 45.16A23 23 0 1 0 69.19 82.84" fill="none" stroke="#9bafa7" stroke-width="2"/>
+    <path d="M92.77 33.15A48 48 0 1 0 92.77 94.85L69.02 74.93A17 17 0 1 1 69.02 53.07Z" fill="none" stroke="#536c64" stroke-width="3"/>
+    <path d="M77 61V67M87 53V75M97 43V85M107 55V73M117 61V67" fill="none" stroke="#27866e" stroke-width="6"/>
+  </g>
+</svg>

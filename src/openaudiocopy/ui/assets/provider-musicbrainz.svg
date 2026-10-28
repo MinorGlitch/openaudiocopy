@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">
+  <title>MusicBrainz</title>
+  <g stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M14 5C12 1 6 2 6 6C2 6 1 11 3 14C1 18 3 22 7 22C7 26 12 27 14 23Z" fill="#f1edf5" stroke="#806594"/>
+    <path d="M14 5C16 1 22 2 22 6C26 6 27 11 25 14C27 18 25 22 21 22C21 26 16 27 14 23Z" fill="#f7f0e4" stroke="#a58248"/>
+    <path d="M5 18v-8l3.5 4.5L12 10v8" fill="none" stroke="#806594"/>
+    <path d="M17 10v8h3.5c3.5 0 3.5-4 0-4H17h3c3 0 3-4 0-4Z" fill="none" stroke="#a58248"/>
+  </g>
+</svg>

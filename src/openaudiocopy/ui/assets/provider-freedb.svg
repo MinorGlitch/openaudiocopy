@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">
+  <title>freedb</title>
+  <g stroke="#717b4f" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="2" y="3" width="24" height="22" rx="3" fill="#f1f3e9"/>
+    <path d="M6 20V10c0-2.5 1.5-2.5 3-2.5M4.5 12.5H9" fill="none"/>
+    <path d="M15.5 8v12M15.5 13h-1.75c-4.5 0-4.5 7 0 7h1.75" fill="none"/>
+    <path d="M18.5 8v12h1.75c4.5 0 4.5-7 0-7H18.5" fill="none"/>
+  </g>
+</svg>
