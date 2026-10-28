@@ -1,0 +1,73 @@
+[project]
+name = "openaudiocopy"
+version = "0.1.0"
+description = "Cross-platform audio CD extraction and verification"
+readme = "README.md"
+authors = [{ name = "Alex Stoyanov" }]
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+requires-python = ">=3.14"
+dependencies = [
+    "pyside6>=6.12.0",
+    "openaudiocopy-sqlce==0.3.1.post1",
+    "openaudiocopy-flac==1.5.0.post1",
+    "openaudiocopy-mp3==0.1.0",
+    "openaudiocopy-kernels==0.1.0",
+    "psutil>=7.2.2",
+    "httpx>=0.28.1,<1",
+    "pillow>=13.0.0",
+    "packaging>=26.3",
+    "mutagen>=1.47,<2",
+]
+
+[tool.uv.workspace]
+members = ["vendor/sqlce", "vendor/flac-runtime", "native/audio-kernels", "vendor/mp3-runtime"]
+
+[tool.uv.sources]
+openaudiocopy-sqlce = { workspace = true }
+openaudiocopy-flac = { workspace = true }
+openaudiocopy-mp3 = { workspace = true }
+openaudiocopy-kernels = { workspace = true }
+
+[project.scripts]
+openaudiocopy = "openaudiocopy.app:main"
+
+[build-system]
+requires = ["uv_build>=0.11.31,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.7.0",
+    "pyrefly>=1.4.0",
+    "pytest>=9.1.1",
+    "pytest-qt>=4.5.0",
+    "ruff>=0.17.2",
+]
+packaging = [
+    "pyinstaller==6.22.3",
+]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 88
+extend-exclude = ["vendor", ".work"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "ANN"]
+# Keep explicit branches when they explain the decision more clearly.
+ignore = ["SIM108"]
+
+[tool.ruff.format]
+# Preserve deliberately expanded calls and collections with trailing commas.
+skip-magic-trailing-comma = false
+
+[tool.pyrefly]
+project-includes = ["src/**/*.py", "tests/**/*.py", "scripts/**/*.py"]
+search-path = ["src", "tests", "scripts"]
+python-version = "3.14"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+qt_api = "pyside6"
+addopts = ["-ra", "--strict-config", "--strict-markers"]
