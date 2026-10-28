@@ -113,8 +113,11 @@ class EngineExtractionDialog(QDialog):
         self.error_correction.setVisible(plan.settings.read_mode == ReadMode.SECURE)
         correction_label = QLabel("Error correction")
         correction_label.setVisible(plan.settings.read_mode == ReadMode.SECURE)
-        self.recovery_label = QLabel()
-        self.recovery_label.setMinimumHeight(self.recovery_label.fontMetrics().height())
+        # Reserve the styled single-line height even when recovery text is empty.
+        self.recovery_label = QLabel("Read attempt")
+        self.recovery_label.ensurePolished()
+        self.recovery_label.setFixedHeight(self.recovery_label.sizeHint().height())
+        self.recovery_label.clear()
         self.recovery_label.setVisible(plan.settings.read_mode == ReadMode.SECURE)
         self.status = QListWidget()
         self.status.setMinimumHeight(90)
