@@ -188,9 +188,15 @@ def flatpak(stem: str) -> Path:
     desktop_files(stage)
     manifest = stage / f"{APP_ID}.json"
     shutil.copy2(ROOT / "packaging/linux/flatpak.json", manifest)
+
+    # The builder sandbox has its own XDG_DATA_HOME. Keep dependency lookup in
+    # the host's per-user installation, where CI installed the SDK and runtime.
+    data_home = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+    installation = Path(os.environ.get("FLATPAK_USER_DIR", data_home / "flatpak"))
     run(
         "flatpak",
         "run",
+        f"--env=FLATPAK_USER_DIR={installation}",
         "--command=flatpak-builder",
         "org.flatpak.Builder",
         "--force-clean",
