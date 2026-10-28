@@ -41,6 +41,7 @@ class DisplayState:
     lit_cells: int
     text: str
     height: int
+    widget_heights: tuple[tuple[str, int], ...]
 
 
 def run_dialog(
@@ -93,6 +94,19 @@ def run_dialog(
                 dialog.error_correction.lit_cells,
                 dialog.recovery_label.text(),
                 current_layout.sizeHint().height(),
+                tuple(
+                    (name, widget.sizeHint().height())
+                    for name, widget in (
+                        ("track", dialog.track_label),
+                        ("filename", dialog.filename),
+                        ("track_progress", dialog.track_progress),
+                        ("total_progress", dialog.total_progress),
+                        ("recovery", dialog.recovery_label),
+                        ("status", dialog.status),
+                        ("cancel", dialog.cancel_button),
+                        ("skip", dialog.skip_button),
+                    )
+                ),
             )
         )
         if cancel and event.recovery.phase == RecoveryPhase.REREADING:
@@ -128,7 +142,7 @@ def test_clean_secure_reads_never_flash_or_move_the_status_layout(
     assert any(s.progress.attempt == 2 for s in states)
     assert all(s.progress.phase == RecoveryPhase.CHECKING for s in states)
     assert all(s.lit_cells == 0 and s.text == "" for s in states)
-    assert len({s.height for s in states}) == 1
+    assert len({s.height for s in states}) == 1, {s.widget_heights for s in states}
     assert dialog.error_correction.completed_rows == 0
 
 
@@ -168,7 +182,7 @@ def test_fast_recovery_transitions_survive_progress_throttling(
     assert dialog.job_result.phase == expected_phase
     active = [s for s in states if s.progress.phase == RecoveryPhase.REREADING]
     assert active and all(s.lit_cells > 0 and s.text for s in active)
-    assert len({s.height for s in states}) == 1
+    assert len({s.height for s in states}) == 1, {s.widget_heights for s in states}
     if resolved:
         cleared = [s for s in states if s.progress.phase == RecoveryPhase.RECOVERED]
         assert cleared and all(s.lit_cells == 0 and s.text == "" for s in cleared)
@@ -192,7 +206,7 @@ def test_cancellation_clears_active_recovery_without_moving_layout(
     assert dialog.job_result is not None
     assert dialog.job_result.phase == JobPhase.CANCELLED
     assert any(s.lit_cells > 0 for s in states)
-    assert len({s.height for s in states}) == 1
+    assert len({s.height for s in states}) == 1, {s.widget_heights for s in states}
 
 
 @pytest.mark.parametrize(

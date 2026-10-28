@@ -25,6 +25,11 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
       - run: uv sync --locked
+      - name: Check Windows recovery layout transitions
+        if: runner.os == 'Windows'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run --locked pytest -q tests/test_error_correction_ui.py
       - run: uv run --locked python scripts/check.py
       - name: Check native kernels with address and undefined behavior sanitizers
         if: runner.os != 'Windows'
