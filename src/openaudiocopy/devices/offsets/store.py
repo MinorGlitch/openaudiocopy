@@ -1,0 +1,132 @@
+"""Strict native CFG records; imported response bytes are never stored here."""
+
+import configparser
+import hashlib
+import io
+import json
+import os
+import tempfile
+from dataclasses import asdict
+from pathlib import Path
+
+from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
+
+from .model import DiscEvidence, DriveOffset, OffsetOrigin
+
+MAX_BYTES = 32768
+IDENTITY_KEYS = ("device_id", "model", "firmware", "transport", "environment")
+
+
+def encode(record: DriveOffset) -> bytes:
+    parser = configparser.ConfigParser(interpolation=None)
+    parser["format"] = {"version": "1"}
+    parser["identity"] = {
+        key: json.dumps(value) for key, value in asdict(record.identity).items()
+    }
+    parser["offset"] = {
+        "frames": json.dumps(record.frames),
+        "origin": record.origin.value,
+        "published_frames": json.dumps(record.published_frames),
+        "published_sha256": json.dumps(record.published_sha256),
+    }
+    for index, item in enumerate(record.evidence):
+        parser[f"disc.{index}"] = {
+            key: json.dumps(value) for key, value in asdict(item).items()
+        }
+    target = io.StringIO()
+    parser.write(target)
+    data = target.getvalue().encode()
+    if len(data) > MAX_BYTES:
+        raise ValueError("Drive offset record exceeds its size limit")
+    return data
+
+
+def decode(data: bytes) -> DriveOffset:
+    if len(data) > MAX_BYTES:
+        raise ValueError("Drive offset record exceeds its size limit")
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read_string(data.decode("utf-8"))
+        if (
+            parser.defaults()
+            or set(parser["format"]) != {"version"}
+            or parser["format"]["version"] != "1"
+        ):
+            raise ValueError("Unsupported drive-offset format")
+        if set(parser["identity"]) != set(IDENTITY_KEYS):
+            raise ValueError("Invalid drive identity fields")
+        identity = HardwareIdentity(
+            **{key: json.loads(parser["identity"][key]) for key in IDENTITY_KEYS}
+        )
+        fields = parser["offset"]
+        if set(fields) != {"frames", "origin", "published_frames", "published_sha256"}:
+            raise ValueError("Unknown drive-offset fields")
+        count = len(parser.sections()) - 3
+        if not 0 <= count <= 10 or set(parser.sections()) != {
+            "format",
+            "identity",
+            "offset",
+            *(f"disc.{index}" for index in range(count)),
+        }:
+            raise ValueError("Unknown calibration sections")
+        evidence = []
+        for index in range(count):
+            section = parser[f"disc.{index}"]
+            if set(section) != {
+                "disc_id",
+                "toc_hash",
+                "source_sha256",
+                "frames",
+                "tracks",
+            }:
+                raise ValueError("Invalid calibration fields")
+            values = {key: json.loads(value) for key, value in section.items()}
+            if not isinstance(values["tracks"], list):
+                raise ValueError("Expected calibration track list")
+            values["tracks"] = tuple(values["tracks"])
+            evidence.append(DiscEvidence(**values))
+        return DriveOffset(
+            identity=identity,
+            frames=json.loads(fields["frames"]),
+            origin=OffsetOrigin(fields["origin"]),
+            published_frames=json.loads(fields["published_frames"]),
+            published_sha256=json.loads(fields["published_sha256"]),
+            evidence=tuple(evidence),
+        )
+    except (configparser.Error, KeyError, UnicodeError, TypeError) as error:
+        raise ValueError("Malformed drive-offset record") from error
+
+
+class OffsetStore:
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+
+    def path(self, identity: HardwareIdentity) -> Path:
+        key = json.dumps(asdict(identity), sort_keys=True).encode()
+        return self.directory / f"{hashlib.sha256(key).hexdigest()}.cfg"
+
+    def load(self, identity: HardwareIdentity | None) -> DriveOffset | None:
+        if identity is None:
+            return None
+        try:
+            with self.path(identity).open("rb") as source:
+                record = decode(source.read(MAX_BYTES + 1))
+        except FileNotFoundError:
+            return None
+        if record.identity != identity:
+            raise ValueError("Saved offset belongs to another drive or firmware")
+        return record
+
+    def save(self, record: DriveOffset) -> None:
+        data = encode(record)
+        self.directory.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(prefix=".offset-", dir=self.directory)
+        try:
+            with os.fdopen(descriptor, "wb") as output:
+                output.write(data)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, self.path(record.identity))
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
