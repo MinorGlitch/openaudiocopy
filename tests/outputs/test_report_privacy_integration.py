@@ -129,7 +129,9 @@ def test_failed_write_keeps_the_error_but_hides_its_path_in_saved_reports(
     )
     result = ExtractionJob(plan, drive, CancellationToken()).run()
     assert result.phase == JobPhase.FAILED and result.failure is not None
-    assert str(secret) in result.failure.message
+    assert result.failure.message == str(
+        PermissionError(13, "Permission denied", str(secret))
+    )
     text = result_text(result)
     assert "There were errors" in text and "File write error" in text
     assert (str(tmp_path) in text) is not private

@@ -234,7 +234,11 @@ def test_complete_body_matches_expected_report(
     body = text[text.index(start) :]
 
     assert DIGEST.crc32 == "BD98EE7C"
-    assert body == (FIXTURES / f"{fixture}.txt").read_text()
+    expected = (FIXTURES / f"{fixture}.txt").read_text()
+    expected = expected.replace(
+        "/reference/01 - Reference.wav", str(DIRECTORY / FILENAME)
+    )
+    assert body == expected
     assert text.startswith("OpenAudioCopy 0.1.0\n")
     assert ("Performing a test extraction only" in text) == (
         operation == ExtractionOperation.TEST

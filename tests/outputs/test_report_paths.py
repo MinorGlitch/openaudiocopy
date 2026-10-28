@@ -1,6 +1,6 @@
 """One portable report policy, without changes to filesystem paths or metadata."""
 
-from pathlib import Path, PureWindowsPath
+from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
 
@@ -80,12 +80,12 @@ def test_path_free_diagnostics_remain_useful() -> None:
 
 
 def test_report_projection_keeps_runtime_records_and_user_text_intact() -> None:
-    source = Path("/Users/alice/job/flac/song.flac")
+    source = PurePosixPath("/Users/alice/job/flac/song.flac")
     record = {
         "outputs": [{"path": source}],
         "preset": {"executable": r"C:\Users\Alice\bin\flac.exe"},
         "encoder": {"executable": PureWindowsPath(r"C:\Users\Alice\bin\flac.exe")},
-        "destination": Path("/Users/alice"),
+        "destination": PurePosixPath("/Users/alice"),
         "failure": {"code": "output_io", "message": "Cannot write /Users/alice/job"},
         "options": ("-8", "--file=/Users/alice/secret.cfg"),
         "tags": {"values": (("COMMENT", "/My album/"), ("ARTIST", "Alice"))},

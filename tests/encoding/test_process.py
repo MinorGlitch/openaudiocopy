@@ -95,14 +95,14 @@ def test_cancellation_terminates_encoder_and_its_child(tmp_path: Path) -> None:
         canceller.join(timeout=11)
     child = int(pidfile.read_text())
     deadline = time.monotonic() + 5
-    while psutil.pid_exists(child) and time.monotonic() < deadline:
-        if psutil.Process(child).status() == psutil.STATUS_ZOMBIE:
-            break
+    while time.monotonic() < deadline:
+        try:
+            if psutil.Process(child).status() == psutil.STATUS_ZOMBIE:
+                return
+        except psutil.NoSuchProcess:
+            return
         time.sleep(0.01)
-    assert (
-        not psutil.pid_exists(child)
-        or psutil.Process(child).status() == psutil.STATUS_ZOMBIE
-    )
+    pytest.fail(f"Encoder child {child} is still running after cancellation")
 
 
 def test_windows_job_layout_uses_windows_widths_on_all_64_bit_hosts() -> None:

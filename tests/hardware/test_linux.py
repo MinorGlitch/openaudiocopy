@@ -105,7 +105,8 @@ def test_sysfs_only_lists_whole_optical_devices(tmp_path: Path) -> None:
     (tmp_path / "sr1" / "partition").write_text("1")
     result = discover_devices(CancellationToken(), tmp_path, Path("/fixture-dev"))
     assert len(result) == 1
-    assert result[0].name == "Vendor Reader" and result[0].path == "/fixture-dev/sr0"
+    assert result[0].name == "Vendor Reader"
+    assert result[0].path == str(Path("/fixture-dev") / "sr0")
     assert result[0].identifier == f"linux:{(tmp_path / 'sr0').resolve()}"
 
 
