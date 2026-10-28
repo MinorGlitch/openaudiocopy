@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleDisplayName</key><string>OpenAudioCopy</string>
+    <key>CFBundleName</key><string>OpenAudioCopy</string>
+    <key>CFBundleIdentifier</key><string>io.github.MinorGlitch.OpenAudioCopy</string>
+    <key>CFBundleExecutable</key><string>openaudiocopy</string>
+    <key>CFBundleIconFile</key><string>openaudiocopy.icns</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+    <key>LSMinimumSystemVersion</key><string>14.4</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+    <key>NSRequiresAquaSystemAppearance</key><false/>
+    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Alex Stoyanov. GPL-3.0-only.</string>
+</dict>
+</plist>
