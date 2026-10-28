@@ -1,0 +1,72 @@
+{
+  "vectors": [
+    {
+      "text": "",
+      "checksum": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "text": "A",
+      "checksum": "EFE0A3E24822AA371E765B326CBEADA7C9AAB5AC0ED1F0897A736A09F08FB73A"
+    },
+    {
+      "text": "Hello",
+      "checksum": "B5A1C974FA76DB86D75D85000317FC144943364E3EB5C55FFC2D023FF6BB6A0E"
+    },
+    {
+      "text": "0123456789abcdef",
+      "checksum": "01F292ED9CD1AEE15D6B21D5AA76D712336ED9BACE6D5D21455C42D2E480168D"
+    },
+    {
+      "text": "0123456789abcdefg",
+      "checksum": "9C91DD5AD6F79B2D6D27D53C0674FA4CE63F07481E5548CAC88071921F36121D"
+    },
+    {
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checksum": "766E73FB4BB086010428955973FF06055CFD9FC08A94A02F68C3409101E038B8"
+    },
+    {
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checksum": "8E5B5AC0989D53ACC37796F1B6C1E3EDFCD1CE6895EDAB2C26047CA6CE412C3C"
+    },
+    {
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "checksum": "89E4DC3259C10B04B5E187124FDFE36B5E367A8F76A152A608B4D07AD746C507"
+    },
+    {
+      "text": "Caf\u00e9 / \u4e2d\u6587 / \ud83d\ude00",
+      "checksum": "B7975CFB4414D7340E200027283D29CDCB490DB01EDBAB2F42B7FA5FEC380A06"
+    },
+    {
+      "text": "a\r\nb\nc\rd",
+      "checksum": "4619D24065FCF9CF5FC947A894FFE16B72018481F0250DCE227A6F69C7119F10"
+    },
+    {
+      "text": "\ufeffa\ufffeb",
+      "checksum": "D135734031982FD184FFEF596AB79FC62802586FA22767C21AFAF5A3FF19E0BD"
+    },
+    {
+      "text": "OpenAudioCopy 0.1.0\r\n\r\nEnd of status report\r\n",
+      "checksum": "E857C171925F1581E9C8C148181FC18CB74E592669E98F7087B65FF3BE9A7CC1"
+    },
+    {
+      "text": "A\u0000ignored",
+      "checksum": "EFE0A3E24822AA371E765B326CBEADA7C9AAB5AC0ED1F0897A736A09F08FB73A"
+    },
+    {
+      "text": "\ud800",
+      "checksum": "A77E5C5792689A3613F346B75F27949E5F59720855AF86FC420929D4F7B8D955"
+    },
+    {
+      "text": "\udfff",
+      "checksum": "1FE626BC84C373BC9CF5AB3005AA1158889FD12A06AD52B5F7302FC3B54C2E99"
+    },
+    {
+      "text": "\ufeff\ufffe\r\n",
+      "checksum": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "text": "\u0000tail",
+      "checksum": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ]
+}
