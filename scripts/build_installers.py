@@ -181,24 +181,21 @@ def appimage(stem: str) -> Path:
     return destination
 
 
-def flatpak(stem: str) -> Path:
+def prepare_flatpak(application: Path) -> Path:
     stage = WORK / "flatpak-source"
     fresh_directory(stage)
-    shutil.copytree(FROZEN / "OpenAudioCopy", stage / "bundle", symlinks=True)
+    shutil.copytree(application, stage / "bundle", symlinks=True)
     desktop_files(stage)
     manifest = stage / f"{APP_ID}.json"
     shutil.copy2(ROOT / "packaging/linux/flatpak.json", manifest)
 
-    # The builder sandbox has its own XDG_DATA_HOME. Keep dependency lookup in
-    # the host's per-user installation, where CI installed the SDK and runtime.
-    data_home = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
-    installation = Path(os.environ.get("FLATPAK_USER_DIR", data_home / "flatpak"))
+    return manifest
+
+
+def flatpak(stem: str) -> Path:
+    manifest = prepare_flatpak(FROZEN / "OpenAudioCopy")
     run(
-        "flatpak",
-        "run",
-        f"--env=FLATPAK_USER_DIR={installation}",
-        "--command=flatpak-builder",
-        "org.flatpak.Builder",
+        "flatpak-builder",
         "--force-clean",
         "--user",
         "--disable-rofiles-fuse",
@@ -238,14 +235,24 @@ def linux_installers(stem: str, formats: list[str]) -> list[Path]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle-only", action="store_true")
+    parser.add_argument(
+        "--prepare-flatpak",
+        type=Path,
+        metavar="APPLICATION",
+        help="Stage an existing Linux executable bundle for flatpak-builder",
+    )
     parser.add_argument("--iscc", default="iscc", help="Path to Inno Setup ISCC.exe")
     parser.add_argument(
         "--linux-formats",
         nargs="+",
         choices=("tar", "appimage", "flatpak"),
-        default=["tar", "appimage", "flatpak"],
+        default=["tar", "appimage"],
     )
     args = parser.parse_args()
+    if args.prepare_flatpak:
+        prepare_flatpak(args.prepare_flatpak.resolve())
+        return
+
     architecture = platform.machine().lower()
     if architecture == "amd64":
         architecture = "x86_64"
