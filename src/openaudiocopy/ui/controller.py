@@ -1,0 +1,1626 @@
+"""UI commands and presentation state. Engine work runs through the worker bridge."""
+
+import random
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import QObject, Qt, QTimer
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFileDialog,
+    QInputDialog,
+    QMessageBox,
+)
+
+from openaudiocopy.application.extraction_records import ExtractionRecords
+from openaudiocopy.core.cue.model import SplitMode
+from openaudiocopy.core.devices import AudioDrive
+from openaudiocopy.core.identifiers import cddb_id
+from openaudiocopy.core.jobs.model import JobResult
+from openaudiocopy.core.layout.requirements import unresolved_audio_layout
+from openaudiocopy.core.layout.settings import GapAccuracy, GapMethod, GapSettings
+from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
+from openaudiocopy.core.models.disc import DiscLayout, TrackKind
+from openaudiocopy.core.models.encoding import AudioTags, front_cover
+from openaudiocopy.core.models.naming import NamingMetadata
+from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
+from openaudiocopy.core.models.output import (
+    AlbumMetadata,
+    CueMetadataSettings,
+    CueSheet,
+    OutputMode,
+)
+from openaudiocopy.core.models.recovery import SecureSettings
+from openaudiocopy.core.models.tags import edit_tag_fields, overlay_tags
+from openaudiocopy.core.models.units import SampleRange
+from openaudiocopy.core.planning.audio import track_audio_ranges
+from openaudiocopy.core.planning.plan import (
+    ExtractionPlan,
+    ExtractionSettings,
+    make_plan,
+)
+from openaudiocopy.core.planning.requirements import ExtractionLayoutRequirements
+from openaudiocopy.demo.catalog import Scenario, album_by_key
+from openaudiocopy.demo.workspace import DemoWorkspace, open_workspace
+from openaudiocopy.devices.hardware import HardwareService
+from openaudiocopy.devices.hardware.detection.store import CapabilityStore
+from openaudiocopy.devices.hardware.drive import HardwareDrive
+from openaudiocopy.devices.hardware.gap_settings import GapRecord, GapSettingsStore
+from openaudiocopy.devices.offsets.store import OffsetStore
+from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
+from openaudiocopy.external.cache import ResponseCache
+from openaudiocopy.external.ctdb.provider import CTDBProvider
+from openaudiocopy.external.http import HttpxTransport
+from openaudiocopy.external.resources import FetchMode, ResourceClient
+from openaudiocopy.library.model import DiscRecord
+from openaudiocopy.metadata.providers import provider_info
+from openaudiocopy.outputs.repair_audio import discard_repair_audio
+from openaudiocopy.preferences import Preferences, ProfileStore
+from openaudiocopy.preferences.catalog import catalog_settings
+from openaudiocopy.preferences.naming import naming_settings
+from openaudiocopy.preferences.normalization import normalization_settings
+from openaudiocopy.ui.availability import command_reason, mark_unimplemented
+from openaudiocopy.ui.engine_bridge import EngineBridge
+from openaudiocopy.ui.metadata_controller import show_metadata
+from openaudiocopy.ui.metadata_records import record_from_disc
+from openaudiocopy.ui.models.tracks import Column
+from openaudiocopy.ui.persistence_controller import PersistenceController
+from openaudiocopy.ui.playback_controller import PlaybackController
+from openaudiocopy.ui.reading_settings import reading_settings
+from openaudiocopy.ui.settings import ConfigurationWizard, SettingsDialog
+from openaudiocopy.ui.state import Disc, GapHandling, Track, format_frames
+from openaudiocopy.ui.storage import default_preferences, preference_directory
+from openaudiocopy.ui.task_runner import TaskDialog
+from openaudiocopy.ui.theme import apply_preferences
+from openaudiocopy.ui.workflows import (
+    AccurateRipSubmissionDialog,
+    CDInformation,
+    CDInformationDialog,
+    CompressionQueueDialog,
+)
+from openaudiocopy.ui.workflows.about import AboutDialog
+from openaudiocopy.ui.workflows.cue_export import CuePreparationDialog, CueSaveDialog
+from openaudiocopy.ui.workflows.drive_features import DriveFeaturesDialog
+from openaudiocopy.ui.workflows.drive_offset import DriveOffsetDialog
+from openaudiocopy.ui.workflows.engine_extraction import (
+    EngineExtractionDialog,
+    EngineResultsDialog,
+)
+from openaudiocopy.ui.workflows.extended_information import ExtendedInformationDialog
+from openaudiocopy.ui.workflows.gap_silence import GapSilenceDialog
+from openaudiocopy.ui.workflows.hardware import HardwareDialog
+from openaudiocopy.ui.workflows.layout_discovery import LayoutDiscoveryDialog
+from openaudiocopy.ui.workflows.range_extraction import show_range
+from openaudiocopy.ui.workflows.split_audio import show_split
+
+if TYPE_CHECKING:
+    from openaudiocopy.ui.main_window import MainWindow
+
+
+from openaudiocopy.encoding.queue import EncodingQueue
+
+
+class WindowController(QObject):
+    def __init__(
+        self,
+        window: MainWindow,
+        *,
+        settings: Preferences | None = None,
+        library_path: Path | None = None,
+    ) -> None:
+        super().__init__(window)
+
+        self.window = window
+        self.settings = settings if settings is not None else default_preferences()
+        if self.settings.path is None:
+            raise ValueError("The main window requires an explicit preferences file")
+
+        self.profiles = ProfileStore(
+            self.settings.path.parent / "profiles", self.settings
+        )
+        self.persistence = PersistenceController(
+            window,
+            self.profiles,
+            self._refresh_profiles,
+            self._apply_library_record,
+            library_path,
+        )
+
+        self.resources = ResourceClient(
+            HttpxTransport(),
+            ResponseCache(self.settings.path.parent / "cache" / "responses.sqlite3"),
+        )
+        self.accuraterip = AccurateRipProvider(self.resources)
+        self.drive_offsets = OffsetStore(self.settings.path.parent / "drive-offsets")
+        self._encoding_queues = {
+            self.settings.path.parent: EncodingQueue(
+                database=self.settings.path.parent / "encoding.sqlite3"
+            )
+        }
+        self.engine = EngineBridge(
+            self,
+            provider=self.accuraterip,
+            ctdb_provider=CTDBProvider(self.resources),
+            encoders=self._encoding_queues[self.settings.path.parent],
+        )
+        self._normal_resources = self.resources
+        self._normal_library_path = library_path
+        self._normal_offsets = self.drive_offsets
+        self.virtual_workspace: DemoWorkspace | None = None
+        self.audio_drive: AudioDrive | None = None
+        self.hardware = HardwareService()
+        self.drive_capabilities = CapabilityStore(
+            self.settings.path.parent / "drive-capabilities"
+        )
+        self._normal_capabilities = self.drive_capabilities
+        self.engine.completed.connect(self._extraction_completed)
+
+        self.disc = Disc()
+        self.gap_handling = GapHandling.PREVIOUS
+        self._last_output_directory: Path | None = None
+        self.playback = PlaybackController(self)
+
+        self._refresh_profiles()
+        self.refresh_metadata_provider()
+        self.window.drive.provider_selected.connect(self.select_metadata_provider)
+
+    def _playback_options(self) -> None:
+        try:
+            from openaudiocopy.ui.workflows.playback_options import (
+                PlaybackOptionsDialog,
+            )
+        except ImportError as error:
+            self._message("Playback Options", f"Audio output is unavailable: {error}")
+            return
+        self.window.show_dialog(
+            PlaybackOptionsDialog(self.playback.service, self.settings, self.window)
+        )
+
+    def refresh_metadata_provider(self) -> None:
+        self.window.drive.set_metadata_provider(
+            str(self.settings.get("metadata/provider/name"))
+        )
+
+    def select_metadata_provider(self, identifier: str) -> None:
+        if not provider_info(identifier).available:
+            return
+        try:
+            self.settings.update({"metadata/provider/name": identifier})
+        except (OSError, ValueError) as error:
+            self._message("Metadata Options", str(error))
+        self.refresh_metadata_provider()
+
+    def _configuration_wizard(self) -> None:
+        dialog = ConfigurationWizard(self.window, settings=self.settings)
+        dialog.accepted.connect(self.refresh_metadata_provider)
+        self.window.show_dialog(dialog)
+
+    def execute(self, command: str) -> None:
+        from openaudiocopy.ui.workflows.compare_audio import show_comparison
+        from openaudiocopy.ui.workflows.convert_audio import show_conversion
+
+        handlers = {
+            "compare_wavs": lambda: show_comparison(self),
+            "compress_wavs": lambda: show_conversion(self),
+            "decompress": lambda: show_conversion(self, decompress=True),
+            "quit": self.window.close,
+            "split_with_gaps": lambda: show_split(self, SplitMode.WITH_GAPS),
+            "split_corrected": lambda: show_split(self, SplitMode.CORRECTED),
+            "split_without_gaps": lambda: show_split(self, SplitMode.WITHOUT_GAPS),
+            "split_indices": lambda: show_split(self, SplitMode.INDICES),
+            "playback_options": self._playback_options,
+            "demo_disc": self.load_demo,
+            "virtual_disc": self.choose_virtual,
+            "hardware_drives": self.load_hardware,
+            "empty_disc": self.clear_disc,
+            "select_all": lambda: self.window.model.check_all(True),
+            "invert_selection": self.window.model.invert_checks,
+            "rename": self.window.table.rename_current,
+            "sort_number": lambda: self.window.model.sort(Column.TRACK),
+            "sort_title": lambda: self.window.model.sort(Column.TITLE),
+            "sort_length": lambda: self.window.model.sort(Column.LENGTH),
+            "shuffle": self._shuffle,
+            "clear_metadata": self._clear_metadata,
+            "copy_metadata": self._copy_metadata,
+            "paste_metadata": self._paste_metadata,
+            "new_profile": self._new_profile,
+            "save_profile": self._save_profile,
+            "load_profile": self._load_profile,
+            "delete_profile": self._delete_profile,
+            "import_profile": self.persistence.import_profile,
+            "import_database": self.persistence.import_database,
+            "browse_database": self.persistence.browse_database,
+            "detect_gaps": self._detect_gaps,
+            "test_gaps": self._test_gaps,
+            "get_metadata": lambda: show_metadata(self.window),
+            "get_cdtext": lambda: show_metadata(self.window, disc_source=True),
+            "cd_information": self._cd_information,
+            "extended_information": self._extended_information,
+            "accuraterip_submit": lambda: self.window.show_dialog(
+                AccurateRipSubmissionDialog(self.window, track_count=0)
+            ),
+            "wizard": self._configuration_wizard,
+            "compression_queue": lambda: self.window.show_dialog(
+                CompressionQueueDialog(self.window, queue=self.engine.encoders)
+            ),
+            "accuraterip_configure": self.show_drive_offset,
+            "about": self._about,
+            "help": self._help,
+        }
+
+        if command in handlers:
+            handlers[command]()
+        elif command.startswith("settings_"):
+            gap_store = self._gap_store()
+            identity = (
+                self.audio_drive.identity
+                if isinstance(self.audio_drive, HardwareDrive)
+                else None
+            )
+            try:
+                gap_record = (
+                    gap_store.load(identity) if command == "settings_drive" else None
+                )
+            except (ValueError, OSError) as error:
+                self._message("Drive Options", str(error))
+                return
+            gap_settings = (
+                gap_record.settings if gap_record is not None else self._gap_defaults()
+            )
+
+            def prepare_gaps(settings: GapSettings) -> tuple[Path, bytes]:
+                assert identity is not None
+                return gap_store.prepare(
+                    identity,
+                    GapRecord(settings, gap_record.preferred if gap_record else None),
+                )
+
+            dialog = SettingsDialog(
+                command.removeprefix("settings_"),
+                self.window,
+                settings=self.settings,
+                hardware_features=self.show_drive_features,
+                hardware_offset=self.show_drive_offset,
+                offset_frames=self._hardware_offset_frames(),
+                gap_settings=gap_settings,
+                prepare_gap_settings=prepare_gaps if identity is not None else None,
+                hardware_settings=(
+                    self.audio_drive.secure_settings
+                    or SecureSettings(align_reads=True, bypass_cache=False)
+                    if isinstance(self.audio_drive, HardwareDrive)
+                    else None
+                ),
+            )
+            dialog.accepted.connect(self.refresh_metadata_provider)
+            self.window.show_dialog(dialog)
+        elif command.startswith("range_"):
+            self._copy_range(compressed=command.endswith("_compressed"))
+        elif command.startswith("cue_"):
+            self._create_cue(command)
+        elif (
+            command.startswith(
+                ("copy_", "test_copy_", "image_", "test_image_", "catalog_", "indices_")
+            )
+            or command == "test_tracks"
+        ) and command != "copy_disc":
+            self._extract(command)
+        elif command.startswith("gaps_"):
+            self.gap_handling = {
+                "gaps_leave": GapHandling.LEAVE_OUT,
+                "gaps_previous": GapHandling.PREVIOUS,
+                "gaps_next": GapHandling.NEXT,
+            }[command]
+            if self.audio_drive is not None:
+                self._refresh_gaps(self.audio_drive.layout)
+        elif command in (
+            "title_case",
+            "lower_case",
+            "trim_spaces",
+            "split_artist",
+            "swap_artist",
+        ):
+            self._transform_metadata(command)
+        elif command in ("clear_read_crc", "clear_test_crc", "clear_both_crcs"):
+            for track in self.disc.tracks:
+                if command != "clear_test_crc":
+                    track.copy_crc = ""
+
+                if command != "clear_read_crc":
+                    track.test_crc = ""
+
+            self.window.model.refresh()
+        else:
+            self.unavailable(command)
+
+    def close_encoders(self) -> None:
+        for queue in self._encoding_queues.values():
+            queue.close()
+
+    def load_demo(self) -> None:
+        self.load_virtual()
+
+    def clear_disc(self) -> None:
+        if self.playback.handoff(self.clear_disc):
+            return
+        if self.engine.busy:
+            return
+
+        self._use_workspace(None)
+        self.audio_drive = None
+        self._set_disc(Disc())
+
+    def _use_workspace(self, workspace: DemoWorkspace | None) -> None:
+        assert self.settings.path is not None
+        queue_root = (
+            workspace.library_path.parent if workspace else self.settings.path.parent
+        )
+        if queue_root not in self._encoding_queues:
+            self._encoding_queues[queue_root] = EncodingQueue(
+                database=queue_root / "encoding.sqlite3"
+            )
+        self.engine.encoders = self._encoding_queues[queue_root]
+        if (
+            self.engine.encoders.snapshots()
+            or self.engine.encoders.interrupted_batches()
+        ):
+            self.window.statusBar().showMessage(
+                "Saved encoding work is available in "
+                "OAC → Compression Queue Control Center."
+            )
+        self.virtual_workspace = workspace
+        self.resources = workspace.resources if workspace else self._normal_resources
+        self.persistence.library_path = (
+            workspace.library_path if workspace else self._normal_library_path
+        )
+        self.drive_capabilities = (
+            workspace.capabilities if workspace else self._normal_capabilities
+        )
+        self.drive_offsets = workspace.offsets if workspace else self._normal_offsets
+        self.accuraterip = AccurateRipProvider(self.resources)
+        self.engine.provider = self.accuraterip
+        self.engine.ctdb_provider = CTDBProvider(self.resources)
+
+    def load_virtual(
+        self,
+        album_key: str = "horizons",
+        scenario: Scenario = Scenario.CLEAN,
+    ) -> None:
+        if self.playback.handoff(lambda: self.load_virtual(album_key, scenario)):
+            return
+        if self.engine.busy or self.window.closing:
+            return
+        assert self.settings.path is not None
+        try:
+            workspace = open_workspace(
+                self.settings.path.parent / "virtual-workspace",
+                album_by_key(album_key),
+                scenario,
+            )
+        except (OSError, ValueError) as error:
+            self._message("Virtual CD drive", str(error))
+            return
+        self.load_drive(workspace.drive)
+        self._use_workspace(workspace)
+        self._apply_library_record(workspace.record)
+        self.window.profiles.notice.setText(
+            f"Virtual CD · {scenario.value} · Offline sample services"
+        )
+
+    def choose_virtual(self) -> None:
+        from openaudiocopy.ui.workflows.virtual_disc import VirtualDiscDialog
+
+        if self.engine.busy or self.window.closing:
+            return
+        dialog = VirtualDiscDialog(self.window)
+        if self.virtual_workspace is not None:
+            workspace = self.virtual_workspace
+            dialog.album.setCurrentIndex(dialog.album.findData(workspace.album.key))
+            dialog.scenario.setCurrentIndex(
+                dialog.scenario.findData(workspace.scenario.name)
+            )
+        dialog.accepted.connect(
+            lambda: self.load_virtual(
+                dialog.album.currentData(),
+                Scenario[dialog.scenario.currentData()],
+            )
+        )
+        self.window.show_dialog(dialog)
+
+    def load_hardware(self) -> None:
+        if self.playback.handoff(self.load_hardware):
+            return
+        if self.engine.busy:
+            return
+
+        dialog = HardwareDialog(
+            self.hardware, self.window, store=self._normal_capabilities
+        )
+
+        def loaded() -> None:
+            if dialog.selected_drive is not None:
+                self.load_drive(dialog.selected_drive)
+
+        dialog.accepted.connect(loaded)
+        self.window.show_dialog(dialog)
+
+    def show_drive_features(self) -> None:
+        if self.playback.handoff(self.show_drive_features):
+            return
+        if self.engine.busy:
+            return
+        if not isinstance(self.audio_drive, HardwareDrive):
+            self.load_hardware()
+            return
+        dialog = DriveFeaturesDialog(
+            self.audio_drive, self.drive_capabilities, self.window
+        )
+
+        def apply() -> None:
+            if dialog.configured_drive is not None:
+                self.audio_drive = dialog.configured_drive
+
+        dialog.accepted.connect(apply)
+        self.window.show_dialog(dialog)
+
+    def load_drive(self, drive: AudioDrive) -> None:
+        if self.playback.handoff(lambda: self.load_drive(drive)):
+            return
+        if self.engine.busy:
+            return
+
+        self._use_workspace(None)
+        self.audio_drive = drive
+        self._set_disc(
+            Disc(
+                title="Virtual audio disc" if drive.info.virtual else "Audio disc",
+                artist="Generated stereo samples" if drive.info.virtual else "",
+                metadata_defaults={
+                    "track_number_start": 1,
+                    "various_artists": False,
+                    "category": "misc",
+                },
+                tracks=[
+                    Track(
+                        source.number,
+                        f"Track {source.number:02d}",
+                        start_frames=int(source.start),
+                        length_frames=int(source.sectors),
+                        gap_frames=(
+                            source.start - source.pregap_start
+                            if source.pregap_known
+                            else None
+                        ),
+                    )
+                    for source in drive.layout.tracks
+                    if source.kind == TrackKind.AUDIO
+                ],
+            )
+        )
+        self.window.drive.selector.setItemText(0, drive.info.name)
+        self._refresh_gaps(drive.layout)
+        self.window.profiles.notice.setText(
+            "Virtual audio · WAV extraction available"
+            if drive.info.virtual
+            else "Audio CD · WAV extraction available"
+        )
+
+    def _hardware_offset_frames(self) -> int | None:
+        if not isinstance(self.audio_drive, HardwareDrive):
+            return None
+        try:
+            record = self.drive_offsets.load(self.audio_drive.identity)
+        except OSError, ValueError:
+            # Keep configuration accessible so an invalid record can be repaired.
+            return 0
+        return record.frames if record is not None and record.frames is not None else 0
+
+    def show_drive_offset(self) -> None:
+        if self.playback.handoff(self.show_drive_offset):
+            return
+        if self.engine.busy:
+            return
+        if not isinstance(self.audio_drive, HardwareDrive):
+            self._message(
+                "Configure AccurateRip",
+                "Load an audio CD drive to configure its offset.",
+            )
+            return
+        self.window.show_dialog(
+            DriveOffsetDialog(
+                self.audio_drive,
+                self.drive_offsets,
+                self.accuraterip,
+                self.window,
+            )
+        )
+
+    def _plan_output(
+        self,
+        destination: Path,
+        *,
+        image: bool = False,
+        output_mode: OutputMode = OutputMode.TRACKS,
+        selection: SampleRange | None = None,
+        range_name: str = "Range",
+        cue: bool = False,
+        gap_policy: GapPolicy | None = None,
+        cue_only: bool = False,
+        compressed: bool = False,
+        operation: ExtractionOperation = ExtractionOperation.COPY,
+    ) -> ExtractionPlan:
+        drive = self.audio_drive
+        if drive is None:
+            raise ValueError("No audio source is loaded")
+
+        if self.engine.busy:
+            raise RuntimeError("An extraction is already running")
+
+        selected = [
+            track.number
+            for track in self.disc.tracks
+            if image or cue_only or track.checked
+        ]
+        titles = {track.number: track.title for track in self.disc.tracks}
+        reading = reading_settings(
+            self.settings,
+            drive,
+            self.drive_offsets,
+            cue_only=cue_only,
+        )
+        settings = ExtractionSettings(
+            read_offset_frames=reading.correction,
+            offset_description=reading.offset_description,
+            gap_policy=self.gap_handling.policy,
+            missing_samples=(
+                MissingSamples.PAD_SILENCE
+                if self.settings.get("extraction/fill_missing_samples")
+                else MissingSamples.ERROR
+            ),
+            use_accuraterip=bool(self.settings.get("drive/offset/accuraterip")),
+            use_ctdb=operation.writes_audio
+            and bool(self.settings.get("verification/ctdb")),
+            allow_ctdb_repair=operation.writes_audio
+            and bool(self.settings.get("verification/ctdb_repair")),
+            read_mode=reading.mode,
+            secure=reading.secure,
+        )
+        if gap_policy is not None:
+            settings = replace(settings, gap_policy=gap_policy)
+        encodings = (
+            tuple(p for p in self.settings.output_presets if p.enabled)
+            if compressed
+            else ()
+        )
+        if compressed and not encodings:
+            raise ValueError("Enable at least one output preset in Compression Options")
+        return make_plan(
+            drive.info,
+            drive.layout,
+            selected,
+            titles,
+            destination,
+            settings,
+            operation=operation,
+            output_mode=OutputMode.IMAGE if image else output_mode,
+            selection=selection,
+            range_name=range_name,
+            normalization=normalization_settings(self.settings.snapshot),
+            trim_silence=bool(self.settings.get("extraction/trim_silence")),
+            report_checksum=bool(self.settings.get("tools/report_checksum")),
+            private_report_paths=bool(self.settings.get("tools/private_report_paths")),
+            write_report=bool(self.settings.get("tools/write_report")),
+            report_frames=bool(self.settings.get("general/display_frames")),
+            eac_log_compatibility=bool(
+                self.settings.get("tools/eac_log_compatibility")
+            ),
+            catalog=catalog_settings(self.settings.snapshot)
+            if output_mode == OutputMode.CATALOG
+            else None,
+            create_cue=cue,
+            cue_metadata=CueMetadataSettings(
+                include_text=bool(self.settings.get("tools/cue_cd_text")),
+                read_codes=bool(self.settings.get("tools/cue_codes")),
+            ),
+            album=AlbumMetadata(self.disc.title, self.disc.artist),
+            performers={track.number: track.artist for track in self.disc.tracks},
+            composers={track.number: track.composer for track in self.disc.tracks},
+            encodings=encodings,
+            keep_wave=operation.writes_audio
+            and bool(self.settings.get("encoding/keep_wave")),
+            encoding_workers=int(self.settings.get("encoding/workers")),
+            naming=naming_settings(
+                self.settings.snapshot, various_artists=self.disc.various_artists
+            ),
+            naming_metadata=NamingMetadata(
+                year=self.disc.year,
+                genre=self.disc.genre,
+                composer=self.disc.composer,
+                performer=self.disc.performer,
+                comment=self.disc.comment,
+                category=self.disc.category,
+                disc_id=f"{cddb_id(drive.layout):08x}",
+                disc_number=self.disc.disc_number,
+                disc_count=self.disc.disc_count,
+                first_track=self.disc.first_track,
+            ),
+            track_tags={
+                t.number: edit_tag_fields(t.tags, {"COMPOSER": t.composer})
+                for t in self.disc.tracks
+            },
+            tags=AudioTags(
+                values=overlay_tags(
+                    edit_tag_fields(
+                        self.disc.tags,
+                        {
+                            "GENRE": self.disc.genre,
+                            "COMMENT": self.disc.comment,
+                            "COMPOSER": self.disc.composer,
+                            "BARCODE": self.disc.upc,
+                            "DISCNUMBER": (
+                                str(self.disc.disc_number)
+                                if self.disc.disc_number is not None
+                                else ""
+                            ),
+                            "DISCTOTAL": (
+                                str(self.disc.disc_count)
+                                if self.disc.disc_count is not None
+                                else ""
+                            ),
+                        },
+                    ),
+                    (("DATE", self.disc.year),) if self.disc.year else (),
+                ),
+                pictures=front_cover(getattr(self.window.cover, "data", b"")),
+            ),
+        )
+
+    def start_extraction(
+        self,
+        destination: Path,
+        *,
+        image: bool = False,
+        output_mode: OutputMode = OutputMode.TRACKS,
+        selection: SampleRange | None = None,
+        range_name: str = "Range",
+        compressed: bool = False,
+        operation: ExtractionOperation = ExtractionOperation.COPY,
+    ) -> EngineExtractionDialog:
+        plan = self._plan_output(
+            destination,
+            image=image,
+            output_mode=output_mode,
+            selection=selection,
+            range_name=range_name,
+            cue=operation.writes_audio
+            and output_mode
+            not in (OutputMode.RANGE, OutputMode.INDICES, OutputMode.CATALOG)
+            and (image or bool(self.settings.get("tools/create_cue"))),
+            compressed=compressed,
+            operation=operation,
+        )
+        drive = self.audio_drive
+        assert drive is not None
+        records = ExtractionRecords(
+            path=self.persistence.library_location(),
+            disc=record_from_disc(
+                self.disc, drive.layout, getattr(self.window.cover, "data", b"")
+            ),
+        )
+        mode = (
+            FetchMode.ONLINE
+            if not plan.drive.virtual and self.settings.get("verification/online")
+            else FetchMode.OFFLINE
+        )
+        show_status = bool(self.settings.get("general/show_status"))
+        dialog = EngineExtractionDialog(
+            plan, drive, self.engine, self.window, records=records, mode=mode
+        )
+
+        ctdb_provider = self.engine.ctdb_provider
+
+        def show_result() -> None:
+            result = dialog.job_result
+            completed_plan = dialog.plan
+
+            def present() -> None:
+                if result is None:
+                    return
+                if (
+                    not show_status
+                    or self.window.closing
+                    or not self.window.isVisible()
+                ):
+                    if result.repair_audio is not None:
+                        discard_repair_audio(result.repair_audio)
+                    return
+                self.window.show_dialog(
+                    EngineResultsDialog(
+                        result,
+                        self.window,
+                        plan=completed_plan,
+                        provider=ctdb_provider,
+                        mode=mode,
+                        playback=self.playback.service,
+                        encoders=self.engine.encoders,
+                    )
+                )
+
+            QTimer.singleShot(0, present)
+
+        dialog.finished.connect(show_result)
+        self.window.show_dialog(dialog)
+        if not self.playback.handoff(dialog.start):
+            QTimer.singleShot(0, dialog.start)
+        return dialog
+
+    def _create_cue(self, command: str) -> None:
+        if self.window.closing or self.engine.busy:
+            return
+        if self.audio_drive is None:
+            self._message("Create CUE Sheet", "Load an audio source first.")
+            return
+        if unresolved_audio_layout(self.audio_drive.layout, include_indices=True):
+            self._detect_gaps(
+                include_indices=True,
+                on_complete=lambda: self._create_cue(command),
+            )
+            return
+
+        directory = self._last_output_directory or Path.home()
+        if not directory.is_dir():
+            directory = Path.home()
+        policy = {
+            "cue_noncompliant": GapPolicy.PREVIOUS,
+            "cue_leftout": GapPolicy.LEAVE_OUT,
+            "cue_corrected": GapPolicy.NEXT,
+        }.get(command)
+        try:
+            plan = self._plan_output(
+                directory,
+                image=command == "cue_single",
+                cue=True,
+                gap_policy=policy,
+                cue_only=True,
+            )
+        except ValueError as error:
+            self._message("Cannot create CUE sheet", str(error))
+            return
+        if not plan.cue_metadata.read_codes:
+            self._save_cues(plan.output.cue_sheets, directory)
+            return
+
+        drive = self.audio_drive
+        dialog = CuePreparationDialog(plan, drive, self.window)
+
+        def prepared() -> None:
+            result = dialog.prepared_plan
+            if (
+                result is not None
+                and not self.window.closing
+                and self.audio_drive is drive
+            ):
+                self._save_cues(result.output.cue_sheets, directory)
+
+        # The old dialog must finish before a Save As dialog becomes active.
+        dialog.accepted.connect(lambda: QTimer.singleShot(0, prepared))
+        self.window.show_dialog(dialog)
+        if not self.playback.handoff(dialog.start):
+            dialog.start()
+
+    def _save_cues(self, sheets: tuple[CueSheet, ...], directory: Path) -> None:
+        if self.window.closing or not sheets:
+            return
+        sheet, *remaining = sheets
+        filename, _ = QFileDialog.getSaveFileName(
+            self.window,
+            "Save CUE Sheet",
+            str(directory / sheet.filename),
+            "CUE sheets (*.cue)",
+        )
+        if not filename:
+            return
+
+        destination = Path(filename)
+        dialog = CueSaveDialog(
+            sheet,
+            destination,
+            self.window,
+            overwrite=destination.exists(),
+        )
+
+        def saved() -> None:
+            self._last_output_directory = destination.parent
+            self.window.profiles.notice.setText(f"Saved CUE sheet: {destination}")
+            if remaining and not self.window.closing:
+                QTimer.singleShot(
+                    0, lambda: self._save_cues(tuple(remaining), destination.parent)
+                )
+
+        self.window.show_dialog(dialog)
+        dialog.accepted.connect(saved)
+        dialog.start()
+
+    def _extraction_completed(self, result: JobResult) -> None:
+        by_number = {track.number: track for track in self.disc.tracks}
+
+        for item in result.tracks:
+            track = by_number.get(item.number)
+
+            if track is not None:
+                track.copy_status = item.status.value
+                if result.details is not None and result.details.output_mode in (
+                    OutputMode.RANGE,
+                    OutputMode.CATALOG,
+                ):
+                    label = result.details.output_mode.value.title()
+                    track.copy_status = f"{label}: {item.status.value}"
+                    continue
+
+                read = item.pass_result(ReadPass.COPY) or item.pass_result(
+                    ReadPass.TEST
+                )
+                if read is not None and read.source_peak is not None:
+                    tenths = read.source_peak * 1000 // 32767
+                    track.peak = f"{tenths // 10}.{tenths % 10} %"
+                    if read.missing_ranges or read.recovery.unresolved_ranges:
+                        track.peak += " (incomplete)"
+                else:
+                    track.peak = ""
+
+                for kind, field in (
+                    (ReadPass.TEST, "test_crc"),
+                    (ReadPass.COPY, "copy_crc"),
+                ):
+                    read = item.pass_result(kind)
+                    if read is not None:
+                        setattr(track, field, read.digest.crc32 if read.digest else "")
+                if result.operation == ExtractionOperation.TEST_COPY:
+                    track.copy_status = f"{item.status.value} · {item.comparison.value}"
+
+        self.window.model.refresh()
+
+    def _set_disc(self, disc: Disc) -> None:
+        self.disc = disc
+        self.window.model.replace(disc.tracks)
+        self.window.metadata.set_disc(disc)
+        self.window.cover.set_disc(disc)
+
+        available = bool(disc.tracks)
+        self.window.drive.set_disc_available(available)
+        self.playback.refresh()
+        self.window.check_all.setEnabled(available)
+        self.window.menus.set_disc_available(available)
+
+        demonstration = available and self.audio_drive is None
+        self.window.menus.refresh_status(demonstration=demonstration)
+
+        for command, button in self.window.extraction_buttons.items():
+            button.setEnabled(available or command == "write_disc")
+            mark_unimplemented(
+                button, command_reason(command, demonstration=demonstration)
+            )
+
+        self.window.profiles.notice.setText("Audio source loaded" if available else "")
+        self.selection_changed()
+
+    def metadata_edited(self) -> None:
+        self.window.metadata.update_disc(self.disc)
+
+    def _apply_library_record(self, record: DiscRecord) -> None:
+        tracks = sorted(self.disc.tracks, key=lambda track: track.number)
+        if len(tracks) != len(record.tracks) or self.engine.busy:
+            self._message(
+                "Library", "Load a matching disc before applying this information."
+            )
+            return
+
+        if any(
+            source.start is not None and source.start != target.start_frames
+            for source, target in zip(record.tracks, tracks, strict=True)
+        ):
+            self._message(
+                "Library", "The library track positions differ from the current disc."
+            )
+            return
+
+        for key in (
+            "title",
+            "artist",
+            "performer",
+            "conductor",
+            "ensemble",
+            "publisher",
+            "year",
+            "genre",
+            "composer",
+            "comment",
+            "category",
+            "various_artists",
+            "upc",
+            "extended",
+        ):
+            value = getattr(record.metadata, key)
+
+            if value is not None:
+                setattr(self.disc, key, value)
+                self.disc.metadata_defaults.pop(key, None)
+
+        self.disc.disc_number = record.metadata.disc_number
+        self.disc.disc_count = record.metadata.disc_count
+
+        if record.metadata.track_number_start is not None:
+            self.disc.first_track = record.metadata.track_number_start
+            self.disc.metadata_defaults.pop("track_number_start", None)
+
+        self.disc.tags = record.tags
+        self.disc.identifiers = record.identifiers
+        self.disc.library_id = record.identifier
+        self.disc.artwork = record.artwork
+        for source, target in zip(record.tracks, tracks, strict=True):
+            target.tags = source.tags
+            for key in ("title", "artist", "composer", "extended"):
+                value = getattr(source, key)
+
+                if value is not None:
+                    setattr(target, key, value)
+
+        self.window.metadata.set_disc(self.disc)
+        self.window.cover.set_disc(self.disc)
+
+        front = next((a for a in record.artwork if a.role == "front"), None)
+        if front is not None:
+            self.window.cover.set_cover(front.data)
+
+        self.window.model.refresh()
+
+    def numbering_edited(self, field: str) -> None:
+        self.disc.metadata_defaults.pop(field, None)
+        self.disc.first_track = self.window.cover.first_track.value()
+        self.disc.disc_count = self.window.cover.disc_count.value() or None
+        self.disc.disc_number = self.window.cover.disc_number.value() or None
+
+    def check_all(self) -> None:
+        checked = self.window.check_all.checkState() != Qt.CheckState.Unchecked
+        self.window.model.check_all(checked)
+
+    def selection_changed(self) -> None:
+        total = len(self.disc.tracks)
+        count = sum(track.checked for track in self.disc.tracks)
+        if not count:
+            state = Qt.CheckState.Unchecked
+        elif count == total:
+            state = Qt.CheckState.Checked
+        else:
+            state = Qt.CheckState.PartiallyChecked
+
+        self.window.check_all.setCheckState(state)
+        frames = sum(
+            track.display_length_frames for track in self.disc.tracks if track.checked
+        )
+        self.window.profiles.status.setText(
+            f"{count} / {total} tracks · {format_frames(frames)}"
+            if total
+            else "No audio CD in drive"
+        )
+
+    def transport(self, command: str) -> None:
+        if command == "eject":
+            self.clear_disc()
+        elif command == "disc":
+            self.execute("cd_information")
+        elif command == "metadata":
+            self.execute("get_metadata")
+        else:
+            self.playback.command(command)
+
+    def _extract(self, command: str = "copy_wav") -> None:
+        if self.playback.handoff(lambda: self._extract(command)):
+            return
+        if self.window.closing or self.engine.busy:
+            return
+        if self.audio_drive is not None:
+            if command not in (
+                "copy_wav",
+                "catalog_wav",
+                "catalog_compressed",
+                "indices_wav",
+                "indices_compressed",
+                "image_wav",
+                "copy_compressed",
+                "image_compressed",
+                "test_tracks",
+                "test_copy_wav",
+                "test_copy_compressed",
+                "test_image_wav",
+                "test_image_compressed",
+            ):
+                self._message(
+                    "Extraction mode unavailable",
+                    "Use Copy Selected Tracks or Copy Image → Uncompressed. "
+                    "Other extraction modes are not connected yet.",
+                )
+                return
+
+            catalog = command.startswith("catalog_")
+            indices = command.startswith("indices_")
+            image = command.startswith(("image_", "test_image_"))
+            operation = ExtractionOperation.COPY
+            if command == "test_tracks":
+                operation = ExtractionOperation.TEST
+            elif command.startswith(("test_copy_", "test_image_")):
+                operation = ExtractionOperation.TEST_COPY
+
+            if operation == ExtractionOperation.TEST and not any(
+                track.checked for track in self.disc.tracks
+            ):
+                self.window.model.check_all(True)
+            if not image and not any(track.checked for track in self.disc.tracks):
+                self._message(
+                    "No tracks selected", "Check at least one track to extract."
+                )
+                return
+
+            include_indices = (
+                indices
+                or image
+                or (
+                    operation.writes_audio
+                    and not catalog
+                    and bool(self.settings.get("tools/create_cue"))
+                )
+            )
+            mode = OutputMode.TRACKS
+            if indices:
+                mode = OutputMode.INDICES
+            elif catalog:
+                mode = OutputMode.CATALOG
+            selected_tracks = None
+            if not image:
+                selected_tracks = tuple(
+                    track.number for track in self.disc.tracks if track.checked
+                )
+            try:
+                reading = reading_settings(
+                    self.settings, self.audio_drive, self.drive_offsets
+                )
+                requirements = ExtractionLayoutRequirements(
+                    gap_policy=GapPolicy.NEXT
+                    if image or indices
+                    else self.gap_handling.policy,
+                    selected_tracks=selected_tracks,
+                    include_indices=include_indices,
+                    correction=reading.correction,
+                    output_mode=OutputMode.IMAGE if image else mode,
+                    catalog=catalog_settings(self.settings.snapshot)
+                    if catalog
+                    else None,
+                )
+                unresolved = requirements.unresolved(self.audio_drive.layout)
+            except (ValueError, OSError) as error:
+                self._message("Cannot plan extraction", str(error))
+                return
+
+            if unresolved:
+                self._detect_gaps(
+                    include_indices=include_indices,
+                    extraction=requirements,
+                    on_complete=lambda: self._extract(command),
+                )
+                return
+
+            if operation == ExtractionOperation.TEST:
+                directory = self.persistence.library_location().parent / "test-results"
+                try:
+                    directory.mkdir(parents=True, exist_ok=True)
+                except OSError as error:
+                    self._message("Cannot save test results", str(error))
+                    return
+            else:
+                directory = self._choose_output_directory()
+
+            if directory is not None and not self.window.closing:
+                try:
+                    self.start_extraction(
+                        directory,
+                        image=image,
+                        output_mode=mode,
+                        operation=operation,
+                        compressed=command.endswith("_compressed"),
+                    )
+                except ValueError as error:
+                    self._message("Cannot plan extraction", str(error))
+                else:
+                    if operation.writes_audio:
+                        self._last_output_directory = directory
+
+            return
+
+        self._message("Extraction", "Load an audio CD or virtual disc first.")
+
+    def _choose_output_directory(self) -> Path | None:
+        directory = preference_directory(self.settings, "directories/path")
+        specified = self.settings.get("directories/mode") == "specified"
+        if specified and directory.is_dir():
+            return directory
+
+        if (
+            not specified
+            and self._last_output_directory is not None
+            and self._last_output_directory.is_dir()
+        ):
+            directory = self._last_output_directory
+
+        selected = QFileDialog.getExistingDirectory(
+            self.window, "Choose WAV output folder", str(directory)
+        )
+        return Path(selected) if selected else None
+
+    def _copy_range(self, *, compressed: bool = False) -> None:
+        show_range(self, compressed=compressed)
+
+    def _gap_defaults(self) -> GapSettings:
+        return GapSettings(
+            GapMethod(str(self.settings.get("drive/gaps/method"))),
+            GapAccuracy(str(self.settings.get("drive/gaps/accuracy"))),
+        )
+
+    def _gap_store(self) -> GapSettingsStore:
+        assert self.settings.path is not None
+        root = (
+            self.virtual_workspace.library_path.parent
+            if self.virtual_workspace
+            else self.settings.path.parent
+        )
+        return GapSettingsStore(root / "drive-gaps")
+
+    def _test_gaps(self, *, discover: bool = True) -> None:
+        if self.playback.handoff(lambda: self._test_gaps(discover=discover)):
+            return
+        if self.window.closing or self.engine.busy or not self.disc.tracks:
+            return
+        if (
+            isinstance(self.window.active_dialog, TaskDialog)
+            and self.window.active_dialog.busy
+        ):
+            return
+        drive = self.audio_drive
+        if drive is None:
+            self._message(
+                "Test Gaps On Silence", "Load an audio CD or virtual source first."
+            )
+            return
+        if discover and unresolved_audio_layout(drive.layout, include_indices=False):
+            self._detect_gaps(
+                on_complete=lambda: self._test_gaps(discover=False),
+                allow_partial=True,
+            )
+            return
+
+        try:
+            settings = reading_settings(self.settings, drive, self.drive_offsets)
+        except (OSError, ValueError) as error:
+            self._message("Test Gaps On Silence", str(error))
+            return
+
+        disc, layout = self.disc, drive.layout
+        dialog = GapSilenceDialog(
+            drive,
+            settings,
+            self.playback.service,
+            is_current=lambda: (
+                not self.window.closing
+                and not self.engine.busy
+                and self.audio_drive is drive
+                and self.disc is disc
+                and drive.layout == layout
+            ),
+            parent=self.window,
+        )
+        dialog.runner.completed.connect(self.playback.refresh)
+        self.window.show_dialog(dialog)
+
+        def start() -> None:
+            dialog.start()
+            self.playback.refresh()
+
+        QTimer.singleShot(0, start)
+
+    def _detect_gaps(
+        self,
+        *,
+        include_indices: bool = False,
+        gap_policy: GapPolicy | None = None,
+        selected_tracks: tuple[int, ...] | None = None,
+        extraction: ExtractionLayoutRequirements | None = None,
+        on_complete: Callable[[], None] | None = None,
+        allow_partial: bool = False,
+    ) -> None:
+        if self.playback.handoff(
+            lambda: self._detect_gaps(
+                include_indices=include_indices,
+                gap_policy=gap_policy,
+                selected_tracks=selected_tracks,
+                extraction=extraction,
+                on_complete=on_complete,
+                allow_partial=allow_partial,
+            )
+        ):
+            return
+        if self.window.closing or self.engine.busy or not self.disc.tracks:
+            return
+        drive = self.audio_drive
+        if drive is None:
+            self._message(
+                "Detect Gaps",
+                "Load an audio CD or virtual source to inspect its gaps and indices.",
+            )
+            return
+
+        if on_complete is None and not include_indices and drive.layout.gaps_known:
+            self._refresh_gaps(drive.layout)
+            self.window.profiles.notice.setText("Disc gaps available")
+            return
+
+        original_layout, original_disc = drive.layout, self.disc
+        dialog = LayoutDiscoveryDialog(
+            drive,
+            self.window,
+            include_indices=include_indices,
+            settings=self._gap_defaults(),
+            store=self._gap_store(),
+        )
+
+        def finished(_code: int) -> None:
+            if self.window.closing:
+                return
+            if (
+                self.engine.busy
+                or self.audio_drive is not drive
+                or self.disc is not original_disc
+                or drive.layout != original_layout
+            ):
+                self.window.profiles.notice.setText(
+                    "Layout results discarded: the loaded source changed."
+                )
+                return
+
+            result = dialog.discovery
+            if result is None:
+                self.window.profiles.notice.setText(
+                    f"Gap detection failed: {dialog.error}"
+                    if dialog.error
+                    else "Gap detection cancelled"
+                )
+                return
+
+            if isinstance(drive, HardwareDrive):
+                self.audio_drive = drive.with_layout(result.layout)
+            elif result.layout != original_layout:
+                self.window.profiles.notice.setText(
+                    "Layout results discarded: the virtual source changed."
+                )
+                return
+
+            self._refresh_gaps(result.layout)
+            if on_complete is None:
+                unresolved = tuple(
+                    track.number
+                    for track in result.layout.tracks
+                    if not track.pregap_known
+                )
+            else:
+                unresolved = unresolved_audio_layout(
+                    result.layout, include_indices=include_indices
+                )
+            if unresolved:
+                numbers = ", ".join(f"{number:02d}" for number in unresolved)
+                self.window.profiles.notice.setText(
+                    f"Detection incomplete for tracks {numbers}; "
+                    "unresolved gaps or indices remain unknown"
+                )
+            else:
+                self.window.profiles.notice.setText(
+                    "Disc gaps and indices available"
+                    if include_indices
+                    else "Disc gaps available"
+                )
+            if on_complete is not None:
+                # Report partial discovery honestly, but resume when it has
+                # resolved every boundary needed by the requesting operation.
+                if extraction is not None:
+                    try:
+                        required = extraction.unresolved(result.layout)
+                    except ValueError as error:
+                        self._message("Cannot plan extraction", str(error))
+                        return
+                else:
+                    required = unresolved_audio_layout(
+                        result.layout,
+                        include_indices=include_indices,
+                        gap_policy=gap_policy,
+                        selected_tracks=selected_tracks,
+                    )
+                if required and not allow_partial:
+                    return
+
+                applied_drive = self.audio_drive
+
+                def continue_if_current() -> None:
+                    if (
+                        self.audio_drive is applied_drive
+                        and self.disc is original_disc
+                        and not self.engine.busy
+                        and not self.window.closing
+                    ):
+                        on_complete()
+
+                QTimer.singleShot(0, continue_if_current)
+
+        dialog.finished.connect(finished)
+        self.window.show_dialog(dialog)
+        QTimer.singleShot(0, dialog.start)
+
+    def _refresh_gaps(self, layout: DiscLayout) -> None:
+        by_number = {track.number: track for track in layout.tracks}
+        policy = self.gap_handling.policy
+        for track in self.disc.tracks:
+            source = by_number[track.number]
+            track.gap_frames = (
+                source.start - source.pregap_start if source.pregap_known else None
+            )
+            try:
+                track.output_range = track_audio_ranges(layout, source, policy).output
+            except ValueError:
+                # Until the required boundaries are known, retain the TOC display.
+                # Planning still rejects an extraction with unresolved ownership.
+                track.output_range = None
+        self.window.model.refresh()
+        self.selection_changed()
+
+    def _cd_information(self) -> None:
+        source = CDInformation(
+            title=self.disc.title,
+            artist=self.disc.artist,
+            year=self.disc.year,
+            genre=self.disc.genre,
+            first_track=self.disc.first_track,
+            category=self.disc.category,
+            various_artists=self.disc.various_artists,
+            upc=self.disc.upc,
+            extended=self.disc.extended,
+        )
+        dialog = CDInformationDialog(source, self.window)
+
+        def commit(result: int) -> None:
+            if result != QDialog.DialogCode.Accepted:
+                return
+
+            info = dialog.information
+            for field in dialog.edited_fields:
+                key = "track_number_start" if field == "first_track" else field
+                self.disc.metadata_defaults.pop(key, None)
+            self.disc.title, self.disc.artist = info.title, info.artist
+            self.disc.year, self.disc.genre = info.year, info.genre
+            self.disc.first_track = info.first_track
+            self.disc.category, self.disc.various_artists = (
+                info.category,
+                info.various_artists,
+            )
+            self.disc.upc, self.disc.extended = info.upc, info.extended
+            self.window.metadata.set_disc(self.disc)
+            self.window.cover.first_track.setValue(info.first_track)
+
+        dialog.finished.connect(commit)
+        self.window.show_dialog(dialog)
+
+    def _extended_information(self) -> None:
+        index = self.window.table.currentIndex()
+        if not index.isValid():
+            self._message(
+                "Extended Information",
+                "Highlight a track to edit its extended information.",
+            )
+            return
+
+        track = self.window.model.tracks[index.row()]
+        dialog = ExtendedInformationDialog(track.title, track.extended, self.window)
+
+        def commit(result: int) -> None:
+            if result == QDialog.DialogCode.Accepted:
+                track.extended = dialog.text
+
+        dialog.finished.connect(commit)
+        self.window.show_dialog(dialog)
+
+    def _shuffle(self) -> None:
+        tracks = list(self.disc.tracks)
+        random.Random(42).shuffle(tracks)
+        self.disc.tracks = tracks
+        self.window.model.replace(tracks)
+
+    def _clear_metadata(self) -> None:
+        for field in (
+            "title",
+            "artist",
+            "performer",
+            "year",
+            "genre",
+            "composer",
+            "comment",
+        ):
+            setattr(self.disc, field, "")
+
+        for track in self.disc.tracks:
+            track.title, track.artist, track.composer = (
+                f"Track{track.number:02}",
+                "",
+                "",
+            )
+
+        self.window.metadata.set_disc(self.disc)
+        self.window.model.refresh()
+
+    def _transform_metadata(self, command: str) -> None:
+        for track in self.disc.tracks:
+            if command == "swap_artist":
+                track.artist, track.title = track.title, track.artist
+            elif command == "split_artist":
+                artist, separator, title = track.title.partition(" - ")
+
+                if separator:
+                    track.artist, track.title = artist.strip(), title.strip()
+            else:
+                for field in ("title", "artist", "composer"):
+                    value = getattr(track, field)
+                    if command == "title_case":
+                        value = value.title()
+                    elif command == "lower_case":
+                        value = value.lower()
+                    else:
+                        value = " ".join(value.split())
+
+                    setattr(track, field, value)
+
+        self.window.model.refresh()
+
+    def _copy_metadata(self) -> None:
+        text = "\n".join(f"{t.artist} / {t.title}" for t in self.disc.tracks)
+        QApplication.clipboard().setText(text)
+
+    def _paste_metadata(self) -> None:
+        lines = QApplication.clipboard().text().splitlines()
+        if len(lines) != len(self.disc.tracks):
+            self._message(
+                "Clipboard",
+                "Paste one line per track. No track information was changed.",
+            )
+            return
+
+        for track, line in zip(self.disc.tracks, lines, strict=True):
+            artist, separator, title = line.partition(" / ")
+            track.title = (title if separator else line)[:127]
+
+            if separator:
+                track.artist = artist[:127]
+
+        self.window.model.refresh()
+
+    def _refresh_profiles(self, selected: str = "Default") -> None:
+        names = self.profiles.names()
+        selector = self.window.profiles.selector
+        selector.clear()
+        selector.addItems(["Default (Complete)", *sorted(names)])
+        index = selector.findText(selected)
+        selector.setCurrentIndex(max(0, index))
+
+    def _new_profile(self) -> None:
+        name, accepted = QInputDialog.getText(
+            self.window,
+            "Create New Profile",
+            "Please enter the name of the profile to be created.",
+        )
+
+        if accepted and name.strip():
+            name = name.strip()
+            if "/" in name or "\\" in name or name == "Default (Complete)":
+                self._message(
+                    "Profile name",
+                    "Use a name without slashes or the reserved default name.",
+                )
+                return
+
+            self._store_profile(name)
+
+    def _store_profile(self, name: str) -> None:
+        try:
+            self.profiles.save(name)
+        except (ValueError, OSError) as error:
+            self._message("Profile", str(error))
+            return
+
+        self._refresh_profiles(name)
+
+    def _save_profile(self) -> None:
+        name = self.window.profiles.selector.currentText()
+
+        if name == "Default (Complete)":
+            self._new_profile()
+        else:
+            self._store_profile(name)
+
+    def _load_profile(self) -> None:
+        name = self.window.profiles.selector.currentText()
+
+        try:
+            self.profiles.load(None if name == "Default (Complete)" else name)
+        except (ValueError, OSError) as error:
+            self._message("Profile", str(error))
+        else:
+            apply_preferences(self.settings)
+            self.playback.apply_preferences()
+            self.refresh_metadata_provider()
+
+    def _delete_profile(self) -> None:
+        name = self.window.profiles.selector.currentText()
+        if name == "Default (Complete)":
+            return
+
+        if (
+            QMessageBox.question(
+                self.window, "Delete Profile", f'Delete profile "{name}"?'
+            )
+            == QMessageBox.StandardButton.Yes
+        ):
+            try:
+                self.profiles.delete(name)
+            except (ValueError, OSError) as error:
+                self._message("Profile", str(error))
+                return
+
+            self._refresh_profiles()
+
+    def _message(self, title: str, text: str) -> None:
+        box = QMessageBox(
+            QMessageBox.Icon.Information,
+            title,
+            text,
+            QMessageBox.StandardButton.Ok,
+            self.window,
+        )
+        self.window.show_dialog(box)
+
+    def unavailable(self, command: str) -> None:
+        action = self.window.menus.actions.get(command)
+        title = action.text().replace("&", "").rstrip(".") if action else "Playback"
+        self._message(
+            title,
+            "This operation needs the audio core or a provider, which will be added "
+            "later. No disc, audio file, or network service has been accessed.",
+        )
+
+    def _about(self) -> None:
+        self.window.show_dialog(AboutDialog(self.window))
+
+    def _help(self) -> None:
+        self._message(
+            "OpenAudioCopy Help",
+            "Use Help → Virtual CD drive to choose a full album, a short test disc "
+            "or a CD Extra disc, plus clean or faulty reading conditions. "
+            "Extraction, metadata, verification and repair use the normal engine "
+            "with local sample data. No internet connection is needed.\n\n"
+            "Space checks highlighted tracks. F2 renames a track. "
+            "F5 opens extraction.\n"
+            "F9 / F10 / F11 / F12 open settings.\n\n"
+            "Virtual extraction applies the selected gap policy and sample offset. "
+            "Unavailable boundary samples are reported when filled with silence. "
+            "Secure recovery is available for virtual discs. "
+            "Load audio CD connects macOS, Windows and Linux drives "
+            "for sequential extraction.\n"
+            "Configure AccurateRip in Help to look up or calibrate a drive offset. "
+            "Extraction supports online lookup, cached offline data "
+            "and local responses. "
+            "DSP is not connected.",
+        )
