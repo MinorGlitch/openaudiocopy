@@ -100,9 +100,10 @@ class EngineExtractionDialog(QDialog):
             "Range"
             if plan.output_mode in (OutputMode.IMAGE, OutputMode.RANGE)
             else "Track",
+            parent=self,
             show_position=True,
         )
-        self.total_progress = ProgressGroup("Total Progress", "Total")
+        self.total_progress = ProgressGroup("Total Progress", "Total", parent=self)
         self.total_progress.setVisible(
             plan.output_mode
             in (OutputMode.TRACKS, OutputMode.INDICES, OutputMode.CATALOG)

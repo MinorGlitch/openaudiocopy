@@ -151,9 +151,9 @@ class ExtractionDialog(QDialog):
         layout.addWidget(self.filename)
 
         self.track_progress = ProgressGroup(
-            "Track Progress", "Track", show_position=True
+            "Track Progress", "Track", parent=self, show_position=True
         )
-        self.total_progress = ProgressGroup("Total Progress", "Total")
+        self.total_progress = ProgressGroup("Total Progress", "Total", parent=self)
         layout.addWidget(self.track_progress)
         layout.addWidget(self.total_progress)
 
