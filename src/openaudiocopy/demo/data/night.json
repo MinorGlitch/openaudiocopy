@@ -1,0 +1,68 @@
+{
+  "pcm_sha256": "d6dd5fd397e0fd671b4605a85117856f9f98ddb52d57436b890eebc5b7611a1b",
+  "responses": [
+    {
+      "namespace": "accuraterip-disc-v1",
+      "url": "https://www.accuraterip.com/accuraterip/7/e/3/dBAR-006-000063e7-00020ec2-31005d06.bin",
+      "file": "night.ar.bin",
+      "status": 200,
+      "sha256": "99f4be41608f7595107d0a1718d9ef26bacb55cdae6226d3095213c2b4f67783"
+    },
+    {
+      "namespace": "ctdb-verification-v1",
+      "url": "https://db.cue.tools/lookup2.php?version=3&ctdb=1&fuzzy=0&metadata=none&toc=0%3A975%3A2100%3A3375%3A4425%3A5625%3A6975",
+      "file": "night.ctdb.xml",
+      "status": 200,
+      "sha256": "52f753c9f376d7f2c06764c55358156160eca783efcc5efc39e7606794956ab4"
+    },
+    {
+      "namespace": "ctdb-recovery-v1",
+      "url": "https://db.cue.tools/demo/night/recovery",
+      "file": "night.recovery.bin",
+      "status": 200,
+      "sha256": "be0847a96701021b6485766333e2edc89e23beefbb8242eec77718a220764ac1"
+    },
+    {
+      "namespace": "accuraterip-drives-v1",
+      "url": "https://www.accuraterip.com/accuraterip/DriveOffsets.bin",
+      "file": "night.offsets.bin",
+      "status": 200,
+      "sha256": "3aaa61bdecf70e773a770961c58b2f408c96689f421ba7e16ae98c1927f03b9a"
+    },
+    {
+      "namespace": "cover-art-list-v1",
+      "url": "https://coverartarchive.org/release/d9ef95c6-f731-5067-ac4a-81555351090f",
+      "file": "night.cover0.json",
+      "status": 200,
+      "sha256": "c540516726baea417671dbbc988659777ad16f1a3f1f8e3e48da0e0f055c80b0"
+    },
+    {
+      "namespace": "cover-art-image-v1",
+      "url": "https://coverartarchive.org/release/d9ef95c6-f731-5067-ac4a-81555351090f/1-1200",
+      "file": "night.cover0.png",
+      "status": 200,
+      "sha256": "f016048954b9860601e117efd7c262e56b1522ee69d1d8f602f66e0e8dc790ec"
+    },
+    {
+      "namespace": "cover-art-list-v1",
+      "url": "https://coverartarchive.org/release/3bc45ad6-fb76-58a1-8920-918268617a4d",
+      "file": "night.cover1.json",
+      "status": 200,
+      "sha256": "c540516726baea417671dbbc988659777ad16f1a3f1f8e3e48da0e0f055c80b0"
+    },
+    {
+      "namespace": "cover-art-image-v1",
+      "url": "https://coverartarchive.org/release/3bc45ad6-fb76-58a1-8920-918268617a4d/1-1200",
+      "file": "night.cover1.png",
+      "status": 200,
+      "sha256": "eb8803cf3ec55b9d8e573fcfbfe8a2711d7da0ccb3d38d2eec38083698e22331"
+    },
+    {
+      "namespace": "musicbrainz-disc-v1",
+      "url": "https://musicbrainz.org/ws/2/discid/OINqxynTIE6unPo5aodLPIG_z9o-?fmt=json&cdstubs=no&inc=recordings+artist-credits+genres+release-groups+labels",
+      "file": "night.metadata.json",
+      "status": 200,
+      "sha256": "a723e131ce9adf526865d7a373bdab4a0745a2219a210a01c5d80f72684c0ec3"
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "pcm_sha256": "7ca66e31115920604ea4b96e1be6f491e335bfc24ed3f395c30e6822fcd498d9",
+  "responses": [
+    {
+      "namespace": "accuraterip-disc-v1",
+      "url": "https://www.accuraterip.com/accuraterip/4/2/0/dBAR-006-00009024-00034eae-3f010307.bin",
+      "file": "extra.ar.bin",
+      "status": 200,
+      "sha256": "51ec6a3cf18e9e79a06383eeafbfb37327c5235048a0d98d43f8c41277318817"
+    },
+    {
+      "namespace": "ctdb-verification-v1",
+      "url": "https://db.cue.tools/lookup2.php?version=3&ctdb=1&fuzzy=0&metadata=none&toc=0%3A900%3A1950%3A3150%3A4125%3A5250%3A6525",
+      "file": "extra.ctdb.xml",
+      "status": 200,
+      "sha256": "f292cf5fa41cb52af238394dd7ad86af26d1fc62fb86d90718b4ce6734b276d0"
+    },
+    {
+      "namespace": "ctdb-recovery-v1",
+      "url": "https://db.cue.tools/demo/extra/recovery",
+      "file": "extra.recovery.bin",
+      "status": 200,
+      "sha256": "43b6e8988444c9ebeb22d3731013f05e6289cea92ba06918cbf3d3ca95f06bc2"
+    },
+    {
+      "namespace": "accuraterip-drives-v1",
+      "url": "https://www.accuraterip.com/accuraterip/DriveOffsets.bin",
+      "file": "extra.offsets.bin",
+      "status": 200,
+      "sha256": "3aaa61bdecf70e773a770961c58b2f408c96689f421ba7e16ae98c1927f03b9a"
+    },
+    {
+      "namespace": "cover-art-list-v1",
+      "url": "https://coverartarchive.org/release/d3d31114-3466-5cf0-b5e6-d92c1f92f546",
+      "file": "extra.cover0.json",
+      "status": 200,
+      "sha256": "c540516726baea417671dbbc988659777ad16f1a3f1f8e3e48da0e0f055c80b0"
+    },
+    {
+      "namespace": "cover-art-image-v1",
+      "url": "https://coverartarchive.org/release/d3d31114-3466-5cf0-b5e6-d92c1f92f546/1-1200",
+      "file": "extra.cover0.png",
+      "status": 200,
+      "sha256": "f016048954b9860601e117efd7c262e56b1522ee69d1d8f602f66e0e8dc790ec"
+    },
+    {
+      "namespace": "cover-art-list-v1",
+      "url": "https://coverartarchive.org/release/4644cfb8-33d7-5824-be30-1875d6e98167",
+      "file": "extra.cover1.json",
+      "status": 200,
+      "sha256": "c540516726baea417671dbbc988659777ad16f1a3f1f8e3e48da0e0f055c80b0"
+    },
+    {
+      "namespace": "cover-art-image-v1",
+      "url": "https://coverartarchive.org/release/4644cfb8-33d7-5824-be30-1875d6e98167/1-1200",
+      "file": "extra.cover1.png",
+      "status": 200,
+      "sha256": "eb8803cf3ec55b9d8e573fcfbfe8a2711d7da0ccb3d38d2eec38083698e22331"
+    },
+    {
+      "namespace": "musicbrainz-disc-v1",
+      "url": "https://musicbrainz.org/ws/2/discid/9CJj_QFb96bt0.is9zDL6corV5s-?fmt=json&cdstubs=no&inc=recordings+artist-credits+genres+release-groups+labels",
+      "file": "extra.metadata.json",
+      "status": 200,
+      "sha256": "bf3a7e75940a7b3f41a2a8ef906082c384f72684128f811c7c32cd69745f627e"
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "pcm_sha256": "838422c9b350dbbd13c80d5e11d9b1b114220a40e7be3aeed349fb091cc374d7",
+  "responses": [
+    {
+      "namespace": "accuraterip-disc-v1",
+      "url": "https://www.accuraterip.com/accuraterip/3/3/1/dBAR-012-0017f133-00e023fb-ad0c9b0c.bin",
+      "file": "horizons.ar.bin",
+      "status": 200,
+      "sha256": "6a741bc21b1ee80140c47333d6c62eec7bda7493460febdb8e57e9423c843ae6"
+    },
+    {
+      "namespace": "ctdb-verification-v1",
+      "url": "https://db.cue.tools/lookup2.php?version=3&ctdb=1&fuzzy=0&metadata=none&toc=0%3A17400%3A38700%3A62475%3A77325%3A96900%3A122550%3A139425%3A161175%3A180150%3A203100%3A223950%3A242025",
+      "file": "horizons.ctdb.xml",
+      "status": 200,
+      "sha256": "b10fc354226088f4c59164d74271dbcb59e84f2a04c1d5f24307811c50753fd2"
+    },
+    {
+      "namespace": "ctdb-recovery-v1",
+      "url": "https://db.cue.tools/demo/horizons/recovery",
+      "file": "horizons.recovery.bin",
+      "status": 200,
+      "sha256": "396fd60bd02d3a6e39c408aecfaaf50a33c821d3513d1fc52a3100d9065b7fab"
+    },
+    {
+      "namespace": "accuraterip-drives-v1",
+      "url": "https://www.accuraterip.com/accuraterip/DriveOffsets.bin",
+      "file": "horizons.offsets.bin",
+      "status": 200,
+      "sha256": "3aaa61bdecf70e773a770961c58b2f408c96689f421ba7e16ae98c1927f03b9a"
+    },
+    {
+      "namespace": "cover-art-list-v1",
+      "url": "https://coverartarchive.org/release/cb062f1c-5b6c-579b-974b-bda68cb31888",
+      "file": "horizons.cover0.json",
+      "status": 200,
+      "sha256": "c540516726baea417671dbbc988659777ad16f1a3f1f8e3e48da0e0f055c80b0"
+    },
+    {
+      "namespace": "cover-art-image-v1",
+      "url": "https://coverartarchive.org/release/cb062f1c-5b6c-579b-974b-bda68cb31888/1-1200",
+      "file": "horizons.cover0.png",
+      "status": 200,
+      "sha256": "f016048954b9860601e117efd7c262e56b1522ee69d1d8f602f66e0e8dc790ec"
+    },
+    {
+      "namespace": "cover-art-list-v1",
+      "url": "https://coverartarchive.org/release/69028698-48df-542a-b484-2196f639b0d9",
+      "file": "horizons.cover1.json",
+      "status": 200,
+      "sha256": "c540516726baea417671dbbc988659777ad16f1a3f1f8e3e48da0e0f055c80b0"
+    },
+    {
+      "namespace": "cover-art-image-v1",
+      "url": "https://coverartarchive.org/release/69028698-48df-542a-b484-2196f639b0d9/1-1200",
+      "file": "horizons.cover1.png",
+      "status": 200,
+      "sha256": "eb8803cf3ec55b9d8e573fcfbfe8a2711d7da0ccb3d38d2eec38083698e22331"
+    },
+    {
+      "namespace": "musicbrainz-disc-v1",
+      "url": "https://musicbrainz.org/ws/2/discid/.8sToNMdK4PMGHfKNo8Vp.0nU3A-?fmt=json&cdstubs=no&inc=recordings+artist-credits+genres+release-groups+labels",
+      "file": "horizons.metadata.json",
+      "status": 200,
+      "sha256": "b9297273ed9df0328be2bb9e61223ea79b08f78ff724cabf2d9d0adb2422f3be"
+    }
+  ]
+}
