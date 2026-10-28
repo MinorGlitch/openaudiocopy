@@ -1,0 +1,158 @@
+"""Catalog commands discover corrected read boundaries before reading or padding."""
+
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from core.test_selected_extraction import read_wave
+from encoding.helpers import decode
+from hardware.fakes import FakeBackend, full_toc
+from PySide6.QtWidgets import QFileDialog
+from pytestqt.qtbot import QtBot
+from test_layout_workflow import _window
+
+from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.jobs.model import JobPhase
+from openaudiocopy.core.layout.discovery import LayoutDiscoveryResult, LayoutIssue
+from openaudiocopy.core.models.disc import TrackIndex
+from openaudiocopy.core.models.units import SectorAddress
+from openaudiocopy.devices.hardware import HardwareService
+from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
+from openaudiocopy.devices.hardware.drive import HardwareSession
+from openaudiocopy.devices.offsets.model import DriveOffset, OffsetOrigin
+from openaudiocopy.ui.workflows.engine_extraction import EngineExtractionDialog
+from openaudiocopy.ui.workflows.layout_discovery import LayoutDiscoveryDialog
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+@pytest.mark.parametrize("fill", [False, True])
+@pytest.mark.parametrize("offset", [-47, 47])
+@pytest.mark.parametrize("outcome", ["resolved", "unresolved", "unavailable"])
+def test_catalog_discovers_offset_context_before_reading(
+    qtbot: QtBot,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    compressed: bool,
+    fill: bool,
+    offset: int,
+    outcome: str,
+) -> None:
+    backend = FakeBackend()
+    backend.identity = HardwareIdentity(
+        backend.info.identifier, "Offset fixture", "1", "fake", "test"
+    )
+    start = 2 if offset < 0 else 0
+    backend.snapshot = replace(
+        backend.snapshot,
+        toc=full_toc(((1, start, False), (2, 3 + start, False), (3, 6, True))),
+    )
+    drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
+    boundary = 1 if offset < 0 else 3
+    layout = replace(
+        drive.layout,
+        tracks=tuple(
+            replace(track, pregap_known=track.number != boundary)
+            for track in drive.layout.tracks
+        ),
+    )
+    drive = drive.with_layout(layout)
+
+    window = _window(qtbot, tmp_path)
+    controller = window.controller
+    controller.settings.update(
+        {
+            "drive/extraction/mode": "burst",
+            "drive/offset/accuraterip": False,
+            "verification/ctdb": False,
+            "verification/online": False,
+            "general/show_status": False,
+            "extraction/fill_missing_samples": fill,
+            "catalog/fade_in": 0,
+            "catalog/fade_out": 0,
+        },
+    )
+    controller.drive_offsets.save(
+        DriveOffset(backend.identity, frames=offset, origin=OffsetOrigin.MANUAL)
+    )
+    controller.load_drive(drive)
+    for track in controller.disc.tracks:
+        track.checked = track.number == 1
+    window.show()
+    stages: list[str] = []
+
+    def discover(
+        session: HardwareSession, cancel: CancellationToken, **_kwargs: object
+    ) -> LayoutDiscoveryResult:
+        session.check_media(cancel)
+        stages.append("discover")
+        assert backend.reads == 0
+        if outcome == "unresolved":
+            return LayoutDiscoveryResult(
+                layout, (LayoutIssue(boundary, "Boundary remains unknown"),)
+            )
+
+        # Both a measured audio extension and a measured lack of audio are valid
+        # discovery results. Only the latter may justify the padding policy.
+        at = 0 if offset < 0 else 5
+        if outcome == "unavailable":
+            at = start if offset < 0 else 3
+        resolved = replace(
+            layout,
+            tracks=tuple(
+                replace(
+                    track,
+                    pregap_known=True,
+                    indices=(TrackIndex(0, SectorAddress(at)),),
+                )
+                if track.number == boundary
+                else track
+                for track in layout.tracks
+            ),
+        )
+        return LayoutDiscoveryResult(resolved, ())
+
+    def choose(*_args: object) -> str:
+        stages.append("choose")
+        return str(tmp_path)
+
+    monkeypatch.setattr("openaudiocopy.application.layout.detect_layout", discover)
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", choose)
+    try:
+        controller.execute("catalog_compressed" if compressed else "catalog_wav")
+        discovery = window.active_dialog
+        assert isinstance(discovery, LayoutDiscoveryDialog)
+        qtbot.waitUntil(lambda: window.active_dialog is not discovery)
+        qtbot.wait(20)
+
+        if outcome == "unresolved":
+            assert stages == ["discover"]
+            assert not controller.engine.busy and backend.reads == 0
+            assert "incomplete" in window.profiles.notice.text().lower()
+            return
+
+        assert stages == ["discover", "choose"]
+        progress = window.active_dialog
+        assert isinstance(progress, EngineExtractionDialog)
+        qtbot.waitUntil(lambda: progress.job_result is not None, timeout=15000)
+        result = progress.job_result
+        assert result is not None
+        if outcome == "unavailable" and not fill:
+            assert result.phase == JobPhase.FAILED and not result.outputs
+            return
+
+        assert result.phase == JobPhase.COMPLETED, result.failure
+        assert len(result.outputs) == 1
+        first, end = start * 588 + offset, (start + 3) * 588 + offset
+        expected = backend.raw[first * 4 : end * 4]
+        if outcome == "unavailable":
+            if offset < 0:
+                expected = bytes(47 * 4) + expected[47 * 4 :]
+            else:
+                expected = expected[: -47 * 4] + bytes(47 * 4)
+        path = result.outputs[0].path
+        assert (decode(path) if compressed else read_wave(path)) == expected
+        missing = sum(span.frames for span in result.tracks[0].missing_ranges)
+        assert missing == (47 if outcome == "unavailable" else 0)
+    finally:
+        window.close()
+        qtbot.waitUntil(lambda: not window.isVisible())

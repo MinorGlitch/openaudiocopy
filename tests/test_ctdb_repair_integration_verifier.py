@@ -1,0 +1,316 @@
+"""Independent replacement, encoding and UI lifecycle probes for CTDB repair."""
+
+import os
+import wave
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from core.test_selected_extraction import interval
+from external.test_accuraterip_provider import Transport
+from fixtures.ctdb.repair.helpers import ORIGINAL, RECOVERY, damage, drive, response
+from pytestqt.qtbot import QtBot
+from test_ctdb_repair_integration import setup_repair
+
+from openaudiocopy.application.repair_apply import apply_repair
+from openaudiocopy.application.repair_model import RepairProposal
+from openaudiocopy.application.repair_prepare import assess_repair, prepare_repair
+from openaudiocopy.core.control import CancellationToken, JobCancelled
+from openaudiocopy.core.jobs.model import JobPhase
+from openaudiocopy.core.jobs.runner import ExtractionJob
+from openaudiocopy.core.models.audio import GapPolicy
+from openaudiocopy.core.models.catalog import CatalogSettings
+from openaudiocopy.core.models.disc import TrackIndex
+from openaudiocopy.core.models.encoding import AudioTags, OutputPreset
+from openaudiocopy.core.models.output import OutputMode
+from openaudiocopy.core.models.units import SectorAddress
+from openaudiocopy.core.models.verification import VerificationStatus
+from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
+from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
+from openaudiocopy.external.cache import ResponseCache
+from openaudiocopy.external.ctdb.provider import CTDBProvider
+from openaudiocopy.external.http import Response
+from openaudiocopy.external.resources import FetchMode, ResourceClient
+from openaudiocopy.outputs.replacement import RollbackError
+from openaudiocopy.ui.workflows.engine_extraction import EngineResultsDialog
+
+
+def provider_for(root: Path) -> CTDBProvider:
+    return CTDBProvider(
+        ResourceClient(
+            Transport(Response(200, RECOVERY)), ResponseCache(root / "cache.sqlite")
+        )
+    )
+
+
+@pytest.mark.parametrize("failure_at", [2, 4, 5])
+def test_replacement_failure_rolls_back_audio_cues_and_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_at: int
+) -> None:
+    proposal = setup_repair(tmp_path)
+    directory = proposal.context.plan.output_directory
+    before = {path: path.read_bytes() for path, _hash in proposal.context.file_hashes}
+    original = os.replace
+    calls = 0
+
+    def failing(source: str | Path, destination: str | Path) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == failure_at:
+            raise OSError("simulated replacement failure")
+        original(source, destination)
+
+    monkeypatch.setattr(os, "replace", failing)
+    with pytest.raises(OSError, match="simulated replacement failure"):
+        apply_repair(proposal, CancellationToken())
+    assert all(path.read_bytes() == data for path, data in before.items())
+    assert not (directory / "repair.json").exists()
+    assert not tuple(directory.glob(".repair-stage-*"))
+    assert proposal.context.source.path.exists()
+
+
+def test_cancellation_after_first_replacement_rolls_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proposal = setup_repair(tmp_path)
+    before = {path: path.read_bytes() for path, _hash in proposal.context.file_hashes}
+    original = os.replace
+    cancel = CancellationToken()
+
+    def cancelling(source: str | Path, destination: str | Path) -> None:
+        original(source, destination)
+        cancel.cancel()
+
+    monkeypatch.setattr(os, "replace", cancelling)
+    with pytest.raises(JobCancelled):
+        apply_repair(proposal, cancel)
+    assert all(path.read_bytes() == data for path, data in before.items())
+
+
+def test_rollback_failure_preserves_original_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proposal = setup_repair(tmp_path)
+    first = proposal.context.original.outputs[0].path
+    before = first.read_bytes()
+    original = os.replace
+    calls = 0
+
+    def failing(source: str | Path, destination: str | Path) -> None:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise OSError("simulated failing volume")
+        original(source, destination)
+
+    monkeypatch.setattr(os, "replace", failing)
+    with pytest.raises(RollbackError):
+        apply_repair(proposal, CancellationToken())
+    roots = tuple(proposal.context.plan.output_directory.glob(".repair-stage-*"))
+    assert len(roots) == 1
+    assert (roots[0] / "rollback" / "0").read_bytes() == before
+
+
+@pytest.mark.parametrize("gap", list(GapPolicy))
+@pytest.mark.parametrize("mode", list(OutputMode))
+def test_flac_and_wave_repair_preserve_gap_spans_tags_and_cues(
+    tmp_path: Path, gap: GapPolicy, mode: OutputMode
+) -> None:
+    from encoding.helpers import decode
+
+    from openaudiocopy.encoding.metadata import read_metadata
+
+    source = drive()
+    second = replace(
+        source.layout.tracks[1],
+        indices=(TrackIndex(0, SectorAddress(18)),),
+    )
+    source = VirtualDrive(
+        replace(source.layout, tracks=(source.layout.tracks[0], second)),
+        MemoryPcm(damage()),
+    )
+    xml = tmp_path / "ctdb.xml"
+    xml.write_bytes(response())
+    plan = make_plan(
+        source.info,
+        source.layout,
+        [1, 2],
+        {1: "One", 2: "Two"},
+        tmp_path,
+        ExtractionSettings(
+            use_accuraterip=False,
+            use_ctdb=True,
+            allow_ctdb_repair=True,
+            gap_policy=gap,
+        ),
+        ctdb_file=xml,
+        create_cue=mode in (OutputMode.TRACKS, OutputMode.IMAGE),
+        output_mode=mode,
+        catalog=CatalogSettings(0, 9999, 0, 0) if mode == OutputMode.CATALOG else None,
+        selection=interval(0, source.layout.lead_out)
+        if mode == OutputMode.RANGE
+        else None,
+        encodings=(OutputPreset(),),
+        keep_wave=True,
+        tags=AudioTags(values=(("COMMENT", "First"), ("COMMENT", "Second"))),
+    )
+    result = ExtractionJob(plan, source, CancellationToken()).run()
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    if mode == OutputMode.CATALOG and gap != GapPolicy.PREVIOUS:
+        # Excerpts never read extra canonical audio beyond their output spans.
+        assert result.ctdb[0].status == VerificationStatus.INCOMPLETE
+        assert result.repair_audio is None
+        return
+    provider = provider_for(tmp_path)
+    context = prepare_repair(
+        plan, result, provider, FetchMode.ONLINE, CancellationToken()
+    )
+    proposal = assess_repair(
+        context, 42, provider, FetchMode.ONLINE, CancellationToken()
+    )
+    original_cues = {path: path.read_bytes() for path in result.cue_sheets}
+    outcome = apply_repair(proposal, CancellationToken())
+    assert original_cues == {path: path.read_bytes() for path in result.cue_sheets}
+    for output in outcome.outputs:
+        file = next(
+            f for f in plan.output.files if f.filename == output.source_filename
+        )
+        expected = b"".join(
+            ORIGINAL[span.source.start * 4 : span.source.end * 4] for span in file.spans
+        )
+        if output.path.suffix == ".wav":
+            with wave.open(str(output.path)) as audio:
+                actual = audio.readframes(audio.getnframes())
+        else:
+            actual = decode(output.path)
+            assert [
+                (k, v) for k, v in read_metadata(output.path).tags if k == "COMMENT"
+            ] == [("COMMENT", "First"), ("COMMENT", "Second")]
+        assert actual == expected
+    assert not list(plan.output_directory.rglob("*.pcm"))
+
+
+def test_ui_can_review_apply_and_export_repair_log(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    proposal = setup_repair(tmp_path)
+    context = proposal.context
+    dialog = EngineResultsDialog(
+        context.original,
+        plan=context.plan,
+        provider=provider_for(tmp_path),
+        mode=FetchMode.OFFLINE,
+    )
+    qtbot.addWidget(dialog)
+    dialog.show()
+    panel = dialog.repair_panel
+    assert panel is not None
+    panel.check_repair()
+    qtbot.waitUntil(
+        lambda: (
+            panel.proposal is not None
+            or (not dialog.busy and "available" not in panel.status.text())
+        ),
+        timeout=15000,
+    )
+    assert panel.proposal is not None, panel.status.text()
+    assert panel.apply.isEnabled()
+    panel.apply_repair()
+    qtbot.waitUntil(lambda: not dialog.busy, timeout=15000)
+    assert panel.outcome is not None, panel.status.text()
+    assert panel.outcome.log_path is not None
+    exported = tmp_path / "export.log"
+    dialog.save_log(exported)
+    assert exported.read_bytes() == panel.outcome.log_path.read_bytes()
+    assert "CTDB repair" in dialog.report.toPlainText()
+    dialog.accept()
+    assert not context.source.path.exists()
+
+
+def test_ui_close_during_repair_waits_and_keeps_originals(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    from openaudiocopy.ui.workflows import ctdb_repair
+
+    proposal = setup_repair(tmp_path)
+    context = proposal.context
+    before = {path: path.read_bytes() for path, _hash in context.file_hashes}
+    entered = threading.Event()
+
+    def waiting(
+        _proposal: RepairProposal,
+        cancel: CancellationToken,
+        _progress: object,
+        *,
+        queue: object = None,
+    ) -> None:
+        entered.set()
+        while True:
+            cancel.wait(0.01)
+
+    monkeypatch.setattr(ctdb_repair, "apply_repair", waiting)
+    dialog = EngineResultsDialog(
+        context.original, plan=context.plan, provider=provider_for(tmp_path)
+    )
+    qtbot.addWidget(dialog)
+    dialog.show()
+    assert dialog.repair_panel is not None
+    dialog.repair_panel.proposal = proposal
+    dialog.repair_panel.apply_repair()
+    qtbot.waitUntil(entered.is_set)
+    dialog.close()
+    qtbot.waitUntil(lambda: not dialog.busy)
+    assert not dialog.isVisible()
+    assert all(path.read_bytes() == data for path, data in before.items())
+    assert not context.source.path.exists()
+
+
+def test_repair_preserves_unverified_first_track_pregap(tmp_path: Path) -> None:
+    from fixtures.ctdb.helpers import pcm
+
+    from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
+
+    prefix = pcm(2)
+    layout = DiscLayout(
+        "with-htoa",
+        (
+            DiscTrack(
+                1,
+                SectorAddress(2),
+                SectorAddress(22),
+                indices=(TrackIndex(0, SectorAddress(0)),),
+            ),
+            DiscTrack(2, SectorAddress(22), SectorAddress(135)),
+        ),
+        SectorAddress(135),
+    )
+    source = VirtualDrive(layout, MemoryPcm(prefix + damage()))
+    xml = tmp_path / "ctdb.xml"
+    xml.write_bytes(response())
+    plan = make_plan(
+        source.info,
+        layout,
+        [1, 2],
+        {},
+        tmp_path,
+        ExtractionSettings(
+            use_accuraterip=False, use_ctdb=True, allow_ctdb_repair=True
+        ),
+        ctdb_file=xml,
+        output_mode=OutputMode.IMAGE,
+    )
+    result = ExtractionJob(plan, source, CancellationToken()).run()
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    provider = provider_for(tmp_path)
+    context = prepare_repair(
+        plan, result, provider, FetchMode.ONLINE, CancellationToken()
+    )
+    proposal = assess_repair(
+        context, 42, provider, FetchMode.ONLINE, CancellationToken()
+    )
+    outcome = apply_repair(proposal, CancellationToken())
+    assert len(outcome.outputs) == 1
+    with wave.open(str(outcome.outputs[0].path)) as audio:
+        assert audio.readframes(audio.getnframes()) == prefix + ORIGINAL
