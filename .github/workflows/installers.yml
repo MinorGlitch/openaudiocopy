@@ -1,0 +1,79 @@
+name: Installers
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            os: ubuntu-22.04
+            artifact: linux-x86_64
+          - name: Windows x86_64
+            os: windows-2022
+            artifact: windows-x86_64
+          - name: macOS Apple Silicon
+            os: macos-15
+            artifact: macos-arm64
+          - name: macOS Intel
+            os: macos-15-intel
+            artifact: macos-x86_64
+    env:
+      QT_QPA_PLATFORM: offscreen
+      MACOSX_DEPLOYMENT_TARGET: "14.4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.31"
+          enable-cache: true
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Install Linux build and desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential patchelf flatpak flatpak-builder desktop-file-utils appstream squashfs-tools \
+            libegl1 libopengl0 libgl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libfreetype6 \
+            libpulse0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive -y flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+          desktop-file-validate packaging/linux/io.github.MinorGlitch.OpenAudioCopy.desktop
+      - name: Install locked build environment
+        run: uv sync --locked --group packaging --no-editable --reinstall
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { throw "The runner must provide Inno Setup 6" }
+          uv run --locked --no-sync python scripts/build_installers.py --iscc "$iscc"
+      - name: Build macOS and Linux installers
+        if: runner.os != 'Windows'
+        run: uv run --locked --no-sync python scripts/build_installers.py
+      - name: Verify installed artifacts
+        run: uv run --locked --no-sync python scripts/check_installers.py dist/installers
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenAudioCopy-${{ matrix.artifact }}-${{ github.sha }}
+          path: dist/installers/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
