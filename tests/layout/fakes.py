@@ -1,0 +1,102 @@
+"""Deterministic disc Q, encoded independently with the standard-library CRC."""
+
+import binascii
+from collections.abc import Callable
+from dataclasses import replace
+
+from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackIndex, TrackKind
+from openaudiocopy.core.models.units import SectorAddress, SectorCount
+
+
+def bcd(value: int) -> int:
+    return value // 10 * 16 + value % 10
+
+
+def q_time(sectors: int) -> bytes:
+    return bytes(
+        bcd(part) for part in (sectors // 4500, sectors // 75 % 60, sectors % 75)
+    )
+
+
+def raw_packet(payload: bytes) -> bytes:
+    assert len(payload) == 10
+    packet = payload + (binascii.crc_hqx(payload, 0) ^ 0xFFFF).to_bytes(2, "big")
+    # Non-Q channels deliberately contain ones, to catch accidentally reading P.
+    return bytes(
+        0xBF | (((value >> bit) & 1) << 6)
+        for value in packet
+        for bit in range(7, -1, -1)
+    )
+
+
+def position_q(
+    address: int, track: int, index: int, relative: int, *, data: bool = False
+) -> bytes:
+    return raw_packet(
+        bytes((0x41 if data else 1, bcd(track), bcd(index)))
+        + q_time(relative)
+        + b"\0"
+        + q_time(address + 150)
+    )
+
+
+def track(
+    number: int, start: int, end: int, *indices: tuple[int, int], data: bool = False
+) -> DiscTrack:
+    return DiscTrack(
+        number=number,
+        start=SectorAddress(start),
+        end=SectorAddress(end),
+        indices=tuple(TrackIndex(index, SectorAddress(at)) for index, at in indices),
+        kind=TrackKind.DATA if data else TrackKind.AUDIO,
+    )
+
+
+def example() -> DiscLayout:
+    return DiscLayout(
+        "example",
+        (
+            track(1, 3, 100, (0, 0), (1, 3), (2, 25), (3, 60)),
+            track(2, 100, 180, (0, 95), (1, 100), (2, 140)),
+        ),
+        SectorAddress(180),
+    )
+
+
+class QDisc:
+    def __init__(self, truth: DiscLayout) -> None:
+        self.truth = truth
+        self.layout = replace(
+            truth,
+            tracks=tuple(
+                replace(t, indices=(), pregap_known=False, indices_complete=False)
+                for t in truth.tracks
+            ),
+        )
+        self.requests: list[int] = []
+        self.filter: Callable[[int, bytes], bytes] = lambda address, packet: packet
+
+    def packet(self, address: int) -> bytes:
+        candidates = [
+            item
+            for item in self.truth.tracks
+            if item.pregap_start <= address < item.end
+        ]
+        chosen = candidates[-1]
+        index = 0 if address < chosen.start else 1
+        for item in chosen.indices:
+            if item.position <= address:
+                index = item.number
+        relative = abs(address - chosen.start)
+        return position_q(
+            address, chosen.number, index, relative, data=chosen.kind == TrackKind.DATA
+        )
+
+    def read_subchannel(
+        self, start: SectorAddress, count: SectorCount, cancel: CancellationToken
+    ) -> bytes:
+        cancel.check()
+        assert count == 1
+        self.requests.append(start)
+        return self.filter(start, self.packet(start))
