@@ -1,0 +1,19 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Local development caches
+.work/
+.idea/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.DS_Store
