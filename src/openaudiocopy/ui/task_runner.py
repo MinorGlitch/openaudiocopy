@@ -1,0 +1,115 @@
+"""A cancellable Qt boundary for file work; services remain Qt-independent."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
+from PySide6.QtGui import QCloseEvent
+from PySide6.QtWidgets import QDialog, QWidget
+
+from openaudiocopy.core.control import CancellationToken, JobCancelled
+
+
+@dataclass(frozen=True, slots=True)
+class TaskResult:
+    value: object = None
+    error: str = ""
+    cancelled: bool = False
+
+
+class _Thread(QThread):
+    def __init__(
+        self, operation: Callable[[CancellationToken], object], parent: QObject
+    ) -> None:
+        super().__init__(parent)
+
+        self.operation = operation
+        self.token = CancellationToken()
+        self.result = TaskResult()
+
+    def run(self) -> None:
+        try:
+            self.result = TaskResult(self.operation(self.token))
+        except JobCancelled:
+            self.result = TaskResult(cancelled=True)
+        except Exception as error:
+            self.result = TaskResult(error=str(error))
+
+
+class TaskRunner(QObject):
+    completed = Signal(object)
+
+    def __init__(self, parent: QObject) -> None:
+        super().__init__(parent)
+
+        self._thread: _Thread | None = None
+
+    @property
+    def busy(self) -> bool:
+        return self._thread is not None
+
+    def start(self, operation: Callable[[CancellationToken], object]) -> None:
+        if self.busy:
+            raise RuntimeError("A file operation is already running")
+
+        self._thread = _Thread(operation, self)
+        self._thread.finished.connect(
+            self._finished, Qt.ConnectionType.QueuedConnection
+        )
+        self._thread.start()
+
+    def cancel(self) -> None:
+        if self._thread is not None:
+            self._thread.token.cancel()
+
+    @Slot()
+    def _finished(self) -> None:
+        thread = self._thread
+
+        assert thread is not None
+
+        self._thread = None
+        result = thread.result
+        thread.result = TaskResult()
+        thread.operation = lambda _token: None
+        thread.deleteLater()
+        self.completed.emit(result)
+
+
+class TaskDialog(QDialog):
+    """Closing waits for cancellation and worker cleanup before deleting Qt objects."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+
+        self.runner = TaskRunner(self)
+        self._closing = False
+        self.committing = False
+        self.runner.completed.connect(self._task_finished)
+
+    @property
+    def busy(self) -> bool:
+        return self.runner.busy
+
+    def reject(self) -> None:
+        if self.busy:
+            self._closing = True
+            self.runner.cancel()
+        else:
+            super().reject()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.busy:
+            self.reject()
+            event.ignore()
+        else:
+            super().closeEvent(event)
+
+    def _task_finished(self, result: TaskResult) -> None:
+        if self._closing and (not self.committing or result.error or result.cancelled):
+            super().reject()
+        else:
+            self.task_finished(result)
+
+    def task_finished(self, result: TaskResult) -> None:
+        raise NotImplementedError

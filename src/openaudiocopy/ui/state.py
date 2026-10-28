@@ -1,0 +1,136 @@
+"""Presentation data for the UI. These types do not read or process audio."""
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+from openaudiocopy.core.models.audio import GapPolicy
+from openaudiocopy.core.models.tags import TagValues
+from openaudiocopy.core.models.units import FRAMES_PER_SECTOR, SampleRange
+from openaudiocopy.library.model import Artwork, DiscIdentifier
+
+
+class GapHandling(StrEnum):
+    LEAVE_OUT = "Leave out gaps"
+    PREVIOUS = "Append gaps to previous track"
+    NEXT = "Append gaps to next track"
+
+    @property
+    def policy(self) -> GapPolicy:
+        return {
+            GapHandling.LEAVE_OUT: GapPolicy.LEAVE_OUT,
+            GapHandling.PREVIOUS: GapPolicy.PREVIOUS,
+            GapHandling.NEXT: GapPolicy.NEXT,
+        }[self]
+
+
+@dataclass(slots=True)
+class Track:
+    number: int
+    title: str
+    artist: str = ""
+    composer: str = ""
+    start_frames: int = 0
+    length_frames: int = 0
+    gap_frames: int | None = None
+    checked: bool = True
+    copy_crc: str = ""
+    test_crc: str = ""
+    copy_status: str = ""
+    peak: str = ""
+    extended: str = ""
+    tags: TagValues = ()
+    output_range: SampleRange | None = None
+
+    @property
+    def display_start_frames(self) -> int:
+        if self.output_range is None:
+            return self.start_frames
+        return self.output_range.start // FRAMES_PER_SECTOR
+
+    @property
+    def display_length_frames(self) -> int:
+        if self.output_range is None:
+            return self.length_frames
+        return self.output_range.frames // FRAMES_PER_SECTOR
+
+
+@dataclass(slots=True)
+class Disc:
+    title: str = ""
+    artist: str = ""
+    performer: str = ""
+    conductor: str = ""
+    ensemble: str = ""
+    publisher: str = ""
+    year: str = ""
+    genre: str = ""
+    composer: str = ""
+    comment: str = ""
+    category: str = "misc"
+    various_artists: bool = False
+    upc: str = ""
+    extended: str = ""
+    tags: TagValues = ()
+    first_track: int = 1
+    disc_count: int | None = None
+    disc_number: int | None = None
+    tracks: list[Track] = field(default_factory=list)
+    identifiers: tuple[DiscIdentifier, ...] = ()
+    library_id: str | None = None
+    artwork: tuple[Artwork, ...] = ()
+    metadata_defaults: dict[str, str | int | bool] = field(default_factory=dict)
+
+
+def format_frames(frames: int) -> str:
+    """Display a CD position in minutes, seconds and 75 Hz frames."""
+    seconds, frame = divmod(frames, 75)
+    minutes, second = divmod(seconds, 60)
+    return f"{minutes:02}:{second:02}.{frame:02}"
+
+
+def demo_disc() -> Disc:
+    """Return a fresh, deterministic UI fixture; no real CD or metadata lookup."""
+    titles = (
+        ("First Light", 232),
+        ("Open Water", 284),
+        ("The Long Way Home", 317),
+        ("Small Hours", 198),
+        ("Between Stations", 261),
+        ("Northern Lights", 342),
+        ("After the Rain", 225),
+        ("Still Life", 290),
+        ("Last Train", 253),
+        ("A Quiet Place", 306),
+        ("Daybreak", 278),
+        ("Home Again", 241),
+    )
+
+    tracks: list[Track] = []
+    position = 0
+
+    for number, (title, seconds) in enumerate(titles, 1):
+        tracks.append(
+            Track(
+                number,
+                title,
+                "The Example Ensemble",
+                "A. Example",
+                position,
+                seconds * 75,
+                150 if number == 1 else None,
+            )
+        )
+        position += seconds * 75
+
+    return Disc(
+        title="Open Horizons",
+        artist="The Example Ensemble",
+        performer="",
+        year="2026",
+        genre="Jazz",
+        composer="A. Example",
+        comment="Demonstration data",
+        disc_number=1,
+        disc_count=1,
+        tracks=tracks,
+    )
