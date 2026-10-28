@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.MinorGlitch.OpenAudioCopy</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>OpenAudioCopy</name>
+  <summary>Extract and verify audio CDs</summary>
+  <description>
+    <p>Extract audio CDs to WAV, FLAC or MP3, verify reads with AccurateRip and
+    CUETools DB, and manage disc metadata. An offline virtual CD workspace lets
+    you try extraction and verification without an optical drive.</p>
+  </description>
+  <launchable type="desktop-id">io.github.MinorGlitch.OpenAudioCopy.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+</component>

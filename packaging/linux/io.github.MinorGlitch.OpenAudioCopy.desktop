@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OpenAudioCopy
+Comment=Extract and verify audio CDs
+Exec=openaudiocopy
+Icon=io.github.MinorGlitch.OpenAudioCopy
+Terminal=false
+Categories=AudioVideo;Audio;
+StartupNotify=true
