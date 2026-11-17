@@ -2,15 +2,12 @@
 
 from dataclasses import dataclass
 
+from openaudiocopy.core.devices import ReadRequest
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
 VARIATION_SECTORS = 2
-
-
-@dataclass(frozen=True, slots=True)
-class ReadWindow:
-    start: SectorAddress
-    count: SectorCount
+LEADING_CONTEXT_SECTORS = 2
+TRAILING_CONTEXT_SECTORS = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,7 +19,7 @@ class ReadWindows:
 
     @property
     def left_guard(self) -> int:
-        return 2 if self.align else 0
+        return LEADING_CONTEXT_SECTORS if self.align else 0
 
     @property
     def payload_limit(self) -> int:
@@ -42,14 +39,48 @@ class ReadWindows:
 
     def for_block(
         self, start: SectorAddress, count: SectorCount
-    ) -> tuple[ReadWindow, ...]:
+    ) -> tuple[ReadRequest, ...]:
         first = max(self.available_start, start - self.left_guard)
-        end = min(self.available_end, start + count + (1 if self.align else 0))
+        following = TRAILING_CONTEXT_SECTORS if self.align else 0
+        end = min(self.available_end, start + count + following)
+        return self._vary(first, end)
+
+    def for_recovery(
+        self, start: SectorAddress, count: SectorCount
+    ) -> tuple[ReadRequest, ...]:
+        ordinary = self.for_block(start, count)
+        if self.align or start + count == self.available_end:
+            return ordinary
+
+        # Keep the existing translated starts near the audio boundary. Recovery
+        # needs surrounding samples for ordering even on an accurate-stream drive.
+        variation = min(VARIATION_SECTORS, start - self.available_start)
+        leading = min(
+            LEADING_CONTEXT_SECTORS,
+            start - self.available_start - variation,
+        )
+        first = start - leading
+        end = min(self.available_end, start + count + TRAILING_CONTEXT_SECTORS)
+        if end - first > self.maximum:
+            return ordinary
+
+        guarded = self._vary(first, end)
+        if len({window.start for window in guarded}) < len(
+            {window.start for window in ordinary}
+        ) or len({window.start + window.count for window in guarded}) < len(
+            {window.start + window.count for window in ordinary}
+        ):
+            # Large requests keep their normal geometry until ordinary bounded
+            # subdivision makes room. Do not trade away command variation.
+            return ordinary
+        return guarded
+
+    def _vary(self, first: int, end: int) -> tuple[ReadRequest, ...]:
         room = min(VARIATION_SECTORS, self.maximum - (end - first))
         # Translate the whole window so both edges move. Merely extending its
         # prefix would leave command-end errors at a fixed source position.
         windows = tuple(
-            ReadWindow(
+            ReadRequest(
                 SectorAddress(first - extra),
                 SectorCount(
                     min(self.available_end, end + room - extra) - first + extra
@@ -63,7 +94,7 @@ class ReadWindows:
             # Length variation can still expose size-dependent faults, but
             # cannot substitute for varied starts at an audio boundary.
             windows = tuple(
-                ReadWindow(SectorAddress(first), SectorCount(last - first))
+                ReadRequest(SectorAddress(first), SectorCount(last - first))
                 for last in range(min(self.available_end, end + room), end - 1, -1)
             )
 

@@ -8,10 +8,12 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QProgressBar,
     QPushButton,
     QSpinBox,
+    QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -25,6 +27,7 @@ from openaudiocopy.application.comparison import (
     compare_files,
 )
 from openaudiocopy.core.comparison.model import CompareOptions, Difference, OffsetStatus
+from openaudiocopy.core.models.formats import audio_filter
 from openaudiocopy.core.models.units import SampleRange
 from openaudiocopy.core.playback.model import Playlist
 from openaudiocopy.playback.service import PlaybackService
@@ -37,7 +40,13 @@ if TYPE_CHECKING:
 def _range_text(value: SampleRange | None) -> str:
     if value is None:
         return "—"
-    return f"{value.start:,}–{value.end:,} ({value.frames:,} samples)"
+
+    def stamp(frame: int) -> str:
+        minutes, rest = divmod(frame, 44_100 * 60)
+        return f"{minutes:02d}:{rest / 44_100:06.3f}"
+
+    unit = "sample" if value.frames == 1 else "samples"
+    return f"{stamp(value.start)} · {value.frames:,} {unit}"
 
 
 def _summary(result: FileComparison) -> str:
@@ -98,9 +107,14 @@ class CompareAudioDialog(TaskDialog):
         self.setWindowTitle("Compare Audio Files")
         self.resize(780, 520)
 
-        self.heading = QLabel(f"First: {first.name}\nSecond: {second.name}")
-        self.heading.setToolTip(f"{first}\n{second}")
-        self.heading.setWordWrap(True)
+        self.heading = QWidget()
+        headings = QHBoxLayout(self.heading)
+        headings.setContentsMargins(0, 0, 0, 0)
+        for path in self.paths:
+            label = QLabel(path.name)
+            label.setToolTip(str(path))
+            label.setWordWrap(True)
+            headings.addWidget(label, 1)
         self.detect = QCheckBox("Check for a sample offset")
         self.detect.setChecked(True)
         self.limit = QSpinBox()
@@ -114,43 +128,65 @@ class CompareAudioDialog(TaskDialog):
         self.status.setWordWrap(True)
         self.progress = QProgressBar()
         self.positions = QTreeWidget()
-        self.positions.setHeaderLabels(("Difference", "First file", "Second file"))
+        self.positions.setHeaderLabels(
+            (
+                "First file · Error type",
+                "Position",
+                "Second file · Error type",
+                "Position",
+            )
+        )
+        self.positions.header().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.positions.setRootIsDecorated(False)
         self.positions.setToolTip(
-            "Positions are stereo samples at 44,100 per second. "
-            "End positions are exclusive."
+            "Positions are minutes and seconds. Hover over a row for exact samples."
         )
         self.play_first = QPushButton("Listen to first")
         self.play_second = QPushButton("Listen to second")
+        self.inspect_button = QPushButton("Inspect audio")
         self.stop_button = QPushButton("Stop")
         self.run_button = QPushButton("Compare again")
         self.cancel_button = QPushButton("Cancel comparison")
-        self.close_button = QPushButton("Close")
+        self.close_button = QPushButton("OK")
+        self.options_button = QToolButton()
+        self.options_button.setText("Options")
+        self.options_button.setCheckable(True)
+        self.options = QWidget()
 
-        controls = QHBoxLayout()
+        controls = QHBoxLayout(self.options)
+        controls.setContentsMargins(0, 0, 0, 0)
         controls.addWidget(self.detect)
         controls.addWidget(QLabel("Search limit"))
         controls.addWidget(self.limit)
         controls.addStretch()
         buttons = QHBoxLayout()
-        for button in (self.play_first, self.play_second, self.stop_button):
+        for button in (
+            self.play_first,
+            self.play_second,
+            self.inspect_button,
+            self.stop_button,
+        ):
             buttons.addWidget(button)
         buttons.addStretch()
+        buttons.addWidget(self.options_button)
         for button in (self.run_button, self.cancel_button, self.close_button):
             buttons.addWidget(button)
         layout = QVBoxLayout(self)
         layout.addWidget(self.heading)
-        layout.addLayout(controls)
-        layout.addWidget(self.status)
+        layout.addWidget(self.options)
         layout.addWidget(self.progress)
         layout.addWidget(self.positions, 1)
+        layout.addWidget(self.status)
         layout.addLayout(buttons)
 
+        self.options.hide()
+        self.options_button.toggled.connect(self.options.setVisible)
         self.run_button.clicked.connect(self.compare)
         self.cancel_button.clicked.connect(self.runner.cancel)
         self.close_button.clicked.connect(self.reject)
         self.play_first.clicked.connect(lambda: self.play(second=False))
         self.play_second.clicked.connect(lambda: self.play(second=True))
+        self.inspect_button.clicked.connect(self.inspect_audio)
         self.stop_button.clicked.connect(playback.stop)
         self.positions.itemSelectionChanged.connect(self.refresh)
         self.detect.toggled.connect(self.refresh)
@@ -159,7 +195,7 @@ class CompareAudioDialog(TaskDialog):
         playback.idle.connect(self._released)
         playback.error.connect(self.playback_error)
         self.refresh()
-        QTimer.singleShot(0, self.compare)
+        QTimer.singleShot(0, self, self.compare)
 
     def compare(self) -> None:
         if self.busy or self.playback.busy or self._closing or self._dismissed:
@@ -195,18 +231,25 @@ class CompareAudioDialog(TaskDialog):
             self.status.setText(_summary(self.comparison))
             self.progress.setValue(1000)
             for difference in self.comparison.displayed.regions:
-                QTreeWidgetItem(
+                item = QTreeWidgetItem(
                     self.positions,
                     (
-                        difference.kind.value,
+                        difference.kind.value if difference.first is not None else "—",
                         _range_text(difference.first),
+                        difference.kind.value if difference.second is not None else "—",
                         _range_text(difference.second),
                     ),
                 )
+                for column, region in ((1, difference.first), (3, difference.second)):
+                    if region is not None:
+                        item.setToolTip(
+                            column,
+                            f"Samples {region.start:,}–{region.end:,} "
+                            f"({region.frames:,} samples; end exclusive)",
+                        )
             first = self.positions.topLevelItem(0)
             if first is not None:
                 self.positions.setCurrentItem(first)
-            self.positions.resizeColumnToContents(0)
         else:
             self.progress.setValue(0)
             self.status.setText(
@@ -247,11 +290,57 @@ class CompareAudioDialog(TaskDialog):
         if self.comparison is not None:
             self.status.setText(_summary(self.comparison) + "\nPlayback: " + text)
 
+    def inspect_audio(self) -> None:
+        from openaudiocopy.ui.editor.inspection import ComparisonInspector, show_child
+
+        if self.comparison is None or self.busy or self.playback.busy:
+            return
+        try:
+            self.comparison.first.check_identity()
+            self.comparison.second.check_identity()
+        except (OSError, ValueError) as error:
+            self.status.setText(str(error))
+            return
+        difference = self.selected()
+        offset = (
+            self.comparison.offset.frames
+            if self.comparison.offset.status == OffsetStatus.FOUND
+            else None
+        )
+        dialog = ComparisonInspector(
+            *self.paths,
+            self.playback,
+            self,
+            offset=offset,
+            selection=difference.first if difference else None,
+        )
+        show_child(dialog, self)
+
     def refresh(self) -> None:
-        available = not self.busy and not self.playback.busy and not self._dismissed
+        running = self.busy
+        self.progress.setVisible(running)
+        self.positions.setVisible(not running)
+        self.cancel_button.setVisible(running)
+        self.close_button.setVisible(not running)
+        for button in (
+            self.play_first,
+            self.play_second,
+            self.inspect_button,
+            self.stop_button,
+            self.run_button,
+            self.options_button,
+        ):
+            button.setVisible(not running)
+        self.options.setVisible(not running and self.options_button.isChecked())
+        if running:
+            self.resize(680, 170)
+        elif self.height() < 420:
+            self.resize(780, 480)
+        available = not running and not self.playback.busy and not self._dismissed
         self.detect.setEnabled(available)
         self.limit.setEnabled(available and self.detect.isChecked())
         self.run_button.setEnabled(available)
+        self.inspect_button.setEnabled(available and self.comparison is not None)
         self.cancel_button.setEnabled(self.busy)
         self.stop_button.setEnabled(self.playback.busy)
         selected = self.selected()
@@ -285,12 +374,12 @@ class CompareAudioDialog(TaskDialog):
 
 def show_comparison(controller: WindowController) -> None:
     window = controller.window
-    if window.closing or controller.engine.busy or window.active_dialog is not None:
+    if window.closing or controller.workspaces.busy or window.active_dialog is not None:
         return
     if controller.playback.handoff(lambda: show_comparison(controller)):
         return
     first, _ = QFileDialog.getOpenFileName(
-        window, "Select first audio file", "", "Audio files (*.wav *.wave *.flac *.mp3)"
+        window, "Select first audio file", "", audio_filter()
     )
     if not first or window.closing:
         return
@@ -298,7 +387,7 @@ def show_comparison(controller: WindowController) -> None:
         window,
         "Select second audio file",
         str(Path(first).parent),
-        "Audio files (*.wav *.wave *.flac *.mp3)",
+        audio_filter(),
     )
     if not second or window.closing:
         return

@@ -4,10 +4,10 @@ import wave
 from pathlib import Path
 
 import pytest
+from recovery.jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackIndex
 from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.models.recovery import ReadMode, RecoveryQuality, SecureSettings
@@ -52,7 +52,7 @@ def test_range_inside_next_pregap_uses_resolved_toc_ownership(tmp_path: Path) ->
             SampleFramePosition(4 * 588), SampleFramePosition(6 * 588)
         ),
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert [track.number for track in result.tracks] == [1]
     with wave.open(str(result.outputs[0].path)) as stream:
@@ -94,7 +94,7 @@ def test_failed_index_log_preserves_and_bounds_suspicious_positions(
         ),
         output_mode=OutputMode.INDICES,
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.FAILED
     assert result.tracks[0].recovery.unresolved_ranges
     assert result.log_path is not None

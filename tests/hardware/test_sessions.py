@@ -15,7 +15,7 @@ from openaudiocopy.core.models.recovery import ReadMode, SecureSettings
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.devices.hardware import HardwareService
-from openaudiocopy.devices.hardware.contracts import AudioTransfer
+from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 
 from .fakes import FakeBackend, FakeConnection, full_toc
 
@@ -40,7 +40,7 @@ def test_loading_and_duplicate_views_share_a_session_lock() -> None:
             SectorAddress(3), SectorCount(2), token, c2=True, bypass_cache=True
         )
         assert block.pcm == backend.raw[3 * 2352 : 5 * 2352]
-        assert block.c2_errors == bytes(2 * 588)
+        assert block.c2_masks == bytes(2 * 588)
         assert block.fresh and block.acquisition_id == 1
 
     with pytest.raises(DeviceError) as caught:
@@ -154,7 +154,7 @@ def test_unknown_cache_freshness_never_becomes_an_independent_vote(
             session.read(SectorAddress(0), SectorCount(1), token)
         assert caught.value.code == DeviceErrorCode.INVALID_RESPONSE
 
-    with pytest.raises(ValueError, match="independent audio"):
+    with pytest.raises(ValueError, match="confirmed cache handling"):
         make_plan(
             drive.info,
             drive.layout,

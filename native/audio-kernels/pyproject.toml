@@ -8,9 +8,9 @@ version = "0.1.0"
 description = "Portable block arithmetic for OpenAudioCopy"
 authors = [{ name = "Alex Stoyanov" }]
 license = "GPL-3.0-only"
-license-files = ["LICENSE", "python/openaudiocopy_kernels/licenses/PYBIND11.txt"]
+license-files = ["LICENSE", "python/openaudiocopy_kernels/licenses/*.txt"]
 requires-python = ">=3.14"
 
 [tool.scikit-build]
 wheel.packages = ["python/openaudiocopy_kernels"]
-sdist.include = ["src/**", "tests/**", "CMakeLists.txt"]
+sdist.include = ["src/**", "vendor/**", "tests/**", "CMakeLists.txt"]

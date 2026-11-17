@@ -138,9 +138,7 @@ def header_lines(result: JobResult) -> list[str]:
     lines += _fields(reading, width=24) + [""]
     fields = [
         ("Read offset correction", str(settings.read_offset_frames)),
-        # The current reading pipeline clips to the available audio interval;
-        # the saved, unimplemented overread preference does not change that.
-        ("Overread into Lead-In and Lead-Out", "No"),
+        ("Overread into Lead-In and Lead-Out", "Yes" if settings.overread else "No"),
         (
             "Fill up missing offset samples with silence",
             "Yes" if settings.missing_samples == MissingSamples.PAD_SILENCE else "No",

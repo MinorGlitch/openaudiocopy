@@ -1,9 +1,11 @@
-"""Checksum results describe their audio, purpose and provenance separately."""
+"""Checksum results describe their audio, purpose and source separately."""
 
 import hashlib
 import json
 from dataclasses import asdict, dataclass
 from enum import StrEnum
+
+from openaudiocopy.persistence.records import require_record_fields
 
 
 class ChecksumAlgorithm(StrEnum):
@@ -185,11 +187,13 @@ def result_from_dict(data: object) -> ChecksumResult:
     if not isinstance(data, dict):
         raise ValueError("Invalid checksum result")
 
+    require_record_fields(ChecksumResult, data)
     values = dict(data)
     definition = values["definition"]
     if not isinstance(definition, dict):
         raise ValueError("Missing checksum definition")
 
+    require_record_fields(ChecksumDefinition, definition)
     values["definition"] = ChecksumDefinition(
         ChecksumAlgorithm(definition["algorithm"]),
         ZeroSamples(definition["zero_samples"]),
@@ -201,6 +205,7 @@ def result_from_dict(data: object) -> ChecksumResult:
         if not isinstance(coverage, dict):
             raise ValueError("Invalid checksum coverage")
 
+        require_record_fields(PcmCoverage, coverage)
         values["coverage"] = PcmCoverage(**coverage)
 
     values["purpose"] = ChecksumPurpose(values["purpose"])

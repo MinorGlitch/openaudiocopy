@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
 )
 
 from openaudiocopy.metadata.providers import PROVIDERS, provider_info
-from openaudiocopy.ui.availability import mark_unimplemented
 from openaudiocopy.ui.icons import icon
 
 from .metadata_button import MetadataButton
@@ -33,9 +32,7 @@ class DrivePanel(QWidget):
         self.selector = QComboBox()
         self.selector.setAccessibleName("CD drive")
         self.selector.addItem("No CD drive connected")
-        self.selector.setToolTip(
-            "Choose EAC → Load Audio CD… to select an optical drive."
-        )
+        self.selector.setToolTip("Choose an optical drive")
         layout.addWidget(self.selector)
 
         transport = QHBoxLayout()
@@ -62,12 +59,6 @@ class DrivePanel(QWidget):
             button.setIconSize(QSize(19, 19))
             button.setFixedSize(31, 30)
 
-            if name == "eject":
-                mark_unimplemented(
-                    button,
-                    "Removes the loaded source only. "
-                    "Physical ejection is not implemented.",
-                )
             if name in ("pause", "rewind", "forward"):
                 button.setCheckable(True)
 
@@ -118,9 +109,5 @@ class DrivePanel(QWidget):
         self.provider_actions[identifier].setChecked(True)
 
     def set_disc_available(self, available: bool) -> None:
-        self.selector.setItemText(
-            0, "Demonstration CD drive" if available else "No CD drive connected"
-        )
-
         for button in self.buttons.values():
             button.setEnabled(available)

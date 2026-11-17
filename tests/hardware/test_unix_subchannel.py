@@ -26,6 +26,13 @@ def _raw_blocks(start: int, count: int) -> bytes:
     )
 
 
+def _sectors_with_subchannels(start: int, count: int) -> bytes:
+    return b"".join(
+        b"\xff" * 2352 + _raw_blocks(sector, 1)
+        for sector in range(start, start + count)
+    )
+
+
 def test_linux_reads_only_raw_pw_and_splits_at_the_adapter_byte_limit() -> None:
     requests: list[tuple[int, int]] = []
 
@@ -57,13 +64,13 @@ def test_macos_uses_selected_subchannel_stride_and_preserves_raw_bytes() -> None
     def ioctl(fd: int, code: int, payload: bytearray) -> None:
         assert fd == 42 and code == READ_CD
         request = ReadRequest.from_buffer(payload)
-        assert request.sector_area == 1 and request.sector_type == 0
+        assert request.sector_area == 0xF9 and request.sector_type == 0
         assert not any(request.reserved)
-        assert request.offset % 96 == 0 and request.buffer_length % 96 == 0
+        assert request.offset % 2448 == 0 and request.buffer_length % 2448 == 0
         # Emulate IOCDMedia's selected-area addressing independently of input LBA.
-        start, count = request.offset // 96, request.buffer_length // 96
+        start, count = request.offset // 2448, request.buffer_length // 2448
         assert start == 900 and count == 64
-        raw = _raw_blocks(start, count)
+        raw = _sectors_with_subchannels(start, count)
         ctypes.memmove(request.buffer, raw, len(raw))
 
     native = MacOSCd(42, ioctl)
@@ -91,15 +98,19 @@ def _native(
 
 
 @pytest.mark.parametrize("platform", ["linux", "macos"])
-@pytest.mark.parametrize("actual", [0, 95, 97])
+@pytest.mark.parametrize("length_delta", [None, -1, 1])
 def test_subchannel_rejects_partial_and_oversized_transfers(
-    platform: str, actual: int
+    platform: str, length_delta: int | None
 ) -> None:
     def respond(request: SgRequest | ReadRequest) -> None:
         if isinstance(request, SgRequest):
-            request.residual = request.data_length - actual
+            request.residual = (
+                request.data_length if length_delta is None else -length_delta
+            )
         else:
-            request.buffer_length = actual
+            request.buffer_length = (
+                0 if length_delta is None else request.buffer_length + length_delta
+            )
 
     with pytest.raises(DeviceError) as caught:
         _native(platform, respond).subchannel(
@@ -111,7 +122,7 @@ def test_subchannel_rejects_partial_and_oversized_transfers(
 @pytest.mark.parametrize("platform", ["linux", "macos"])
 @pytest.mark.parametrize(
     ("start", "count"),
-    [(-1, 1), (0, 0), (0, 65), (0x100000000, 1), (0xFFFFFFFF, 2)],
+    [(-151, 1), (0, 0), (0, 65), (0x100000000, 1), (0xFFFFFFFF, 2)],
 )
 def test_invalid_native_subchannel_ranges_never_issue_io(
     platform: str, start: int, count: int
@@ -134,9 +145,12 @@ def test_final_lba_does_not_overflow_native_address(platform: str) -> None:
             assert command[2:9] == b"\xff\xff\xff\xff\x00\x00\x01"
             buffer = request.data
         else:
-            assert request.offset == 0xFFFFFFFF * 96
+            assert request.offset == 0xFFFFFFFF * 2448
             buffer = request.buffer
-        ctypes.memmove(buffer, bytes(range(96)), 96)
+        data = bytes(range(96))
+        if platform == "macos":
+            data = bytes(2352) + data
+        ctypes.memmove(buffer, data, len(data))
 
     result = _native(platform, respond).subchannel(
         SectorAddress(0xFFFFFFFF), SectorCount(1), CancellationToken()
@@ -186,8 +200,8 @@ def test_unsupported_raw_subchannels_are_explicit(platform: str) -> None:
 def test_macos_connection_forwards_subchannel_data() -> None:
     def ioctl(_fd: int, _code: int, payload: bytearray) -> None:
         request = ReadRequest.from_buffer(payload)
-        assert request.offset == 900 * 96 and request.buffer_length == 192
-        raw = _raw_blocks(900, 2)
+        assert request.offset == 900 * 2448 and request.buffer_length == 2 * 2448
+        raw = _sectors_with_subchannels(900, 2)
         ctypes.memmove(request.buffer, raw, len(raw))
 
     drive = RegistryDrive("macos:90", "Reader", "disk7", "200")

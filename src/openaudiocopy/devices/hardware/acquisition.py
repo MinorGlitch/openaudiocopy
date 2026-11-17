@@ -1,16 +1,110 @@
 """Execute configured cache handling; recovery decisions remain in the core."""
 
+import logging
+import time
 from collections.abc import Callable
 from dataclasses import replace
+from typing import Literal
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.devices import (
+    CachePreparationError,
+    DeviceError,
+    DeviceErrorCode,
+    ReadBlock,
+)
 from openaudiocopy.core.models.disc import DiscLayout
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
 from .audio import decode_audio
-from .cache import SectorRead, displacement_reads
+from .cache import CachePlanner, CacheReadTiming, SectorRead
 from .capabilities import CacheMethod, CacheRule
-from .contracts import AudioTransfer, HardwareConnection
+from .interfaces import AudioTransfer, EdgeConnection, HardwareConnection
+
+logger = logging.getLogger(__name__)
+
+
+def read_transfer(
+    connection: HardwareConnection,
+    start: SectorAddress,
+    count: SectorCount,
+    cancel: CancellationToken,
+    *,
+    bypass_cache: bool,
+    c2: bool,
+    edge: bool,
+    purpose: Literal["audio", "cache"] = "audio",
+) -> AudioTransfer:
+    read = connection.read_audio
+    # Geometry is authorized by the owning session (or displacement planner).
+    # Known negative INDEX 00 audio also requires a signed native command.
+    if edge or start < 0:
+        if not isinstance(connection, EdgeConnection):
+            raise DeviceError(
+                DeviceErrorCode.UNSUPPORTED, "Adapter has no edge-read command"
+            )
+        read = connection.read_edge_audio
+    details = {
+        "read_purpose": purpose,
+        "start_sector": start,
+        "sector_count": count,
+        "c2": c2,
+    }
+    logger.debug("Drive read started", extra={**details, "read_event": "started"})
+    began = time.monotonic()
+    try:
+        transfer = read(start, count, cancel, bypass_cache=bypass_cache, c2=c2)
+    except BaseException as error:
+        code = (
+            error.code.value if isinstance(error, DeviceError) else type(error).__name__
+        )
+        logger.log(
+            logging.WARNING if isinstance(error, DeviceError) else logging.DEBUG,
+            "Drive %s read failed at sector %s (%s sectors): %s",
+            purpose,
+            start,
+            count,
+            error,
+            extra={
+                **details,
+                "read_event": "failed",
+                "elapsed_seconds": time.monotonic() - began,
+                "error_code": code,
+            },
+        )
+        raise
+    logger.debug(
+        "Drive read returned",
+        extra={
+            **details,
+            "read_event": "returned",
+            "elapsed_seconds": time.monotonic() - began,
+            "response_bytes": len(transfer.data),
+        },
+    )
+    return transfer
+
+
+def record_audio_result(block: ReadBlock, seconds: float) -> ReadBlock:
+    """Report validated acquisition cost and C2 evidence, never accept audio."""
+    if logger.isEnabledFor(logging.DEBUG):
+        marked = None
+        if block.c2_masks is not None:
+            marked = len(block.c2_masks) - block.c2_masks.count(0)
+        logger.debug(
+            "Drive audio validated",
+            extra={
+                "read_event": "audio_validated",
+                "read_purpose": "audio",
+                "start_sector": block.start,
+                "sector_count": len(block.pcm) // 2352,
+                "acquisition_id": block.acquisition_id,
+                "fresh": block.fresh,
+                "c2_marked_frames": marked,
+                "acquisition_seconds": seconds,
+            },
+        )
+    return block
 
 
 def acquire(
@@ -24,26 +118,114 @@ def acquire(
     *,
     bypass_cache: bool,
     c2: bool,
+    edge: bool = False,
+    cache_planner: CachePlanner,
+    clock: Callable[[], float],
 ) -> AudioTransfer:
     fresh = rule.method == CacheMethod.UNCACHED
     if bypass_cache and rule.method == CacheMethod.DISPLACE:
-        reads = displacement_reads(
-            layout, SectorRead(start, count), rule, connection.info.max_read_sectors
+        displace(
+            connection,
+            layout,
+            rule,
+            SectorRead(start, count),
+            cancel,
+            check_media,
+            allow_edges=edge,
+            cache_planner=cache_planner,
+            clock=clock,
         )
-        for read in reads:
-            cancel.check()
-            transfer = connection.read_audio(
-                read.start, read.count, cancel, bypass_cache=False, c2=False
-            )
-            check_media(cancel)
-            decode_audio(transfer, read.count, c2=False)
         fresh = True
 
     cancel.check()
-    transfer = connection.read_audio(start, count, cancel, bypass_cache=False, c2=c2)
+    transfer = read_transfer(
+        connection, start, count, cancel, bypass_cache=False, c2=c2, edge=edge
+    )
     cancel.check()
     # The owning session checks media and decodes the target once, before it
     # assigns an acquisition ID. Displacement transfers are validated above.
     # Completed displacement is relevant only to this acquisition. Never retain
     # a "cache flushed" flag for later requests or retry after a partial flush.
     return replace(transfer, fresh=fresh)
+
+
+def displace(
+    connection: HardwareConnection,
+    layout: DiscLayout,
+    rule: CacheRule,
+    target: SectorRead,
+    cancel: CancellationToken,
+    check_media: Callable[[CancellationToken], None],
+    *,
+    allow_edges: bool = False,
+    cache_planner: CachePlanner,
+    clock: Callable[[], float],
+) -> None:
+    plan = cache_planner.plan(
+        layout,
+        target,
+        rule,
+        connection.info.max_read_sectors,
+        allow_edges=allow_edges,
+    )
+    if plan.window is not None:
+        logger.debug(
+            "Cache clearing planned",
+            extra={
+                "read_event": "cache_plan",
+                "read_purpose": "cache",
+                "start_sector": plan.window.start,
+                "sector_count": plan.window.count,
+                "target_start_sector": target.start,
+                "target_sector_count": target.count,
+                "clearing_commands": len(plan.reads),
+                "known_readable_window": plan.known_readable,
+                "estimated_clearing_seconds": plan.estimated_seconds,
+            },
+        )
+    timings = []
+    for read in plan.reads:
+        cancel.check()
+        try:
+            began = clock()
+            transfer = read_transfer(
+                connection,
+                read.start,
+                read.count,
+                cancel,
+                bypass_cache=False,
+                c2=False,
+                edge=False,
+                purpose="cache",
+            )
+            elapsed = clock() - began
+            check_media(cancel)
+            decode_audio(transfer, read.count, c2=False)
+            timings.append(CacheReadTiming(read=read, seconds=elapsed))
+        except DeviceError as error:
+            logger.warning(
+                "Cache preparation failed at sector %s (%s sectors): %s",
+                read.start,
+                read.count,
+                error,
+                extra={
+                    "read_event": "cache_preparation_failed",
+                    "read_purpose": "cache",
+                    "start_sector": read.start,
+                    "sector_count": read.count,
+                    "error_code": error.code.value,
+                },
+            )
+            if error.code in (
+                DeviceErrorCode.READ_FAILED,
+                DeviceErrorCode.TIMEOUT,
+            ):
+                cache_planner.failed(read)
+                raise CachePreparationError(error, read.start, read.count) from error
+            # This attempt failed. A later attempt must clear a complete window;
+            # no successful prefix of this sequence establishes freshness.
+            raise
+
+    cancel.check()
+    if plan.window is not None:
+        cache_planner.completed(plan.window, tuple(timings))

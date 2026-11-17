@@ -10,6 +10,7 @@ from openaudiocopy.library.model import (
     TrackRecord,
 )
 from openaudiocopy.metadata.models import (
+    ArtworkSource,
     MetadataCandidate,
     ReleaseDetails,
     ReleaseLabel,
@@ -138,6 +139,7 @@ def parse_candidates(data: bytes, layout: DiscLayout) -> tuple[MetadataCandidate
                     source="MusicBrainz",
                     description=text(release.get("disambiguation")),
                     release_id=identifier,
+                    artwork_sources=(ArtworkSource("coverartarchive", identifier),),
                     medium=position,
                     details=ReleaseDetails(
                         date=text(release.get("date")),

@@ -1,4 +1,4 @@
-"""Audio workflow views; audio processing is deliberately not implemented."""
+"""Workflow views and the isolated previews retained from the first UI milestone."""
 
 from .accuraterip import AccurateRipSubmissionDialog
 from .analyzing import AnalyzingDialog

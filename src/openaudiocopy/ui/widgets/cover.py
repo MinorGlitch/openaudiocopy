@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from openaudiocopy.ui.availability import mark_unimplemented
+from openaudiocopy.application.track_numbering import MAX_FIRST_TRACK
 from openaudiocopy.ui.state import Disc
 
 
@@ -58,15 +58,11 @@ class CoverPanel(QWidget):
         layout.addSpacing(15)
 
         self.first_track = QSpinBox()
-        self.first_track.setRange(1, 65535)
+        self.first_track.setRange(1, MAX_FIRST_TRACK)
         self.first_track.setAccessibleName("First track number")
 
         self.continue_number = QPushButton("Continue from last track number")
         self.continue_number.setEnabled(False)
-        mark_unimplemented(
-            self.continue_number,
-            "Not implemented: continuing numbering after extraction.",
-        )
 
         self.disc_count = QSpinBox()
         self.disc_count.setRange(0, 65535)

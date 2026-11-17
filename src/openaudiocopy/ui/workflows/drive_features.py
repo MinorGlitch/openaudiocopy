@@ -12,12 +12,14 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
 from openaudiocopy.devices.hardware.detection.model import (
+    DetectionProgress,
     DriveDetection,
     DriveOptions,
     DriveRecord,
@@ -27,23 +29,27 @@ from openaudiocopy.devices.hardware.detection.run import detect
 from openaudiocopy.devices.hardware.detection.store import CapabilityStore
 from openaudiocopy.devices.hardware.detection.strategy import configure
 from openaudiocopy.devices.hardware.drive import HardwareDrive
+from openaudiocopy.ui.drive_detection import progress_text
 from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
 
 from .drive_feature_details import DriveFeatureDetailsDialog
 
 
 class DriveFeaturesDialog(TaskDialog):
-    phase = Signal(str)
+    phase = Signal(object)
 
     def __init__(
         self,
         drive: HardwareDrive,
         store: CapabilityStore,
         parent: QWidget | None = None,
+        *,
+        restore_speed: int | None = None,
     ) -> None:
         super().__init__(parent)
         self.drive = drive
         self.store = store
+        self.restore_speed = restore_speed
         self.record: DriveRecord | None = None
         self.configured_drive: HardwareDrive | None = None
         self._choices = DriveOptions()
@@ -81,6 +87,9 @@ class DriveFeaturesDialog(TaskDialog):
         self.status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status.setWordWrap(True)
         self.status.setMinimumHeight(self.fontMetrics().lineSpacing() * 2)
+        self.activity = QProgressBar()
+        self.activity.setRange(0, 0)
+        self.activity.setTextVisible(False)
         self.wait_notice = QLabel("Avoid heavy computer use during detection.")
         self.wait_notice.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.wait_notice.setWordWrap(True)
@@ -118,6 +127,7 @@ class DriveFeaturesDialog(TaskDialog):
         layout.addLayout(results)
         layout.addSpacing(4)
         layout.addWidget(self.status)
+        layout.addWidget(self.activity)
         layout.addWidget(self.wait_notice)
         layout.addSpacing(6)
         layout.addWidget(QLabel("Information:"))
@@ -143,6 +153,7 @@ class DriveFeaturesDialog(TaskDialog):
         self._controls()
 
     def _controls(self) -> None:
+        self.activity.setVisible(self.busy)
         self.detect_button.setEnabled(not self.busy)
         self.details_button.setEnabled(not self.busy and self.record is not None)
         self.apply_button.setEnabled(
@@ -170,8 +181,9 @@ class DriveFeaturesDialog(TaskDialog):
             )
             value.setToolTip(finding.reason)
 
-    def _phase_changed(self, phase: str) -> None:
-        self.status.setText(f"{phase}…")
+    def _phase_changed(self, update: DetectionProgress) -> None:
+        if self.busy and not self._closing:
+            self.status.setText(progress_text(update))
 
     def show_details(self) -> DriveFeatureDetailsDialog | None:
         if self.busy or self.record is None:
@@ -206,7 +218,12 @@ class DriveFeaturesDialog(TaskDialog):
         self.status.setText("Please wait! Detection may take a few minutes.")
         self.wait_notice.setText("Avoid heavy computer use during detection.")
         self.runner.start(
-            lambda cancel: detect(self.drive, cancel, progress=self.phase.emit)
+            lambda cancel: detect(
+                self.drive,
+                cancel,
+                progress=self.phase.emit,
+                restore_speed=self.restore_speed,
+            )
         )
         self._controls()
 

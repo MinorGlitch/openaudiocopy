@@ -1,6 +1,6 @@
 """Read-result fields retain their declared scope across combined processing.
 
-The scalar PCM oracle is independent of the production processing functions.
+The scalar PCM reference is independent of the production processing functions.
 See docs/EXTRACTION_LOGS.md for the source and output checksum fields.
 """
 
@@ -121,7 +121,7 @@ def test_combined_catalog_trim_normalization_logs_retained_read_values(
 
 
 def test_scalar_reference_has_stable_independent_checksums() -> None:
-    """Freeze fixture identity without asking the implementation for an oracle."""
+    """Freeze fixture checksums independently of the production implementation."""
     assert crc(SOURCE) == "C056E892"
     assert crc(RETAINED) == "E31F66AB"
     assert crc(expected_output()) == "796121A8"

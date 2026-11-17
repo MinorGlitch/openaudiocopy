@@ -1,15 +1,15 @@
-"""Test success includes file processing, while original read evidence survives."""
+"""Test success includes file processing, while original read results survives."""
 
 from pathlib import Path
 
 import pytest
 from core.test_selected_extraction import indexed_drive
 from core.test_silence_trimming import trim_drive
+from recovery.jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress, PassStatus
 from openaudiocopy.core.jobs.reading import DiscardAudio
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.normalization import NormalizationSettings
 from openaudiocopy.core.models.operation import ExtractionOperation
@@ -61,7 +61,7 @@ def test_test_log_requires_completed_processing(
 
         monkeypatch.setattr(DiscardAudio, "write", fail_processed_output)
 
-    result = ExtractionJob(plan, drive, cancel, progress).run()
+    result = start_job(plan, drive, cancel, progress)
 
     read = result.tracks[0].passes[0]
     assert read.status == PassStatus.COMPLETE and read.digest is not None
@@ -110,7 +110,7 @@ def test_later_processing_cancellation_keeps_completed_track_success(
         if event.phase == JobPhase.TRIMMING and event.track_number == 2:
             cancel.cancel()
 
-    result = ExtractionJob(plan, drive, cancel, progress).run()
+    result = start_job(plan, drive, cancel, progress)
 
     assert result.phase == JobPhase.CANCELLED
     assert result.log_path is not None

@@ -3,8 +3,14 @@
 from pathlib import Path
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.extraction.conflicts import ReadConflicts
 from openaudiocopy.core.jobs.model import JobPhase, JobResult
-from openaudiocopy.core.models.units import SampleFramePosition, SampleRange
+from openaudiocopy.core.models.operation import ReadPass
+from openaudiocopy.core.models.units import (
+    SampleFrameOffset,
+    SampleFramePosition,
+    SampleRange,
+)
 from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.core.repair.ctdb.analysis import analyze
 from openaudiocopy.core.repair.ctdb.records import MAX_RECOVERY_BYTES, parse_recovery
@@ -53,10 +59,16 @@ def prepare_repair(
         SampleFramePosition((disc.start_sector + disc.sectors) * 588),
     )
     for block in blocks(result.repair_audio, cancel):
-        canonical = block.within(extent)
-        if canonical is not None:
-            audio.update(canonical.start, canonical.pcm, observed=canonical.observed)
-    paths = tuple(item.path for item in result.outputs) + result.cue_sheets
+        program_block = block.within(extent)
+        if program_block is not None:
+            audio.update(
+                program_block.start, program_block.pcm, observed=program_block.observed
+            )
+    paths = (
+        tuple(item.path for item in result.outputs)
+        + result.cue_sheets
+        + result.playlists
+    )
     if not paths or any(
         not path.is_relative_to(plan.output_directory) for path in paths
     ):
@@ -67,7 +79,46 @@ def prepare_repair(
     if result.log_path is not None:
         paths += (result.log_path,)
     hashes = tuple((path, file_sha256(path, cancel)) for path in dict.fromkeys(paths))
-    return RepairContext(plan, result, result.repair_audio, audio, database, hashes)
+    conflicts = ReadConflicts()
+    precise = ReadConflicts()
+    correction = SampleFrameOffset(-plan.settings.read_offset_frames)
+    requested = {track.source.number: plan.read_range(track) for track in plan.tracks}
+    for track in result.tracks:
+        copied = track.pass_result(ReadPass.COPY)
+        if copied is None:
+            continue
+        reports = [copied.recovery]
+        reports.extend(
+            read.recovery
+            for attempt in result.database_recovery
+            for read in attempt.reads
+            if read.track == track.number
+        )
+        wanted = requested[track.number]
+        for report in reports:
+            for ranges, positioned in (
+                (report.conflicting_read_ranges, True),
+                (report.conflicting_order_ranges, False),
+            ):
+                for raw in ranges:
+                    corrected = raw.shifted(correction)
+                    first = max(corrected.start, wanted.start, extent.start)
+                    last = min(corrected.end, wanted.end, extent.end)
+                    if first < last:
+                        interval = (SampleRange(first, last),)
+                        conflicts.include(interval)
+                        if positioned:
+                            precise.include(interval)
+    return RepairContext(
+        plan=plan,
+        original=result,
+        source=result.repair_audio,
+        audio=audio,
+        database=database,
+        file_hashes=hashes,
+        erasures=tuple(precise.ranges),
+        uncertain=tuple(conflicts.ranges),
+    )
 
 
 def assess_repair(
@@ -89,4 +140,11 @@ def assess_repair(
     else:
         with recovery_file.open("rb") as stream:
             recovery = parse_recovery(stream.read(MAX_RECOVERY_BYTES + 1), entry)
-    return RepairProposal(context, analyze(context.audio, recovery, cancel), recovery)
+    repair = analyze(
+        context.audio,
+        recovery,
+        cancel,
+        erasures=context.erasures,
+        uncertain=context.uncertain,
+    )
+    return RepairProposal(context, repair, recovery)

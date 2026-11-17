@@ -38,7 +38,7 @@ def test_f3_discovers_then_analyses_all_tracks_without_changing_metadata(
     def forbidden(*_args: object, **_kwargs: object) -> None:
         pytest.fail("Gap analysis attempted network access")
 
-    monkeypatch.setattr(HttpxTransport, "get", forbidden)
+    monkeypatch.setattr(HttpxTransport, "send", forbidden)
     window = MainWindow(settings=Preferences(tmp_path / "current.cfg"))
     qtbot.addWidget(window)
     window.show()
@@ -312,13 +312,8 @@ def test_f3_discovers_data_boundary_needed_for_known_audio_gap(
     assert dialog.analysis is not None
     assert len(dialog.analysis.gaps) == 1
     result = dialog.analysis.gaps[0]
-    if boundary_found:
-        assert result.status == GapStatus.SILENT
-        assert result.measurement is not None and result.measurement.complete
-        assert result.measurement.observed_frames == 1176
-        assert result.measurement.silent_frames == 1176
-    else:
-        assert result.status == GapStatus.INCONCLUSIVE
-        assert result.measurement is None
-        assert backend.reads == 0
+    assert result.status == GapStatus.SILENT
+    assert result.measurement is not None and result.measurement.complete
+    assert result.measurement.observed_frames == 1176
+    assert result.measurement.silent_frames == 1176
     dialog.reject()

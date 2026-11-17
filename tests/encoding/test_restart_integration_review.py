@@ -7,11 +7,11 @@ from pathlib import Path
 import pytest
 from external.test_accuraterip_provider import Transport
 from fixtures.ctdb.repair.helpers import RECOVERY, drive, response
+from recovery.jobs import start_job
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.application.repair_prepare import assess_repair, prepare_repair
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.encoding import OutputPreset
 from openaudiocopy.core.pcm.checksums import PcmDigest
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
@@ -46,7 +46,7 @@ def test_refused_repair_discard_preserves_tasks_until_owned_root_returns(
         encodings=(OutputPreset(),),
         keep_wave=True,
     )
-    original = ExtractionJob(plan, optical, CancellationToken()).run()
+    original = start_job(plan, optical, CancellationToken())
     assert original.log_path is not None
     original_paths = (
         *(item.path for item in original.outputs),
@@ -97,7 +97,7 @@ def test_refused_repair_discard_preserves_tasks_until_owned_root_returns(
         tasks = queue.snapshots()
         assert len(tasks) == 2
         retained = {
-            task.request.artifact.path: task.request.artifact.path.read_bytes()
+            task.request.source.path: task.request.source.path.read_bytes()
             for task in tasks
         }
         staging = next(plan.output_directory.glob(".repair-stage-*"))

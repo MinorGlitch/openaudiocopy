@@ -98,7 +98,8 @@ def decode_profile(data: bytes) -> Profile:
                 index = int(pieces[1])
                 if pieces[1] != str(index):
                     raise ValueError(
-                        "Drive preset indexes must use canonical decimal numbers"
+                        "Drive preset indexes must use decimal digits "
+                        "without leading zeros"
                     )
 
                 if len(pieces) == 2:

@@ -3,8 +3,13 @@
 from dataclasses import replace
 from pathlib import Path
 
+from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackKind
-from openaudiocopy.core.models.units import SampleFrameCount
+from openaudiocopy.core.models.units import (
+    FRAMES_PER_SECTOR,
+    SampleFrameCount,
+    SampleFrameOffset,
+)
 from openaudiocopy.core.models.verification import (
     VerificationResult,
     VerificationStatus,
@@ -13,6 +18,7 @@ from openaudiocopy.core.pcm.accuraterip import AccurateRipChecksums, AccurateRip
 
 from .disc import disc_id, verification_unavailable_reason
 from .matching import calculated_checksums, match_track
+from .pressings import PressingChecksums
 from .records import AccurateRipDatabase, read_database
 from .snapshot import AccurateRipSnapshot, LookupStatus
 
@@ -71,18 +77,57 @@ class AccurateRipVerifier:
     def accumulator(
         self,
         track: DiscTrack,
-        canonical_frames: SampleFrameCount,
+        track_frames: SampleFrameCount,
     ) -> AccurateRipChecksums | None:
         if not self._enabled:
             return None
 
         return AccurateRipChecksums(
-            canonical_frames,
+            track_frames,
             first=track == self._audio[0],
             last=track == self._audio[-1],
         )
 
+    def pressing_accumulator(
+        self, track: DiscTrack, track_frames: SampleFrameCount
+    ) -> PressingChecksums | None:
+        if self._database is None:
+            return None
+
+        records = self._database.tracks[self._audio.index(track)]
+        if not any(
+            record.confidence > 0 and record.checksum != 0 for record in records
+        ):
+            return None
+
+        checksum = self.accumulator(track, track_frames)
+        if checksum is None or not checksum.window.frames:
+            return None
+
+        start = track.start * FRAMES_PER_SECTOR
+        return PressingChecksums(
+            track_start=start,
+            window=checksum.window.shifted(SampleFrameOffset(start)),
+        )
+
     def verify(
+        self,
+        track: DiscTrack,
+        checksum: AccurateRipDigest | None,
+        *,
+        pressings: PressingChecksums | None = None,
+        cancel: CancellationToken | None = None,
+    ) -> VerificationResult:
+        result = self._verify_fixed(track, checksum)
+        if pressings is not None and self._database is not None:
+            records = self._database.tracks[self._audio.index(track)]
+            result = replace(
+                result,
+                pressings=pressings.match(records, cancel or CancellationToken()),
+            )
+        return result
+
+    def _verify_fixed(
         self, track: DiscTrack, checksum: AccurateRipDigest | None
     ) -> VerificationResult:
         requested = (

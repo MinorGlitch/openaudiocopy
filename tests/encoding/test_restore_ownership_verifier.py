@@ -8,9 +8,13 @@ from pathlib import Path
 import pytest
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.encoding.replacement import ReplacementJournal
 from openaudiocopy.encoding.store import JobStore
-from openaudiocopy.outputs.replacement import Replacement, file_sha256
+from openaudiocopy.outputs.replacement import (
+    Replacement,
+    ReplacementJournal,
+    RollbackError,
+    file_sha256,
+)
 
 from .test_replacement_restart import CHILD
 
@@ -68,7 +72,7 @@ def test_rollback_refuses_foreign_restore_path_and_remains_recoverable(
         try:
             before = store.publication("replace:repair")
             journal = ReplacementJournal(store)
-            with pytest.raises(ValueError):
+            with pytest.raises(RollbackError if operation == "finish" else ValueError):
                 if operation == "finish":
                     journal.finish("repair", CancellationToken())
                 else:

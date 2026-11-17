@@ -10,7 +10,7 @@ from openaudiocopy.core.models.units import SampleRange, sector_position
 @dataclass(frozen=True, slots=True)
 class TrackAudioRanges:
     output: SampleRange
-    canonical: SampleRange
+    verification: SampleRange
     available: SampleRange
 
 
@@ -21,7 +21,7 @@ def track_audio_ranges(
 ) -> TrackAudioRanges:
     """Gap ownership is based on the full layout, independent of selection order.
 
-    The canonical span always starts at INDEX 01. It includes the following
+    The verification span always starts at INDEX 01. It includes the following
     pregap up to this track's TOC end. Only the output span follows gap policy.
     Available audio can cross adjacent audio tracks, but never a data track
     or an undeclared hole in the layout.
@@ -35,7 +35,7 @@ def track_audio_ranges(
     index = layout.tracks.index(track)
     session = layout.session_for(track)
     following = layout.tracks[index + 1] if track.number < session.last_track else None
-    canonical_end = following.start if following is not None else session.lead_out
+    verification_end = following.start if following is not None else session.lead_out
     if gaps == GapPolicy.NEXT and not track.pregap_known:
         raise ValueError(f"Track {track.number:02d} pregap has not been determined")
     if (
@@ -73,6 +73,6 @@ def track_audio_ranges(
     return TrackAudioRanges(
         SampleRange(sector_position(output_start), sector_position(output_end)),
         # Missing readable sectors never shorten the session-aware TOC window.
-        SampleRange(sector_position(track.start), sector_position(canonical_end)),
+        SampleRange(sector_position(track.start), sector_position(verification_end)),
         SampleRange(sector_position(available_start), sector_position(available_end)),
     )

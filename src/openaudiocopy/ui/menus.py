@@ -99,6 +99,8 @@ MENUS = (
             None,
             Command("detect_gaps", "&Detect Gaps", "F4", True),
             Command("test_gaps", "Test &Gaps On Silence", "F3", True),
+            Command("hidden_audio", "Hidden Audio Before Track 1…", requires_disc=True),
+            Command("pre_emphasis", "Detect Pre-emphasis…", requires_disc=True),
             Menu(
                 "Create CUE &Sheet",
                 (
@@ -179,6 +181,7 @@ MENUS = (
                 (
                     Command("get_metadata", "&Metadata Provider", "Alt+G", True),
                     Command("get_cdtext", "CD-&TEXT", requires_disc=True),
+                    Command("import_cdt", ".CDT &File…", requires_disc=True),
                     Command("paste_metadata", "&Clipboard", "Shift+Ctrl+V", True),
                 ),
             ),
@@ -189,7 +192,7 @@ MENUS = (
                 (
                     Command("copy_metadata", "&Clipboard", "Ctrl+D", True),
                     Command("export_metadata", "&Text File...", requires_disc=True),
-                    Command("export_database", "&DB Text File...", requires_disc=True),
+                    Command("export_database", "&CSV File...", requires_disc=True),
                     Command("export_cdt", "&.CDT File", requires_disc=True),
                 ),
             ),
@@ -203,7 +206,8 @@ MENUS = (
         "&Tools",
         (
             Command("write_disc", "&Write CD-R...", "Alt+W"),
-            Command("copy_disc", "Cop&y CD...", "Alt+Y", True),
+            Command("copy_disc", "Cop&y CD...", "Alt+Y"),
+            Command("writer_calibration", "Calibrate Writer Offset..."),
             None,
             Command("process_wav", "&Process WAV...", "Ctrl+E"),
             Command("compare_wavs", "&Compare WAVs...", "Ctrl+W"),
@@ -223,8 +227,12 @@ MENUS = (
             None,
             Command("compress_wavs", "C&ompress WAVs...", "Alt+V"),
             Command("decompress", "&Decompress...", "Alt+B"),
+            Command("tag_files", "Edit Tags and Filenames..."),
+            Command("replay_gain", "ReplayGain..."),
+            Command("verify_rips", "Verify Saved Rips..."),
             None,
             Command("compression_queue", "Co&mpression Queue Control Center", "Ctrl+Q"),
+            Command("saved_extractions", "Saved Extractions..."),
         ),
     ),
     Menu(
@@ -233,6 +241,14 @@ MENUS = (
             Command("about", "&About OpenAudioCopy..."),
             None,
             Command("help", "&Help", "F1"),
+            Menu(
+                "App Data",
+                (
+                    Command("open_settings_folder", "Settings"),
+                    Command("open_library_folder", "Library"),
+                    Command("open_cache_folder", "Cache"),
+                ),
+            ),
             None,
             Command("virtual_disc", "Virtual CD drive…"),
             Command("empty_disc", "Remove loaded disc"),

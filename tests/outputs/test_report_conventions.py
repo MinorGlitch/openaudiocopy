@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 from core.test_selected_extraction import indexed_drive, interval
+from recovery.jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import ReadBlock
 from openaudiocopy.core.jobs.model import JobPhase, PassComparison
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
 from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.operation import ExtractionOperation
@@ -55,7 +55,7 @@ def test_optional_autosave_keeps_manual_report_and_manifest(
         write_report=False,
         report_frames=True,
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.log_path is None
@@ -155,7 +155,7 @@ def test_padding_does_not_invent_a_read_failure_or_hide_disagreement(
         ),
         operation=ExtractionOperation.TEST_COPY,
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     track = result.tracks[0]
     assert track.comparison == PassComparison.INCOMPLETE
@@ -206,7 +206,7 @@ def test_read_contract_errors_keep_specific_log_labels(
     monkeypatch.setattr(_VirtualSession, "read", read)
     drive = indexed_drive()
     plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.FAILED
     assert result.failure is not None and result.failure.code == code
@@ -234,7 +234,7 @@ def test_disabled_autosave_does_not_collide_with_an_existing_range_log(
     existing = tmp_path / f"{plan.range_name}.log"
     existing.write_bytes(b"Existing independent report")
 
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.log_path is None

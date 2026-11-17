@@ -6,7 +6,7 @@ from openaudiocopy.core.control import CancellationToken
 
 from .anchor_scores import score_anchor
 from .model import CompareOptions, OffsetAnalysis, OffsetStatus
-from .offset_evidence import confirm_offset, positioned_evidence
+from .offset_matches import confirm_offset, positioned_matches
 
 type ReadWindow = Callable[[int, int], bytes]
 
@@ -50,7 +50,7 @@ def detect_offset(
             reason="Too little audio to determine an offset.",
         )
 
-    evidence = []
+    window_matches = []
     probes = (
         (
             1,
@@ -84,8 +84,8 @@ def detect_offset(
                         "Offset probe returned an incomplete search window"
                     )
                 scores = score_anchor(anchor, window, cancel)
-                evidence.append(
-                    positioned_evidence(
+                window_matches.append(
+                    positioned_matches(
                         scores,
                         position=position,
                         window_start=start,
@@ -96,4 +96,4 @@ def detect_offset(
             done += 1
             progress(done, total)
 
-    return confirm_offset(evidence, options.max_offset, length, cancel)
+    return confirm_offset(window_matches, options.max_offset, length, cancel)

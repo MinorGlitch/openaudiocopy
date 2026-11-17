@@ -49,18 +49,22 @@ def test_failed_limit_probe_closes_the_opened_descriptor(
     device = LinuxDevice(
         "linux:fixture", "Fixture", "/dev/sr0", 11, 0, Path("/fixture")
     )
-    monkeypatch.setattr(native.sys, "platform", "linux")
-    monkeypatch.setattr(native.os, "open", lambda _path, _flags: 42)
+    monkeypatch.setattr(native, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setattr(
-        native.os,
-        "fstat",
-        lambda _fd: SimpleNamespace(st_mode=stat.S_IFBLK, st_rdev=0),
+        native,
+        "os",
+        SimpleNamespace(
+            open=lambda _path, _flags: 42,
+            fstat=lambda _fd: SimpleNamespace(st_mode=stat.S_IFBLK, st_rdev=0),
+            close=closed.append,
+            major=lambda _device: 11,
+            minor=lambda _device: 0,
+            O_RDONLY=0,
+            O_NONBLOCK=0,
+            O_CLOEXEC=0,
+            O_NOFOLLOW=0,
+        ),
     )
-    monkeypatch.setattr(native.os, "close", closed.append)
-    monkeypatch.setattr(native.os, "major", lambda _device: 11, raising=False)
-    monkeypatch.setattr(native.os, "minor", lambda _device: 0, raising=False)
-    for flag in ("O_NONBLOCK", "O_CLOEXEC", "O_NOFOLLOW"):
-        monkeypatch.setattr(native.os, flag, 0, raising=False)
 
     def unavailable(_path: Path) -> int:
         raise DeviceError(DeviceErrorCode.UNSUPPORTED, "Missing queue limits")

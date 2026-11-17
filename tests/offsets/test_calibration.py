@@ -19,7 +19,7 @@ from openaudiocopy.core.models.units import (
 from openaudiocopy.core.verification.accuraterip.disc import disc_id
 from openaudiocopy.core.verification.accuraterip.offset import (
     CalibrationResult,
-    TrackOffsetEvidence,
+    TrackOffsetCandidates,
     candidates,
     select_offset,
 )
@@ -57,9 +57,10 @@ def test_silence_zero_and_periodic_ambiguity() -> None:
     found = candidates(pcm, frozenset((scalar([1] * 588),)), CancellationToken())
     assert len(found) == 3527
     assert (
-        select_offset(tuple(TrackOffsetEvidence(i, found) for i in range(1, 7))) is None
+        select_offset(tuple(TrackOffsetCandidates(i, found) for i in range(1, 7)))
+        is None
     )
-    assert select_offset((TrackOffsetEvidence(1, (6,)),) * 6) is None
+    assert select_offset((TrackOffsetCandidates(1, (6,)),) * 6) is None
     cancel = CancellationToken()
     cancel.cancel()
     with pytest.raises(JobCancelled):
@@ -114,12 +115,12 @@ def test_calibration_through_virtual_drive(offset: int) -> None:
         )
 
 
-def evidence(disc: int, offset: int = 6) -> CalibrationResult:
+def calibration_result(disc: int, offset: int = 6) -> CalibrationResult:
     return CalibrationResult(
         f"dBAR-006-{disc:08x}-00000001-00000002.bin",
         hashlib.sha256(str(disc).encode()).hexdigest(),
         "a" * 64,
-        tuple(TrackOffsetEvidence(i, (offset,)) for i in range(1, 7)),
+        tuple(TrackOffsetCandidates(i, (offset,)) for i in range(1, 7)),
     )
 
 
@@ -127,14 +128,14 @@ def test_calibration_requires_distinct_discs_and_preserves_conflicts(
     tmp_path: Path,
 ) -> None:
     record = DriveOffset(IDENTITY)
-    record = add_calibration(record, evidence(1))
-    record = add_calibration(record, evidence(1))
-    assert len(record.evidence) == 1 and record.frames is None
-    record = add_calibration(record, evidence(2))
-    record = add_calibration(record, evidence(3))
+    record = add_calibration(record, calibration_result(1))
+    record = add_calibration(record, calibration_result(1))
+    assert len(record.calibrations) == 1 and record.frames is None
+    record = add_calibration(record, calibration_result(2))
+    record = add_calibration(record, calibration_result(3))
     assert record.origin == OffsetOrigin.CALIBRATED and record.frames == 6
     with pytest.raises(ValueError, match="disagrees"):
-        add_calibration(record, evidence(4, 12))
+        add_calibration(record, calibration_result(4, 12))
     store = OffsetStore(tmp_path)
     store.save(record)
     assert store.load(IDENTITY) == record
@@ -150,11 +151,14 @@ def test_calibration_requires_distinct_discs_and_preserves_conflicts(
 
 def test_published_offset_needs_one_matching_disc_but_never_breaks_ties() -> None:
     record = DriveOffset(IDENTITY, 6, OffsetOrigin.PUBLISHED, 6, "b" * 64)
-    assert add_calibration(record, evidence(1)).origin == OffsetOrigin.CALIBRATED
+    assert (
+        add_calibration(record, calibration_result(1)).origin == OffsetOrigin.CALIBRATED
+    )
     with pytest.raises(ValueError, match="published"):
-        add_calibration(record, evidence(2, 12))
+        add_calibration(record, calibration_result(2, 12))
     ambiguous = replace(
-        evidence(1), tracks=tuple(TrackOffsetEvidence(i, (6, 12)) for i in range(1, 7))
+        calibration_result(1),
+        tracks=tuple(TrackOffsetCandidates(i, (6, 12)) for i in range(1, 7)),
     )
     with pytest.raises(ValueError, match="inconclusive"):
         add_calibration(record, ambiguous)

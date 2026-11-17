@@ -9,7 +9,11 @@ from openaudiocopy.audiofiles.source import FileSource
 from openaudiocopy.audiofiles.validation import check_audio
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.encoding import AudioTags, OutputPreset, validate_presets
+from openaudiocopy.core.models.formats import format_for_path
+from openaudiocopy.core.pcm.emphasis_tags import EMPHASIS_FIELDS, regions_from_tags
+from openaudiocopy.core.planning.emphasis import output_warnings
 from openaudiocopy.encoding.adapter import adapter_for
+from openaudiocopy.encoding.emphasis import output_tags
 from openaudiocopy.encoding.input import prepare_metadata
 from openaudiocopy.encoding.model import AudioFileInput, EncodingRequest
 from openaudiocopy.outputs.replacement import file_sha256
@@ -71,8 +75,7 @@ def prepare_conversion(
     warnings = []
     for path in paths:
         cancel.check()
-        if path.suffix.lower() not in (".wav", ".wave", ".flac", ".mp3"):
-            raise ValueError("Choose WAV, FLAC or MP3 audio files")
+        format_for_path(path)
         audio = FileSource.inspect(path, cancel)
         if audio.identity[:2] in seen_inputs:
             raise ValueError("The same input file was selected more than once")
@@ -92,7 +95,7 @@ def prepare_conversion(
                 directory
                 / preset.identifier
                 / name.parent
-                / (name.name + "." + preset.codec)
+                / (name.name + preset.extension)
             )
             key = str(output).casefold()
             if key in seen_outputs:
@@ -102,23 +105,39 @@ def prepare_conversion(
             seen_outputs.add(key)
             if output.exists() or output.is_symlink():
                 raise FileExistsError(output)
-            losses = metadata.warnings + _metadata_losses(tags, preset)
+            emphasis = (
+                regions_from_tags(tags, audio.frames)
+                if preset.deemphasis
+                or any(k.upper() in EMPHASIS_FIELDS for k, _ in tags.values)
+                else ()
+            )
+            losses = (
+                metadata.warnings
+                + _metadata_losses(tags, preset)
+                + output_warnings(
+                    emphasis,
+                    corrected=preset.deemphasis,
+                    tags=preset.write_tags,
+                    cue=False,
+                )
+            )
             warnings.extend(
                 f"{audio.path.name} → {preset.name}: {text}" for text in losses
             )
-            requests.append(
-                EncodingRequest(
-                    artifact=source,
-                    destination=output,
-                    preset=preset,
-                    identity=identities[preset.identifier],
-                    tags=tags,
-                    track_numbers=(),
-                    source_filename=str(audio.path),
-                    report_directory=directory,
-                    private_report_paths=options.private_report_paths,
-                    batch_id=identifier,
-                    metadata_warnings=losses,
-                )
+            request = EncodingRequest(
+                source=source,
+                destination=output,
+                preset=preset,
+                identity=identities[preset.identifier],
+                tags=tags,
+                track_numbers=(),
+                source_filename=str(audio.path),
+                report_directory=directory,
+                private_report_paths=options.private_report_paths,
+                batch_id=identifier,
+                metadata_warnings=losses,
+                emphasis=emphasis,
             )
+            output_tags(request)
+            requests.append(request)
     return ConversionPlan(identifier, directory, tuple(requests), tuple(warnings))

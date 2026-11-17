@@ -9,8 +9,9 @@ from .units import SampleRange
 class ReadEffort:
     """One secure block's raw source extent and requested audio-sector work.
 
-    Baseline is the first two planned acquisitions, including their overlap and
-    varied command boundaries. Requested work includes every attempted acquisition,
+    Baseline is the planned clean acquisitions (one with C2, two without),
+    including their overlap and varied command boundaries. Requested work includes
+    every attempted acquisition,
     including failed, rejected or cached responses. Cache-displacement commands
     inside a hardware adapter are outside this audio-reader measurement.
     """

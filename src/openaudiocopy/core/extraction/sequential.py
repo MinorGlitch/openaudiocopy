@@ -44,6 +44,23 @@ class ReadPositionError(DeviceError):
         )
 
 
+def retryable_read_failure(error: BaseException) -> bool:
+    """A settled command failed; its next attempt still needs a fresh acquisition.
+
+    Adapters must keep active native commands alive until completion. A timeout
+    here is their terminal result, never permission to reuse an active buffer.
+    Wrong-position responses are an adapter failure, not damaged disc audio.
+    """
+    if isinstance(error, ReadPositionError):
+        return False
+    if isinstance(error, ShortReadError):
+        return True
+    return isinstance(error, DeviceError) and error.code in (
+        DeviceErrorCode.READ_FAILED,
+        DeviceErrorCode.TIMEOUT,
+    )
+
+
 def validate_read(
     block: ReadBlock,
     start: SectorAddress,

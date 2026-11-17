@@ -1,4 +1,4 @@
-"""Real FLAC, exact metadata and independent decoding of the final artifact."""
+"""Real FLAC, exact metadata and independent decoding of the final pcm_input."""
 
 import hashlib
 import shutil
@@ -21,7 +21,7 @@ from openaudiocopy.encoding.input import EncoderMetadata, prepare_metadata
 from openaudiocopy.encoding.metadata import read_metadata
 from openaudiocopy.encoding.process import EncoderError
 
-from .helpers import PNG, artifact, decode, pcm
+from .helpers import PNG, decode, pcm, pcm_input
 
 
 @pytest.mark.parametrize("level", [0, 5, 8])
@@ -29,7 +29,7 @@ from .helpers import PNG, artifact, decode, pcm
 def test_real_flac_preserves_pcm_and_final_metadata(
     tmp_path: Path, level: int, tags_enabled: bool
 ) -> None:
-    source = artifact(tmp_path)
+    source = pcm_input(tmp_path)
     preset = OutputPreset(
         settings=FlacSettings(level),
         write_tags=tags_enabled,
@@ -64,7 +64,7 @@ def test_real_flac_preserves_pcm_and_final_metadata(
 def test_user_selected_executable_and_independent_ffmpeg_decode(tmp_path: Path) -> None:
     program = tmp_path / ("custom flac" + executable().suffix)
     shutil.copy2(executable(), program)
-    source = artifact(tmp_path)
+    source = pcm_input(tmp_path)
     preset = OutputPreset(executable=str(program))
     identity = resolve_encoder(preset, CancellationToken())
     assert identity.executable == program and not identity.bundled
@@ -91,7 +91,7 @@ def test_user_selected_executable_and_independent_ffmpeg_decode(tmp_path: Path) 
 def test_modified_encoder_and_wrong_or_truncated_output_are_rejected(
     tmp_path: Path,
 ) -> None:
-    source = artifact(tmp_path)
+    source = pcm_input(tmp_path)
     preset = OutputPreset()
     identity = resolve_encoder(preset, CancellationToken())
     output = tmp_path / "encoded.flac"

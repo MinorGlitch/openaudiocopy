@@ -35,6 +35,8 @@ def test_profile_review_saves_selected_fields_without_applying(
     qtbot: QtBot, tmp_path: Path
 ) -> None:
     prefs = Preferences(tmp_path / "current.cfg")
+    working_folder = str(tmp_path / "working-audio")
+    prefs.update({"editor/general/temporary_path": working_folder})
     store = ProfileStore(tmp_path / "profiles", prefs)
     source = Path(__file__).parent / "fixtures/eac/fresh-typed.cfw"
 
@@ -43,7 +45,8 @@ def test_profile_review_saves_selected_fields_without_applying(
     dialog.show()
     qtbot.waitUntil(lambda: dialog.incoming is not None)
 
-    row = dialog.keys.index("editor/general/undo_path")
+    assert "editor/general/undo_path" not in dialog.keys
+    row = dialog.keys.index("editor/general/follow_playback")
     item = dialog.settings.item(row, 0)
 
     assert item is not None
@@ -54,9 +57,10 @@ def test_profile_review_saves_selected_fields_without_applying(
     qtbot.waitUntil(lambda: dialog.result() == QDialog.DialogCode.Accepted)
     native = load_profile(tmp_path / "profiles/My imported profile.cfg")
 
-    assert native.settings.get("editor/general/undo_enabled")
-    assert native.settings.get("editor/general/undo_path") == ""
-    assert prefs.drives == () and prefs.get("editor/general/undo_path") == ""
+    assert native.settings.get("editor/general/follow_playback") is True
+    assert native.settings.values["editor/general/temporary_path"] == ""
+    assert prefs.drives == ()
+    assert prefs.get("editor/general/temporary_path") == working_folder
 
 
 def test_database_preview_commits_and_recognizes_repeat_import(

@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <algorithm>
 #include <limits>
+#include <cmath>
 
 namespace oac {
 namespace {
@@ -101,6 +102,38 @@ std::vector<unsigned char> pcm_gain(Bytes pcm, std::uint32_t numerator, std::uin
         put_word(result, index, std::clamp<std::int64_t>(value, -32768, 32767));
     }
     return result;
+}
+
+std::pair<std::vector<unsigned char>, std::array<double, 8>> pcm_deemphasis(
+    Bytes pcm, std::array<double, 8> state) {
+    if (pcm.size() % 4 != 0 || std::any_of(state.begin(), state.end(), [](double v) {
+            return !std::isfinite(v) || std::abs(v) > 1e9;
+        })) {
+        throw std::invalid_argument("De-emphasis requires complete stereo frames and finite filter history");
+    }
+    // 44.1 kHz approximation of the CD 50/15 us response. Floating-point
+    // history is independent for each channel; quantization is output-only.
+    constexpr double b0 = 0.4603507788631885;
+    constexpr double b1 = -0.2844082119124985;
+    constexpr double b2 = 0.03388877229118691;
+    constexpr double a1 = -1.054291462785691;
+    constexpr double a2 = 0.2641228020275684;
+    std::vector<unsigned char> output(pcm.size());
+    for (std::size_t index = 0; index < pcm.size(); index += 4) {
+        for (std::size_t channel = 0; channel < 2; ++channel) {
+            auto* history = state.data() + channel * 4;
+            const double input = signed_word(pcm, index + channel * 2);
+            const double value = b0 * input + b1 * history[0] + b2 * history[1]
+                - a1 * history[2] - a2 * history[3];
+            history[1] = history[0];
+            history[0] = input;
+            history[3] = history[2];
+            history[2] = value;
+            const auto sample = std::llround(std::clamp(value, -32768.0, 32767.0));
+            put_word(output, index + channel * 2, sample);
+        }
+    }
+    return {std::move(output), state};
 }
 
 std::vector<unsigned char> pcm_fade(

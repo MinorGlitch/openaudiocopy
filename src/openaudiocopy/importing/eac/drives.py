@@ -66,7 +66,6 @@ def _map(
 
     def put(key: str, value: SettingValue) -> None:
         key = "drive/" + key
-
         try:
             result[key] = FIELDS[key].validate(key, value)
         except ValueError:
@@ -80,11 +79,7 @@ def _map(
         put(key, values[source])
 
     for source, key in {
-        "disable_cache": "extraction/disable_cache",
-        "cd_text": "read/cd_text",
         "reduce_speed": "offset/reduce_speed",
-        "big_endian": "read/big_endian",
-        "swap_channels": "read/swap_channels",
         "spin_up": "read/spin_up",
         "overread": "offset/overread",
         "accuraterip": "offset/accuraterip",
@@ -135,7 +130,10 @@ def _map(
 
     notes.append(
         ImportNote(
-            name, "Read command and writer capabilities need destination-drive setup."
+            name,
+            "Read command, cache handling, byte order, channel order and CD-Text "
+            "are selected by the native drive adapter; writer capabilities "
+            "need destination-drive setup.",
         )
     )
     return SettingsSnapshot(result)

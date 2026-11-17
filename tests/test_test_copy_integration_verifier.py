@@ -6,16 +6,18 @@ from pathlib import Path
 
 import pytest
 from outputs.helpers import image_drive
+from recovery.jobs import start_job
 
+from openaudiocopy.application.extraction import extract
 from openaudiocopy.application.extraction_records import ExtractionRecords
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress, JobResult, PassStatus
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.checksums import ChecksumPurpose
 from openaudiocopy.core.models.encoding import OutputPreset
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.planning.plan import make_plan
 from openaudiocopy.encoding.flac import FlacAdapter
+from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.library.model import AlbumMetadata, DiscRecord, TrackRecord
 from openaudiocopy.library.repository import Library
 from openaudiocopy.library.schema import VERSION
@@ -38,7 +40,9 @@ def _seed() -> DiscRecord:
     )
 
 
-def test_history_failure_is_visible_in_both_log_copies(tmp_path: Path) -> None:
+def test_history_failure_is_visible_in_both_log_copies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     drive = image_drive()
     plan = make_plan(
         drive.info,
@@ -52,12 +56,19 @@ def test_history_failure_is_visible_in_both_log_copies(tmp_path: Path) -> None:
     def unavailable(_result: JobResult) -> None:
         raise sqlite3.OperationalError("database is locked")
 
-    result = ExtractionJob(
+    records = ExtractionRecords(tmp_path / "library.sqlite", _seed())
+    monkeypatch.setattr(
+        ExtractionRecords, "save", lambda self, result: unavailable(result)
+    )
+    result = extract(
         plan,
         drive,
         CancellationToken(),
-        result_sink=unavailable,
-    ).run()
+        lambda _: None,
+        None,
+        FetchMode.OFFLINE,
+        records=records,
+    )
     assert result.phase == JobPhase.COMPLETED
     assert result.outputs and result.outputs[0].path.is_file()
     assert any("Could not save checksum history" in w for w in result.warnings)
@@ -89,13 +100,9 @@ def test_cancelled_copy_persists_only_completed_test_history(tmp_path: Path) -> 
         if event.phase == JobPhase.READING:
             cancel.cancel()
 
-    result = ExtractionJob(
-        plan,
-        drive,
-        cancel,
-        progress,
-        result_sink=records.save,
-    ).run()
+    result = extract(
+        plan, drive, cancel, progress, None, FetchMode.OFFLINE, records=records
+    )
     assert result.phase == JobPhase.CANCELLED
     test = result.tracks[0].pass_result(ReadPass.TEST)
     assert test is not None and test.status == PassStatus.COMPLETE
@@ -124,12 +131,15 @@ def test_history_round_trip_preserves_metadata_and_reimport_identity(
     )
     seed = _seed()
     records = ExtractionRecords(tmp_path / "library.sqlite", seed)
-    result = ExtractionJob(
+    result = extract(
         plan,
         drive,
         CancellationToken(),
-        result_sink=records.save,
-    ).run()
+        lambda _: None,
+        None,
+        FetchMode.OFFLINE,
+        records=records,
+    )
     assert result.phase == JobPhase.COMPLETED
     original = Library(records.path).get(seed.identifier)
 
@@ -166,7 +176,7 @@ def test_encoding_failure_logs_completed_reads_and_failed_output(
         raise OSError("encoder output unavailable")
 
     monkeypatch.setattr(FlacAdapter, "encode", fail)
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.FAILED and not result.outputs
     assert len(result.encodings) == 1 and result.encodings[0].status == "Failed"
     assert all(p.status == PassStatus.COMPLETE for p in result.tracks[0].passes)

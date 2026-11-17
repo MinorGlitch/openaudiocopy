@@ -1,4 +1,4 @@
-"""Decode word errors from a difference of two Reed–Solomon syndromes."""
+"""Decode word errors and known suspect positions from CTDB syndrome differences."""
 
 from openaudiocopy_kernels import locator as locator
 
@@ -33,24 +33,60 @@ def _magnitudes(
 
 
 def decode(
-    syndrome: tuple[int, ...], blocks: int, *, search_offset: bool = False
+    syndrome: tuple[int, ...],
+    blocks: int,
+    *,
+    search_offset: bool = False,
+    erasures: tuple[int, ...] = (),
 ) -> tuple[tuple[int, int], ...]:
+    if type(blocks) is not int or not 1 <= blocks <= ORDER:
+        raise ValueError("Invalid recovery block count")
+    if (
+        len(erasures) > len(syndrome)
+        or len(set(erasures)) != len(erasures)
+        or any(type(block) is not int or not 0 <= block < blocks for block in erasures)
+    ):
+        raise ValueError("Invalid recovery erasure positions")
     if not any(syndrome):
         return ()
-    polynomial = locator(syndrome)
+
+    known = tuple(blocks - 1 - block for block in erasures)
+    reduced = syndrome
+    for exponent in known:
+        factor = power(exponent)
+        # S[j+1] + X*S[j] cancels the contribution at known location X.
+        # Each erasure consumes one equation; unknown locations consume two.
+        reduced = tuple(
+            right ^ multiply(factor, left)
+            for left, right in zip(reduced[:-1], reduced[1:], strict=True)
+        )
+    polynomial = locator(reduced) if any(reduced) else (1,)
     degree = len(polynomial) - 1
-    maximum = len(syndrome) // 2
+    used = 2 * degree + len(known)
     # At unknown offsets, arbitrary differences commonly fit a full-capacity
-    # recurrence. Require spare evidence, as the reference offset finder does.
-    if degree == 0 or degree > maximum or (search_offset and degree == maximum):
-        raise ValueError("Damage exceeds the available recovery evidence")
+    # recurrence. Require spare parity symbols, as the reference offset finder does.
+    if (
+        degree + len(known) == 0
+        or used > len(syndrome)
+        or (search_offset and used >= len(syndrome))
+    ):
+        raise ValueError("Damage exceeds the available parity data")
 
     logarithms = tables()[1]
-    exponents = tuple((-logarithms[root]) % ORDER for root in roots(polynomial))
+    unknown = (
+        tuple((-logarithms[root]) % ORDER for root in roots(polynomial))
+        if degree
+        else ()
+    )
+    exponents = (*known, *unknown)
+    if len(set(exponents)) != len(exponents):
+        raise ValueError("Recovery repeats an erasure location")
     if any(exponent >= blocks for exponent in exponents):
         raise ValueError("Recovery points outside the checksum window")
     magnitudes = _magnitudes(exponents, syndrome)
-    if not all(magnitudes):
+    # A disputed location may already contain the correct value. Its zero
+    # magnitude is legitimate; unknown-error roots must describe actual changes.
+    if not all(magnitudes[len(known) :]):
         raise ValueError("Recovery contains an empty correction")
     for index, expected in enumerate(syndrome):
         actual = 0
@@ -62,5 +98,6 @@ def decode(
         sorted(
             (blocks - 1 - exponent, magnitude)
             for exponent, magnitude in zip(exponents, magnitudes, strict=True)
+            if magnitude
         )
     )

@@ -2,6 +2,7 @@
 
 import ctypes
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 
@@ -36,7 +37,8 @@ type Harness = LinuxMetadataHarness | WindowsMetadataHarness | MacOSMetadataHarn
 )
 def harness(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Harness:
     monkeypatch.setattr(
-        "openaudiocopy.devices.hardware.macos.ioctl.os.close", lambda _: None
+        "openaudiocopy.devices.hardware.macos.ioctl.os",
+        SimpleNamespace(close=lambda _: None),
     )
     return request.param()
 

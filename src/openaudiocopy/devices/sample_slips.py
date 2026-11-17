@@ -57,8 +57,12 @@ def apply_slips(
         raise ValueError("Omitted samples require more original source audio")
 
     result = b"".join(pcm[position * 2 : position * 2 + 2] for position in positions)
+    word_masks = [
+        (flags[position // 2] >> (2 if position % 2 == 0 else 0)) & 3
+        for position in positions
+    ]
     marked = bytearray(
-        bool(flags[positions[index] // 2] or flags[positions[index + 1] // 2])
+        (word_masks[index] << 2) | word_masks[index + 1]
         for index in range(0, len(positions), 2)
     )
     return result, marked

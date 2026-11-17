@@ -129,10 +129,12 @@ def test_range_progress_reports_file_crc_with_its_actual_scope(
     import zlib
 
     from openaudiocopy.core.control import CancellationToken
+    from openaudiocopy.core.jobs.progress import ExtractionProgress
     from openaudiocopy.core.jobs.runner import ExtractionJob
     from openaudiocopy.core.models.output import OutputMode
     from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
     from openaudiocopy.ui.engine_bridge import EngineBridge
+    from openaudiocopy.ui.extraction_context import ExtractionContext
 
     drive = indexed_drive()
     plan = make_plan(
@@ -145,10 +147,22 @@ def test_range_progress_reports_file_crc_with_its_actual_scope(
         output_mode=OutputMode.RANGE,
         selection=interval(3, 10),
     )
-    dialog = EngineExtractionDialog(plan, drive, EngineBridge())
-    qtbot.addWidget(dialog)
-    result = ExtractionJob(plan, drive, CancellationToken(), dialog._progress).run()
-    dialog._completed(result)
-    lines = [dialog.status.item(i).text() for i in range(dialog.status.count())]
-    assert not any(line.startswith("Track 01: Copy CRC ") for line in lines)
-    assert any(f"{zlib.crc32(PCM[3 * 2352 : 10 * 2352]):08X}" in line for line in lines)
+    bridge = EngineBridge()
+    dialog = EngineExtractionDialog(plan, ExtractionContext(drive=drive), bridge)
+    bridge.setParent(dialog)
+    try:
+        result = ExtractionJob(
+            plan, drive, CancellationToken(), ExtractionProgress(plan, dialog._progress)
+        ).run()
+        dialog._completed(result)
+        lines = [dialog.status.item(i).text() for i in range(dialog.status.count())]
+        assert not any(line.startswith("Track 01: Copy CRC ") for line in lines)
+        assert any(
+            f"{zlib.crc32(PCM[3 * 2352 : 10 * 2352]):08X}" in line for line in lines
+        )
+    finally:
+        bridge.cancel()
+        qtbot.waitUntil(lambda: not bridge.busy)
+        # The timer belongs to this test's dialog, not a later worker's GC pass.
+        with qtbot.waitSignal(bridge.destroyed, timeout=1000):
+            dialog.deleteLater()

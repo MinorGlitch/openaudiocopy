@@ -15,6 +15,7 @@ from openaudiocopy.core.jobs.model import (
     PassStatus,
     TrackStatus,
 )
+from openaudiocopy.core.jobs.progress import ExtractionProgress
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.encoding import OutputPreset
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
@@ -58,7 +59,7 @@ def test_skip_keeps_other_passes_and_tracks(
         if not requested and event.track_number == 1 and event.phase == phase:
             requested = control.skip_track((1, kind))
 
-    result = ExtractionJob(plan, source, control, skip).run()
+    result = ExtractionJob(plan, source, control, ExtractionProgress(plan, skip)).run()
     assert requested and result.phase == JobPhase.COMPLETED, result.failure
     first, second = result.tracks
     read = first.pass_result(kind)
@@ -83,7 +84,7 @@ def test_skip_keeps_other_passes_and_tracks(
 
 
 @pytest.mark.parametrize("kind", list(ReadPass))
-def test_skipped_whole_disc_evidence_cannot_verify_or_repair(
+def test_skipped_whole_disc_results_cannot_verify_or_repair(
     tmp_path: Path, kind: ReadPass
 ) -> None:
     source = drive()
@@ -108,7 +109,7 @@ def test_skipped_whole_disc_evidence_cannot_verify_or_repair(
         if event.track_number == 1 and event.phase == phase:
             control.skip_track((1, kind))
 
-    result = ExtractionJob(plan, source, control, skip).run()
+    result = ExtractionJob(plan, source, control, ExtractionProgress(plan, skip)).run()
     assert result.phase == JobPhase.COMPLETED, result.failure
     skipped = next(p for p in result.ctdb if p.kind == kind)
     assert skipped.status == VerificationStatus.INCOMPLETE
@@ -129,7 +130,7 @@ def test_skip_does_not_publish_a_cue_referencing_missing_audio(tmp_path: Path) -
         if event.track_number == 1 and event.phase == JobPhase.READING:
             control.skip_track((1, ReadPass.COPY))
 
-    result = ExtractionJob(plan, source, control, skip).run()
+    result = ExtractionJob(plan, source, control, ExtractionProgress(plan, skip)).run()
     assert result.phase == JobPhase.COMPLETED
     assert len(result.outputs) == 1 and not result.cue_sheets
     assert any("CUE sheet" in warning for warning in result.warnings)
@@ -147,7 +148,7 @@ def test_image_reads_cannot_be_partially_skipped(tmp_path: Path) -> None:
         if event.phase == JobPhase.READING:
             accepted.append(control.skip_track())
 
-    result = ExtractionJob(plan, source, control, skip).run()
+    result = ExtractionJob(plan, source, control, ExtractionProgress(plan, skip)).run()
     assert result.phase == JobPhase.COMPLETED and len(result.outputs) == 1
     assert accepted and not any(accepted)
 
@@ -188,7 +189,7 @@ def test_skip_at_final_read_progress_still_discards_the_pass(tmp_path: Path) -> 
         ):
             requested = control.skip_track((1, ReadPass.COPY))
 
-    result = ExtractionJob(plan, source, control, skip).run()
+    result = ExtractionJob(plan, source, control, ExtractionProgress(plan, skip)).run()
     assert requested and result.phase == JobPhase.COMPLETED
     assert result.tracks[0].status == TrackStatus.SKIPPED
     assert result.tracks[0].digest is None

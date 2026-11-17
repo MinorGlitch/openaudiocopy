@@ -9,7 +9,7 @@ from openaudiocopy.core.models.units import SampleFramePosition, SampleRange
 from openaudiocopy.core.pcm.checksums import PcmChecksums
 from openaudiocopy.outputs.replacement import file_sha256
 
-from .model import AudioFileInput, EncodingStatus, PcmArtifact
+from .model import AudioFileInput, EncodingStatus, PcmInput
 
 
 def validate_input(source: AudioFileInput, cancel: CancellationToken) -> FileSource:
@@ -22,7 +22,7 @@ def validate_input(source: AudioFileInput, cancel: CancellationToken) -> FileSou
 
 
 def prepare_pcm(
-    source: AudioFileInput | PcmArtifact,
+    source: AudioFileInput | PcmInput,
     directory: Path,
     cancel: CancellationToken,
     progress: Callable[[str, int], None],

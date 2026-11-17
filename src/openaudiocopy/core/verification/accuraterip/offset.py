@@ -2,7 +2,7 @@
 
 The 588 little-endian stereo words have weights 1..588, modulo 2**32.
 Rolling sums evaluate every candidate once, independently of record order.
-This is offset evidence, not a full-track verification result.
+This locates an offset; it does not verify the full track.
 """
 
 import struct
@@ -47,12 +47,12 @@ def candidates(
 
 
 @dataclass(frozen=True, slots=True)
-class TrackOffsetEvidence:
+class TrackOffsetCandidates:
     track: int
     candidates: tuple[int, ...]
 
 
-def select_offset(tracks: tuple[TrackOffsetEvidence, ...]) -> int | None:
+def select_offset(tracks: tuple[TrackOffsetCandidates, ...]) -> int | None:
     """Six distinct tracks must each identify exactly the same single candidate.
 
     Empty or ambiguous candidates invalidate this disc's calibration. A drive
@@ -71,7 +71,7 @@ class CalibrationResult:
     disc_id: str
     toc_hash: str
     source_sha256: str
-    tracks: tuple[TrackOffsetEvidence, ...]
+    tracks: tuple[TrackOffsetCandidates, ...]
 
     @property
     def offset(self) -> int | None:

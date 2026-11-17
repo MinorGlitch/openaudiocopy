@@ -11,7 +11,9 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
+    QHeaderView,
     QLabel,
+    QLineEdit,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -30,6 +32,7 @@ from openaudiocopy.application.conversion.model import (
     ConversionResult,
 )
 from openaudiocopy.application.conversion.prepare import prepare_conversion
+from openaudiocopy.core.models.formats import audio_filter
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.preferences.naming import naming_settings
@@ -64,6 +67,7 @@ class ConvertAudioDialog(TaskDialog):
             "Decompress Audio Files" if decompress else "Compress Audio Files"
         )
         self.resize(760, 470)
+        self.setMinimumWidth(560)
 
         self.output = QComboBox()
         if decompress:
@@ -75,12 +79,20 @@ class ConvertAudioDialog(TaskDialog):
                 self.output.addItem(preset.name, (preset,))
         self.output.setEnabled(not decompress)
         self.use_naming = QCheckBox("Use the naming scheme from OAC Options")
-        self.location = QLabel(str(destination))
-        self.location.setWordWrap(True)
+        self.location = QLineEdit(str(destination))
+        self.location.setReadOnly(True)
+        self.location.setToolTip(str(destination))
         self.browse = QPushButton("Change folder…")
         self.files = QTreeWidget()
         self.files.setHeaderLabels(("Input", "Output", "Status"))
         self.files.setRootIsDecorated(False)
+        self.files.header().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.files.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.files.header().setSectionResizeMode(
+            2, QHeaderView.ResizeMode.ResizeToContents
+        )
         self.status = QLabel("Checking input files…")
         self.status.setWordWrap(True)
         self.progress = QProgressBar()
@@ -96,13 +108,15 @@ class ConvertAudioDialog(TaskDialog):
         )
         self.start_button.setEnabled(False)
         self.close_button = buttons.button(QDialogButtonBox.StandardButton.Cancel)
-        form = QFormLayout()
+        self.options = QWidget()
+        form = QFormLayout(self.options)
+        form.setContentsMargins(0, 0, 0, 0)
         form.addRow("Output", self.output)
         form.addRow("Output folder", self.location)
         form.addRow("", self.browse)
+        form.addRow(self.use_naming)
         layout = QVBoxLayout(self)
-        layout.addLayout(form)
-        layout.addWidget(self.use_naming)
+        layout.addWidget(self.options)
         layout.addWidget(self.files, 1)
         layout.addWidget(self.warnings)
         layout.addWidget(self.status)
@@ -115,7 +129,7 @@ class ConvertAudioDialog(TaskDialog):
         self.use_naming.toggled.connect(self.prepare)
         self.output.currentIndexChanged.connect(self.prepare)
         self.progressed.connect(self.update_progress)
-        QTimer.singleShot(0, self.prepare)
+        QTimer.singleShot(0, self, self.prepare)
 
     def done(self, result: int) -> None:
         if self.busy:
@@ -129,6 +143,15 @@ class ConvertAudioDialog(TaskDialog):
         self.use_naming.setEnabled(enabled)
         self.browse.setEnabled(enabled)
         self.start_button.setEnabled(enabled and self.plan is not None)
+
+    def _display(self, phase: str) -> None:
+        working = phase == "working"
+        self.options.setVisible(phase == "review")
+        self.files.setVisible(not working)
+        self.warnings.setVisible(not working and bool(self.warnings.toPlainText()))
+        self.start_button.setVisible(phase == "review")
+        self.progress.setVisible(working)
+        self.resize(760, 170 if working else 470)
 
     def choose_folder(self) -> None:
         directory = QFileDialog.getExistingDirectory(
@@ -152,6 +175,7 @@ class ConvertAudioDialog(TaskDialog):
         self.warnings.clear()
         self.warnings.hide()
         self._controls(False)
+        self._display("working")
         try:
             options = ConversionOptions(
                 presets=tuple(self.output.currentData()),
@@ -165,6 +189,7 @@ class ConvertAudioDialog(TaskDialog):
         except ValueError as error:
             self.status.setText(str(error))
             self._controls(True)
+            self._display("review")
             return
         self.runner.start(
             lambda cancel: prepare_conversion(
@@ -182,6 +207,7 @@ class ConvertAudioDialog(TaskDialog):
         plan = self.plan
         self._started = True
         self._controls(False)
+        self._display("working")
         self.runner.start(
             lambda cancel: run_conversion(plan, self.queue, cancel, self._notify)
         )
@@ -200,20 +226,20 @@ class ConvertAudioDialog(TaskDialog):
                 QTreeWidgetItem(
                     self.files,
                     (
-                        request.artifact.path.name,
+                        request.source.path.name,
                         str(request.destination.relative_to(self.plan.directory)),
                         "Ready",
                     ),
                 )
-            self.files.resizeColumnToContents(0)
-            self.files.resizeColumnToContents(1)
             self.location.setText(str(self.plan.directory))
+            self.location.setToolTip(str(self.plan.directory))
             self.warnings.setPlainText("\n".join(self.plan.warnings))
             self.warnings.setVisible(bool(self.plan.warnings))
             self.status.setText("Ready to convert.")
             self.progress.setRange(0, 1)
             self.progress.setValue(0)
             self._controls(True)
+            self._display("review")
             return
         if isinstance(result.value, ConversionResult):
             self.conversion_result = result.value
@@ -226,7 +252,7 @@ class ConvertAudioDialog(TaskDialog):
                 item = QTreeWidgetItem(
                     self.files,
                     (
-                        task.request.artifact.path.name,
+                        task.request.source.path.name,
                         task.request.destination.name,
                         task.status.value,
                     ),
@@ -244,6 +270,7 @@ class ConvertAudioDialog(TaskDialog):
             )
         )
         if self._started:
+            self._display("results")
             self.close_button.setText("Close")
             if self.conversion_result and self.conversion_result.status != "Completed":
                 self.status.setText(
@@ -252,19 +279,18 @@ class ConvertAudioDialog(TaskDialog):
                 )
         else:
             self._controls(True)
+            self._display("review")
 
 
 def show_conversion(controller: WindowController, *, decompress: bool = False) -> None:
     window = controller.window
-    if window.closing or controller.engine.busy or window.active_dialog is not None:
+    if window.closing or controller.workspaces.busy or window.active_dialog is not None:
         return
     filenames, _ = QFileDialog.getOpenFileNames(
         window,
         "Choose audio files",
         "",
-        "Compressed audio (*.flac *.mp3)"
-        if decompress
-        else "Audio files (*.wav *.wave *.flac *.mp3)",
+        audio_filter(tagged=True) if decompress else audio_filter(),
     )
     if not filenames or window.closing:
         return
@@ -274,12 +300,12 @@ def show_conversion(controller: WindowController, *, decompress: bool = False) -
     )
     if not directory or window.closing:
         return
-    window.show_dialog(
+    window.show_document_window(
         ConvertAudioDialog(
             paths,
             Path(directory),
             controller.settings,
-            controller.engine.encoders,
+            controller.workspaces.current.encoders,
             window,
             decompress=decompress,
         )

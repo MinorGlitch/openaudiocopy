@@ -1,0 +1,21 @@
+{
+  "command": "ffmpeg -hide_banner -nostats -f s16le -ar 44100 -ac 2 -i pipe:0 -af ebur128=peak=sample -f null -",
+  "version": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers",
+  "results": {
+    "tone": {
+      "pcm_sha256": "5fa857c1fb979e4647bd1fd81c03f91756f56d0ac9ab24cc271310556c39f6d3",
+      "lufs": -12.0,
+      "peak_dbfs": -12.0
+    },
+    "stepped": {
+      "pcm_sha256": "f69e0e87e71b2240a6c9f22c816facb76c6e85675882235b7df6618644c75780",
+      "lufs": -6.4,
+      "peak_dbfs": -6.0
+    },
+    "alternating": {
+      "pcm_sha256": "ec557e74abba41c09270e5c71d7501ce8ccb07afd41463a76e948babaf720607",
+      "lufs": -10.7,
+      "peak_dbfs": -12.0
+    }
+  }
+}

@@ -42,7 +42,7 @@ def main() -> None:
     if args.reference:
         # Test-only scalar algorithms never enter an application runtime path.
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-        from consensus_reference import compare_reads
+        from agreement_reference import compare_reads
         from silence_reference import SilenceMeter
 
         secure.compare_reads = compare_reads
@@ -59,7 +59,7 @@ def main() -> None:
         source = VirtualDrive(
             layout,
             MemoryPcm(pcm),
-            faults=(ReadFault(1, FaultKind.C2_ERROR, c2_frames=(100,)),),
+            faults=(ReadFault(1, FaultKind.C2_ERROR, c2_masks=((100, 0xF),)),),
         )
         with source.open(layout.media_id) as session:
             reader = secure.SecureReader(

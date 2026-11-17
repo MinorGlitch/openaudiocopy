@@ -57,6 +57,7 @@ class TrackModel(QAbstractTableModel):
         super().__init__()
 
         self.tracks: list[Track] = []
+        self.number_offset = 0
 
     def replace(self, tracks: list[Track]) -> None:
         self.beginResetModel()
@@ -118,7 +119,7 @@ class TrackModel(QAbstractTableModel):
 
         match column:
             case Column.TRACK:
-                return f"{track.number:02}"
+                return f"{track.number + self.number_offset:02}"
             case Column.TITLE:
                 return track.title
             case Column.ARTIST:

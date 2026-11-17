@@ -19,7 +19,7 @@ from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.cache import SectorRead, audio_regions
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
-from openaudiocopy.devices.hardware.contracts import MediaSnapshot
+from openaudiocopy.devices.hardware.interfaces import MediaSnapshot
 from openaudiocopy.devices.hardware.session import HardwareSession
 
 from .fakes import FakeBackend, FakeConnection, full_toc
@@ -247,7 +247,9 @@ def test_subchannel_unsupported_is_explicit_and_does_not_close_session(
         (19, 1, False),
         (20, 4, True),
         (24, 1, False),
-        (-1, 1, False),
+        (-1, 1, True),
+        (-150, 1, True),
+        (-151, 1, False),
         (0, 0, False),
         (0, 5, False),
     ],

@@ -1,0 +1,31 @@
+{
+  "frames": 44100,
+  "command": [
+    "/opt/homebrew/bin/sox",
+    "-D",
+    "-t",
+    "raw",
+    "-r",
+    "44100",
+    "-e",
+    "signed-integer",
+    "-b",
+    "16",
+    "-c",
+    "2",
+    "-L",
+    "/tmp/oac-emphasis-reference/source.pcm",
+    "-t",
+    "raw",
+    "-e",
+    "signed-integer",
+    "-b",
+    "16",
+    "-L",
+    "/tmp/oac-emphasis-reference/sox-deemphasis.pcm",
+    "deemph"
+  ],
+  "input_sha256": "d7153e21bd3b723434c55fe911290b759ac09f2ab8088f888104e03ac6a5094e",
+  "output_sha256": "943f9d6bb2d4745d8e10d12bad914eed9340fc303ba16e7ec43c5058c85dcd6b",
+  "reference": "SoX installed executable; no automatic dithering (-D)"
+}

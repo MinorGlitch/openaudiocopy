@@ -4,7 +4,9 @@ import json
 from dataclasses import asdict
 
 from openaudiocopy.core.pcm.checksums import PcmDigest
+from openaudiocopy.outputs.manifest import preset_document
 from openaudiocopy.outputs.report_paths import ReportPaths
+from openaudiocopy.persistence.documents import report_header
 
 from .model import SplitPlan, SplitResult
 
@@ -14,28 +16,55 @@ def save_report(
 ) -> None:
     paths = ReportPaths(plan.directory, plan.options.private_report_paths)
     manifest = {
-        "schema_version": 1,
-        "operation": "cue-split",
+        **report_header("cue-split"),
         "cue": {"path": str(plan.cue_path), "sha256": plan.cue_sha256},
         "mode": plan.options.mode.value,
         "metadata_preference": plan.options.metadata_preference.value,
         "private_report_paths": plan.options.private_report_paths,
-        "document": asdict(plan.document),
+        "metadata": {
+            "album": asdict(plan.document.album),
+            "tags": plan.document.tags,
+            "tracks": [
+                {
+                    "number": track.number,
+                    "title": track.title,
+                    "performer": track.performer,
+                    "composer": track.composer,
+                    "tags": track.tags,
+                }
+                for track in plan.document.tracks
+            ],
+        },
         "sources": [
             {
                 "name": paths.file(source.name),
                 "path": str(source.audio.path),
-                "identity": source.audio.identity,
                 "digest": asdict(inputs[source.name])
                 if source.name in inputs
                 else None,
             }
             for source in plan.sources
         ],
-        "layout": asdict(plan.layout),
-        "presets": [asdict(preset) for preset in plan.options.encodings],
+        "layout": {
+            "sources": [asdict(source) for source in plan.layout.sources],
+            "output": asdict(plan.layout.output),
+            "files": [
+                {
+                    "filename": item.output.filename,
+                    "pieces": [asdict(piece) for piece in item.pieces],
+                }
+                for item in plan.layout.files
+            ],
+        },
+        "presets": [preset_document(preset) for preset in plan.options.encodings],
         "warnings": plan.warnings,
-        "result": asdict(result),
+        "result": {
+            "status": result.status,
+            "outputs": [asdict(output) for output in result.outputs],
+            "processing": [asdict(item) for item in result.processing],
+            "error": result.error,
+            "cue_sheets": result.cue_sheets,
+        },
     }
     path = plan.directory / "split.json"
     with path.open("x", encoding="utf-8") as stream:
@@ -74,6 +103,8 @@ def save_report(
         )
         if output.validation is not None:
             checked = output.validation
+            if checked.deemphasis_applied:
+                lines.append("CD de-emphasis applied: 50/15 microseconds.")
             lines.extend(
                 [
                     f"Validation: {checked.kind.value}",

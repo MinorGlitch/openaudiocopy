@@ -8,8 +8,11 @@ from collections.abc import Callable
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
+from openaudiocopy.core.models.drive_speed import DriveSpeed, validate_rate
 from openaudiocopy.core.models.units import SECTOR_BYTES, SectorAddress, SectorCount
 
+from ..audio import validate_audio_size
+from ..mmc_audio import sector_chunks
 from ..mmc_metadata import (
     read_cd_text,
     validate_catalog,
@@ -61,8 +64,11 @@ READ_CD = 0xC0206460
 READ_TOC = 0xC0186464
 READ_ISRC = 0xC0106461
 READ_CATALOG = 0xC0106462
+GET_SPEED = 0x40026463
+SET_SPEED = 0x80026463
 SUBCHANNEL_BYTES = 96
 SUBCHANNEL_AREA = 0x01
+FULL_SECTOR_AREA = 0xF8
 UNKNOWN_SECTOR_TYPE = 0
 IoctlCall = Callable[[int, int, bytearray], None]
 
@@ -165,7 +171,33 @@ class NativeCd:
         request.format = 2
         request.as_time = 1
         request.buffer_length = MAX_TOC_BYTES
-        return self._transfer(READ_TOC, request, cancel)
+        data = self._transfer(READ_TOC, request, cancel)
+        if len(data) < 4:
+            raise DeviceError(
+                DeviceErrorCode.INVALID_RESPONSE, "Missing full TOC header"
+            )
+
+        size = int.from_bytes(data[:2], "big") + 2
+        if not 4 <= size <= len(data):
+            raise DeviceError(
+                DeviceErrorCode.INVALID_RESPONSE, "Invalid full TOC length"
+            )
+
+        # Some drives transfer padding beyond the TOC's declared length.
+        # Only the complete declared response belongs to the shared decoder.
+        return data[:size]
+
+    def read_speed(self, cancel: CancellationToken) -> DriveSpeed:
+        data = bytearray(2)
+        self._invoke(GET_SPEED, data, cancel)
+        value = int.from_bytes(data, sys.byteorder)
+        return DriveSpeed(current_kbps=value if 0 < value < 65535 else None)
+
+    def set_read_speed(self, kbps: int | None, cancel: CancellationToken) -> None:
+        if kbps is not None:
+            validate_rate(kbps)
+        rate = 0xFFFF if kbps is None else kbps
+        self._invoke(SET_SPEED, bytearray(rate.to_bytes(2, sys.byteorder)), cancel)
 
     def cd_text(self, cancel: CancellationToken) -> bytes:
         def read(size: int, token: CancellationToken) -> bytes:
@@ -221,15 +253,30 @@ class NativeCd:
                 DeviceErrorCode.OUT_OF_RANGE, "Invalid native CD audio range"
             )
 
+        return self.edge_audio(start, count, cancel, c2=c2)
+
+    def edge_audio(
+        self,
+        start: SectorAddress,
+        count: SectorCount,
+        cancel: CancellationToken,
+        *,
+        c2: bool = False,
+    ) -> bytes:
         stride = SECTOR_BYTES + (294 if c2 else 0)
-        request = ReadRequest()
-        # IOCDMedia addresses sectors in the selected areas' combined byte size.
-        # Adding error flags changes both the receive stride and address unit.
-        request.offset = start * stride
-        request.sector_area = 0x12 if c2 else 0x10
-        request.sector_type = 1
-        request.buffer_length = count * stride
-        return self._transfer(READ_CD, request, cancel)
+        chunks = []
+        for position, amount in sector_chunks(start, count, 64):
+            request = ReadRequest()
+            # Apple divides the selected-area byte offset into a UInt32 LBA.
+            # Wrap the sector address first, not a negative byte offset.
+            request.offset = (position & 0xFFFFFFFF) * stride
+            request.sector_area = 0x12 if c2 else 0x10
+            request.sector_type = 1
+            request.buffer_length = amount * stride
+            data = self._transfer(READ_CD, request, cancel)
+            validate_audio_size(data, amount * stride)
+            chunks.append(data)
+        return b"".join(chunks)
 
     def subchannel(
         self,
@@ -237,29 +284,28 @@ class NativeCd:
         count: SectorCount,
         cancel: CancellationToken,
     ) -> bytes:
-        """Return raw P-W data; typed IOKit MSF conversion does not apply here."""
-        if (
-            not 0 <= start <= 0xFFFFFFFF
-            or not 1 <= count <= 64
-            or start + count > 0x100000000
-        ):
-            raise DeviceError(
-                DeviceErrorCode.OUT_OF_RANGE, "Invalid native CD subchannel range"
+        # Some drives reject subchannel-only READ CD commands. Request all
+        # main-channel areas too, which are 2352 bytes for every sector type.
+        stride = SECTOR_BYTES + SUBCHANNEL_BYTES
+        chunks = []
+        for position, amount in sector_chunks(start, count, 64):
+            request = ReadRequest()
+            # Apple addresses selected-area units, including two's-complement LBA.
+            request.offset = (position & 0xFFFFFFFF) * stride
+            request.sector_area = FULL_SECTOR_AREA | SUBCHANNEL_AREA
+            request.sector_type = UNKNOWN_SECTOR_TYPE
+            request.buffer_length = amount * stride
+            data = self._transfer(READ_CD, request, cancel)
+            if len(data) != amount * stride:
+                raise DeviceError(
+                    DeviceErrorCode.INVALID_RESPONSE,
+                    "macOS returned an incomplete subchannel transfer",
+                )
+            chunks.extend(
+                data[offset + SECTOR_BYTES : offset + stride]
+                for offset in range(0, len(data), stride)
             )
-
-        request = ReadRequest()
-        # IOCDMedia uses the selected area's size for both the address and buffer.
-        request.offset = start * SUBCHANNEL_BYTES
-        request.sector_area = SUBCHANNEL_AREA
-        request.sector_type = UNKNOWN_SECTOR_TYPE
-        request.buffer_length = count * SUBCHANNEL_BYTES
-        data = self._transfer(READ_CD, request, cancel)
-        if len(data) != count * SUBCHANNEL_BYTES:
-            raise DeviceError(
-                DeviceErrorCode.INVALID_RESPONSE,
-                "macOS returned an incomplete subchannel transfer",
-            )
-        return data
+        return b"".join(chunks)
 
     def close(self) -> None:
         if not self._closed:

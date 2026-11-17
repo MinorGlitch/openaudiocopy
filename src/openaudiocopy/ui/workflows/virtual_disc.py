@@ -2,11 +2,14 @@
 
 from pathlib import Path
 
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
+    QGridLayout,
+    QGroupBox,
     QLabel,
     QPushButton,
     QVBoxLayout,
@@ -19,6 +22,8 @@ from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
 
 
 class VirtualDiscDialog(TaskDialog):
+    media_change_requested = Signal(str)
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Virtual CD drive")
@@ -29,6 +34,7 @@ class VirtualDiscDialog(TaskDialog):
         self.scenario = QComboBox()
         for scenario in Scenario:
             self.scenario.addItem(scenario.value, scenario.name)
+        self.scenario.setCurrentIndex(self.scenario.findData(Scenario.CLEAN.name))
         self.description = QLabel("Test and debug the app with simulated CDs.")
         self.description.setWordWrap(True)
         self.examples = QPushButton("Create audio comparison examples…")
@@ -44,6 +50,27 @@ class VirtualDiscDialog(TaskDialog):
         layout.addWidget(self.description)
         layout.addLayout(form)
         layout.addWidget(self.examples)
+        self.media_controls = QGroupBox("Current virtual drive")
+        media_layout = QGridLayout(self.media_controls)
+        self.media_buttons: dict[str, QPushButton] = {}
+        for index, (action, label) in enumerate(
+            (
+                ("remove", "Remove CD"),
+                ("insert", "Insert CD again"),
+                ("disconnect", "Disconnect drive"),
+                ("reconnect", "Reconnect drive"),
+            )
+        ):
+            button = QPushButton(label)
+            button.clicked.connect(
+                lambda _checked=False, action=action: self.media_change_requested.emit(
+                    action
+                )
+            )
+            self.media_buttons[action] = button
+            media_layout.addWidget(button, index // 2, index % 2)
+        self.media_controls.setVisible(False)
+        layout.addWidget(self.media_controls)
         layout.addWidget(self.buttons)
 
         self.buttons.accepted.connect(self.accept)

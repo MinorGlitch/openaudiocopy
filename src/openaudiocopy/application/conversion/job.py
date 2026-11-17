@@ -19,8 +19,8 @@ def run_conversion(
 ) -> ConversionResult:
     cancel.check()
     for request in plan.requests:
-        assert isinstance(request.artifact, AudioFileInput)
-        validate_input(request.artifact, cancel)
+        assert isinstance(request.source, AudioFileInput)
+        validate_input(request.source, cancel)
     plan.directory.mkdir()
     ids = ()
     error = ""
@@ -50,7 +50,7 @@ def run_conversion(
                 )
                 break
 
-            total = active.request.artifact.digest.frames
+            total = active.request.source.digest.frames
             if active.status == EncodingStatus.ENCODING and not active.done_frames:
                 # External codecs need not provide a trustworthy frame counter.
                 total = 0
@@ -59,7 +59,7 @@ def run_conversion(
                     stage=(
                         f"{active.status.value} · {done} of {len(tasks)} files complete"
                     ),
-                    filename=active.request.artifact.path.name,
+                    filename=active.request.source.path.name,
                     done=active.done_frames,
                     total=total,
                 )

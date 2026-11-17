@@ -4,12 +4,13 @@ from pathlib import Path
 
 import pytest
 from core.test_selected_extraction import interval
+from PySide6.QtWidgets import QMessageBox
 from pytestqt.qtbot import QtBot
+from recovery.jobs import start_job
 
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import PassComparison
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import GapPolicy
 from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.operation import ExtractionOperation
@@ -34,7 +35,8 @@ def test_reread_regions_from_a_completed_copy_are_playable(
     drive = demonstration_drive(
         read_latency=0,
         faults=(
-            ReadFault(5, FaultKind.CORRUPT, corrupt_frames=(3000,), disc_relative=True),
+            # Two boundary sectors take three reads each before this payload.
+            ReadFault(7, FaultKind.CORRUPT, corrupt_frames=(3000,), disc_relative=True),
         ),
     )
     plan = make_plan(
@@ -55,7 +57,7 @@ def test_reread_regions_from_a_completed_copy_are_playable(
         if mode == OutputMode.RANGE
         else None,
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.failure is None
     assert result.tracks[0].recovery.recovered_ranges
     assert not result.tracks[0].recovery.unresolved_ranges
@@ -68,11 +70,11 @@ def test_reread_regions_from_a_completed_copy_are_playable(
     assert audition.whole.frames == plan.tracks[0].frames
 
 
-@pytest.mark.parametrize("evidence", ["test_copy", "accuraterip"])
+@pytest.mark.parametrize("comparison_kind", ["test_copy", "accuraterip"])
 def test_actual_checksum_mismatch_offers_track_without_invented_positions(
-    tmp_path: Path, evidence: str
+    tmp_path: Path, comparison_kind: str
 ) -> None:
-    test_copy = evidence == "test_copy"
+    test_copy = comparison_kind == "test_copy"
     drive = demonstration_drive(
         read_latency=0,
         faults=tuple(
@@ -93,7 +95,7 @@ def test_actual_checksum_mismatch_offers_track_without_invented_positions(
         if test_copy
         else Path(__file__).parents[1] / "fixtures/accuraterip/virtual-disc.bin",
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.failure is None
     if test_copy:
         assert result.tracks[0].comparison == PassComparison.MISMATCH
@@ -123,7 +125,7 @@ def test_unresolved_failed_copy_still_cannot_publish_audio_for_audition(
             secure=SecureSettings(quality=RecoveryQuality.LOW),
         ),
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.failure is not None
     assert result.tracks[0].recovery.unresolved_ranges
     assert result.outputs == ()
@@ -135,17 +137,6 @@ def test_virtual_recovery_results_open_the_possible_errors_dialog(
 ) -> None:
     window, _outputs = window_for(qtbot, tmp_path)
     controller = window.controller
-    opened = []
-
-    def inspect(dialog: AuditionDialog) -> int:
-        item = dialog.positions.topLevelItem(0)
-        assert item is not None and item.childCount() > 0
-        assert "Recovered by rereading" in item.text(0)
-        opened.append(dialog.choices)
-        dialog.accept()
-        return 0
-
-    monkeypatch.setattr(AuditionDialog, "exec", inspect)
     try:
         controller.load_virtual("quick", Scenario.RECOVERABLE)
         assert controller.audio_drive is not None
@@ -167,7 +158,54 @@ def test_virtual_recovery_results_open_the_possible_errors_dialog(
         assert isinstance(results, EngineResultsDialog)
         assert results.errors_button.isEnabled()
         results.errors_button.click()
-        assert opened
+        audition = window.active_dialog
+        assert isinstance(audition, AuditionDialog)
+        item = audition.positions.topLevelItem(0)
+        assert item is not None and item.childCount() > 0
+        assert "Recovered by rereading" in item.text(0)
+        audition.inspect_button.click()
+        from openaudiocopy.ui.editor.window import EditorWindow
+
+        inspector = window.active_dialog
+        assert isinstance(inspector, EditorWindow)
+        qtbot.waitUntil(
+            lambda: inspector.document is not None and not inspector.busy, timeout=15000
+        )
+        assert inspector.read_only
+        assert inspector.view.canvas.data is not None
+        inspector.reject()
+        qtbot.waitUntil(lambda: window.active_dialog is audition)
+
+        selected = item.child(0)
+        assert selected is not None
+        audition.positions.setCurrentItem(selected)
+        source = results.auditions[0].path
+        original_audio = source.read_bytes()
+        log = results.job_result.log_path
+        assert log is not None
+        original_log = log.read_bytes()
+        monkeypatch.setattr(
+            QMessageBox,
+            "question",
+            lambda *_args: QMessageBox.StandardButton.Discard,
+        )
+        audition.glitch_button.click()
+        editor = window.active_dialog
+        assert isinstance(editor, EditorWindow)
+        qtbot.waitUntil(
+            lambda: editor.preview is not None and not editor.busy, timeout=15000
+        )
+        assert editor.document is not None
+        assert editor.document.protected_source == source.resolve()
+        assert editor.selected_region() == results.auditions[0].suspicious[0]
+        editor.commands.apply_preview()
+        qtbot.waitUntil(lambda: not editor.busy)
+        editor.reject()
+        qtbot.waitUntil(lambda: window.active_dialog is audition)
+        assert source.read_bytes() == original_audio
+        assert log.read_bytes() == original_log
+        audition.accept()
+        qtbot.waitUntil(lambda: window.active_dialog is results)
         results.accept()
     finally:
         close(qtbot, window)

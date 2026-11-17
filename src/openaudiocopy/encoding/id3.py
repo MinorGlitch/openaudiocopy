@@ -7,6 +7,7 @@ from typing import Protocol, cast
 
 from mutagen.id3 import APIC, COMM, ID3, TXXX, Frames, ID3NoHeaderError
 
+from openaudiocopy.audiofiles.id3_fields import FRAME_FIELDS, TEXT_FRAMES
 from openaudiocopy.core.models.encoding import AudioPicture, AudioTags
 from openaudiocopy.images import inspect_image
 
@@ -34,34 +35,14 @@ def grouped_tags(values: tuple[tuple[str, str], ...]) -> dict[str, tuple[str, ..
     return result
 
 
-_TEXT = {
-    "TITLE": "TIT2",
-    "ALBUM": "TALB",
-    "ARTIST": "TPE1",
-    "ALBUMARTIST": "TPE2",
-    "COMPOSER": "TCOM",
-    "GENRE": "TCON",
-    "DATE": "TDRC",
-    "TRACKNUMBER": "TRCK",
-    "DISCNUMBER": "TPOS",
-    "ISRC": "TSRC",
-    "COPYRIGHT": "TCOP",
-    "BPM": "TBPM",
-    "CONDUCTOR": "TPE3",
-    "LYRICIST": "TEXT",
-    "LANGUAGE": "TLAN",
-}
-_KEYS = {value: key for key, value in _TEXT.items()}
-
-
 def _document(metadata: EncoderMetadata) -> ID3:
     document = ID3()
     fields: dict[str, list[str]] = {}
     for key, value in metadata.values:
         fields.setdefault(key, []).append(value)
     for key, values in fields.items():
-        if key in _TEXT:
-            document.add(Frames[_TEXT[key]](encoding=3, text=values))
+        if key in TEXT_FRAMES:
+            document.add(Frames[TEXT_FRAMES[key]](encoding=3, text=values))
         elif key == "COMMENT":
             for index, value in enumerate(values):
                 description = "" if index == 0 else f"Comment {index + 1:04d}"
@@ -95,7 +76,7 @@ def _read(document: ID3) -> tuple[EncoderMetadata, tuple[str, ...]]:
     unsupported = []
     comments = []
     for frame in document.values():
-        key = _KEYS.get(frame.FrameID)
+        key = FRAME_FIELDS.get(frame.FrameID)
         if key is not None:
             tags.extend((key, str(value)) for value in frame.text)
         elif isinstance(frame, TXXX):

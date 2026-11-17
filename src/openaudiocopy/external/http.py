@@ -3,7 +3,8 @@
 import asyncio
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from hashlib import sha256
 from threading import Lock
 from typing import Protocol
 from urllib.parse import urljoin, urlsplit
@@ -27,8 +28,37 @@ class Request:
     user_agent: str = "OpenAudioCopy/0.1"
     minimum_interval: float = 0.0
     redirect_hosts: tuple[str, ...] = ()
+    method: str = "GET"
+    body: bytes = field(default=b"", repr=False)
+    headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    cache_key: str | None = None
+
+    @property
+    def storage_key(self) -> str:
+        if self.cache_key is not None:
+            return self.cache_key
+        if self.method == "GET":
+            return self.url
+        return f"{self.method} {self.url} {sha256(self.body).hexdigest()}"
 
     def __post_init__(self) -> None:
+        if self.method not in ("GET", "POST"):
+            raise ValueError("Unsupported HTTP method")
+        if not isinstance(self.body, bytes) or len(self.body) > 1024 * 1024:
+            raise ValueError("Invalid HTTP request body")
+        if self.method == "GET" and self.body:
+            raise ValueError("GET requests cannot contain a body")
+        if self.method == "POST" and self.redirect_hosts:
+            raise ValueError("POST requests cannot follow redirects")
+        for name, value in self.headers:
+            if name.lower() not in ("content-type", "soapaction"):
+                raise ValueError("Unsupported provider request header")
+            if not value.isascii() or any(ord(c) < 32 or ord(c) == 127 for c in value):
+                raise ValueError("Invalid provider request header")
+        if self.cache_key is not None and (
+            not self.cache_key or len(self.cache_key) > 4096
+        ):
+            raise ValueError("Invalid resource cache key")
         url = urlsplit(self.url)
         if (
             url.scheme not in ("https", "http")
@@ -63,7 +93,7 @@ class Response:
 
 
 class HttpTransport(Protocol):
-    def get(self, request: Request, cancel: CancellationToken) -> Response: ...
+    def send(self, request: Request, cancel: CancellationToken) -> Response: ...
 
 
 class HttpxTransport:
@@ -89,7 +119,7 @@ class HttpxTransport:
                     return
             await asyncio.sleep(min(remaining, 0.05))
 
-    def get(self, request: Request, cancel: CancellationToken) -> Response:
+    def send(self, request: Request, cancel: CancellationToken) -> Response:
         cancel.check()
         try:
             return asyncio.run(self._run(request, cancel), loop_factory=HttpEventLoop)
@@ -123,7 +153,12 @@ class HttpxTransport:
             url = request.url
             for redirects in range(6):
                 await self._pace(url, request.minimum_interval)
-                async with client.stream("GET", url) as response:
+                async with client.stream(
+                    request.method,
+                    url,
+                    content=request.body,
+                    headers=dict(request.headers),
+                ) as response:
                     if request.redirect_hosts and response.status_code in (
                         301,
                         302,
@@ -158,7 +193,7 @@ class HttpxTransport:
 
     @staticmethod
     async def _body(response: httpx.Response, max_bytes: int) -> Response:
-        if response.status_code != 200:
+        if response.status_code not in (200, 500):
             return Response(status=response.status_code, body=b"")
         if response.headers.get("content-encoding", "identity") != "identity":
             raise TransportError("Unexpected compressed HTTP response")

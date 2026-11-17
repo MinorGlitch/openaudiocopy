@@ -32,13 +32,10 @@ def test_directory_defaults_follow_the_os_and_create_nothing(
 ) -> None:
     locations = QStandardPaths.StandardLocation
     music = platform_locations[locations.MusicLocation]
-    data = platform_locations[locations.AppLocalDataLocation]
     cache = platform_locations[locations.CacheLocation]
 
     assert default_directory("directories/path") == music
-    assert default_directory("editor/general/undo_path") == data / "editor/undo"
     assert default_directory("editor/general/temporary_path") == cache / "editor"
-    assert default_directory("metadata/local/path") == data / "freedb"
     assert all(not directory.exists() for directory in platform_locations.values())
 
 

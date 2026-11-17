@@ -8,7 +8,7 @@ from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.disc import TrackKind
 from openaudiocopy.core.models.units import SectorCount
 from openaudiocopy.devices.hardware.audio import decode_audio
-from openaudiocopy.devices.hardware.contracts import AudioTransfer, ByteOrder
+from openaudiocopy.devices.hardware.interfaces import AudioTransfer, ByteOrder
 from openaudiocopy.devices.hardware.toc import decode_toc
 
 from .fakes import full_toc
@@ -83,18 +83,20 @@ def test_pcm_and_c2_pointers_preserve_frame_positions(order: ByteOrder) -> None:
     assert [index for index, flagged in enumerate(flags) if flagged] == [0, 587, 608]
 
 
-def test_every_c2_bit_marks_its_original_stereo_frame() -> None:
+@pytest.mark.parametrize("order", list(ByteOrder))
+def test_every_c2_bit_preserves_its_normalized_pcm_byte(order: ByteOrder) -> None:
     for bit in range(2352):
         pointers = bytearray(294)
         pointers[bit // 8] = 1 << (7 - bit % 8)
         _, flags = decode_audio(
-            AudioTransfer(bytes(2352) + pointers, c2_pointers=True),
+            AudioTransfer(bytes(2352) + pointers, order, c2_pointers=True),
             SectorCount(1),
             c2=True,
         )
         assert flags is not None
-        assert sum(flags) == 1
-        assert flags[bit // 4] == 1, bit
+        assert len(flags) - flags.count(0) == 1
+        normalized_byte = bit if order == ByteOrder.LITTLE else bit ^ 1
+        assert flags[bit // 4] == 1 << (3 - normalized_byte % 4), bit
 
 
 @pytest.mark.parametrize("size", [0, 2351, 2353, 2646])

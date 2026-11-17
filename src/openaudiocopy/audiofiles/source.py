@@ -6,7 +6,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.models.emphasis import EmphasisRegion
+from openaudiocopy.core.models.encoding import AudioTags
+from openaudiocopy.core.models.pcm import PcmFormat, require_cd_pcm
 from openaudiocopy.core.models.units import FRAME_BYTES, SampleRange
+from openaudiocopy.core.pcm.emphasis_tags import regions_from_tags
 from openaudiocopy.encoding.metadata import read_metadata
 from openaudiocopy.encoding.process import run_process
 
@@ -19,6 +23,19 @@ class FileSource:
     frames: int
     identity: tuple[int, int, int, int]
 
+    def emphasis_regions(self, cancel: CancellationToken) -> tuple[EmphasisRegion, ...]:
+        return regions_from_tags(self.playback_tags(cancel), self.frames)
+
+    def playback_tags(self, cancel: CancellationToken) -> AudioTags:
+        from .metadata import read_file_metadata
+
+        cancel.check()
+        self.check_identity()
+        tags = read_file_metadata(self.path).tags
+        cancel.check()
+        self.check_identity()
+        return tags
+
     @classmethod
     def inspect(cls, path: Path, cancel: CancellationToken | None = None) -> FileSource:
         path = path.resolve(strict=True)
@@ -26,6 +43,7 @@ class FileSource:
         identity = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
         if path.suffix.lower() == ".flac":
             metadata = read_metadata(path)
+            require_cd_pcm(metadata.format)
             frames = metadata.frames
             # Zero in STREAMINFO can mean unknown length, not an empty stream.
             # Addressed reads require a known extent; never infer silence or EOF.
@@ -35,22 +53,29 @@ class FileSource:
             from .mp3 import inspect_mp3
 
             frames = inspect_mp3(path, cancel).frames
+        elif path.suffix.lower() == ".m4a":
+            from .mp4_structure import inspect_alac
+
+            frames = inspect_alac(path, cancel).frames
+        elif path.suffix.lower() == ".opus":
+            from .opus import inspect_opus
+
+            frames = inspect_opus(path, cancel).frames
         else:
             with path.open("rb") as stream:
-                size = data_size(stream, stat.st_size)
-                stream.seek(0)
                 with wave.open(stream, "rb") as audio:
-                    if (
-                        audio.getnchannels(),
-                        audio.getsampwidth(),
-                        audio.getframerate(),
-                    ) != (2, 2, 44100):
-                        raise ValueError(
-                            "Audio files must contain stereo 44.1 kHz, 16-bit PCM"
+                    require_cd_pcm(
+                        PcmFormat(
+                            sample_rate=audio.getframerate(),
+                            channels=audio.getnchannels(),
+                            bits_per_sample=audio.getsampwidth() * 8,
                         )
+                    )
                     frames = audio.getnframes()
-                    if frames * FRAME_BYTES != size:
-                        raise ValueError("The WAV audio length is inconsistent")
+                stream.seek(0)
+                size = data_size(stream, stat.st_size)
+                if frames * FRAME_BYTES != size:
+                    raise ValueError("The WAV audio length is inconsistent")
         return cls(path, frames, identity)
 
     def stream(
@@ -72,6 +97,14 @@ class FileSource:
                 from .mp3 import stream_mp3
 
                 stream_mp3(self.path, region, cancel, consume)
+            elif self.path.suffix.lower() == ".m4a":
+                from .alac import stream_alac
+
+                stream_alac(self.path, region, cancel, consume)
+            elif self.path.suffix.lower() == ".opus":
+                from .opus import stream_opus
+
+                stream_opus(self.path, self.frames, region, cancel, consume)
             else:
                 with wave.open(str(self.path), "rb") as audio:
                     audio.setpos(region.start)
@@ -144,6 +177,9 @@ class DeferredFileSource:
     """Inspect a selected output on the playback worker, with its cancellation token."""
 
     path: Path
+
+    def prepare(self, cancel: CancellationToken) -> FileSource:
+        return FileSource.inspect(self.path, cancel)
 
     def stream(
         self,

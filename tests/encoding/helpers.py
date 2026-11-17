@@ -11,7 +11,7 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.encoding import AudioTags, OutputPreset
 from openaudiocopy.core.pcm.checksums import PcmChecksums
 from openaudiocopy.encoding.flac import resolve_encoder
-from openaudiocopy.encoding.model import EncodingRequest, PcmArtifact
+from openaudiocopy.encoding.model import EncodingRequest, PcmInput
 
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AA"
@@ -26,22 +26,22 @@ def pcm(frames: int = 5000) -> bytes:
     )
 
 
-def artifact(directory: Path) -> PcmArtifact:
+def pcm_input(directory: Path) -> PcmInput:
     directory.mkdir(parents=True, exist_ok=True)
     source = directory / "source.pcm"
     audio = pcm()
     source.write_bytes(audio)
     checksums = PcmChecksums()
     checksums.update(audio)
-    return PcmArtifact(source, checksums.digest())
+    return PcmInput(source, checksums.digest())
 
 
 def request(
-    source: PcmArtifact, output: Path, preset: OutputPreset | None = None
+    source: PcmInput, output: Path, preset: OutputPreset | None = None
 ) -> EncodingRequest:
     selected = preset or OutputPreset()
     return EncodingRequest(
-        artifact=source,
+        source=source,
         destination=output,
         preset=selected,
         identity=resolve_encoder(selected, CancellationToken()),

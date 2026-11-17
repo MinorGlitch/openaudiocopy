@@ -7,6 +7,7 @@ from core.test_selected_extraction import interval, read_wave
 from core.test_silence_trimming import PCM, reference_trim, trim_drive
 from external.test_accuraterip_provider import Transport
 from fixtures.ctdb.repair.helpers import ORIGINAL, RECOVERY, damage, drive, response
+from recovery.jobs import start_job
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.application.repair_prepare import assess_repair, prepare_repair
@@ -31,7 +32,7 @@ from .helpers import decode
 
 @pytest.mark.parametrize("mode", list(OutputMode))
 @pytest.mark.parametrize("compressed", [False, True])
-def test_trimmed_extraction_and_repair_preserve_source_proof(
+def test_trimmed_extraction_and_repair_preserve_source_checksums(
     tmp_path: Path, mode: OutputMode, compressed: bool
 ) -> None:
     # Only alter excluded boundary sectors; the frozen CTDB reference is unchanged.
@@ -56,7 +57,7 @@ def test_trimmed_extraction_and_repair_preserve_source_proof(
         selection=interval(0, 133) if mode == OutputMode.RANGE else None,
         encodings=(OutputPreset(),) if compressed else (),
     )
-    original = ExtractionJob(plan, source, CancellationToken()).run()
+    original = start_job(plan, source, CancellationToken())
     assert original.phase == JobPhase.COMPLETED, original.failure
     assert original.repair_audio and original.log_path
     prefix = read_report(original.log_path)
@@ -131,8 +132,8 @@ def test_retry_uses_retained_length_without_a_second_trim(
             assert item.status == EncodingStatus.COMPLETE
             assert decode(item.request.destination) == expected
             assert (
-                item.request.artifact.processing
-                and item.request.artifact.processing.trim.leading_frames == 2 * 588
+                item.request.source.processing
+                and item.request.source.processing.trim.leading_frames == 2 * 588
             )
     finally:
         queue.close()

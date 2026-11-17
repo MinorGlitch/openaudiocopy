@@ -6,7 +6,7 @@ from dataclasses import replace
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
-from openaudiocopy.devices.hardware.contracts import AudioTransfer
+from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 
 from ..cache_fakes import CachedBackend, CachedConnection
 from ..fakes import full_toc, msf
@@ -20,6 +20,9 @@ class DetectionBackend(CachedBackend):
         self.c2_fault = "clean"
         self.shift = False
         self.slow_cache = False
+        self.command_seconds = 0.0
+        self.inner_seek_seconds = 0.012
+        self.outer_seek_seconds = 0.012
         self.separate_c2_cache = False
         self.c2_cache: OrderedDict[int, bytes] = OrderedDict()
         self.raw = b"".join(
@@ -76,7 +79,11 @@ class DetectionConnection(CachedConnection):
                 range(start, start + count), misses, strict=True
             )
         )
-        backend.elapsed += 0.012 if fresh or backend.slow_cache else 0.0003
+        seek = (
+            backend.inner_seek_seconds if start < 2048 else backend.outer_seek_seconds
+        )
+        backend.elapsed += backend.command_seconds
+        backend.elapsed += seek if fresh or backend.slow_cache else 0.0003
         pcm = bytearray(plain.data)
         if backend.shift and count == 4 and len(backend.log) % 2:
             offset = start * 2352 + 4

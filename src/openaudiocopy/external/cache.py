@@ -16,7 +16,10 @@ class CachedResponse:
 
 
 class ResponseCache:
-    """Atomic entries keyed by provider namespace and exact URL.
+    """Atomic entries keyed by provider namespace and request identity.
+
+    GET normally uses its URL; POST includes its body digest. Providers with
+    credentials supply a separate key that omits secrets and isolates accounts.
 
     Connections belong to each call, so Qt workers never share SQLite handles.
     Eviction bounds retained bodies to 64 MiB and entries to 512. SQLite reuses

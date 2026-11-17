@@ -31,6 +31,7 @@ from openaudiocopy.devices.virtual import (
     VirtualDrive,
 )
 from openaudiocopy.ui.engine_bridge import EngineBridge
+from openaudiocopy.ui.extraction_context import ExtractionContext
 from openaudiocopy.ui.workflows.engine_extraction import EngineExtractionDialog
 from openaudiocopy.ui.workflows.error_correction import ErrorCorrectionIndicator
 
@@ -75,7 +76,7 @@ def run_dialog(
         operation=operation,
     )
     bridge = EngineBridge()
-    dialog = EngineExtractionDialog(plan, drive, bridge)
+    dialog = EngineExtractionDialog(plan, ExtractionContext(drive=drive), bridge)
     bridge.setParent(dialog)
     qtbot.addWidget(dialog)
     dialog.show()
@@ -113,7 +114,8 @@ def run_dialog(
     finally:
         bridge.cancel()
         qtbot.waitUntil(lambda: not bridge.busy)
-        bridge.encoders.close()
+        bridge.cancel()
+        qtbot.waitUntil(lambda: not bridge.busy)
 
     assert dialog.error_correction.lit_cells == 0
     assert dialog.recovery_label.text() == ""
@@ -165,7 +167,7 @@ def test_fast_recovery_transitions_survive_progress_throttling(
     # No 50-ms interval elapses: only semantic transitions/round ends bypass
     # throttling. Qt still receives real events from the worker thread.
     monkeypatch.setattr(
-        "openaudiocopy.core.jobs.runner.time", SimpleNamespace(monotonic=lambda: 0.0)
+        "openaudiocopy.core.jobs.progress.time", SimpleNamespace(monotonic=lambda: 0.0)
     )
     reads = (1,) if resolved else range(1, 65, 2)
     faults = tuple(ReadFault(i, FaultKind.CORRUPT, corrupt_frames=(7,)) for i in reads)

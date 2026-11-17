@@ -1,19 +1,19 @@
-"""Bounded encoding workers with explicit ownership of shared PCM artifacts."""
+"""Bounded encoding workers with explicit ownership of shared temporary PCM files."""
 
 import json
 import logging
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import RLock
 from uuid import uuid4
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
-from openaudiocopy.outputs.report_paths import ReportPaths
+from openaudiocopy.core.loudness.model import GainMode
+from openaudiocopy.persistence.documents import report_header
 
 from .adapter import adapter_for
-from .artifacts import Artifacts, check_workspace, discard_workspace, output_location
 from .attempt import AttemptRunner, EncoderChanged
 from .completion import BatchCompletion
 from .maintenance import QueueMaintenance
@@ -23,10 +23,11 @@ from .model import (
     EncodingRequest,
     EncodingSnapshot,
     EncodingStatus,
-    PcmArtifact,
+    PcmInput,
 )
+from .pcm_files import PcmFiles, check_workspace, discard_workspace, output_location
 from .publication import InvalidDependency, Publications
-from .report import diagnostic_directory, write_conversion_report
+from .report import diagnostic_directory, task_document, write_conversion_report
 from .store import BatchRecord, JobStore
 
 
@@ -49,7 +50,7 @@ class EncodingQueue:
         self._lock = RLock()
         self._paused = False
         self.store = JobStore(database)
-        self.artifacts = Artifacts(self.store)
+        self.pcm_files = PcmFiles(self.store)
         self.publications = Publications(self.store)
         self.completion = BatchCompletion(self.store, self.publications)
         self.runner = AttemptRunner(self.publications)
@@ -118,14 +119,14 @@ class EncodingQueue:
             for key in members:
                 self.runner.validate_cleanup(key)
             for source in sources:
-                self.artifacts.validate_discard(source, deliberate=True)
+                self.pcm_files.validate_discard(source, deliberate=True)
             replacement.validate_discard(identifier)
 
             replacement.discard(identifier)
             for key in members:
                 self.runner.cleanup(key)
             for source in sources:
-                self.artifacts.discard(source, deliberate=True)
+                self.pcm_files.discard(source, deliberate=True)
             replacement.cleanup_discarded(identifier)
             discard_workspace(batch.workspace)
             # Visible and persisted task records change only after all filesystem work.
@@ -198,27 +199,25 @@ class EncodingQueue:
         requests = tuple(
             replace(
                 request,
-                artifact=replace(
-                    request.artifact, path=request.artifact.path.absolute()
-                ),
+                source=replace(request.source, path=request.source.path.absolute()),
                 destination=request.destination.absolute(),
             )
             for request in requests
         )
-        # Bound queued artifacts, not output presets sharing one artifact.
+        # Limit queued source files; several output presets can share one source.
         while True:
             cancel.check()
             with self._lock:
                 pending = {
-                    e.snapshot.request.artifact.path
+                    e.snapshot.request.source.path
                     for e in self._entries.values()
                     if e.future is not None and not e.future.done()
                 }
                 if len(pending) < self.workers * 2:
-                    sources = {request.artifact.path for request in requests}
+                    sources = {request.source.path for request in requests}
                     if any(
-                        entry.snapshot.request.artifact.path in sources
-                        and isinstance(entry.snapshot.request.artifact, PcmArtifact)
+                        entry.snapshot.request.source.path in sources
+                        and isinstance(entry.snapshot.request.source, PcmInput)
                         for entry in self._entries.values()
                     ):
                         raise ValueError(
@@ -245,12 +244,12 @@ class EncodingQueue:
                                     "Conversion requests do not belong to this batch"
                                 )
                             self.store.add_batch(batch)
-                        for source in {r.artifact.path for r in requests}:
+                        for source in {r.source.path for r in requests}:
                             request = next(
-                                r for r in requests if r.artifact.path == source
+                                r for r in requests if r.source.path == source
                             )
-                            if isinstance(request.artifact, PcmArtifact):
-                                self.artifacts.seal(source, request.batch_id)
+                            if isinstance(request.source, PcmInput):
+                                self.pcm_files.seal(source, request.batch_id)
                         self.store.add_tasks(tuple(e.snapshot for e in entries))
                     for entry in entries:
                         self._entries[entry.snapshot.identifier] = entry
@@ -307,9 +306,29 @@ class EncodingQueue:
 
     def cancel(self, identifiers: tuple[str, ...] | None = None) -> None:
         with self._lock:
+            selected = {
+                key
+                for key in self._entries
+                if identifiers is None or key in identifiers
+            }
+            albums = {
+                self._entries[key].snapshot.request.batch_id
+                for key in selected
+                if self._entries[key].snapshot.request.preset.replay_gain
+                == GainMode.ALBUM
+            } - {None}
             for identifier, entry in self._entries.items():
-                if identifiers is None or identifier in identifiers:
+                if identifier in selected or entry.snapshot.request.batch_id in albums:
                     entry.cancel.cancel()
+                    if (
+                        not self._closing
+                        and entry.snapshot.status == EncodingStatus.WAITING_ALBUM
+                    ):
+                        self._change(
+                            entry,
+                            EncodingStatus.CANCELLED,
+                            error="Album publication cancelled; resume when ready",
+                        )
 
     def wait(
         self, identifiers: tuple[str, ...], cancel: CancellationToken
@@ -372,7 +391,10 @@ class EncodingQueue:
                 ),
                 None,
             )
-            if batch is not None and batch.requires_replacement:
+            if batch is not None and (
+                batch.requires_replacement
+                or snapshot.request.preset.replay_gain == GainMode.ALBUM
+            ):
                 self.discard_batch(batch.identifier)
             else:
                 self._discard_one(identifier)
@@ -385,13 +407,13 @@ class EncodingQueue:
                 raise ValueError("Wait for extraction to finish before removing tasks")
             if entry.future is not None and not entry.future.done():
                 raise ValueError("Cancel and wait before removing a task")
-            source = entry.snapshot.request.artifact.path
+            source = entry.snapshot.request.source.path
             self.runner.validate_cleanup(identifier)
-            if isinstance(entry.snapshot.request.artifact, PcmArtifact):
+            if isinstance(entry.snapshot.request.source, PcmInput):
                 self._validate_release(source, deliberate=True, excluding=identifier)
 
             self.runner.cleanup(identifier)
-            if isinstance(entry.snapshot.request.artifact, PcmArtifact):
+            if isinstance(entry.snapshot.request.source, PcmInput):
                 self._release(source, deliberate=True, excluding=identifier)
             self.store.remove(identifier)
             del self._entries[identifier]
@@ -441,17 +463,24 @@ class EncodingQueue:
             while self.paused:
                 entry.cancel.wait(0.05)
             entry.cancel.check()
-            self.runner.run(
+            published = self.runner.run(
                 entry.snapshot,
                 entry.cancel,
                 lambda state, done: self._change(entry, state, done),
             )
+            if not published:
+                entry.cancel.check()
             with self._lock:
                 entry.snapshot = replace(
                     entry.snapshot,
                     validation=self.store.validation(entry.snapshot.identifier),
+                    loudness=self.store.loudness(entry.snapshot.identifier),
                 )
-            self._change(entry, EncodingStatus.COMPLETE, request.artifact.digest.frames)
+            self._change(
+                entry,
+                EncodingStatus.COMPLETE if published else EncodingStatus.WAITING_ALBUM,
+                request.source.digest.frames,
+            )
         except JobCancelled:
             status = (
                 EncodingStatus.INTERRUPTED
@@ -468,7 +497,8 @@ class EncodingQueue:
         finally:
             try:
                 self.completion.finish(entry.cancel, request.batch_id)
-                self._release(request.artifact.path)
+                self._refresh_album_outputs(request.batch_id)
+                self._release(request.source.path)
                 with self._lock:
                     self._record(diagnostic_directory(request))
                     if (
@@ -488,6 +518,23 @@ class EncodingQueue:
                     entry.snapshot.error + f" Completion needs attention: {error}",
                 )
 
+    def _refresh_album_outputs(self, batch_id: str | None) -> None:
+        if batch_id is None:
+            return
+        with self._lock:
+            for saved in self.store.tasks():
+                if saved.request.batch_id != batch_id:
+                    continue
+                entry = self._entries.get(saved.identifier)
+                if entry is None or saved.status != EncodingStatus.COMPLETE:
+                    continue
+                if entry.snapshot.status != EncodingStatus.WAITING_ALBUM:
+                    continue
+                entry.snapshot = saved
+                self.runner.cleanup(saved.identifier)
+                self._release(saved.request.source.path)
+                self.store.settle(saved.identifier)
+
     def _invalidate_dependency(self, error: InvalidDependency) -> None:
         with self._lock:
             if error.identifier not in self._entries:
@@ -505,7 +552,7 @@ class EncodingQueue:
         self, source: Path, *, deliberate: bool = False, excluding: str | None = None
     ) -> None:
         if self._validate_release(source, deliberate=deliberate, excluding=excluding):
-            self.artifacts.discard(source, deliberate=deliberate)
+            self.pcm_files.discard(source, deliberate=deliberate)
 
     def _validate_release(
         self, source: Path, *, deliberate: bool = False, excluding: str | None = None
@@ -514,20 +561,20 @@ class EncodingQueue:
             consumers = tuple(
                 e.snapshot
                 for key, e in self._entries.items()
-                if e.snapshot.request.artifact.path == source and key != excluding
+                if e.snapshot.request.source.path == source and key != excluding
             )
         ready = all(
             item.status == EncodingStatus.COMPLETE and not item.error
             for item in consumers
         )
-        if any(isinstance(item.request.artifact, AudioFileInput) for item in consumers):
+        if any(isinstance(item.request.source, AudioFileInput) for item in consumers):
             return False
         if not ready:
             return False
         if not deliberate:
             for item in consumers:
                 self.publications.validate_task(item, CancellationToken())
-        self.artifacts.validate_discard(source, deliberate=deliberate)
+        self.pcm_files.validate_discard(source, deliberate=deliberate)
         return True
 
     def _record(self, directory: Path | None) -> None:
@@ -543,21 +590,17 @@ class EncodingQueue:
             snapshot = entry.snapshot if entry is not None else saved
             if diagnostic_directory(snapshot.request) != directory:
                 continue
-            if isinstance(snapshot.request.artifact, AudioFileInput):
+            if isinstance(snapshot.request.source, AudioFileInput):
                 conversions.append(snapshot)
-            data = asdict(snapshot)
-            data.pop("in_extraction")
-            data["request"]["tags"]["pictures"] = "stored in the private encoding queue"
-            paths = ReportPaths(
-                snapshot.request.report_directory or directory.parent,
-                snapshot.request.private_report_paths,
-            )
-            records.append(paths.document(data))
+            records.append(task_document(snapshot))
         if not directory.is_dir():
             return
         temporary = directory / ".encoding.json.tmp"
         temporary.write_text(
-            json.dumps(records, default=str, indent=2), encoding="utf-8"
+            json.dumps(
+                {**report_header("encoding"), "tasks": records}, default=str, indent=2
+            ),
+            encoding="utf-8",
         )
         temporary.replace(directory / "encoding.json")
         if conversions:

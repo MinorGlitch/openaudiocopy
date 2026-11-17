@@ -37,6 +37,9 @@ def map_fields(fields: tuple[WireField, ...]) -> ProfileImport:
 
     for name in sorted(unsupported):
         message = {
+            "ID3CommentFieldType": (
+                "Comment overrides are unsupported; tags use the output preset."
+            ),
             "LegacyData": "Legacy storage and runtime flags are omitted.",
             "CredentialBlock": (
                 "Credentials are omitted; enter them separately if needed."

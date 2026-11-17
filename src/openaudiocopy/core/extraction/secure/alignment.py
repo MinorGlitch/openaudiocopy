@@ -1,4 +1,4 @@
-"""Align clean overlap fragments at one offset; reject conflicting evidence."""
+"""Align clean overlap fragments at one offset; reject conflicting alignments."""
 
 from dataclasses import dataclass, field
 
@@ -30,12 +30,58 @@ class Candidate:
 
     def __post_init__(self) -> None:
         if self.c2 is not None and not isinstance(self.c2, bytes):
-            raise ValueError("Candidate C2 evidence must be immutable bytes")
+            raise ValueError("Candidate C2 flags must be immutable bytes")
         object.__setattr__(
             self,
             "has_c2",
             self.c2 is not None and self.c2.count(0) != len(self.c2),
         )
+
+
+def displaced_overlap(
+    block: ReadBlock,
+    anchor: Anchor | None,
+    cancel: CancellationToken,
+) -> bool:
+    """Detect a positively located overlap contradicting the requested address.
+
+    Search only this original packet. This wider check rejects nominal placement;
+    it does not align or deliver audio beyond the ordinary recovery search bound.
+    Missing, damaged, flagged or repeated overlap cannot establish displacement.
+    """
+    if anchor is None or len(anchor.pcm) < FRAGMENT_FRAMES * FRAME_BYTES:
+        return False
+
+    key = anchor.pcm
+    nominal = (anchor.start - sector_position(block.start)) * FRAME_BYTES
+    if nominal < 0 or nominal + len(key) > len(block.pcm):
+        return False
+    if block.pcm[nominal : nominal + len(key)] == key:
+        return False
+    if key == key[:FRAME_BYTES] * (len(key) // FRAME_BYTES):
+        return False
+
+    found: int | None = None
+    cursor = 0
+    while cursor <= len(block.pcm) - len(key):
+        cancel.check()
+        position = block.pcm.find(key, cursor)
+        if position < 0:
+            break
+        cursor = position + 1
+        if position % 2:
+            continue
+        # Keep flagged alternative locations in the uniqueness check. They
+        # cannot establish position, but neither can they prove it impossible.
+        if found is not None:
+            return False
+        found = position
+
+    if found is None:
+        return False
+    first = found // FRAME_BYTES
+    last = (found + len(key) + FRAME_BYTES - 1) // FRAME_BYTES
+    return block.c2_masks is None or not any(block.c2_masks[first:last])
 
 
 def _supported_shifts(
@@ -49,7 +95,7 @@ def _supported_shifts(
     """Require a majority of anchor frames in clean, whole matching fragments.
 
     A fragment that matches at another offset contradicts an otherwise plausible
-    shift. A damaged fragment with no exact match provides no position evidence.
+    shift. A damaged fragment with no exact match does not locate the samples.
     C2 affects support, not this contradiction check. This avoids turning local
     dropped/duplicated samples into a guessed single shift.
     """
@@ -79,8 +125,8 @@ def _supported_shifts(
                 shift = position - nominal - begin
                 matches.add(shift)
 
-                if block.c2_errors is None or not any(
-                    block.c2_errors[position : position + end - begin]
+                if block.c2_masks is None or not any(
+                    block.c2_masks[position : position + end - begin]
                 ):
                     support[shift] = support.get(shift, 0) + end - begin
 
@@ -127,13 +173,13 @@ def align_read(
             partial = block.pcm[
                 anchor_begin * FRAME_BYTES : anchor_end * FRAME_BYTES
             ] != anchor.pcm or (
-                block.c2_errors is not None
-                and any(block.c2_errors[anchor_begin:anchor_end])
+                block.c2_masks is not None
+                and any(block.c2_masks[anchor_begin:anchor_end])
             )
 
         return Candidate(
             block.pcm[start * FRAME_BYTES : end * FRAME_BYTES],
-            block.c2_errors[start:end] if block.c2_errors is not None else None,
+            block.c2_masks[start:end] if block.c2_masks is not None else None,
             shift,
             partial,
         )

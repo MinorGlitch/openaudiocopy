@@ -119,12 +119,17 @@ def third_party_notices() -> tuple[LicenseNotice, ...]:
 
         try:
             if name == "openaudiocopy-kernels":
-                text = (
-                    files("openaudiocopy_kernels")
-                    .joinpath("licenses", "PYBIND11.txt")
-                    .read_text(encoding="utf-8")
-                )
-                notices.append(LicenseNotice("pybind11", text))
+                for title, filename in (
+                    ("pybind11", "PYBIND11.txt"),
+                    ("KISS FFT", "KISSFFT.txt"),
+                    ("libebur128", "LIBEBUR128.txt"),
+                ):
+                    text = (
+                        files("openaudiocopy_kernels")
+                        .joinpath("licenses", filename)
+                        .read_text(encoding="utf-8")
+                    )
+                    notices.append(LicenseNotice(title, text))
             else:
                 notices.extend(_package_notices(package))
         except OSError:
@@ -146,6 +151,10 @@ def third_party_notices() -> tuple[LicenseNotice, ...]:
 
     sqlite_notice = files("openaudiocopy").joinpath("licenses", "SQLite.txt")
     notices.append(LicenseNotice("SQLite", sqlite_notice.read_text(encoding="utf-8")))
+    sox_notice = files("openaudiocopy").joinpath("licenses", "SoX.txt")
+    notices.append(
+        LicenseNotice("SoX spectrogram palette", sox_notice.read_text(encoding="utf-8"))
+    )
     return tuple(sorted(notices, key=lambda item: item.title.casefold()))
 
 

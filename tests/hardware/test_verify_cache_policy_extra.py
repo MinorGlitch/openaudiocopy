@@ -12,7 +12,7 @@ from openaudiocopy.devices.hardware.capabilities import (
     CacheMethod,
     CacheRule,
 )
-from openaudiocopy.devices.hardware.contracts import AudioTransfer
+from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 
 from .cache_fakes import CachedBackend, CachedConnection
 from .fakes import FakeConnection
@@ -29,29 +29,32 @@ def test_failed_target_after_complete_flush_does_not_consume_freshness_id(
         .load(backend.info.identifier, token)
         .with_cache_rule(backend.cache_rule())
     )
-    # The two displacement reads succeed; the target read is the third command.
-    if failure == "short":
-        backend.short_at = 3
-    elif failure == "read":
-        backend.fail_at = 3
-    else:
 
-        def cancel_target() -> None:
-            if len(backend.log) == 3:
-                token.cancel()
+    def fail_target() -> None:
+        if backend.log[-1] != (10, 1):
+            return
+        if failure == "short":
+            backend.short_at = len(backend.log)
+        elif failure == "read":
+            raise DeviceError(DeviceErrorCode.READ_FAILED, "Target read failed")
+        else:
+            token.cancel()
 
-        backend.after_read = cancel_target
+    backend.after_read = fail_target
 
     with drive.open(drive.layout.media_id) as session:
         with pytest.raises(JobCancelled if failure == "cancel" else DeviceError):
             session.read(SectorAddress(10), SectorCount(1), token, bypass_cache=True)
+        first_attempt = tuple(backend.log)
+        assert first_attempt[-1] == (10, 1)
+        assert sum(count for _, count in first_attempt[:-1]) == backend.capacity
         backend.after_read = lambda: None
         fresh = session.read(
             SectorAddress(10), SectorCount(1), CancellationToken(), bypass_cache=True
         )
         assert fresh.fresh and fresh.acquisition_id == 1
         assert fresh.pcm == backend.raw[10 * 2352 : 11 * 2352]
-    assert backend.log[:3] == backend.log[3:6]
+    assert tuple(backend.log[len(first_attempt) :]) == first_attempt
 
 
 def test_media_change_invalidates_session_even_after_snapshot_restored() -> None:
@@ -65,7 +68,7 @@ def test_media_change_invalidates_session_even_after_snapshot_restored() -> None
     original = backend.snapshot
 
     def change_target_media() -> None:
-        if len(backend.log) == 3:
+        if backend.log[-1] == (10, 1):
             backend.snapshot = replace(original, generation="replacement")
 
     backend.after_read = change_target_media
@@ -78,7 +81,8 @@ def test_media_change_invalidates_session_even_after_snapshot_restored() -> None
         with pytest.raises(DeviceError) as second:
             session.read(SectorAddress(10), SectorCount(1), token, bypass_cache=True)
         assert second.value.code == DeviceErrorCode.MEDIA_CHANGED
-    assert len(backend.log) == 3
+    assert backend.log[-1] == (10, 1)
+    assert sum(count for _, count in backend.log[:-1]) == backend.capacity
 
 
 @pytest.mark.parametrize(("native_limit", "rule_limit"), [(2, 5), (5, 2)])

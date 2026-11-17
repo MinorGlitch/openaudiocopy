@@ -11,6 +11,7 @@ from outputs.helpers import image_drive
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress
+from openaudiocopy.core.jobs.progress import ExtractionProgress
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.encoding import AudioTags, OutputPreset, front_cover
 from openaudiocopy.core.models.output import OutputMode
@@ -63,7 +64,7 @@ def test_removing_finished_task_during_extraction_cannot_break_batch_result(
             plan,
             drive,
             CancellationToken(),
-            remove_completed_first_task,
+            ExtractionProgress(plan, remove_completed_first_task),
             encoding_queue=queue,
         ).run()
         assert removal_attempted
@@ -201,7 +202,7 @@ def test_image_cue_collision_rolls_back_only_new_audio_then_retry_succeeds(
             plan,
             drive,
             CancellationToken(),
-            create_existing_cue,
+            ExtractionProgress(plan, create_existing_cue),
             encoding_queue=queue,
         ).run()
         assert result.phase == JobPhase.FAILED

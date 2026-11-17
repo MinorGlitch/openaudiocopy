@@ -13,6 +13,7 @@ class QPosition:
     absolute: SectorAddress
     relative: int
     kind: TrackKind
+    pre_emphasis: bool = False
 
     @property
     def ordinal(self) -> int:
@@ -33,18 +34,20 @@ def _time(data: bytes) -> int:
     return (minute * 60 + second) * 75 + frame
 
 
-def decode_position(raw: bytes) -> QPosition | None:
-    """Raw P-W is 96 interleaved symbols; Q occupies bit 6, MSB first.
-
-    ADR 2/3 packets are ordinary catalog/ISRC data, not failed position reads.
-    A CRC-valid ADR 1 packet is still evidence only for its embedded address.
-    """
+def extract_q(raw: bytes) -> bytes:
+    """Raw P-W is 96 interleaved symbols; Q occupies bit 6, MSB first."""
     if len(raw) != 96:
         raise ValueError("Subchannel sector must contain 96 raw P-W bytes")
-    packet = bytes(
+    return bytes(
         sum(((raw[offset + bit] >> 6) & 1) << (7 - bit) for bit in range(8))
         for offset in range(0, 96, 8)
     )
+
+
+def decode_q_position(packet: bytes) -> QPosition | None:
+    """Require the received CRC and decode only an ADR 1 program position."""
+    if len(packet) != 12:
+        raise ValueError("Q packet must contain 12 bytes")
     crc = 0
     for value in packet[:10]:
         crc ^= value << 8
@@ -66,4 +69,14 @@ def decode_position(raw: bytes) -> QPosition | None:
         absolute=SectorAddress(_time(packet[7:10]) - 150),
         relative=_time(packet[3:6]),
         kind=TrackKind.DATA if packet[0] & 0x40 else TrackKind.AUDIO,
+        pre_emphasis=bool(packet[0] & 0x10),
     )
+
+
+def decode_position(raw: bytes) -> QPosition | None:
+    """Decode raw P-W without correcting any bytes.
+
+    ADR 2/3 packets are ordinary catalog/ISRC data, not failed position reads.
+    A CRC-valid ADR 1 packet describes only its embedded address.
+    """
+    return decode_q_position(extract_q(raw))

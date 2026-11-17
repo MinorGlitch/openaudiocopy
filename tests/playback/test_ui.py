@@ -200,3 +200,37 @@ def test_encoding_wait_does_not_reserve_the_drive(
     finally:
         release.set()
         close(qtbot, window)
+
+
+def test_editor_and_options_share_volume_and_persist_it_on_close(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    from openaudiocopy.ui.editor.window import EditorWindow
+    from openaudiocopy.ui.workflows.playback_options import PlaybackOptionsDialog
+
+    path = tmp_path / "volume.cfg"
+    settings = Preferences(path)
+    settings.update({"playback/volume": 50})
+    window = MainWindow(settings=settings)
+    qtbot.addWidget(window)
+    window.show()
+    service = window.controller.playback.service
+    dialog = EditorWindow(None, service)
+    options = PlaybackOptionsDialog(service, settings, window)
+    qtbot.addWidget(dialog)
+    qtbot.addWidget(options)
+    try:
+        assert service.volume == 0.25  # Preserve the user's saved choice.
+        assert dialog.transport.volume.slider.value() == -120
+        dialog.transport.volume.slider.setValue(-60)
+        assert options.volume.slider.value() == -60
+        qtbot.waitUntil(lambda: settings.get("playback/volume") == 71)
+        options.volume.slider.setValue(0)
+        assert dialog.transport.volume.slider.value() == 0
+        assert service.volume == 1.0
+    finally:
+        options.reject()
+        dialog.reject()
+        qtbot.waitUntil(lambda: dialog._dismissed)
+        close(qtbot, window)
+    assert Preferences(path).get("playback/volume") == 100

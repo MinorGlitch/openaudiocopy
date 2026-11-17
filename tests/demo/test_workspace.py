@@ -1,6 +1,7 @@
 """The virtual workspace exercises production adapters without internet access."""
 
 import wave
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -68,7 +69,19 @@ def test_full_album_is_realistic_and_pcm_is_random_access() -> None:
 
 
 @pytest.mark.parametrize(
-    "scenario", [Scenario.CLEAN, Scenario.RECOVERABLE, Scenario.DAMAGED]
+    "scenario",
+    [
+        Scenario.CLEAN,
+        Scenario.RECOVERABLE,
+        Scenario.DENSE_ERRORS,
+        Scenario.REPEATED_ERRORS,
+        Scenario.CORRELATED_ERRORS,
+        Scenario.CORRELATED_REPAIR,
+        Scenario.MIXED_CONFLICTS_REPAIR,
+        Scenario.DENSE_CONFLICTS,
+        Scenario.CORRELATED_ORDERING,
+        Scenario.DAMAGED,
+    ],
 )
 def test_extraction_and_repair_use_actual_pcm_and_service_records(
     tmp_path: Path,
@@ -92,7 +105,16 @@ def test_extraction_and_repair_use_actual_pcm_and_service_records(
             use_ctdb=True,
             allow_ctdb_repair=True,
             read_mode=ReadMode.SECURE,
-            secure=SecureSettings(align_reads=False, use_c2=True),
+            secure=SecureSettings(
+                align_reads=False,
+                use_c2=scenario
+                in (
+                    Scenario.CLEAN,
+                    Scenario.RECOVERABLE,
+                    Scenario.REPEATED_ERRORS,
+                    Scenario.DAMAGED,
+                ),
+            ),
         ),
         output_mode=OutputMode.IMAGE,
         create_cue=True,
@@ -102,18 +124,84 @@ def test_extraction_and_repair_use_actual_pcm_and_service_records(
     )
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert len(result.ctdb) == 1
-    if scenario == Scenario.DAMAGED:
+    if scenario in (
+        Scenario.DAMAGED,
+        Scenario.REPEATED_ERRORS,
+        Scenario.CORRELATED_ERRORS,
+        Scenario.CORRELATED_REPAIR,
+        Scenario.MIXED_CONFLICTS_REPAIR,
+        Scenario.DENSE_CONFLICTS,
+        Scenario.CORRELATED_ORDERING,
+    ):
         assert result.ctdb[0].status == VerificationStatus.MISMATCH
         assert result.repair_audio is not None
         assert result.ctdb[0].localization
-        assert any(track.differences for track in result.ctdb[0].tracks)
+        if scenario not in (
+            Scenario.CORRELATED_REPAIR,
+            Scenario.MIXED_CONFLICTS_REPAIR,
+        ):
+            assert any(track.differences for track in result.ctdb[0].tracks)
         assert result.log_path is not None
         original_log = result.log_path.read_bytes()
         report = read_report(result.log_path)
+        if scenario in (
+            Scenario.CORRELATED_ERRORS,
+            Scenario.CORRELATED_REPAIR,
+            Scenario.MIXED_CONFLICTS_REPAIR,
+            Scenario.DENSE_CONFLICTS,
+        ):
+            assert result.tracks[0].recovery.conflicting_read_ranges
+            assert result.tracks[0].accuraterip.status == VerificationStatus.MISMATCH
+            assert "Recovery selected between conflicting drive values" in report
+            assert "Read agreement alone does not establish accuracy" in report
         assert "Track | CTDB Status" in report
-        assert "differs in" in report.lower()
+        if scenario in (Scenario.CORRELATED_ORDERING, Scenario.MIXED_CONFLICTS_REPAIR):
+            assert result.tracks[0].recovery.conflicting_order_ranges
+            assert "Drive reads gave conflicting sample-order evidence" in report
+            assert result.tracks[0].accuraterip.status == VerificationStatus.MISMATCH
+        if scenario not in (
+            Scenario.CORRELATED_REPAIR,
+            Scenario.MIXED_CONFLICTS_REPAIR,
+        ):
+            assert "differs in" in report.lower()
         context = prepare_repair(plan, result, ctdb, FetchMode.OFFLINE, token)
+        if scenario == Scenario.DENSE_CONFLICTS:
+            sector = drive.layout.tracks[0].start + 20
+            conflicts = result.tracks[0].recovery.conflicting_read_ranges
+            assert all(
+                any(
+                    span.start <= sector * 588 + word // 2 < span.end
+                    for span in conflicts
+                )
+                for word in range(101, 801, 4)
+            )
+        if scenario == Scenario.CORRELATED_REPAIR:
+            with pytest.raises(ValueError, match="could not be established"):
+                assess_repair(
+                    replace(context, erasures=(), uncertain=()),
+                    1,
+                    ctdb,
+                    FetchMode.OFFLINE,
+                    token,
+                )
+        if scenario == Scenario.MIXED_CONFLICTS_REPAIR:
+            with pytest.raises(ValueError, match="could not be established"):
+                assess_repair(
+                    replace(
+                        context,
+                        erasures=(*context.erasures, *context.uncertain),
+                        uncertain=(),
+                    ),
+                    1,
+                    ctdb,
+                    FetchMode.OFFLINE,
+                    token,
+                )
         proposal = assess_repair(context, 1, ctdb, FetchMode.OFFLINE, token)
+        if scenario in (Scenario.CORRELATED_REPAIR, Scenario.MIXED_CONFLICTS_REPAIR):
+            assert len(proposal.repair.corrections) == 9
+        elif scenario == Scenario.DENSE_CONFLICTS:
+            assert len(proposal.repair.corrections) == 175
         repaired = apply_repair(proposal, token)
         outputs = repaired.outputs
         assert result.log_path.read_bytes().startswith(original_log)
@@ -220,14 +308,16 @@ def test_cache_detection_configures_and_persists_the_simulated_drive(
     workspace.capabilities.save(record)
     drive = configure(workspace.drive, record)
     assert drive.secure_settings is not None and drive.secure_settings.bypass_cache
+    assert drive.secure_settings.use_c2
     with drive.open(drive.layout.media_id, cancel=token) as session:
         first = session.read(
-            SectorAddress(500), SectorCount(1), token, bypass_cache=True
+            SectorAddress(500), SectorCount(1), token, bypass_cache=True, c2=True
         )
         second = session.read(
-            SectorAddress(500), SectorCount(1), token, bypass_cache=True
+            SectorAddress(500), SectorCount(1), token, bypass_cache=True, c2=True
         )
     assert first.fresh and second.fresh
+    assert first.c2_masks is not None and second.c2_masks is not None
     assert first.acquisition_id != second.acquisition_id
     reloaded = open_workspace(tmp_path, ALBUMS[1], Scenario.CACHED)
     assert reloaded.drive.secure_settings == drive.secure_settings

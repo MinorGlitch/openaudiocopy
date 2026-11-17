@@ -4,12 +4,16 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from time import monotonic
 from typing import Protocol, runtime_checkable
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import AudioDrive, DeviceError, DeviceErrorCode
 from openaudiocopy.core.disc_metadata.cdtext import DiscTextBlock, parse_cd_text
 from openaudiocopy.core.models.disc import TrackKind
+
+MAX_METADATA_SECONDS = 60.0
+MAX_FIELD_SECONDS = 8.0
 
 
 class MetadataStatus(StrEnum):
@@ -18,6 +22,7 @@ class MetadataStatus(StrEnum):
     UNSUPPORTED = "Not supported by this drive"
     INVALID = "Could not read valid information"
     FAILED = "Read failed"
+    TIMED_OUT = "Read time limit reached"
     PARTIAL = "Some information could not be read"
     SKIPPED = "Not requested"
 
@@ -66,19 +71,31 @@ class DiscMetadataSession(Protocol):
 
 
 def _read[T](
-    operation: Callable[[], T | None], cancel: CancellationToken
+    operation: Callable[[], T | None],
+    cancel: CancellationToken,
+    deadline: float,
 ) -> MetadataRead[T]:
+    retry_deadline = min(deadline, monotonic() + MAX_FIELD_SECONDS)
     for attempt in range(3):
         cancel.check()
+        if monotonic() >= retry_deadline:
+            return MetadataRead(
+                MetadataStatus.TIMED_OUT,
+                details=("The optional disc-information read time limit was reached.",),
+            )
+
         try:
             value = operation()
         except DeviceError as error:
+            cancel.check()
             if error.code == DeviceErrorCode.UNSUPPORTED:
                 return MetadataRead(MetadataStatus.UNSUPPORTED, details=(str(error),))
             if error.code == DeviceErrorCode.INVALID_RESPONSE:
                 return MetadataRead(MetadataStatus.INVALID, details=(str(error),))
             if error.code not in (DeviceErrorCode.READ_FAILED, DeviceErrorCode.TIMEOUT):
                 raise
+            if monotonic() >= retry_deadline:
+                return MetadataRead(MetadataStatus.TIMED_OUT, details=(str(error),))
             if attempt == 2:
                 return MetadataRead(MetadataStatus.FAILED, details=(str(error),))
         else:
@@ -92,8 +109,9 @@ def _read_text(
     session: DiscMetadataSession,
     tracks: tuple[int, ...],
     cancel: CancellationToken,
+    deadline: float,
 ) -> MetadataRead[tuple[DiscTextBlock, ...]]:
-    response = _read(lambda: session.read_cd_text(cancel), cancel)
+    response = _read(lambda: session.read_cd_text(cancel), cancel, deadline)
     if response.value is None:
         return MetadataRead(response.status, details=response.details)
 
@@ -132,6 +150,9 @@ def read_disc_metadata(
         cancel.check()
         return DiscMetadata(layout.media_id, text_result, catalog, ())
 
+    # Native calls must finish before releasing the session. Check elapsed time
+    # between calls instead of abandoning a worker that still owns the drive.
+    deadline = monotonic() + MAX_METADATA_SECONDS
     with drive.open(layout.media_id, cancel=cancel) as session:
         if not isinstance(session, DiscMetadataSession):
             if text:
@@ -144,14 +165,14 @@ def read_disc_metadata(
         else:
             if text:
                 text_result = _read_text(
-                    session, tuple(t.number for t in layout.tracks), cancel
+                    session, tuple(t.number for t in layout.tracks), cancel, deadline
                 )
 
             if codes:
-                catalog = _read(lambda: session.read_catalog(cancel), cancel)
+                catalog = _read(lambda: session.read_catalog(cancel), cancel, deadline)
                 for number in selected:
                     result = _read(
-                        lambda n=number: session.read_isrc(n, cancel), cancel
+                        lambda n=number: session.read_isrc(n, cancel), cancel, deadline
                     )
                     isrcs.append((number, result))
         cancel.check()

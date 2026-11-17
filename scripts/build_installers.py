@@ -46,6 +46,9 @@ def bundle() -> Path:
         "openaudiocopy-sqlce",
         "openaudiocopy-flac",
         "openaudiocopy-mp3",
+        "openaudiocopy-alac",
+        "openaudiocopy-opus",
+        "openaudiocopy-writer",
     ):
         direct_url = distribution(name).read_text("direct_url.json")
         if direct_url and json.loads(direct_url).get("dir_info", {}).get("editable"):
@@ -219,17 +222,17 @@ def flatpak(stem: str) -> Path:
 
 
 def linux_installers(stem: str, formats: list[str]) -> list[Path]:
-    artifacts = []
+    installers = []
     if "tar" in formats:
         archive = OUTPUT / f"{stem}.tar.gz"
         with tarfile.open(archive, "w:gz") as output:
             output.add(FROZEN / "OpenAudioCopy", arcname="OpenAudioCopy")
-        artifacts.append(archive)
+        installers.append(archive)
     if "appimage" in formats:
-        artifacts.append(appimage(stem))
+        installers.append(appimage(stem))
     if "flatpak" in formats:
-        artifacts.append(flatpak(stem))
-    return artifacts
+        installers.append(flatpak(stem))
+    return installers
 
 
 def main() -> None:
@@ -271,17 +274,17 @@ def main() -> None:
         return
 
     if sys.platform == "darwin":
-        artifacts = [macos_installer(stem, version)]
+        installers = [macos_installer(stem, version)]
     elif sys.platform == "win32":
-        artifacts = [windows_installer(version, args.iscc)]
+        installers = [windows_installer(version, args.iscc)]
     else:
-        artifacts = linux_installers(stem, args.linux_formats)
+        installers = linux_installers(stem, args.linux_formats)
 
     checksums = []
-    for artifact in artifacts:
-        with artifact.open("rb") as stream:
+    for installer in installers:
+        with installer.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        checksums.append(f"{digest}  {artifact.name}\n")
+        checksums.append(f"{digest}  {installer.name}\n")
     (OUTPUT / f"{stem}-SHA256SUMS.txt").write_text("".join(checksums), encoding="utf-8")
     (OUTPUT / f"{stem}-build.json").write_text(
         json.dumps(
@@ -290,7 +293,7 @@ def main() -> None:
                 "platform": system,
                 "architecture": architecture,
                 "python": platform.python_version(),
-                "artifacts": [p.name for p in artifacts],
+                "installers": [p.name for p in installers],
             },
             indent=2,
         )

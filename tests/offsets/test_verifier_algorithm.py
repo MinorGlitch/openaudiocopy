@@ -1,4 +1,4 @@
-"""Independent verifier regressions for calibration evidence and saved corrections."""
+"""Independent verifier regressions for calibration results and saved corrections."""
 
 import hashlib
 import random
@@ -11,7 +11,7 @@ import pytest
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.verification.accuraterip.offset import (
     CalibrationResult,
-    TrackOffsetEvidence,
+    TrackOffsetCandidates,
     candidates,
 )
 from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
@@ -30,7 +30,7 @@ def observation(identity: int, offset: int = -6) -> CalibrationResult:
         disc_id=f"dBAR-006-{identity:08x}-00000001-00000002.bin",
         toc_hash=hashlib.sha256(str(identity).encode()).hexdigest(),
         source_sha256="a" * 64,
-        tracks=tuple(TrackOffsetEvidence(i, (offset,)) for i in range(1, 7)),
+        tracks=tuple(TrackOffsetCandidates(i, (offset,)) for i in range(1, 7)),
     )
 
 
@@ -66,18 +66,18 @@ def test_changed_response_cannot_count_same_disc_again(same_field: str) -> None:
     record = add_calibration(record, second)
     record = add_calibration(record, observation(3))
 
-    assert len(record.evidence) == 2
+    assert len(record.calibrations) == 2
     assert record.frames is None
     assert record.origin == OffsetOrigin.UNCONFIGURED
 
 
 @pytest.mark.parametrize("offset", [-12, 0, 6])
-def test_conflicting_reobservation_keeps_prior_evidence(offset: int) -> None:
+def test_conflicting_reobservation_keeps_prior_results(offset: int) -> None:
     original = add_calibration(DriveOffset(IDENTITY), observation(1))
     with pytest.raises(ValueError, match="disagree"):
         add_calibration(original, observation(1, offset))
 
-    assert original.evidence[0].frames == -6
+    assert original.calibrations[0].frames == -6
     assert original.frames is None
 
 

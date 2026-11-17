@@ -105,7 +105,7 @@ def test_standalone_commands_save_without_wavs(
     controller = window.controller
     for track in controller.disc.tracks:
         track.checked = False
-    controller.settings.update({"drive/extraction/mode": "fast"})
+    controller.settings.update({"drive/extraction/mode": "burst"})
     plan = controller._plan_output(
         tmp_path, image=image, cue=True, gap_policy=policy, cue_only=True
     )

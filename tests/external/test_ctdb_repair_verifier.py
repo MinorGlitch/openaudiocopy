@@ -19,7 +19,7 @@ class RecoveryTransport:
         self.response = response
         self.requests: list[Request] = []
 
-    def get(self, request: Request, cancel: CancellationToken) -> Response:
+    def send(self, request: Request, cancel: CancellationToken) -> Response:
         cancel.check()
         self.requests.append(request)
         return self.response

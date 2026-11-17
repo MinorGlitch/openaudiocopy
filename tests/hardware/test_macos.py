@@ -4,6 +4,7 @@ import ctypes
 import errno
 import plistlib
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -59,15 +60,12 @@ def test_native_transfer_uses_actual_returned_length(returned: int) -> None:
         ReadRequest.from_buffer(payload).buffer_length = returned
 
     native = NativeCd(42, ioctl)
+    with pytest.raises(DeviceError) as caught:
+        native.audio(SectorAddress(0), SectorCount(1), CancellationToken())
+    expected = DeviceErrorCode.READ_FAILED
     if returned > 2352:
-        with pytest.raises(DeviceError) as caught:
-            native.audio(SectorAddress(0), SectorCount(1), CancellationToken())
-        assert caught.value.code == DeviceErrorCode.INVALID_RESPONSE
-    else:
-        assert (
-            len(native.audio(SectorAddress(0), SectorCount(1), CancellationToken()))
-            == returned
-        )
+        expected = DeviceErrorCode.INVALID_RESPONSE
+    assert caught.value.code == expected
 
 
 def test_native_cancellation_after_call_discards_result() -> None:
@@ -89,7 +87,8 @@ def test_darwin_sector_address_survives_area_selection_through_session(
     toc[34:37] = msf(1200)
     closed: list[int] = []
     monkeypatch.setattr(
-        "openaudiocopy.devices.hardware.macos.ioctl.os.close", closed.append
+        "openaudiocopy.devices.hardware.macos.ioctl.os",
+        SimpleNamespace(close=closed.append),
     )
 
     def ioctl(_fd: int, command: int, payload: bytearray) -> None:
@@ -99,7 +98,7 @@ def test_darwin_sector_address_survives_area_selection_through_session(
             toc_request.buffer_length = len(toc)
             return
         request = ReadRequest.from_buffer(payload)
-        # Emulate Apple's address contract, independently of the caller's LBA.
+        # Emulate Apple's addressing rules, independently of the caller's LBA.
         stride = 2646 if request.sector_area == 0x12 else 2352
         first = request.offset // stride
         sectors = request.buffer_length // stride
@@ -111,7 +110,9 @@ def test_darwin_sector_address_survives_area_selection_through_session(
         ctypes.memmove(request.buffer, data, len(data))
 
     registry = (RegistryDrive("macos:90", "Reader", "disk7", "200", "1.0"),)
-    backend = MacOSBackend(lambda _token: registry, lambda _path: NativeCd(42, ioctl))
+    backend = MacOSBackend(
+        lambda _token: registry, lambda _path: NativeCd(42, ioctl), direct_opener=None
+    )
     token = CancellationToken()
     loaded = HardwareService(backend).load("macos:90", token)
     configured = loaded.with_read_features(
@@ -125,9 +126,9 @@ def test_darwin_sector_address_survives_area_selection_through_session(
             block = session.read(SectorAddress(900), SectorCount(count), token, c2=c2)
             assert block.start == 900 and block.pcm == expected
             if c2:
-                assert block.c2_errors == (b"\x01" + bytes(586) + b"\x01") * count
+                assert block.c2_masks == (b"\x08" + bytes(586) + b"\x01") * count
             else:
-                assert block.c2_errors is None
+                assert block.c2_masks is None
     assert closed == [42, 42, 42]
 
 
@@ -200,7 +201,8 @@ def test_macos_backend_rechecks_media_and_does_not_claim_freshness(
     opened = []
     closed = []
     monkeypatch.setattr(
-        "openaudiocopy.devices.hardware.macos.ioctl.os.close", closed.append
+        "openaudiocopy.devices.hardware.macos.ioctl.os",
+        SimpleNamespace(close=closed.append),
     )
 
     def ioctl(_fd: int, command: int, payload: bytearray) -> None:
@@ -214,7 +216,7 @@ def test_macos_backend_rechecks_media_and_does_not_claim_freshness(
         opened.append(path)
         return NativeCd(42, ioctl)
 
-    backend = MacOSBackend(lambda _token: tuple(drives), opener)
+    backend = MacOSBackend(lambda _token: tuple(drives), opener, direct_opener=None)
     token = CancellationToken()
     info = backend.discover(token)[0].info
     assert (

@@ -1,1 +1,1 @@
-"""Provider-independent metadata selection and artwork contracts."""
+"""Provider-independent metadata selection and artwork interfaces."""

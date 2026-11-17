@@ -18,3 +18,6 @@ class CodecValidation:
     decoded: PcmDigest
     encoder_delay: int = 0
     encoder_padding: int = 0
+    encoded_sample_rate: int = 44100
+    encoded_frames: int | None = None
+    deemphasis_applied: bool = False

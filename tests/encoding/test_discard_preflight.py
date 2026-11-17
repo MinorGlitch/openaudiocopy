@@ -61,7 +61,7 @@ def test_refused_discard_preserves_pending_image_cue_for_resume(
         assert any(path.suffix == ".cue" for path in files)
         assert task.request.destination.exists()
 
-        source = task.request.artifact.path
+        source = task.request.source.path
         original_pcm = source.read_bytes()
         retained = source.with_suffix(".retained")
         source.rename(retained)

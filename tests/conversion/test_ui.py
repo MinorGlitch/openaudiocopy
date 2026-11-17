@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from encoding.helpers import pcm
+from PySide6.QtCore import Qt
 from pytestqt.qtbot import QtBot
 from splitting.test_split import read_audio, write_audio
 from test_selected_extraction_ui import make_window
@@ -37,13 +38,15 @@ def test_commands_convert_without_drive(
     )
     try:
         window.controller.execute(command)
-        dialog = window.active_dialog
+        assert window.active_dialog is None
+        dialog = window.document_windows[-1]
         assert isinstance(dialog, ConvertAudioDialog)
+        assert dialog.windowModality() == Qt.WindowModality.NonModal
         qtbot.waitUntil(lambda: not dialog.busy and dialog.plan is not None)
         assert dialog.start_button.isEnabled()
         assert dialog.plan is not None
         assert not dialog.plan.directory.exists()
-        assert dialog.queue is window.controller.engine.encoders
+        assert dialog.queue is window.controller.workspaces.current.encoders
         dialog.start_button.click()
         qtbot.waitUntil(
             lambda: not dialog.busy and dialog.conversion_result is not None,
@@ -88,6 +91,7 @@ def test_closing_during_selection_does_not_open_conversion(
     window.controller.execute("compress_wavs")
     qtbot.waitUntil(lambda: not window.isVisible())
     assert window.active_dialog is None
+    assert not window.document_windows
     assert len(folders) == (0 if when == "file-picker" else 1)
 
 
@@ -118,10 +122,10 @@ def test_close_cancels_preview_and_waits_for_worker(
         (tmp_path / "input.wav",),
         tmp_path,
         window.controller.settings,
-        window.controller.engine.encoders,
+        window.controller.workspaces.current.encoders,
         window,
     )
-    window.show_dialog(dialog)
+    window.show_document_window(dialog)
     qtbot.waitUntil(entered.is_set)
     window.close()
     qtbot.waitUntil(lambda: not window.isVisible())
@@ -141,4 +145,5 @@ def test_wav_preset_profile_and_editor_do_not_offer_encoder_settings(
     assert "WAV" in page.codec.text()
     assert not page.program.isEnabled() and not page.browse_button.isEnabled()
     assert not page.tags.isEnabled() and not page.cover.isEnabled()
+    assert not page.replay_gain.isEnabled()
     assert page.output_presets() == (WAVE_OUTPUT,)

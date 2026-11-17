@@ -41,7 +41,8 @@ def test_public_typed_layouts_remain_partial(older: bool, suffix: str) -> None:
         )
         assert result.drives[0].possible_names
     elif suffix == "cfw":
-        assert result.settings.get("editor/general/undo_enabled")
+        assert "editor/general/undo_enabled" not in result.settings.values
+        assert any(note.field == "EnableUndo" for note in result.notes)
         assert "normalization/enabled" not in result.settings.values
     elif older and suffix == "cfc":
         assert "encoding/secondary/program" not in result.settings.values
@@ -83,22 +84,17 @@ def test_custom_encoder_extension_is_the_effective_native_extension() -> None:
     assert any("no verified native mapping" in note.message for note in builtin.notes)
 
 
-@pytest.mark.parametrize(
-    "value,mode",
-    [
-        (0, "track_number"),
-        (1, "crc"),
-        (2, "custom"),
-        (3, "cddb_id"),
-        (4, "album_comment"),
-    ],
-)
-def test_comment_mode_uses_storage_meaning_not_ui_order(value: int, mode: str) -> None:
+@pytest.mark.parametrize("value", range(5))
+def test_unused_comment_override_is_reported_instead_of_imported(value: int) -> None:
     result = map_fields(
         (WireField("ID3CommentFieldType", value.to_bytes(4, "little")),)
     )
 
-    assert result.settings.get("tags/comment/mode") == mode
+    assert "tags/comment/mode" not in result.settings.values
+    assert any(
+        note.field == "ID3CommentFieldType" and "output preset" in note.message
+        for note in result.notes
+    )
 
 
 @pytest.mark.parametrize(

@@ -1,13 +1,13 @@
-"""A change of read placement is not evidence of missed C2 errors."""
+"""A change of read placement does not establish missed C2 errors."""
 
 import pytest
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
-from openaudiocopy.devices.hardware.contracts import AudioTransfer
 from openaudiocopy.devices.hardware.detection.model import Outcome
 from openaudiocopy.devices.hardware.detection.run import detect
+from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 
 from .fakes import DetectionBackend, DetectionConnection
 

@@ -8,7 +8,7 @@ from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.disc import DriveInfo
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
-from openaudiocopy.devices.hardware.contracts import (
+from openaudiocopy.devices.hardware.interfaces import (
     AudioTransfer,
     DeviceListing,
     MediaSnapshot,

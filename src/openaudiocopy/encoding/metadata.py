@@ -1,9 +1,11 @@
-"""Read bounded FLAC metadata for exact tag, artwork and PCM-format validation."""
+"""Inspect bounded FLAC metadata; callers validate their required PCM format."""
 
 import struct
 from dataclasses import dataclass
 from pathlib import Path
 
+from openaudiocopy.audiofiles.vorbis import read_comments
+from openaudiocopy.core.models.pcm import PcmFormat
 from openaudiocopy.images import ImageInfo
 
 from .input import PreparedArtwork
@@ -15,6 +17,7 @@ class FlacMetadata:
     frames: int
     tags: tuple[tuple[str, str], ...]
     artwork: tuple[PreparedArtwork, ...]
+    format: PcmFormat
     auxiliary_blocks: tuple[int, ...] = ()
 
     @property
@@ -49,17 +52,12 @@ class _Reader:
             raise EncoderError("Unexpected trailing FLAC metadata bytes")
 
 
-def validate_comment_name(name: str) -> None:
-    """RFC 9639 §8.6 permits printable ASCII except '=' in comment names."""
-    if not name or any(not 0x20 <= ord(c) <= 0x7E or c == "=" for c in name):
-        raise EncoderError("FLAC comment names must use printable ASCII without '='")
-
-
 def read_metadata(path: Path) -> FlacMetadata:
     tags = []
     pictures = []
     auxiliary = []
     frames = None
+    pcm_format = None
     seen_comment = False
     consumed = 0
     with path.open("rb") as stream:
@@ -83,30 +81,26 @@ def read_metadata(path: Path) -> FlacMetadata:
                 if frames is not None or size != 34:
                     raise EncoderError("Invalid FLAC STREAMINFO")
                 packed = int.from_bytes(block[10:18], "big")
-                if (
-                    packed >> 44,
-                    ((packed >> 41) & 7) + 1,
-                    ((packed >> 36) & 31) + 1,
-                ) != (44100, 2, 16):
-                    raise EncoderError("FLAC output changed the PCM format")
+                try:
+                    pcm_format = PcmFormat(
+                        sample_rate=packed >> 44,
+                        channels=((packed >> 41) & 7) + 1,
+                        bits_per_sample=((packed >> 36) & 31) + 1,
+                    )
+                except ValueError as error:
+                    raise EncoderError("Invalid FLAC PCM format") from error
+                # RFC 9639 section 8.2: the field can encode 1-32, but
+                # bit depths below four are invalid. Rate zero is invalid too.
+                if pcm_format.bits_per_sample < 4:
+                    raise EncoderError("Invalid FLAC PCM format")
                 frames = packed & ((1 << 36) - 1)
             elif kind == 4:
                 if seen_comment:
                     raise EncoderError("Duplicate FLAC comment block")
                 seen_comment = True
-                reader = _Reader(block, "<")
-                reader.string()  # Vendor text is encoder-owned.
-                count = reader.integer()
-                if count > 4096:
-                    raise EncoderError("Too many FLAC tags")
-                for _ in range(count):
-                    value = reader.string().decode("utf-8")
-                    key, separator, value = value.partition("=")
-                    if not separator:
-                        raise EncoderError("Invalid FLAC tag")
-                    validate_comment_name(key)
-                    tags.append((key.upper(), value))
-                reader.finish()
+                tags.extend(
+                    (key.upper(), value) for key, value in read_comments(block).values
+                )
             elif kind == 6:
                 reader = _Reader(block)
                 role = reader.integer()
@@ -126,5 +120,11 @@ def read_metadata(path: Path) -> FlacMetadata:
                 auxiliary.append(kind)
             if header[0] & 0x80:
                 break
-    assert frames is not None
-    return FlacMetadata(frames, tuple(tags), tuple(pictures), tuple(auxiliary))
+    assert frames is not None and pcm_format is not None
+    return FlacMetadata(
+        frames=frames,
+        tags=tuple(tags),
+        artwork=tuple(pictures),
+        format=pcm_format,
+        auxiliary_blocks=tuple(auxiliary),
+    )

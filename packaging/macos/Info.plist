@@ -14,6 +14,7 @@
     <key>LSMinimumSystemVersion</key><string>14.4</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSMicrophoneUsageDescription</key><string>Record audio from the input device you select.</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
     <key>NSRequiresAquaSystemAppearance</key><false/>

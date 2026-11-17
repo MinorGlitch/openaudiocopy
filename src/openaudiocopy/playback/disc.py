@@ -5,14 +5,17 @@ from dataclasses import dataclass
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import AudioDrive
+from openaudiocopy.core.extraction.edges import BoundaryReader
 from openaudiocopy.core.extraction.samples import read_samples
 from openaudiocopy.core.models.disc import TrackKind
+from openaudiocopy.core.models.emphasis import EmphasisRegion
 from openaudiocopy.core.models.units import (
     SampleFrameOffset,
     SampleRange,
     SectorCount,
     sector_position,
 )
+from openaudiocopy.core.planning.emphasis import disc_regions
 from openaudiocopy.core.playback.model import Playlist
 
 
@@ -20,6 +23,11 @@ from openaudiocopy.core.playback.model import Playlist
 class DiscSource:
     drive: AudioDrive
     correction: SampleFrameOffset = SampleFrameOffset(0)
+    overread: bool = False
+
+    def emphasis_regions(self, cancel: CancellationToken) -> tuple[EmphasisRegion, ...]:
+        cancel.check()
+        return disc_regions(self.drive.layout)
 
     def stream(
         self,
@@ -48,8 +56,13 @@ class DiscSource:
 
         with self.drive.open(layout.media_id, cancel=cancel) as session:
             for requested, region in zip(ranges, regions, strict=True):
+                reader = session
+                if self.overread:
+                    boundary = BoundaryReader(session, region)
+                    boundary.prepare(requested.shifted(self.correction), cancel)
+                    reader, region = boundary, boundary.available
                 for block in read_samples(
-                    session,
+                    reader,
                     requested,
                     region,
                     layout.media_id,

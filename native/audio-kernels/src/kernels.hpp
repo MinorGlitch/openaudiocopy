@@ -14,12 +14,16 @@ using Bytes = std::span<const unsigned char>;
 
 std::pair<std::uint32_t, std::uint32_t> accuraterip(
     Bytes pcm, std::size_t first, std::size_t count, std::uint64_t weight);
+std::pair<std::uint32_t, std::uint32_t> accuraterip_sums(
+    Bytes pcm, std::size_t first, std::size_t count);
 
 std::uint32_t pcm_peak(Bytes pcm);
 // Silent frame count, peak magnitude, first and last nonzero frame. Positions
 // equal the block's frame count when it contains no sound (including empty PCM).
 std::array<std::size_t, 4> pcm_silence(Bytes pcm);
 std::vector<unsigned char> pcm_gain(Bytes pcm, std::uint32_t numerator, std::uint32_t denominator);
+std::pair<std::vector<unsigned char>, std::array<double, 8>> pcm_deemphasis(
+    Bytes pcm, std::array<double, 8> state);
 std::vector<unsigned char> pcm_fade(
     Bytes pcm, std::uint64_t first, std::uint64_t frames,
     std::uint64_t fade_in, std::uint64_t fade_out);

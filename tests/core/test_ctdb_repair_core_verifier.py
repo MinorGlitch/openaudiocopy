@@ -126,7 +126,7 @@ def test_crc_delta_matches_independent_full_byte_recalculation() -> None:
         ) == zlib.crc32(clean)
 
 
-def test_cancellation_between_syndrome_and_crc_proof_is_not_ignored(
+def test_cancellation_between_syndrome_and_crc_validation_is_not_ignored(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from fixtures.ctdb.repair.helpers import damage

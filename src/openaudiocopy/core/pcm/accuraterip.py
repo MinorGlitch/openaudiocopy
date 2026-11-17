@@ -1,4 +1,4 @@
-"""Streaming AccurateRip v1/v2 over canonical, offset-corrected track PCM."""
+"""Streaming AccurateRip v1/v2 over offset-corrected track PCM."""
 
 from dataclasses import dataclass
 
@@ -13,6 +13,16 @@ from openaudiocopy.core.models.units import (
 
 MASK32 = 0xFFFFFFFF
 EDGE_FRAMES = 2940
+
+
+def checksum_window(
+    frames: SampleFrameCount, *, first: bool, last: bool
+) -> SampleRange:
+    if type(frames) is not int or not 0 < frames < 2**31:
+        raise ValueError("AccurateRip requires a positive signed-32-bit track length")
+    start = min(EDGE_FRAMES - 1 if first else 0, frames)
+    end = max(start, frames - EDGE_FRAMES if last else frames)
+    return SampleRange(SampleFramePosition(start), SampleFramePosition(end))
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,14 +48,7 @@ class AccurateRipChecksums:
     """
 
     def __init__(self, frames: SampleFrameCount, *, first: bool, last: bool) -> None:
-        if type(frames) is not int or not 0 < frames < 2**31:
-            raise ValueError(
-                "AccurateRip requires a positive signed-32-bit track length"
-            )
-
-        start = min(EDGE_FRAMES - 1 if first else 0, frames)
-        end = max(start, frames - EDGE_FRAMES if last else frames)
-        self.window = SampleRange(SampleFramePosition(start), SampleFramePosition(end))
+        self.window = checksum_window(frames, first=first, last=last)
 
         self._frames = frames
         self._position = 0
@@ -59,7 +62,7 @@ class AccurateRipChecksums:
 
         frames = len(pcm) // FRAME_BYTES
         if self._position + frames > self._frames:
-            raise ValueError("PCM extends beyond the canonical track")
+            raise ValueError("PCM extends beyond the track checksum range")
 
         start = max(self._position, self.window.start)
         end = min(self._position + frames, self.window.end)
@@ -81,7 +84,7 @@ class AccurateRipChecksums:
 
     def digest(self) -> AccurateRipDigest:
         if self._position != self._frames:
-            raise ValueError("Canonical track is incomplete")
+            raise ValueError("Track checksum range is incomplete")
 
         return AccurateRipDigest(
             self._v1,

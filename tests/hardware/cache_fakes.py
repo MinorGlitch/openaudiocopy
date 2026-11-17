@@ -1,4 +1,4 @@
-"""Independent sector-cache simulation beneath the hardware connection contract."""
+"""Independent sector-cache simulation beneath the hardware connection interface."""
 
 from collections import Counter, OrderedDict
 from dataclasses import replace
@@ -6,12 +6,13 @@ from dataclasses import replace
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
+from openaudiocopy.devices.hardware.cache import CachePlanner, SectorRead
 from openaudiocopy.devices.hardware.capabilities import (
     CacheMethod,
     CacheRule,
     HardwareIdentity,
 )
-from openaudiocopy.devices.hardware.contracts import AudioTransfer, MediaSnapshot
+from openaudiocopy.devices.hardware.interfaces import AudioTransfer, MediaSnapshot
 
 from .fakes import FakeBackend, FakeConnection, full_toc, msf
 
@@ -112,3 +113,14 @@ class CachedConnection(FakeConnection):
         if len(self.source.log) == self.source.short_at:
             data = data[:-1]
         return AudioTransfer(data)
+
+
+def cache_planner(
+    *, readable: tuple[SectorRead, ...] = (), failed: tuple[SectorRead, ...] = ()
+) -> CachePlanner:
+    planner = CachePlanner()
+    for window in readable:
+        planner.completed(window, ())
+    for read in failed:
+        planner.failed(read)
+    return planner

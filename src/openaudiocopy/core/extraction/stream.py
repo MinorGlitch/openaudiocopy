@@ -1,4 +1,4 @@
-"""Route one corrected stream to output audio and canonical verification windows."""
+"""Route one corrected stream to output audio and verification ranges."""
 
 import time
 from collections.abc import Callable
@@ -17,8 +17,10 @@ from openaudiocopy.core.models.units import (
 from openaudiocopy.core.pcm.accuraterip import AccurateRipChecksums, AccurateRipDigest
 from openaudiocopy.core.pcm.checksums import PcmChecksums, PcmDigest
 from openaudiocopy.core.planning.plan import ExtractionPlan, PlannedTrack
+from openaudiocopy.core.verification.accuraterip.pressings import PressingChecksums
 
 from .samples import PcmBlock, read_samples
+from .verification_context import read_verification_context
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,9 +42,14 @@ def read_track_audio(
     cancel: CancellationToken,
     progress: Callable[[SampleFrameCount], None],
     accuraterip: AccurateRipChecksums | None,
-    canonical_observer: Callable[[int, bytes, bool], None] | None = None,
+    verification_observer: Callable[[int, bytes, bool], None] | None = None,
     source_observer: Callable[[PcmBlock], None] | None = None,
     timing: Callable[[SampleRange, float], None] | None = None,
+    *,
+    available: SampleRange | None = None,
+    read_limit: SectorCount | None = None,
+    pressings: PressingChecksums | None = None,
+    context_session: ReadSession | None = None,
 ) -> ExtractedAudio:
     checksums = PcmChecksums()
     missing_ranges: list[SampleRange] = []
@@ -50,62 +57,105 @@ def read_track_audio(
     block_size = SectorCount(
         min(plan.settings.read_sectors, plan.drive.max_read_sectors)
     )
+    if read_limit is not None:
+        if read_limit < 1:
+            raise ValueError("Read limit must be positive")
+        # The secure reader can collect several native packets per delivery.
+        # Its command limit remains separate from this logical output group.
+        block_size = read_limit
+    required = plan.read_range(track)
+    readable = track.audio.available if available is None else available
+
+    def context(first: int, last: int) -> None:
+        if first >= last:
+            return
+        read_verification_context(
+            context_session,
+            pressings,
+            SampleRange(SampleFramePosition(first), SampleFramePosition(last)),
+            readable,
+            plan.layout.media_id,
+            block_size,
+            plan.settings.read_offset_frames,
+            cancel,
+        )
+
+    if pressings is not None:
+        context(pressings.extent.start, required.start)
 
     started = time.monotonic()
-    for block in read_samples(
-        session,
-        plan.read_range(track),
-        track.audio.available,
-        plan.layout.media_id,
-        block_size,
-        cancel,
-        correction=plan.settings.read_offset_frames,
-        # Missing verification-only context is reported as incomplete verification.
-        # The output's own missing-sample policy is enforced below.
-        missing=MissingSamples.PAD_SILENCE,
-    ):
-        if source_observer is not None:
-            source_observer(block)
-        canonical = block.within(track.audio.canonical)
-        if canonical is not None:
-            if accuraterip is not None:
-                accuraterip.update(canonical.pcm, observed=canonical.observed)
-            if canonical_observer is not None:
-                canonical_observer(canonical.start, canonical.pcm, canonical.observed)
-
-        selected = block.within(track.audio.output)
-
-        if selected is not None:
-            if not selected.observed:
-                if plan.settings.missing_samples == MissingSamples.ERROR:
-                    raise DeviceError(
-                        DeviceErrorCode.OUT_OF_RANGE,
-                        "Output needs unavailable stereo sample frames",
+    try:
+        for block in read_samples(
+            session,
+            required,
+            readable,
+            plan.layout.media_id,
+            block_size,
+            cancel,
+            correction=plan.settings.read_offset_frames,
+            # Missing verification-only context is reported as incomplete verification.
+            # The output's own missing-sample policy is enforced below.
+            missing=MissingSamples.PAD_SILENCE,
+        ):
+            if pressings is not None:
+                pressings.update(block.start, block.pcm, observed=block.observed)
+            if source_observer is not None:
+                source_observer(block)
+            verification_block = block.within(track.audio.verification)
+            if verification_block is not None:
+                if accuraterip is not None:
+                    accuraterip.update(
+                        verification_block.pcm, observed=verification_block.observed
+                    )
+                if verification_observer is not None:
+                    verification_observer(
+                        verification_block.start,
+                        verification_block.pcm,
+                        verification_block.observed,
                     )
 
-                end = SampleFramePosition(selected.start + selected.frames)
+            selected = block.within(track.audio.output)
 
-                if missing_ranges and missing_ranges[-1].end == selected.start:
-                    missing_ranges[-1] = SampleRange(missing_ranges[-1].start, end)
-                else:
-                    missing_ranges.append(SampleRange(selected.start, end))
+            if selected is not None:
+                if not selected.observed:
+                    if plan.settings.missing_samples == MissingSamples.ERROR:
+                        raise DeviceError(
+                            DeviceErrorCode.OUT_OF_RANGE,
+                            "Output needs unavailable stereo sample frames",
+                        )
 
-            if target.write(selected.pcm) != len(selected.pcm):
-                raise OSError("Short PCM spool write")
+                    end = SampleFramePosition(selected.start + selected.frames)
 
-            checksums.update(selected.pcm)
+                    if missing_ranges and missing_ranges[-1].end == selected.start:
+                        missing_ranges[-1] = SampleRange(missing_ranges[-1].start, end)
+                    else:
+                        missing_ranges.append(SampleRange(selected.start, end))
 
-        received += block.frames
-        progress(SampleFrameCount(received))
-        finished = time.monotonic()
+                if target.write(selected.pcm) != len(selected.pcm):
+                    raise OSError("Short PCM spool write")
+
+                checksums.update(selected.pcm)
+
+            received += block.frames
+            progress(SampleFrameCount(received))
+            finished = time.monotonic()
+            if timing is not None:
+                timing(
+                    SampleRange(
+                        block.start, SampleFramePosition(block.start + block.frames)
+                    ),
+                    finished - started,
+                )
+            started = time.monotonic()
+    except BaseException:
+        # A failed/cancelled read may never yield a block. Its elapsed reading
+        # time still belongs to the requested track and any later retry.
         if timing is not None:
-            timing(
-                SampleRange(
-                    block.start, SampleFramePosition(block.start + block.frames)
-                ),
-                finished - started,
-            )
-        started = time.monotonic()
+            timing(plan.read_range(track), time.monotonic() - started)
+        raise
+
+    if pressings is not None:
+        context(required.end, pressings.extent.end)
 
     return ExtractedAudio(
         checksums.digest(),

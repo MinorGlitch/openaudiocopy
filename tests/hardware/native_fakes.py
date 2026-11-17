@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.devices.hardware.linux.backend import LinuxBackend
 from openaudiocopy.devices.hardware.linux.discovery import LinuxDevice
 from openaudiocopy.devices.hardware.linux.native import (
@@ -53,6 +54,7 @@ class LinuxHarness:
         self.commands: list[bytes] = []
         self.after_read: Callable[[], None] = lambda: None
         self.backend = LinuxBackend(self.discover, self.open)
+        self.tray_commands: list[tuple[int, int]] = []
 
     def discover(self, cancel: CancellationToken) -> tuple[LinuxDevice, ...]:
         cancel.check()
@@ -74,6 +76,10 @@ class LinuxHarness:
         assert fd == 42
         if code == DRIVE_STATUS:
             return 4
+        if code in (0x5309, 0x5319, 0x5329):
+            assert isinstance(argument, int)
+            self.tray_commands.append((code, argument))
+            return 0
         assert isinstance(argument, bytearray)
         if code == TIMED_MEDIA_CHANGE:
             argument[:8] = self.timestamp.to_bytes(8, sys.byteorder, signed=True)
@@ -82,10 +88,18 @@ class LinuxHarness:
         else:
             assert code == SG_IO
             request = SgRequest.from_buffer(argument)
-            assert request.interface_id == ord("S") and request.direction == -3
+            assert request.interface_id == ord("S")
+            assert request.direction == (-3 if request.data_length else -1)
             assert request.timeout == 15000
             command = ctypes.string_at(request.command, request.command_length)
             self.commands.append(command)
+            if command[0] in (0x5A, 0xBB):
+                # These shared fixtures have no optional read-speed support.
+                sense = bytes.fromhex("72 05 20 00")
+                ctypes.memmove(request.sense, sense, len(sense))
+                request.sense_length = len(sense)
+                request.status = 2
+                return 0
             if command[0] == 0x43:
                 assert command[:7] == bytes.fromhex("43 02 02 00 00 00 00")
                 assert int.from_bytes(command[7:9], "big") == request.data_length
@@ -135,6 +149,7 @@ class WindowsHarness:
             value.to_bytes(4, "little") for value in (32, 32, 4704, 2, 7, 0, 0, 0)
         )
         self.backend = WindowsBackend(self.discover, self.open)
+        self.tray_commands: list[tuple[int, bytes]] = []
 
     def discover(self, cancel: CancellationToken) -> tuple[WindowsDevice, ...]:
         cancel.check()
@@ -159,6 +174,10 @@ class WindowsHarness:
         alignment: int = 1,
     ) -> bytes:
         assert handle == 42
+        if command in (0x2D0940, 0x2D4808, 0x2D480C):
+            assert capacity == 0
+            self.tray_commands.append((command, payload))
+            return b""
         if command == CHECK_VERIFY:
             assert payload == b"" and capacity == 4
             return self.counter.to_bytes(4, "little")
@@ -170,6 +189,8 @@ class WindowsHarness:
         if command == READ_TOC_EX:
             assert payload == b"\x82\0\0\0" and capacity == 4096
             return full_toc()
+        if command == 0x24060:
+            raise DeviceError(DeviceErrorCode.UNSUPPORTED, "Read speed is unsupported")
         assert command == RAW_READ and alignment >= 4096
         request = RawReadInfo.from_buffer_copy(payload)
         self.requests.append(request)

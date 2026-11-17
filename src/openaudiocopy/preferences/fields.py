@@ -1,4 +1,4 @@
-"""Field contracts shared by native storage, imports and the settings editor."""
+"""Setting definitions shared by native storage, imports and the settings editor."""
 
 import math
 from dataclasses import dataclass

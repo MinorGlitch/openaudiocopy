@@ -37,7 +37,7 @@ def test_append_to_missing_or_empty_file_writes_one_new_report(
 
 def test_append_preserves_original_bytes_and_uses_eac_separator(tmp_path: Path) -> None:
     path = tmp_path / "report.log"
-    original = report_bytes("Exact Audio Copy\nOriginal evidence\n")
+    original = report_bytes("Exact Audio Copy\nOriginal read results\n")
     path.write_bytes(original)
     save_report(path, "OpenAudioCopy\nSecond report\n", overwrite=False, append=True)
 
@@ -66,7 +66,7 @@ def test_failed_publication_preserves_existing_log_and_removes_temporary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, append: bool
 ) -> None:
     path = tmp_path / "report.log"
-    original = report_bytes("Original evidence\n")
+    original = report_bytes("Original read results\n")
     path.write_bytes(original)
 
     def fail_replace(_source: Path, _target: Path) -> Path:
@@ -81,7 +81,7 @@ def test_failed_publication_preserves_existing_log_and_removes_temporary(
 
 def test_create_refuses_an_existing_log(tmp_path: Path) -> None:
     path = tmp_path / "report.log"
-    original = report_bytes("Original evidence\n")
+    original = report_bytes("Original read results\n")
     path.write_bytes(original)
     with pytest.raises(FileExistsError):
         save_report(path, "New report", overwrite=False)
@@ -93,7 +93,7 @@ def test_append_refuses_a_concurrent_log_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "report.log"
-    path.write_bytes(report_bytes("Original evidence\n"))
+    path.write_bytes(report_bytes("Original read results\n"))
     external = report_bytes("Another writer's complete report\n")
     sync = logfile.os.fsync
 

@@ -2,6 +2,7 @@
 
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.disc import DiscLayout, DiscSession, DiscTrack, TrackKind
+from openaudiocopy.core.models.emphasis import DiscEmphasis
 from openaudiocopy.core.models.units import SectorAddress
 
 MAX_TOC_BYTES = 4096
@@ -103,7 +104,7 @@ def _session(
             TrackKind.DATA if records[number][1] & 4 else TrackKind.AUDIO,
             pregap_known=False,
             indices_complete=False,
-            pre_emphasis=bool(records[number][1] & 1),
+            emphasis=DiscEmphasis(toc=bool(records[number][1] & 1)),
             copy_permitted=bool(records[number][1] & 2),
         )
         for number, start, end in zip(range(first, last + 1), starts, ends, strict=True)

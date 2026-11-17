@@ -1,4 +1,4 @@
-"""One temporary addressed PCM file, owned independently of encoder artifacts."""
+"""One temporary addressed PCM file, owned independently of encoder input files."""
 
 import hashlib
 from collections.abc import Iterator

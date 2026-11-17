@@ -12,9 +12,7 @@ def default_directory(key: str) -> Path:
     locations = QStandardPaths.StandardLocation
     location, suffix = {
         "directories/path": (locations.MusicLocation, ""),
-        "editor/general/undo_path": (locations.AppLocalDataLocation, "editor/undo"),
         "editor/general/temporary_path": (locations.CacheLocation, "editor"),
-        "metadata/local/path": (locations.AppLocalDataLocation, "freedb"),
     }[key]
     root = QStandardPaths.writableLocation(location)
     if not root:

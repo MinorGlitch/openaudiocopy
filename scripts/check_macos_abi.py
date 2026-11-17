@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 from openaudiocopy.devices.hardware.macos.ioctl import (
+    FULL_SECTOR_AREA,
     READ_CD,
     READ_TOC,
     SUBCHANNEL_AREA,
@@ -27,10 +28,12 @@ int main(void) {
         offsetof(dk_cd_read_t, buffer), (unsigned long)DKIOCCDREAD,
         sizeof(dk_cd_read_toc_t), offsetof(dk_cd_read_toc_t, bufferLength),
         offsetof(dk_cd_read_toc_t, buffer), (unsigned long)DKIOCCDREADTOC);
-    printf("%zu %zu %zu %u %u\n",
+    printf("%zu %zu %zu %u %u %u\n",
         offsetof(dk_cd_read_t, offset), offsetof(dk_cd_read_t, sectorArea),
         offsetof(dk_cd_read_t, sectorType),
-        (unsigned)kCDSectorAreaSubChannel, (unsigned)kCDSectorTypeUnknown);
+        (unsigned)kCDSectorAreaSubChannel, (unsigned)kCDSectorTypeUnknown,
+        (unsigned)(kCDSectorAreaSync | kCDSectorAreaHeader |
+            kCDSectorAreaSubHeader | kCDSectorAreaUser | kCDSectorAreaAuxiliary));
     printf("%zu %zu %zu %zu %zu %zu\n",
         sizeof(io_registry_entry_t), sizeof(io_service_t), sizeof(mach_port_t),
         sizeof(kern_return_t), sizeof(uint64_t), sizeof(CFMutableDictionaryRef));
@@ -68,6 +71,7 @@ def main() -> None:
         ReadRequest.sector_type.offset,
         SUBCHANNEL_AREA,
         UNKNOWN_SECTOR_TYPE,
+        FULL_SECTOR_AREA,
         4,
         4,
         4,

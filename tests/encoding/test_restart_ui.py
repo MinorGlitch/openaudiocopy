@@ -10,7 +10,7 @@ from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.main_window import MainWindow
 from openaudiocopy.ui.workflows.compression_queue import CompressionQueueDialog
 
-from .helpers import artifact, decode, pcm, request
+from .helpers import decode, pcm, pcm_input, request
 
 
 def test_real_and_virtual_queues_restore_separately(
@@ -19,11 +19,11 @@ def test_real_and_virtual_queues_restore_separately(
     path = tmp_path / "settings" / "current.cfg"
     window = MainWindow(settings=Preferences(path))
     qtbot.addWidget(window)
-    normal = window.controller.engine.encoders
+    normal = window.controller.workspaces.current.encoders
     normal_ids = normal.submit(
         (
             request(
-                artifact(tmp_path / "normal" / ".audio"),
+                pcm_input(tmp_path / "normal" / ".audio"),
                 tmp_path / "normal" / "out.flac",
             ),
         ),
@@ -31,12 +31,12 @@ def test_real_and_virtual_queues_restore_separately(
         deferred=True,
     )
     window.controller.load_virtual("quick")
-    virtual = window.controller.engine.encoders
+    virtual = window.controller.workspaces.current.encoders
     assert virtual is not normal and virtual.snapshots() == ()
     virtual_ids = virtual.submit(
         (
             request(
-                artifact(tmp_path / "virtual" / ".audio"),
+                pcm_input(tmp_path / "virtual" / ".audio"),
                 tmp_path / "virtual" / "out.flac",
             ),
         ),
@@ -49,12 +49,13 @@ def test_real_and_virtual_queues_restore_separately(
     qtbot.addWidget(restored)
     assert (
         tuple(
-            task.identifier for task in restored.controller.engine.encoders.snapshots()
+            task.identifier
+            for task in restored.controller.workspaces.current.encoders.snapshots()
         )
         == normal_ids
     )
     restored.controller.load_virtual("quick")
-    queue = restored.controller.engine.encoders
+    queue = restored.controller.workspaces.current.encoders
     assert tuple(task.identifier for task in queue.snapshots()) == virtual_ids
     assert queue.snapshots()[0].status == EncodingStatus.INTERRUPTED
     dialog = CompressionQueueDialog(restored, queue=queue)

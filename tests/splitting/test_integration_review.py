@@ -125,7 +125,7 @@ def test_flac_source_md5_failure_is_caught_before_any_output(tmp_path: Path) -> 
     assert not result.directory.exists()
 
 
-def test_encoder_retry_keeps_one_pcm_artifact_and_late_cue(
+def test_encoder_retry_keeps_one_pcm_file_and_late_cue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cue = fixture(tmp_path, "single")
@@ -226,7 +226,7 @@ def test_shutdown_waits_for_split_source_cancellation(
         tmp_path,
         SplitMode.CORRECTED,
         window.controller.settings,
-        window.controller.engine.encoders,
+        window.controller.workspaces.current.encoders,
         window,
     )
     try:

@@ -86,7 +86,7 @@ def test_slow_system_dns_cannot_hold_request_past_cancel_or_deadline(
     try:
         expected = JobCancelled if cancel_request else TransportError
         with pytest.raises(expected):
-            HttpxTransport().get(
+            HttpxTransport().send(
                 Request("http://localhost:1/", max_bytes=100, timeout=timeout),
                 cancel,
             )
@@ -125,7 +125,7 @@ class WaitingTransport:
         self.entered = threading.Event()
         self.closed = threading.Event()
 
-    def get(self, request: Request, cancel: CancellationToken) -> Response:
+    def send(self, request: Request, cancel: CancellationToken) -> Response:
         self.entered.set()
         try:
             cancel.wait(10)
@@ -193,11 +193,11 @@ def test_saturated_dns_fails_without_new_workers_and_late_answer_is_discarded(
     request = Request("http://localhost:1/", max_bytes=100, timeout=0.15)
     try:
         with pytest.raises(TransportError):
-            HttpxTransport().get(request, CancellationToken())
+            HttpxTransport().send(request, CancellationToken())
         assert len(calls) == 1
         started = time.monotonic()
         with pytest.raises(TransportError, match="DNS resolution capacity"):
-            HttpxTransport().get(request, CancellationToken())
+            HttpxTransport().send(request, CancellationToken())
         assert time.monotonic() - started < 0.5
         assert len(calls) == 1
     finally:

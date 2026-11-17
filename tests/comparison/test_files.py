@@ -148,7 +148,7 @@ def test_reader_early_exit_stops_a_backpressured_producer(
     assert not [t for t in threading.enumerate() if t.name == "audio-file-reader"]
 
 
-def test_silence_exactness_is_separate_from_offset_evidence(tmp_path: Path) -> None:
+def test_silence_exactness_is_separate_from_offset_results(tmp_path: Path) -> None:
     a, b = tmp_path / "a.wav", tmp_path / "b.flac"
     write_audio(a, bytes(4000))
     write_audio(b, bytes(4000))

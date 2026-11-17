@@ -12,17 +12,22 @@ from PySide6.QtWidgets import (
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.devices.hardware import HardwareService
-from openaudiocopy.devices.hardware.contracts import DeviceListing
 from openaudiocopy.devices.hardware.detection.store import CapabilityStore
 from openaudiocopy.devices.hardware.detection.strategy import configure
 from openaudiocopy.devices.hardware.drive import HardwareDrive
+from openaudiocopy.devices.hardware.interfaces import DeviceListing
 from openaudiocopy.devices.hardware.probe import CacheProbeReport, observe_cache
+from openaudiocopy.devices.names import DriveNames
 from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
 
 from .drive_features import DriveFeaturesDialog
 
 
 class HardwareDialog(TaskDialog):
+    @property
+    def discovered_drives(self) -> tuple[DeviceListing, ...]:
+        return self._devices
+
     @property
     def busy(self) -> bool:
         return self.runner.busy or (
@@ -48,14 +53,19 @@ class HardwareDialog(TaskDialog):
         parent: QWidget | None = None,
         *,
         store: CapabilityStore | None = None,
+        names: DriveNames | None = None,
+        restore_speed: int | None = None,
     ) -> None:
         super().__init__(parent)
         self.hardware = hardware
         self.store = store
+        self.names = names
+        self.restore_speed = restore_speed
         self.features_dialog: DriveFeaturesDialog | None = None
         self.selected_drive: HardwareDrive | None = None
         self._devices: tuple[DeviceListing, ...] = ()
         self._operation = "discover"
+        self._dismissed = False
 
         self.setWindowTitle("Load audio CD")
         self.setMinimumWidth(460)
@@ -63,40 +73,64 @@ class HardwareDialog(TaskDialog):
         self.selector.setAccessibleName("Available optical drives")
         self.status = QLabel()
         self.status.setWordWrap(True)
-        self.status.setMinimumHeight(self.fontMetrics().lineSpacing() * 5)
+        self.status.setMinimumHeight(self.fontMetrics().lineSpacing() * 3)
         self.refresh_button = QPushButton("Refresh drives")
         self.load_button = QPushButton("Load CD")
         self.probe_button = QPushButton("Inspect read behavior")
         self.features_button = QPushButton("Drive features…")
+        self.features_button.setToolTip(
+            "Detect caching, accurate-stream behavior and C2 support."
+        )
+        self.options_button = QPushButton("Drive options…")
+        self.options_button.setCheckable(True)
+        self.options_button.setAutoDefault(False)
+        self.options = QWidget()
+        options_layout = QVBoxLayout(self.options)
+        options_layout.setContentsMargins(0, 0, 0, 0)
+        options_layout.addWidget(self.features_button)
+        options_layout.addWidget(self.probe_button)
+        self.options.hide()
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         self.buttons.addButton(
             self.refresh_button, QDialogButtonBox.ButtonRole.ActionRole
         )
         self.buttons.addButton(self.load_button, QDialogButtonBox.ButtonRole.ActionRole)
         self.buttons.addButton(
-            self.probe_button, QDialogButtonBox.ButtonRole.ActionRole
-        )
-        self.buttons.addButton(
-            self.features_button, QDialogButtonBox.ButtonRole.ActionRole
+            self.options_button, QDialogButtonBox.ButtonRole.ActionRole
         )
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.selector)
         layout.addWidget(self.status)
+        layout.addWidget(self.options)
         layout.addWidget(self.buttons)
 
         self.refresh_button.clicked.connect(self.refresh)
         self.load_button.clicked.connect(self.load_selected)
         self.probe_button.clicked.connect(self.inspect_selected)
         self.features_button.clicked.connect(self.features_selected)
+        self.options_button.toggled.connect(self._show_options)
         self.buttons.rejected.connect(self.reject)
         self.selector.currentIndexChanged.connect(self._selection_changed)
         self._controls(False)
-        QTimer.singleShot(0, self.refresh)
+        QTimer.singleShot(0, self, self.refresh)
+
+    def done(self, result: int) -> None:
+        if self.busy:
+            self.reject()
+            return
+        self._dismissed = True
+        super().done(result)
+
+    def _show_options(self, visible: bool) -> None:
+        self.options.setVisible(visible)
+        self.options_button.setText("Hide options" if visible else "Drive options…")
+        self.adjustSize()
 
     def _controls(self, enabled: bool) -> None:
         self.selector.setEnabled(enabled and bool(self._devices))
         self.refresh_button.setEnabled(enabled)
+        self.options_button.setEnabled(enabled)
         index = self.selector.currentIndex()
         self.load_button.setEnabled(
             enabled
@@ -135,7 +169,7 @@ class HardwareDialog(TaskDialog):
         self.runner.start(inspect)
 
     def refresh(self) -> None:
-        if self.busy:
+        if self.busy or self._closing or self._dismissed:
             return
 
         self._operation = "discover"
@@ -170,14 +204,8 @@ class HardwareDialog(TaskDialog):
             self.status.setText(device.unavailable_reason)
         elif not device.media_present:
             self.status.setText("No CD detected. Insert a disc, then refresh.")
-        elif not device.info.supports_fresh_reads:
-            self.status.setText(
-                "Load CD applies saved settings for this drive and firmware. "
-                "Drive features "
-                "detects caching, accurate-stream behavior and C2 support."
-            )
         else:
-            self.status.setText("CD detected. Load it to view its tracks.")
+            self.status.setText("CD detected.")
 
         self._controls(not self.busy)
 
@@ -204,7 +232,12 @@ class HardwareDialog(TaskDialog):
         if self._operation == "features":
             if not isinstance(result.value, HardwareDrive) or self.store is None:
                 raise TypeError("Invalid drive feature setup")
-            self.features_dialog = DriveFeaturesDialog(result.value, self.store, self)
+            self.features_dialog = DriveFeaturesDialog(
+                result.value,
+                self.store,
+                self,
+                restore_speed=self.restore_speed,
+            )
             self.features_dialog.finished.connect(self._features_finished)
             self.features_dialog.accepted.connect(
                 lambda: self.status.setText(
@@ -222,7 +255,9 @@ class HardwareDialog(TaskDialog):
         self._devices = result.value
         self.selector.clear()
         for device in self._devices:
-            self.selector.addItem(device.info.name)
+            self.selector.addItem(
+                self.names.label(device) if self.names else device.info.name
+            )
 
         if self._devices:
             self._selection_changed()

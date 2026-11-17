@@ -23,8 +23,10 @@ class RegistryDrive:
 def read_registry(cancel: CancellationToken) -> tuple[RegistryDrive, ...]:
     cancel.check()
     try:
+        # -c selects drive roots, but their child media properties require -l.
+        # Without them an inserted CD has neither Whole nor BSD Name here.
         process = subprocess.Popen(
-            ["/usr/sbin/ioreg", "-a", "-r", "-c", "IOCDBlockStorageDevice"],
+            ["/usr/sbin/ioreg", "-a", "-l", "-r", "-c", "IOCDBlockStorageDevice"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )

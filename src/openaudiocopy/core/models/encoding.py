@@ -4,6 +4,9 @@ import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from openaudiocopy.core.loudness.model import GainMode
+from openaudiocopy.core.models.formats import format_for_codec
+
 
 class BitrateMode(StrEnum):
     CBR = "cbr"
@@ -14,6 +17,32 @@ class BitrateMode(StrEnum):
 @dataclass(frozen=True, slots=True)
 class WaveSettings:
     """Uncompressed CD-quality PCM output, without embedded metadata."""
+
+
+@dataclass(frozen=True, slots=True)
+class AlacSettings:
+    """Lossless Apple audio in an M4A container."""
+
+
+class OpusMode(StrEnum):
+    VBR = "vbr"
+    CONSTRAINED = "constrained"
+    CBR = "cbr"
+
+
+@dataclass(frozen=True, slots=True)
+class OpusSettings:
+    bitrate_kbps: int = 160
+    mode: OpusMode = OpusMode.VBR
+    complexity: int = 10
+
+    def __post_init__(self) -> None:
+        if type(self.bitrate_kbps) is not int or not 6 <= self.bitrate_kbps <= 510:
+            raise ValueError("Opus bitrate must be between 6 and 510 kbps")
+        if not isinstance(self.mode, OpusMode):
+            raise ValueError("Unknown Opus bitrate mode")
+        if type(self.complexity) is not int or not 0 <= self.complexity <= 10:
+            raise ValueError("Opus complexity must be between 0 and 10")
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,15 +90,25 @@ class Mp3Settings:
 class OutputPreset:
     identifier: str = "flac"
     name: str = "FLAC"
-    settings: FlacSettings | Mp3Settings | WaveSettings = field(
-        default_factory=FlacSettings
-    )
+    settings: (
+        FlacSettings | Mp3Settings | WaveSettings | AlacSettings | OpusSettings
+    ) = field(default_factory=FlacSettings)
     enabled: bool = True
     executable: str = ""
     write_tags: bool = True
     embed_cover: bool = True
+    replay_gain: GainMode = GainMode.OFF
+    deemphasis: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.replay_gain, GainMode):
+            raise ValueError("Unknown ReplayGain scan mode")
+        if self.replay_gain != GainMode.OFF and (
+            isinstance(self.settings, WaveSettings) or not self.write_tags
+        ):
+            raise ValueError(
+                "ReplayGain output needs a tagged format with tags enabled"
+            )
         if not isinstance(self.identifier, str) or not re.fullmatch(
             r"[a-z][a-z0-9_-]{0,47}", self.identifier
         ):
@@ -81,7 +120,10 @@ class OutputPreset:
             or "\0" in self.name
         ):
             raise ValueError("Output preset needs a valid name")
-        if not isinstance(self.settings, (FlacSettings, Mp3Settings, WaveSettings)):
+        if not isinstance(
+            self.settings,
+            (FlacSettings, Mp3Settings, WaveSettings, AlacSettings, OpusSettings),
+        ):
             raise ValueError("Unknown codec settings")
         if (
             not isinstance(self.executable, str)
@@ -91,7 +133,7 @@ class OutputPreset:
             raise ValueError("Invalid encoder executable path")
         if any(
             type(v) is not bool
-            for v in (self.enabled, self.write_tags, self.embed_cover)
+            for v in (self.enabled, self.write_tags, self.embed_cover, self.deemphasis)
         ):
             raise ValueError("Output preset switches must be boolean")
 
@@ -99,7 +141,21 @@ class OutputPreset:
     def codec(self) -> str:
         if isinstance(self.settings, WaveSettings):
             return "wav"
-        return "flac" if isinstance(self.settings, FlacSettings) else "mp3"
+        if isinstance(self.settings, FlacSettings):
+            return "flac"
+        if isinstance(self.settings, AlacSettings):
+            return "alac"
+        if isinstance(self.settings, OpusSettings):
+            return "opus"
+        return "mp3"
+
+    @property
+    def extension(self) -> str:
+        return format_for_codec(self.codec).extension
+
+    @property
+    def lossless(self) -> bool:
+        return format_for_codec(self.codec).lossless
 
 
 def validate_presets(presets: tuple[OutputPreset, ...]) -> None:

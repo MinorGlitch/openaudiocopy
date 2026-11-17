@@ -1,4 +1,4 @@
-"""Fast virtual reads keep audio, faults, cache evidence and probe timing intact."""
+"""Fast virtual reads keep audio, faults, cache state and probe timing intact."""
 
 from pathlib import Path
 
@@ -15,7 +15,7 @@ from openaudiocopy.core.models.units import (
 from openaudiocopy.demo.audio import AlbumPcm
 from openaudiocopy.demo.backend import DemoBackend
 from openaudiocopy.demo.catalog import Scenario, album_by_key
-from openaudiocopy.devices.hardware.contracts import AudioTransfer
+from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 
 
 class TimingToken(CancellationToken):
@@ -71,7 +71,8 @@ def test_fast_mode_retains_single_sector_cache_detection_timing(fast: bool) -> N
         connection.read_audio(
             SectorAddress(400), SectorCount(1), token, bypass_cache=False, c2=False
         )
-    assert token.waits == [0.008, 0.0001]
+    cold = 0.008 if fast else 0.008 + 1 / (75 * 24)
+    assert token.waits == pytest.approx([cold, 0.0001])
 
 
 def test_fast_mode_omits_only_bulk_delay() -> None:

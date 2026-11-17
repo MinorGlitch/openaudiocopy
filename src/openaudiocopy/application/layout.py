@@ -23,10 +23,16 @@ def discover_drive_layout(
     progress: Callable[[DiscoveryProgress], None] | None = None,
     settings: GapSettings | None = None,
     store: GapSettingsStore | None = None,
+    track_numbers: tuple[int, ...] | None = None,
 ) -> LayoutDiscoveryResult:
     cancel.check()
     settings = settings or GapSettings()
     original = drive.layout
+    if track_numbers is not None and (
+        not track_numbers
+        or not set(track_numbers).issubset(t.number for t in original.tracks)
+    ):
+        raise ValueError("Select existing tracks for gap discovery")
     if isinstance(drive, HardwareDrive):
         saved = store.load(drive.identity) if store is not None else None
         selected = saved.settings if saved is not None else settings
@@ -42,6 +48,7 @@ def discover_drive_layout(
                 progress=progress,
                 settings=selected,
                 preferred=saved.preferred if saved is not None else None,
+                track_numbers=track_numbers,
             )
             session.check_media(cancel)
         cancel.check()
@@ -66,6 +73,7 @@ def discover_drive_layout(
                 message="The virtual source does not declare all gap/index boundaries.",
             )
             for track in original.tracks
+            if track_numbers is None or track.number in track_numbers
             if not track.pregap_known
             or (include_indices and not track.indices_complete)
         )

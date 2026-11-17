@@ -15,11 +15,10 @@ NAMING_FIELDS = {
     "VariousFileNamingConvention": ("naming/various_scheme", "naming/various_folder"),
 }
 
-# Each association is intentional. Unmapped legacy fields are reviewed separately.
+# Each association is intentional. Unmapped EAC fields are reviewed separately.
 DIRECT = {
     "Normalize": "normalization/enabled",
     "FillUpMissingSamples": "extraction/fill_missing_samples",
-    "SyncTrackJunctions": "extraction/synchronize_tracks",
     "RemoveSilence": "extraction/trim_silence",
     "SkipOnError": "extraction/skip_errors",
     "SkipAfterTime": "extraction/limit_duration",
@@ -28,14 +27,10 @@ DIRECT = {
     "CoolDownAfterMinutes": "extraction/cool_interval",
     "CoolDownLength": "extraction/cool_duration",
     "LockDrive": "extraction/lock_tray",
-    "UseRawCDPlayMethod": "general/alternate_playback",
     "TimeDisplayUsingFrames": "general/display_frames",
-    "AskOverwrite": "general/confirm_overwrite",
     "ShowExtractionStatus": "general/show_status",
     "BeepWhenDone": "general/beep",
     "EjectWhenDone": "general/eject",
-    "WaitForExternalCompressors": "general/wait_for_compressors",
-    "CreateEnglishLogFile": "general/english_logs",
     "DetectUPC": "tools/cue_codes",
     "AddCDTextToCUESheet": "tools/cue_cd_text",
     "WriteM3U": "tools/playlist",
@@ -43,18 +38,9 @@ DIRECT = {
     "WriteUTF8M3U": "tools/playlist_utf8",
     "AutoSaveStatus": "tools/write_report",
     "AddChecksumLogFile": "tools/report_checksum",
-    "ConvertBMPToJPG": "tools/convert_cover",
-    "BackgroundExternalCompression": "tools/queue_compressors",
-    "NumEncodingThreads": "tools/compressor_threads",
-    "NoCompressionWindow": "tools/hide_compressor_window",
-    "AskForSubmission": "tools/offer_drive_submission",
-    "EasyGUI": "tools/beginner_mode",
+    "NumEncodingThreads": "encoding/workers",
     "UseVariousFileNamingConvention": "naming/use_various_scheme",
     "FileNameReplaceSpaces": "naming/replace_spaces",
-    "FileNamingConvention2nd": "naming/additional/scheme",
-    "VariousFileNamingConvention2nd": "naming/additional/various_scheme",
-    "UseVariousFileNamingConvention2nd": "naming/additional/use_various_scheme",
-    "FileNameReplaceSpaces2nd": "naming/additional/replace_spaces",
     "CatalogLength": "catalog/length",
     "CatalogStartPos": "catalog/start",
     "CatalogFadeInLength": "catalog/fade_in",
@@ -63,38 +49,8 @@ DIRECT = {
     "CDTextUpper": "write/uppercase",
     "CDTextIncludeArtist": "write/include_artist",
     "DisableCopyProtection": "write/disable_copy_flag",
-    "UseCDRDAO": "write/cdrdao",
     "ScrollWave": "editor/general/follow_playback",
-    "CreateProfile": "editor/general/waveform_profile",
-    "DoubleChannelOnPlayback": "editor/general/double_mono",
-    "EnableUndo": "editor/general/undo_enabled",
-    "UndoPath": "editor/general/undo_path",
     "TempPath": "editor/general/temporary_path",
-    "CompareMoreExact": "editor/compare/exact",
-    "DisplayNoLevelMeter": "editor/record/disable_meter",
-    "FreeMemoryBeforeLoopRecording": "editor/record/free_memory",
-    "InternalFileExtension": "waveform/extension",
-    "InternalAddNoHeader": "waveform/headerless",
-    "UseLAMEDecoder": "tags/comment/lame_decoder",
-    "ID3CommentFieldText": "tags/comment/text",
-    "WriteV1Tags": "tags/v1",
-    "UseID3V2": "tags/v2",
-    "ID3V2Padding": "tags/padding_kb",
-    "UseID3V11": "tags/v11",
-    "V2.4.0": "tags/v24",
-    "UseTracknumberTotal": "tags/track_total",
-    "DoID3Unsync": "tags/unsynchronization",
-    "WriteID3UTF16": "tags/utf16",
-    "AddCoverToID3V2": "tags/embed_cover",
-    "WriteCoverToFolder": "tags/cover_file",
-    "CoverFolder": "tags/cover_name",
-    "UseProxy": "metadata/online/proxy",
-    "ProxyServer": "metadata/online/proxy_server",
-    "ProxyPort": "metadata/online/proxy_port",
-    "UseProxyAuthentification": "metadata/online/proxy_auth",
-    "UseLocalCDDB": "metadata/local/enabled",
-    "LocalCDDBPath": "metadata/local/path",
-    "DatabaseExportLine": "metadata/export/scheme",
 }
 
 
@@ -104,9 +60,6 @@ class Mapping:
         self.notes: list[ImportNote] = []
         self.values: dict[str, SettingValue] = {}
         self.used: set[str] = set()
-        self.replacements = [
-            value for value in fields if value.name == "CharacterReplacements"
-        ]
 
         for value in fields:
             previous = self.fields.get(value.name)
@@ -174,29 +127,7 @@ class Mapping:
                 "extraction/recovery_quality",
                 {1: "low", 3: "medium", 5: "high"},
             ),
-            "ExtractionPriority": (
-                "extraction/priority",
-                {0: "idle", 1: "normal", 2: "high"},
-            ),
             "DirectoryUse": ("directories/mode", {0: "ask", 1: "specified"}),
-            "UseWindowsLocalCDDBFormat": (
-                "metadata/local/format",
-                {0: "unix", 1: "windows", -1: "windows"},
-            ),
-            "UseMemoryProcessing": (
-                "editor/general/temporary_storage",
-                {0: "disk", 1: "memory", -1: "memory"},
-            ),
-            "ID3CommentFieldType": (
-                "tags/comment/mode",
-                {
-                    0: "track_number",
-                    1: "crc",
-                    2: "custom",
-                    3: "cddb_id",
-                    4: "album_comment",
-                },
-            ),
         }
 
         for source, (key, options) in enums.items():
@@ -235,22 +166,8 @@ class Mapping:
                 "Unknown CD handling",
             )
 
-        reset = self.integer("ResetOnly")
-        hibernate = self.integer("HibernateOnly")
-
-        if reset is not None and hibernate is not None:
-            if hibernate:
-                power_action = "hibernate"
-            elif reset:
-                power_action = "restart"
-            else:
-                power_action = "shutdown"
-
-            self.assign("general/power_action", power_action, "Power action")
-
         self._email()
         self._provider()
-        self._replacements()
         self._naming()
 
         return SettingsSnapshot(self.values)
@@ -270,40 +187,6 @@ class Mapping:
             if folder_key == "naming/various_folder":
                 self.assign("naming/use_various_folder", True, source)
 
-    def _replacements(self) -> None:
-        if not self.replacements:
-            return
-
-        self.used.add("CharacterReplacements")
-        fixed = (
-            "quote",
-            "backslash",
-            "slash",
-            "colon",
-            "asterisk",
-            "question",
-            "less",
-            "greater",
-            "pipe",
-        )
-
-        for index, field in enumerate(self.replacements):
-            try:
-                # Each row is a UTF-16 key followed by its replacement string.
-                value = WireField(field.name, field.data[2:], True).string()
-
-                if index < len(fixed):
-                    self.assign("replacements/" + fixed[index], value, field.name)
-                else:
-                    key = field.data[:2].decode("utf-16-le").rstrip("\0")
-                    prefix = f"replacements/custom_{index - 8}_"
-                    self.assign(prefix + "source", key, field.name)
-                    self.assign(prefix + "replacement", value, field.name)
-            except UnicodeError:
-                self.notes.append(
-                    ImportNote(field.name, "Malformed character replacement omitted.")
-                )
-
     def _email(self) -> None:
         if not {"EMailUserName", "EMailHostName"} <= self.fields.keys():
             return
@@ -314,7 +197,7 @@ class Mapping:
             user = self.fields["EMailUserName"].string()
             host = self.fields["EMailHostName"].string()
             self.assign(
-                "metadata/online/email", user + ("@" + host if host else ""), "Email"
+                "metadata/gnudb/email", user + ("@" + host if host else ""), "Email"
             )
         except UnicodeError:
             self.notes.append(ImportNote("Email", "Malformed text; left unchanged."))

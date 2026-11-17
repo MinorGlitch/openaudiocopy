@@ -26,7 +26,9 @@ def analyze_drive_gaps(
     *,
     correction: SampleFrameOffset = ZERO_CORRECTION,
     secure: SecureSettings | None = None,
+    overread: bool = False,
     progress: Callable[[GapProgress], None] | None = None,
+    track_numbers: tuple[int, ...] | None = None,
 ) -> GapAnalysis:
     layout = drive.layout
     with drive.open(layout.media_id, cancel=cancel) as session:
@@ -38,7 +40,9 @@ def analyze_drive_gaps(
             cancel,
             correction=correction,
             secure=secure,
+            overread=overread,
             progress=progress,
+            track_numbers=track_numbers,
         )
         if isinstance(session, HardwareSession):
             session.check_media(cancel)

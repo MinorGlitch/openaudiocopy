@@ -8,10 +8,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from recovery.jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
 from openaudiocopy.core.models.checksums import ChecksumAlgorithm, ChecksumPurpose
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackIndex
@@ -71,7 +71,7 @@ def disc(correction: int = 0, *, faults: tuple[ReadFault, ...] = ()) -> VirtualD
         ),
     )
 
-    # A drive sample at address i contains canonical sample i - correction.
+    # A drive sample at address i contains original disc sample i - correction.
     return VirtualDrive(
         DiscLayout("gap-disc", tracks, SectorAddress(72)),
         MemoryPcm(pcm(-correction, TOTAL - correction)),
@@ -113,7 +113,7 @@ def test_reconstructed_fragments_match_fixed_accuraterip_expectations(
         settings,
         accuraterip_file=response,
     )
-    result = ExtractionJob(plan, drive, CancellationToken(), lambda _: None).run()
+    result = start_job(plan, drive, CancellationToken(), lambda _: None)
 
     assert result.phase == JobPhase.COMPLETED
     assert result.tracks[0].recovery.reconstructed_frames > 0
@@ -132,7 +132,7 @@ def test_reconstructed_fragments_match_fixed_accuraterip_expectations(
 @pytest.mark.parametrize("correction", [-589, -588, -1, 0, 1, 588, 589])
 @pytest.mark.parametrize("read_sectors", [1, 7, 32])
 @pytest.mark.parametrize("mode", list(ReadMode))
-def test_fixed_correction_and_gap_policy_preserve_canonical_verification(
+def test_fixed_correction_and_gap_policy_preserve_verification_verification(
     tmp_path: Path,
     gaps: GapPolicy,
     correction: int,
@@ -163,7 +163,7 @@ def test_fixed_correction_and_gap_policy_preserve_canonical_verification(
         accuraterip_file=response,
     )
     events: list[JobProgress] = []
-    result = ExtractionJob(plan, drive, CancellationToken(), events.append).run()
+    result = start_job(plan, drive, CancellationToken(), events.append)
 
     assert result.phase == JobPhase.COMPLETED
 
@@ -248,7 +248,7 @@ def test_selected_middle_track_keeps_full_disc_flags_and_database_ordinal(
     path = tmp_path / "response.bin"
     path.write_bytes(RESPONSE)
     plan = make_plan(drive.info, drive.layout, [2], {}, tmp_path, accuraterip_file=path)
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED
     assert result.tracks[0].accuraterip.status == VerificationStatus.VERIFIED
@@ -279,7 +279,7 @@ def test_one_missing_hashed_sample_prevents_verification(
         ),
         accuraterip_file=path,
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED
     assert result.tracks[0].accuraterip.status == VerificationStatus.INCOMPLETE
@@ -321,7 +321,7 @@ def test_response_statuses_do_not_conflate_local_output_integrity(
         settings,
         accuraterip_file=None if scenario == "not-selected" else path,
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED and result.tracks[0].output_checked
 
@@ -336,7 +336,7 @@ def test_response_statuses_do_not_conflate_local_output_integrity(
 
     assert result.tracks[0].accuraterip.status == expected
     expected_line = {
-        VerificationStatus.MISMATCH: "Cannot be verified as accurate",
+        VerificationStatus.MISMATCH: "(AR v1, offset -1 samples)",
         VerificationStatus.ABSENT: "Track not present in AccurateRip database",
     }.get(expected, f"AccurateRip: {expected.value}")
     if expected == VerificationStatus.NOT_RUN:
@@ -404,7 +404,7 @@ def test_nonsilent_zero_result_and_later_confirmation_work_through_extraction(
         header + struct.pack("<BII", 0, 0, 0) + header + struct.pack("<BII", 9, 0, 0)
     )
     plan = make_plan(drive.info, layout, [1], {}, tmp_path, accuraterip_file=path)
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED
     assert result.tracks[0].accuraterip.status == VerificationStatus.VERIFIED
@@ -426,7 +426,7 @@ def test_supplied_virtual_disc_response_verifies_the_demo(tmp_path: Path) -> Non
         tmp_path,
         accuraterip_file=FIXTURES / "virtual-disc.bin",
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED
     assert all(
@@ -447,7 +447,7 @@ def test_disabled_verification_does_not_read_excluded_gaps(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize("selected", [2, 3])
-def test_missing_canonical_context_does_not_shorten_the_checksum_window(
+def test_missing_verification_context_does_not_shorten_the_checksum_window(
     tmp_path: Path, selected: int
 ) -> None:
     original = disc()
@@ -464,9 +464,9 @@ def test_missing_canonical_context_does_not_shorten_the_checksum_window(
         drive.info, layout, [selected], {}, tmp_path, accuraterip_file=path
     )
 
-    assert plan.tracks[0].audio.canonical.frames == FRAMES
+    assert plan.tracks[0].audio.verification.frames == FRAMES
 
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED
 
@@ -499,7 +499,7 @@ def test_both_passes_retain_original_accuraterip_expectations(
         accuraterip_file=response,
         operation=ExtractionOperation.TEST_COPY,
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED
     for track, reference in zip(result.tracks, REFERENCE["checksums"], strict=True):
         assert track.comparison == PassComparison.MATCH

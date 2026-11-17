@@ -5,8 +5,8 @@ from pathlib import Path
 from threading import RLock
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.outputs.replacement import ReplacementJournal
 
-from .replacement import ReplacementJournal
 from .store import JobStore
 
 

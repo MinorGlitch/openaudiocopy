@@ -4,10 +4,11 @@ Configuration belongs in Options; this window only presents the active job.
 """
 
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QTimer, Slot
+from PySide6.QtCore import QTimer, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QFontDatabase
 from PySide6.QtWidgets import (
     QDialog,
@@ -24,6 +25,12 @@ from PySide6.QtWidgets import (
 )
 
 from openaudiocopy.application.extraction_records import ExtractionRecords
+from openaudiocopy.application.extraction_tasks.service import ExtractionTasks
+from openaudiocopy.application.recovery.retry import RetryOutcome
+from openaudiocopy.application.repair_cleanup import (
+    CleanupOutcome,
+    discard_repair_source,
+)
 from openaudiocopy.application.repair_model import RepairOutcome
 from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.jobs.model import (
@@ -39,13 +46,14 @@ from openaudiocopy.core.models.recovery import ReadMode, RecoveryPhase
 from openaudiocopy.core.models.units import SampleFrameCount
 from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.encoding.queue import EncodingQueue
+from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
 from openaudiocopy.external.ctdb.provider import CTDBProvider
 from openaudiocopy.external.resources import FetchMode
-from openaudiocopy.outputs.repair_audio import discard_repair_audio
 from openaudiocopy.outputs.report import result_text, save_report
 from openaudiocopy.playback.audition import Audition, saved_auditions
 from openaudiocopy.playback.service import PlaybackService
 from openaudiocopy.ui.engine_bridge import EngineBridge
+from openaudiocopy.ui.extraction_context import ExtractionContext
 from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
 
 from .audition import AuditionDialog
@@ -53,23 +61,26 @@ from .ctdb_repair import RepairPanel
 from .error_correction import ErrorCorrectionIndicator
 from .extraction import ProgressGroup
 from .extraction_timing import ProgressClock, audio_position
+from .recovery import RecoveryPanel
+from .result_actions import ResultActions
 
 
 class EngineExtractionDialog(QDialog):
     def __init__(
         self,
         plan: ExtractionPlan,
-        drive: AudioDrive,
+        context: ExtractionContext,
         bridge: EngineBridge,
         parent: QWidget | None = None,
         *,
-        records: ExtractionRecords | None = None,
-        mode: FetchMode = FetchMode.OFFLINE,
+        available: Callable[[], bool] | None = None,
+        resume_id: str | None = None,
     ) -> None:
         super().__init__(parent)
 
-        self.plan, self.drive, self.bridge = plan, drive, bridge
-        self.records, self.mode = records, mode
+        self.plan, self.context, self.bridge = plan, context, bridge
+        self.available = available
+        self.resume_id = resume_id
         self.job_result: JobResult | None = None
         self.running = False
         self._dismissed = False
@@ -170,8 +181,8 @@ class EngineExtractionDialog(QDialog):
     def start(self) -> None:
         if self.running or self.job_result is not None or self._dismissed:
             return
-        if self.bridge.busy:
-            self.status.addItem("Another extraction is still running.")
+        if self.bridge.busy or (self.available is not None and not self.available()):
+            self.status.addItem("Wait for the current workspace operation to finish.")
             return
 
         for warning in self.plan.processing_warnings:
@@ -180,9 +191,8 @@ class EngineExtractionDialog(QDialog):
         self.running = True
         self.bridge.start(
             self.plan,
-            self.drive,
-            online=self.mode != FetchMode.OFFLINE,
-            records=self.records,
+            self.context,
+            resume_id=self.resume_id,
         )
         self.timer.start()
 
@@ -310,7 +320,7 @@ class EngineExtractionDialog(QDialog):
                     )
                     self._status(
                         f"Track {track.number:02d}: {scope}{label} "
-                        f"{read.accuraterip.status.value.lower()}"
+                        f"{read.accuraterip.display_status.lower()}"
                     )
             else:
                 self._status(
@@ -457,6 +467,9 @@ class EngineExtractionDialog(QDialog):
 
 
 class EngineResultsDialog(TaskDialog):
+    result_changed = Signal(object)
+    cleanup_failed = Signal(str)
+
     def __init__(
         self,
         result: JobResult,
@@ -467,20 +480,28 @@ class EngineResultsDialog(TaskDialog):
         mode: FetchMode = FetchMode.OFFLINE,
         playback: PlaybackService | None = None,
         encoders: EncodingQueue | None = None,
+        drive: AudioDrive | None = None,
+        accuraterip: AccurateRipProvider | None = None,
+        records: ExtractionRecords | None = None,
+        handoff: Callable[[Callable[[], None]], bool] | None = None,
+        tasks: ExtractionTasks | None = None,
     ) -> None:
         super().__init__(parent)
 
         self.job_result = result
         self.plan, self.playback = plan, playback
+        self.provider, self.mode, self.encoders = provider, mode, encoders
+        self._discarding = False
+        self._keep_working = False
+        self._saved_tasks = tasks
+        self._done_code: int = QDialog.DialogCode.Rejected
         self.auditions: tuple[Audition, ...] = ()
         self.setWindowTitle("Status and Error Messages")
         self.resize(800, 520)
 
         layout = QVBoxLayout(self)
-        label = (
-            "Testing" if result.operation == ExtractionOperation.TEST else "Extraction"
-        )
-        layout.addWidget(QLabel(f"{label} {result.phase.value.lower()}"))
+        self.status = QLabel("Track status and errors")
+        layout.addWidget(self.status)
 
         self._report_text = result_text(result)
         self.report = QPlainTextEdit(self._report_text)
@@ -489,19 +510,32 @@ class EngineResultsDialog(TaskDialog):
             QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
         )
         self.report.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        layout.addWidget(self.report)
+        layout.addWidget(self.report, 1)
+
+        self.recovery_options = ResultActions(self)
+        layout.addWidget(self.recovery_options)
+
+        self.recovery_panel: RecoveryPanel | None = None
+        if result.saved_audio is not None and plan is not None:
+            self.recovery_panel = RecoveryPanel(
+                self,
+                plan,
+                result,
+                drive,
+                accuraterip=accuraterip,
+                ctdb=provider,
+                mode=mode,
+                records=records,
+                handoff=handoff,
+                tasks=tasks,
+            )
+            self.recovery_panel.completed.connect(self._recovery_completed)
+            self.recovery_panel.working.connect(self._working)
+            self.recovery_options.panel_layout.addWidget(self.recovery_panel)
 
         self.repair_panel: RepairPanel | None = None
-        if (
-            result.repair_audio is not None
-            and plan is not None
-            and provider is not None
-        ):
-            self.repair_panel = RepairPanel(
-                self, plan, result, provider, mode, encoders
-            )
-            self.repair_panel.completed.connect(self._repair_completed)
-            layout.addWidget(self.repair_panel)
+        self.repair_layout = QVBoxLayout()
+        self.recovery_options.panel_layout.addLayout(self.repair_layout)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
         buttons.accepted.connect(self.accept)
@@ -511,26 +545,77 @@ class EngineResultsDialog(TaskDialog):
                 "Possible Errors", QDialogButtonBox.ButtonRole.ActionRole
             )
             self.errors_button.setEnabled(bool(self.auditions))
-            if self.repair_panel is not None:
-                self.repair_panel.working.connect(
-                    lambda busy: self.errors_button.setEnabled(
-                        bool(self.auditions) and not busy
-                    )
-                )
             self.errors_button.clicked.connect(self.audition_errors)
         self.save_button = buttons.addButton(
-            "Save Log…", QDialogButtonBox.ButtonRole.ActionRole
+            "Create Log", QDialogButtonBox.ButtonRole.ActionRole
         )
         self.save_button.clicked.connect(self.choose_log_file)
+        self.keep_button = buttons.addButton(
+            "Keep working files and close", QDialogButtonBox.ButtonRole.ActionRole
+        )
+        self.keep_button.setVisible(False)
+        self.keep_button.clicked.connect(self._keep_and_close)
         layout.addWidget(buttons)
+        self._install_repair_panel()
+
+    def _keep_and_close(self) -> None:
+        if not self.busy:
+            self._keep_working = True
+            self.done(self._done_code)
+
+    def _working(self, busy: bool) -> None:
+        if not self._discarding:
+            self.recovery_options.set_busy(busy)
+        self.save_button.setEnabled(not busy)
+        if hasattr(self, "errors_button"):
+            self.errors_button.setEnabled(bool(self.auditions) and not busy)
+
+    def _install_repair_panel(self) -> None:
         if self.repair_panel is not None:
-            self.repair_panel.working.connect(
-                lambda busy: self.save_button.setEnabled(not busy)
+            self.repair_layout.removeWidget(self.repair_panel)
+            self.repair_panel.deleteLater()
+            self.repair_panel = None
+        if (
+            self.job_result.repair_audio is not None
+            and self.plan is not None
+            and self.provider is not None
+        ):
+            self.repair_panel = RepairPanel(
+                self,
+                self.plan,
+                self.job_result,
+                self.provider,
+                self.mode,
+                self.encoders,
             )
+            self.repair_panel.completed.connect(self._repair_completed)
+            self.repair_panel.working.connect(self._working)
+            self.repair_layout.addWidget(self.repair_panel)
+        self.recovery_options.setVisible(
+            self.recovery_panel is not None or self.repair_panel is not None
+        )
+
+    def _recovery_completed(self, outcome: object) -> None:
+        if not isinstance(outcome, RetryOutcome):
+            return
+        self.plan, self.job_result = outcome.plan, outcome.result
+        self._report_text = result_text(outcome.result)
+        self.report.setPlainText(self._report_text)
+        self.status.setText(outcome.result.phase.value)
+        if outcome.result.database_recovery:
+            recovery = outcome.result.database_recovery[-1]
+            if recovery.completed:
+                self.status.setText(f"Audio recovered with {recovery.method}")
+        if self.playback is not None:
+            self.auditions = saved_auditions(outcome.result, outcome.plan)
+        self._install_repair_panel()
+        self.result_changed.emit(self.job_result)
 
     def audition_errors(self) -> None:
         if self.auditions and self.playback is not None:
-            AuditionDialog(self.auditions, self.playback, self).exec()
+            from openaudiocopy.ui.editor.inspection import show_child
+
+            show_child(AuditionDialog(self.auditions, self.playback, self), self)
 
     def _repair_completed(self, outcome: object) -> None:
         if (
@@ -538,33 +623,80 @@ class EngineResultsDialog(TaskDialog):
             and self.plan is not None
             and self.playback is not None
         ):
-            # Keep the read evidence, but audition the files now on disk. Repair
+            # Keep the original read results, but audition the files now on disk. Repair
             # can restore boundary silence and change the rendered file lengths.
             rendered = replace(self.job_result, outputs=outcome.outputs)
             self.auditions = saved_auditions(rendered, self.plan)
             self.errors_button.setEnabled(bool(self.auditions))
 
         if isinstance(outcome, RepairOutcome):
+            self.job_result = replace(
+                self.job_result, repair_audio=outcome.retained_audio
+            )
             self._report_text = outcome.log_text
             self.report.setPlainText(self._report_text)
 
+    def _task_finished(self, result: TaskResult) -> None:
+        # A recovery worker may have appended new reads before cancellation. Always
+        # consume its result before deciding which temporary files to discard.
+        if self._discarding:
+            self._discarding = False
+            self.committing = False
+            if isinstance(result.value, CleanupOutcome):
+                self.job_result = result.value.result
+                error = result.value.error
+            else:
+                error = result.error or "Temporary audio cleanup was cancelled"
+            if error:
+                self._closing = False
+                self.status.setText(f"Could not remove temporary audio: {error}")
+                self._working(False)
+                self.keep_button.setVisible(True)
+                self.cleanup_failed.emit(error)
+                return
+            super().done(self._done_code)
+            return
+        self.task_finished(result)
+
     def task_finished(self, result: TaskResult) -> None:
-        if self.repair_panel is not None:
+        handled = self.recovery_panel is not None and self.recovery_panel.task_finished(
+            result
+        )
+        if not handled and self.repair_panel is not None:
             self.repair_panel.task_finished(result)
         if self._closing and not self.busy:
-            self.accept()
+            self.done(QDialog.DialogCode.Rejected)
+
+    def reject(self) -> None:
+        if self._discarding:
+            return
+        if self.busy:
+            self._closing = True
+            self.runner.cancel()
+        else:
+            self.done(QDialog.DialogCode.Rejected)
 
     def done(self, result: int) -> None:
+        if self.recovery_panel is not None and self.recovery_panel.waiting:
+            self.recovery_panel.cancel_recovery()
         if self.busy:
             self.reject()
             return
-        if self.job_result.repair_audio is not None:
-            try:
-                discard_repair_audio(self.job_result.repair_audio)
-            except OSError as error:
-                self.report.appendPlainText(
-                    f"Temporary repair-audio cleanup failed: {error}"
-                )
+        retained_for_restart = self.job_result.saved_audio is not None
+        if (
+            not self._keep_working
+            and not retained_for_restart
+            and self.job_result.repair_audio is not None
+        ):
+            self._discarding = True
+            self.committing = True
+            self._done_code = result
+            self._working(True)
+            self.status.setText("Removing temporary working audio…")
+            self.runner.start(
+                lambda cancel: discard_repair_source(self.job_result, cancel)
+            )
+            return
         super().done(result)
 
     def save_log(self, path: Path, *, append: bool = False) -> None:

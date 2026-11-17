@@ -9,7 +9,11 @@ from pathlib import Path
 from threading import RLock
 
 from openaudiocopy.core.models.codec import CodecValidation
+from openaudiocopy.persistence.locking import FileLock
+from openaudiocopy.persistence.records import RecordCodec
+from openaudiocopy.persistence.schema import initialize_schema
 
+from .loudness_model import OutputLoudness
 from .model import (
     TERMINAL,
     EncodingRequest,
@@ -17,36 +21,43 @@ from .model import (
     EncodingStatus,
     OutputLocation,
 )
-from .ownership import QueueLease
-from .records import decode, encode
+from .playlist import PlaylistDependency, PlaylistMember
+
+_RECORDS = RecordCodec(EncodingRequest, CodecValidation, OutputLoudness, OutputLocation)
 
 _SCHEMA = """
-CREATE TABLE IF NOT EXISTS validations (
+CREATE TABLE loudness (
     task_id TEXT PRIMARY KEY, document TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS assets (digest TEXT PRIMARY KEY, data BLOB NOT NULL);
-CREATE TABLE IF NOT EXISTS batches (
+CREATE TABLE validations (
+    task_id TEXT PRIMARY KEY, document TEXT NOT NULL
+);
+CREATE TABLE assets (digest TEXT PRIMARY KEY, data BLOB NOT NULL);
+CREATE TABLE batches (
     id TEXT PRIMARY KEY, directory TEXT NOT NULL,
     producer_finished INTEGER NOT NULL DEFAULT 0,
     expected_files TEXT NOT NULL, cues TEXT NOT NULL,
     requires_replacement INTEGER NOT NULL DEFAULT 0, workspace TEXT
 );
-CREATE TABLE IF NOT EXISTS sources (
+CREATE TABLE playlists (
+    batch_id TEXT PRIMARY KEY, document TEXT NOT NULL
+);
+CREATE TABLE sources (
     path TEXT PRIMARY KEY, batch_id TEXT, identity TEXT NOT NULL,
     sealed INTEGER NOT NULL DEFAULT 0, cleanup INTEGER NOT NULL DEFAULT 0
 );
-CREATE TABLE IF NOT EXISTS tasks (
+CREATE TABLE tasks (
     id TEXT PRIMARY KEY, request TEXT NOT NULL, status TEXT NOT NULL,
     done INTEGER NOT NULL,
     error TEXT NOT NULL, attempt INTEGER NOT NULL, producer INTEGER NOT NULL,
     hidden INTEGER NOT NULL DEFAULT 0, settled INTEGER NOT NULL DEFAULT 0
 );
-CREATE TABLE IF NOT EXISTS attempts (
+CREATE TABLE attempts (
     task_id TEXT NOT NULL, number INTEGER NOT NULL, identity TEXT NOT NULL,
     status TEXT NOT NULL, error TEXT NOT NULL, PRIMARY KEY (task_id, number)
 );
-CREATE TABLE IF NOT EXISTS publications (id TEXT PRIMARY KEY, document TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS working (task_id TEXT PRIMARY KEY, path TEXT NOT NULL,
+CREATE TABLE publications (id TEXT PRIMARY KEY, document TEXT NOT NULL);
+CREATE TABLE working (task_id TEXT PRIMARY KEY, path TEXT NOT NULL,
     device TEXT NOT NULL, inode TEXT NOT NULL);
 """
 
@@ -67,23 +78,29 @@ class BatchRecord:
     producer_finished: bool = False
     requires_replacement: bool = False
     workspace: OutputLocation | None = None
+    playlists: tuple[PlaylistDependency, ...] = ()
 
 
 class JobStore:
     def __init__(self, path: Path | None = None) -> None:
         self._lock = RLock()
-        self._lease = QueueLease(path.with_suffix(".lock")) if path else None
+        self._lease = FileLock(path.with_suffix(".lock")) if path else None
         try:
             self._db = sqlite3.connect(
                 str(path) if path else ":memory:", check_same_thread=False
             )
+            self._db.row_factory = sqlite3.Row
+            initialize_schema(
+                self._db,
+                tuple(part.strip() for part in _SCHEMA.split(";") if part.strip()),
+            )
             if path:
                 path.chmod(0o600)
-            self._db.row_factory = sqlite3.Row
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=FULL")
-            self._db.executescript(_SCHEMA)
         except BaseException:
+            if hasattr(self, "_db"):
+                self._db.close()
             if self._lease:
                 self._lease.close()
             raise
@@ -128,7 +145,7 @@ class JobStore:
             else:
                 self._db.execute(
                     "INSERT OR REPLACE INTO validations VALUES (?, ?)",
-                    (identifier, encode(value, self._save_asset)),
+                    (identifier, _RECORDS.encode(value, self._save_asset)),
                 )
 
     def validation(self, identifier: str) -> CodecValidation | None:
@@ -136,7 +153,11 @@ class JobStore:
             row = self._db.execute(
                 "SELECT document FROM validations WHERE task_id=?", (identifier,)
             ).fetchone()
-            return decode(row[0], CodecValidation, self._load_asset) if row else None
+            return (
+                _RECORDS.decode(row[0], CodecValidation, self._load_asset)
+                if row
+                else None
+            )
 
     def add_tasks(self, snapshots: tuple[EncodingSnapshot, ...]) -> None:
         with self.transaction():
@@ -145,7 +166,7 @@ class JobStore:
                     "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)",
                     (
                         snapshot.identifier,
-                        encode(snapshot.request, self._save_asset),
+                        _RECORDS.encode(snapshot.request, self._save_asset),
                         snapshot.status,
                         snapshot.done_frames,
                         snapshot.error,
@@ -155,6 +176,27 @@ class JobStore:
                 )
                 self._attempt(snapshot)
 
+    def save_loudness(self, identifier: str, value: OutputLoudness | None) -> None:
+        with self.transaction():
+            if value is None:
+                self._db.execute("DELETE FROM loudness WHERE task_id=?", (identifier,))
+            else:
+                self._db.execute(
+                    "INSERT OR REPLACE INTO loudness VALUES (?, ?)",
+                    (identifier, _RECORDS.encode(value, self._save_asset)),
+                )
+
+    def loudness(self, identifier: str) -> OutputLoudness | None:
+        with self.transaction():
+            row = self._db.execute(
+                "SELECT document FROM loudness WHERE task_id=?", (identifier,)
+            ).fetchone()
+            return (
+                _RECORDS.decode(row[0], OutputLoudness, self._load_asset)
+                if row
+                else None
+            )
+
     def _attempt(self, snapshot: EncodingSnapshot) -> None:
         self._db.execute(
             "INSERT INTO attempts VALUES (?, ?, ?, ?, ?) ON CONFLICT(task_id, number) "
@@ -162,7 +204,7 @@ class JobStore:
             (
                 snapshot.identifier,
                 snapshot.attempts,
-                encode(snapshot.request.identity, self._save_asset),
+                _RECORDS.encode(snapshot.request.identity, self._save_asset),
                 snapshot.status,
                 snapshot.error,
             ),
@@ -192,7 +234,7 @@ class JobStore:
                 self._db.execute(
                     "UPDATE tasks SET request=? WHERE id=?",
                     (
-                        encode(snapshot.request, self._save_asset),
+                        _RECORDS.encode(snapshot.request, self._save_asset),
                         snapshot.identifier,
                     ),
                 )
@@ -218,7 +260,10 @@ class JobStore:
                 snapshot = EncodingSnapshot(
                     identifier=row["id"],
                     validation=self.validation(row["id"]),
-                    request=decode(row["request"], EncodingRequest, self._load_asset),
+                    loudness=self.loudness(row["id"]),
+                    request=_RECORDS.decode(
+                        row["request"], EncodingRequest, self._load_asset
+                    ),
                     status=status,
                     done_frames=row["done"],
                     error=error,
@@ -261,22 +306,75 @@ class JobStore:
                     json.dumps(batch.expected_files),
                     json.dumps(cues),
                     batch.requires_replacement,
-                    encode(batch.workspace, self._save_asset)
+                    _RECORDS.encode(batch.workspace, self._save_asset)
                     if batch.workspace
                     else None,
                 ),
             )
+
+            if batch.playlists:
+                self._db.execute(
+                    "INSERT INTO playlists VALUES (?, ?)",
+                    (
+                        batch.identifier,
+                        json.dumps(
+                            [
+                                dict(
+                                    destination=str(playlist.destination),
+                                    extended=playlist.extended,
+                                    encoding=playlist.encoding,
+                                    members=[
+                                        dict(
+                                            destination=str(member.destination),
+                                            source_filename=member.source_filename,
+                                            title=member.title,
+                                        )
+                                        for member in playlist.members
+                                    ],
+                                )
+                                for playlist in batch.playlists
+                            ],
+                            ensure_ascii=False,
+                        ),
+                    ),
+                )
+
+    def _playlists(self, identifier: str) -> tuple[PlaylistDependency, ...]:
+        row = self._db.execute(
+            "SELECT document FROM playlists WHERE batch_id=?", (identifier,)
+        ).fetchone()
+        if row is None:
+            return ()
+        return tuple(
+            PlaylistDependency(
+                destination=Path(item["destination"]),
+                members=tuple(
+                    PlaylistMember(
+                        destination=Path(member["destination"]),
+                        source_filename=member["source_filename"],
+                        title=member["title"],
+                    )
+                    for member in item["members"]
+                ),
+                extended=item["extended"],
+                encoding=item["encoding"],
+            )
+            for item in json.loads(row[0])
+        )
 
     def batches(self) -> tuple[BatchRecord, ...]:
         with self._lock:
             return tuple(
                 BatchRecord(
                     identifier=row["id"],
+                    playlists=self._playlists(row["id"]),
                     directory=Path(row["directory"]),
                     expected_files=tuple(json.loads(row["expected_files"])),
                     producer_finished=bool(row["producer_finished"]),
                     requires_replacement=bool(row["requires_replacement"]),
-                    workspace=decode(row["workspace"], OutputLocation, self._load_asset)
+                    workspace=_RECORDS.decode(
+                        row["workspace"], OutputLocation, self._load_asset
+                    )
                     if row["workspace"]
                     else None,
                     cues=tuple(
@@ -342,7 +440,7 @@ class JobStore:
                 (identifier, json.dumps(document)),
             )
 
-    def file_proof(self, destination: Path) -> dict | None:
+    def published_file_record(self, destination: Path) -> dict | None:
         with self._lock:
             for row in self._db.execute("SELECT document FROM publications"):
                 document = json.loads(row[0])
@@ -404,6 +502,7 @@ class JobStore:
     def remove_batch(self, identifier: str) -> None:
         with self.transaction():
             self._db.execute("DELETE FROM batches WHERE id=?", (identifier,))
+            self._db.execute("DELETE FROM playlists WHERE batch_id=?", (identifier,))
 
     def prune_deleted(self) -> None:
         """Drop private history only after no remaining dependency can use it."""
@@ -426,21 +525,29 @@ class JobStore:
                         continue
                     key = row["id"]
                     self._db.execute("DELETE FROM validations WHERE task_id=?", (key,))
+                    self._db.execute("DELETE FROM loudness WHERE task_id=?", (key,))
                     self._db.execute("DELETE FROM tasks WHERE id=?", (key,))
                     self._db.execute("DELETE FROM attempts WHERE task_id=?", (key,))
                     self._db.execute("DELETE FROM publications WHERE id=?", (key,))
                 if batch_id is not None:
                     self._db.execute(
-                        "DELETE FROM publications WHERE id LIKE ? OR id=? OR id LIKE ?",
+                        "DELETE FROM publications WHERE id LIKE ? OR id=? "
+                        "OR id LIKE ? OR id LIKE ?",
                         (
                             "cue:" + batch_id + ":%",
                             "replace:" + batch_id,
                             "repair:" + batch_id + ":%",
+                            "playlist:" + batch_id + ":%",
                         ),
                     )
                     self._db.execute("DELETE FROM batches WHERE id=?", (batch_id,))
+                    self._db.execute(
+                        "DELETE FROM playlists WHERE batch_id=?", (batch_id,)
+                    )
             used = set()
-            for row in self._db.execute("SELECT request FROM tasks"):
+            for row in self._db.execute(
+                "SELECT request FROM tasks UNION ALL SELECT document FROM loudness"
+            ):
                 pending = [json.loads(row[0])]
                 while pending:
                     value = pending.pop()

@@ -147,22 +147,26 @@ def test_damaged_overlap_fragments_recover_correct_requested_audio(
     shift: int,
 ) -> None:
     def damage(block: ReadBlock, call: int) -> ReadBlock:
-        if call <= 2:
+        if call <= 1:
             return block  # Establish the preceding accepted sector first.
 
         origin = block.start * 588 + shift
         pcm = bytearray(PCM[origin * 4 : origin * 4 + len(block.pcm)])
         flags = bytearray(len(pcm) // 4)
-        position = 4 * 588 + damage_frame - origin
+        # One damaged overlap sample per read must not prevent fragment
+        # alignment. Vary its position so later reads do not establish a new,
+        # contradictory majority over audio already returned by the first read.
+        damaged = (damage_frame + call - 2) % 588
+        position = 4 * 588 + damaged - origin
 
         assert 0 <= position < len(flags)
 
         if flagged:
-            flags[position] = 1
+            flags[position] = 0xF
         else:
             pcm[position * 4] ^= 1
 
-        return replace(block, pcm=bytes(pcm), c2_errors=bytes(flags))
+        return replace(block, pcm=bytes(pcm), c2_masks=bytes(flags))
 
     drive = VirtualDrive(LAYOUT, MemoryPcm(PCM))
 
@@ -183,8 +187,14 @@ def test_damaged_overlap_fragments_recover_correct_requested_audio(
         actual = reader.read(SectorAddress(5), SectorCount(2), CancellationToken())
 
         assert actual.pcm == PCM[5 * 2352 : 7 * 2352]
-        assert reader.report.partial_overlap_reads == 16
-        assert reader.report.shifted_reads == (16 if shift else 0)
+        # Every command after the initial C2 read has a partial overlap. The
+        # clean payload can finish early once both it and its predecessor pass
+        # the ordinary checks; report the commands actually needed.
+        recovery_reads = len(transport.requests) - 1
+        assert 6 <= recovery_reads < LOW.quality.attempts
+        assert reader.report.attempts == len(transport.requests)
+        assert reader.report.partial_overlap_reads == recovery_reads
+        assert reader.report.shifted_reads == (recovery_reads if shift else 0)
         assert reader.report.alignment_rejections == 0
         assert reader.report.status == RecoveryStatus.RECOVERED
 
@@ -236,10 +246,10 @@ def test_random_shift_and_local_overlap_damage_preserve_known_audio() -> None:
 
         corrupt, flagged = rng.sample(range(588), 2)
         raw[(4 * 588 + corrupt - origin) * 4] ^= 1
-        flags[4 * 588 + flagged - origin] = 1
+        flags[4 * 588 + flagged - origin] = 0xF
 
         block = ReadBlock(
-            "random-damage", SectorAddress(2), bytes(raw), c2_errors=bytes(flags)
+            "random-damage", SectorAddress(2), bytes(raw), c2_masks=bytes(flags)
         )
 
         actual = align_read(block, wanted, anchor, 588, CancellationToken())

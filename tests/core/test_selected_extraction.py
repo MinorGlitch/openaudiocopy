@@ -8,10 +8,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from recovery.jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.jobs.model import JobPhase, PassStatus, TrackStatus
-from openaudiocopy.core.jobs.runner import ExtractionJob
+from openaudiocopy.core.jobs.model import JobPhase, JobProgress, PassStatus, TrackStatus
 from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
 from openaudiocopy.core.models.disc import (
     DiscLayout,
@@ -35,7 +35,6 @@ from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
 from openaudiocopy.outputs.logfile import read_report
 from openaudiocopy.outputs.report import result_text
-from openaudiocopy.outputs.workspace import JobWorkspace
 
 # Distinct sectors and distinct left/right words, including nonzero pregaps.
 PCM = b"".join(bytes((sector, 0, 255 - sector, 255)) * 588 for sector in range(12))
@@ -97,7 +96,7 @@ def test_indices_keep_own_gaps_and_read_real_tracks_once(
         operation=ExtractionOperation.TEST_COPY,
     )
     events = []
-    result = ExtractionJob(plan, drive, CancellationToken(), events.append).run()
+    result = start_job(plan, drive, CancellationToken(), events.append)
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert [o.path.name for o in result.outputs] == [
         "01.00 - A.wav",
@@ -151,7 +150,7 @@ def test_range_exact_pcm_crc_and_direct_save_path(
         range_name="My selection",
         operation=ExtractionOperation.TEST_COPY,
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.directory == tmp_path
     first, last = start * 588 + correction, end * 588 + correction
@@ -199,7 +198,7 @@ def test_range_keeps_following_pregap_in_real_track_verification(
     assert sum(plan.read_range(t).frames for t in plan.tracks) == 12 * 588
 
 
-def test_partial_range_is_incomplete_without_extra_canonical_reads(
+def test_partial_range_is_incomplete_without_extra_verification_reads(
     tmp_path: Path,
 ) -> None:
     drive = indexed_drive()
@@ -215,7 +214,7 @@ def test_partial_range_is_incomplete_without_extra_canonical_reads(
     )
     assert not plan.complete_program
     assert sum(plan.read_range(t).frames for t in plan.tracks) == 8 * 588
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED
     assert all(
         t.accuraterip.status == VerificationStatus.INCOMPLETE for t in result.tracks
@@ -225,7 +224,7 @@ def test_partial_range_is_incomplete_without_extra_canonical_reads(
 
 @pytest.mark.parametrize("suffix", [".wav", ".log", ".json"])
 def test_range_refuses_existing_outputs_before_reading(
-    tmp_path: Path, suffix: str
+    tmp_path: Path, suffix: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     drive = indexed_drive()
     existing = tmp_path / ("Range" + suffix)
@@ -239,13 +238,20 @@ def test_range_refuses_existing_outputs_before_reading(
         output_mode=OutputMode.RANGE,
         selection=interval(0, 1),
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
-    assert result.phase == JobPhase.FAILED
+
+    def no_reads(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Existing destination must be refused before opening the drive")
+
+    monkeypatch.setattr(drive, "open", no_reads)
+    with pytest.raises(FileExistsError):
+        start_job(plan, drive, CancellationToken())
     assert existing.read_bytes() == b"keep this"
-    assert list(tmp_path.iterdir()) == [existing]
+    assert set(tmp_path.iterdir()) == {existing, tmp_path / ".oac-extractions"}
 
 
-def test_concurrent_range_workspace_cannot_claim_same_manifest(tmp_path: Path) -> None:
+def test_range_publication_refuses_manifest_created_during_reading(
+    tmp_path: Path,
+) -> None:
     drive = indexed_drive()
     plan = make_plan(
         drive.info,
@@ -256,13 +262,19 @@ def test_concurrent_range_workspace_cannot_claim_same_manifest(tmp_path: Path) -
         output_mode=OutputMode.RANGE,
         selection=interval(0, 1),
     )
-    first, second = JobWorkspace(plan), JobWorkspace(replace(plan, job_id="a" * 32))
-    first.create()
-    original = (tmp_path / "Range.json").read_bytes()
-    with pytest.raises(FileExistsError):
-        second.create()
-    assert (tmp_path / "Range.json").read_bytes() == original
-    first.cleanup()
+    manifest = tmp_path / plan.manifest_filename
+
+    def collide(event: JobProgress) -> None:
+        if event.phase == JobPhase.READING and not manifest.exists():
+            manifest.write_bytes(b"other extraction")
+
+    result = start_job(plan, drive, CancellationToken(), collide)
+    assert result.phase == JobPhase.FAILED
+    assert manifest.read_bytes() == b"other extraction"
+    assert not result.outputs
+    assert not (tmp_path / "Range.wav").exists()
+    assert not (tmp_path / "Range.log").exists()
+    assert result.saved_audio is not None and result.saved_audio.path.exists()
 
 
 def test_index_naming_and_unknown_indices_fail_before_extraction(
@@ -327,7 +339,7 @@ def test_range_rejects_data_and_inter_session_space(tmp_path: Path) -> None:
             )
 
 
-def test_indices_clip_negative_first_pregap_without_losing_index_one(
+def test_indices_preserve_confirmed_negative_first_pregap(
     tmp_path: Path,
 ) -> None:
     drive = indexed_drive()
@@ -340,7 +352,8 @@ def test_indices_clip_negative_first_pregap_without_losing_index_one(
         ),
     )
     drive = VirtualDrive(
-        replace(drive.layout, tracks=(first, drive.layout.tracks[1])), MemoryPcm(PCM)
+        replace(drive.layout, tracks=(first, drive.layout.tracks[1])),
+        MemoryPcm(bytes(2 * 2352) + PCM, origin=SampleFramePosition(-2 * 588)),
     )
     plan = make_plan(
         drive.info,
@@ -351,10 +364,13 @@ def test_indices_clip_negative_first_pregap_without_losing_index_one(
         ExtractionSettings(use_accuraterip=False),
         output_mode=OutputMode.INDICES,
     )
-    assert plan.tracks[0].audio.output == interval(0, 6)
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    assert plan.tracks[0].audio.output == interval(-2, 6)
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED
-    assert b"".join(read_wave(o.path) for o in result.outputs) == PCM[: 6 * 2352]
+    assert (
+        b"".join(read_wave(o.path) for o in result.outputs)
+        == bytes(2 * 2352) + PCM[: 6 * 2352]
+    )
 
 
 @pytest.mark.parametrize("mode", [OutputMode.RANGE, OutputMode.INDICES])
@@ -389,7 +405,7 @@ def test_selected_failure_never_publishes_partial_audio(
 
     if failure == "write":
         monkeypatch.setattr(runner, "publish_wave", fail_write)
-    result = ExtractionJob(plan, drive, token, progress).run()
+    result = start_job(plan, drive, token, progress)
     assert result.phase == (
         JobPhase.CANCELLED if failure == "cancel" else JobPhase.FAILED
     )

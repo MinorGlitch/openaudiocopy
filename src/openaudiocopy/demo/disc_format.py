@@ -24,7 +24,9 @@ def full_toc(layout: DiscLayout) -> bytes:
                 bytes((session.number, 0x10, 0, point, 0, 0, 0, 0)) + position
             )
         for track in members:
-            control = 4 if track.kind == TrackKind.DATA else 2
+            control = (
+                4 if track.kind == TrackKind.DATA else 2 | int(bool(track.emphasis.toc))
+            )
             entries.append(
                 bytes((session.number, 0x10 | control, 0, track.number, 0, 0, 0, 0))
                 + _msf(track.start + 150)
@@ -46,7 +48,7 @@ def subchannel(layout: DiscLayout, sector: int) -> bytes:
         raise ValueError("No subchannel in the inter-session space")
     index = max((i.number for i in track.indices if i.position <= sector), default=0)
     relative = abs(sector - track.start)
-    control = 4 if track.kind == TrackKind.DATA else 2
+    control = 4 if track.kind == TrackKind.DATA else 2 | int(bool(track.emphasis.toc))
     q = bytearray(((control << 4) | 1, _bcd(track.number), _bcd(index)))
     q.extend(_bcd(v) for v in _msf(relative))
     q.append(0)

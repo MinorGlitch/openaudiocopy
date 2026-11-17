@@ -6,6 +6,7 @@ import pytest
 from core.test_catalog_extraction import reference_fade
 from core.test_selected_extraction import PCM, indexed_drive, read_wave
 from fixtures.ctdb.repair.helpers import ORIGINAL
+from recovery.jobs import start_job
 from test_ctdb_repair_integration import setup_repair
 
 from openaudiocopy.application.repair_apply import apply_repair
@@ -40,7 +41,7 @@ def test_catalog_multiple_presets_receive_identical_faded_pcm(tmp_path: Path) ->
         keep_wave=True,
         tags=AudioTags(values=(("COMMENT", "A"), ("COMMENT", "B"))),
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert len(result.outputs) == 6 and not result.retained_audio
     for output in result.outputs:
@@ -66,7 +67,7 @@ def test_catalog_multiple_presets_receive_identical_faded_pcm(tmp_path: Path) ->
             ) in tags
 
 
-def test_repair_passes_source_proof_before_fading_output(tmp_path: Path) -> None:
+def test_repair_passes_source_checksums_before_fading_output(tmp_path: Path) -> None:
     # Existing independently frozen parity covers both complete short tracks.
     proposal = setup_repair(
         tmp_path, OutputMode.CATALOG, catalog=CatalogSettings(0, 15, 2, 2)

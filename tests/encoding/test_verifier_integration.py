@@ -13,11 +13,13 @@ from openaudiocopy.encoding.model import EncodingStatus
 from openaudiocopy.preferences import Preferences, Profile, ProfileStore
 from openaudiocopy.preferences.cfg import encode_profile, load_profile, save_profile
 from openaudiocopy.ui.engine_bridge import EngineBridge
+from openaudiocopy.ui.extraction_context import ExtractionContext
 from openaudiocopy.ui.workflows.compression_queue import CompressionQueueDialog
 from openaudiocopy.ui.workflows.engine_extraction import EngineExtractionDialog
 from openaudiocopy.ui.workflows.profile_import import ProfileImportDialog
+from openaudiocopy.ui.workspace_services import WorkspaceServices
 
-from .helpers import artifact, request
+from .helpers import pcm_input, request
 
 
 def test_ready_extraction_handles_queue_retry_becoming_busy(
@@ -26,8 +28,9 @@ def test_ready_extraction_handles_queue_retry_becoming_busy(
 ) -> None:
     """A ready dialog can open its queue and retry an older failed encoding."""
     bridge = EngineBridge()
-    queue = bridge.encoders
-    source = artifact(tmp_path / ".audio")
+    workspaces = WorkspaceServices(bridge, bridge)
+    queue = workspaces.select(tmp_path / "state").encoders
+    source = pcm_input(tmp_path / ".audio")
     output = tmp_path / "existing.flac"
     output.write_bytes(b"existing destination")
     ids = queue.submit((request(source, output),), CancellationToken())
@@ -42,7 +45,12 @@ def test_ready_extraction_handles_queue_retry_becoming_busy(
         tmp_path,
         encodings=(OutputPreset(),),
     )
-    dialog = EngineExtractionDialog(plan, drive, bridge)
+    dialog = EngineExtractionDialog(
+        plan,
+        ExtractionContext(drive=drive),
+        bridge,
+        available=lambda: not workspaces.busy,
+    )
     qtbot.addWidget(dialog)
     queue_dialog = CompressionQueueDialog(dialog, queue=queue)
     qtbot.addWidget(queue_dialog)
@@ -54,7 +62,7 @@ def test_ready_extraction_handles_queue_retry_becoming_busy(
         item.setSelected(True)
         queue_dialog._retry()
         queue_dialog.accept()
-        assert bridge.busy
+        assert workspaces.busy and not bridge.busy
         # This is the same slot as pressing Start after closing the queue view.
         # It must stay ready/show a useful message instead of raising from Qt.
         dialog.start()
@@ -62,7 +70,7 @@ def test_ready_extraction_handles_queue_retry_becoming_busy(
     finally:
         queue.cancel()
         queue.wait(ids, CancellationToken())
-        queue.close()
+        assert workspaces.shutdown()
 
 
 @pytest.mark.parametrize("invalid", ["null", "[]", "false", "123"])

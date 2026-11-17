@@ -8,10 +8,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from recovery.jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress, TrackStatus
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
 from openaudiocopy.core.models.disc import DiscLayout, DiscSession, DiscTrack
 from openaudiocopy.core.models.output import OutputMode
@@ -84,7 +84,7 @@ def test_image_preserves_exact_pcm_cue_positions_and_track_verification(
         accuraterip_file=database,
     )
     events: list[JobProgress] = []
-    result = ExtractionJob(plan, drive, CancellationToken(), events.append).run()
+    result = start_job(plan, drive, CancellationToken(), events.append)
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert len(result.outputs) == len(result.cue_sheets) == 1
     expected = b"".join(
@@ -153,12 +153,13 @@ def test_cancelled_image_never_publishes_partial_audio_or_cue(
         ):
             token.cancel()
 
-    result = ExtractionJob(plan, drive, token, stop).run()
+    result = start_job(plan, drive, token, stop)
     assert result.phase == JobPhase.CANCELLED
     assert all(track.status == TrackStatus.CANCELLED for track in result.tracks)
     assert not result.outputs and not result.cue_sheets
     assert not list(tmp_path.rglob("*.wav")) and not list(tmp_path.rglob("*.cue"))
-    assert not list(tmp_path.rglob("*.pcm"))
+    assert result.saved_audio is not None
+    assert list(tmp_path.rglob("*.pcm")) == [result.saved_audio.path]
 
 
 def test_multiple_sessions_remain_separate_images_without_hole_pcm(
@@ -181,7 +182,7 @@ def test_multiple_sessions_remain_separate_images_without_hole_pcm(
     plan = make_plan(
         drive.info, layout, [1, 2], {}, tmp_path, output_mode=OutputMode.IMAGE
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED
     assert len(result.outputs) == len(result.cue_sheets) == 2
     for output, start in zip(result.outputs, (0, 12), strict=True):
@@ -233,7 +234,7 @@ def test_track_files_still_use_selected_gap_policy(tmp_path: Path) -> None:
             ExtractionSettings(gap_policy=policy),
             create_cue=True,
         )
-        result = ExtractionJob(plan, drive, CancellationToken()).run()
+        result = start_job(plan, drive, CancellationToken())
         assert result.phase == JobPhase.COMPLETED
         assert len(result.outputs) == 2 and len(result.cue_sheets) == 1
         assert tuple(output.digest.frames for output in result.outputs) == tuple(

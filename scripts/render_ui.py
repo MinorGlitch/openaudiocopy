@@ -86,7 +86,7 @@ def main() -> int:
 
             dialog.close()
 
-        wizard = ConfigurationWizard(settings=settings)
+        wizard = ConfigurationWizard(service=window.controller.setup_service())
         capture(wizard, "wizard-welcome")
         wizard.close()
         extraction = ExtractionDialog(["First Light", "Open Water"])

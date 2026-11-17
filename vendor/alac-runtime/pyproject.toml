@@ -1,0 +1,18 @@
+[build-system]
+requires = ["scikit-build-core>=0.11,<0.12"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "openaudiocopy-alac"
+version = "0.1.0"
+description = "Pinned refalac encoder and decoder for OpenAudioCopy"
+requires-python = ">=3.14"
+readme = "README.md"
+license = { file = "LICENSES.md" }
+
+[tool.scikit-build]
+wheel.packages = ["python/openaudiocopy_alac"]
+wheel.py-api = "py3"
+sdist.include = ["upstream/*.tar.gz", "licenses/*"]
+build.targets = ["refalac"]
+install.components = ["runtime"]

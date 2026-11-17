@@ -38,7 +38,7 @@ class Binding:
 
 
 class SettingsPage(QWidget):
-    """Editable page whose values are read on acceptance, not on each keystroke."""
+    """Read edited values when the user saves, not on each keystroke."""
 
     def __init__(self, settings: Preferences, prefix: str) -> None:
         super().__init__()
@@ -245,19 +245,27 @@ class SettingsPage(QWidget):
         control.setObjectName(key)
 
         self.controls[key] = control
-        mark_unimplemented(control, SETTINGS_PENDING)
+        key = group.property("settingKey")
+        mark_unimplemented(
+            control, "" if key in IMPLEMENTED_SETTINGS else SETTINGS_PENDING
+        )
         self.content.addWidget(control)
 
         return control
 
     def radio_group(self, key: str, default: int) -> tuple[QButtonGroup, int]:
         group = QButtonGroup(self)
+        group.setProperty("settingKey", self._key(key))
         choices = FIELDS[self._key(key)].choices
         selected = choices.index(self.text(key, ""))
 
-        self.bindings.append(
-            Binding(self._key(key), lambda: choices[group.checkedId()])
-        )
+        def read() -> SettingValue:
+            selected = group.checkedId()
+            if selected < 0:
+                raise ValueError(f"Choose a supported option for {key}")
+            return choices[selected]
+
+        self.bindings.append(Binding(self._key(key), read))
         return group, selected
 
     def backend_button(self, text: str) -> QPushButton:

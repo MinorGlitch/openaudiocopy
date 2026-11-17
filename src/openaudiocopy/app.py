@@ -3,11 +3,13 @@
 import argparse
 import sys
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from openaudiocopy.demo.catalog import ALBUMS, Scenario
 from openaudiocopy.ui.icons import icon
 from openaudiocopy.ui.main_window import MainWindow
+from openaudiocopy.ui.shutdown_signals import shutdown_on_signals
 from openaudiocopy.ui.storage import default_preferences
 from openaudiocopy.ui.theme import apply_preferences
 
@@ -45,11 +47,14 @@ def main() -> int:
     apply_preferences(settings)
     window = MainWindow(demo=False, settings=settings)
 
-    if args.virtual_disc or args.demo:
-        window.controller.load_virtual(
-            args.virtual_album,
-            Scenario[args.virtual_condition.upper()],
-        )
+    with shutdown_on_signals(window.close):
+        if args.virtual_disc or args.demo:
+            window.controller.load_virtual(
+                args.virtual_album,
+                Scenario[args.virtual_condition.upper()],
+            )
 
-    window.show()
-    return app.exec()
+        window.show()
+        if not (args.virtual_disc or args.demo):
+            QTimer.singleShot(0, window.controller.offer_setup)
+        return app.exec()

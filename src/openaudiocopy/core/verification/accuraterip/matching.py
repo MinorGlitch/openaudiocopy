@@ -3,7 +3,7 @@
 Confidence is the largest reported count for a matching record, never a sum.
 Zero is a valid calculated checksum; a zero-count, zero-CRC record is only a
 placeholder. These results must not be used to choose an automatic offset:
-that separate operation must exclude zero checksums as offset evidence.
+that separate operation must exclude zero checksums when choosing an offset.
 """
 
 from openaudiocopy.core.models.verification import (

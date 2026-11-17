@@ -4,7 +4,6 @@ from collections import Counter
 
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 
-from ..cache import audio_regions
 from ..capabilities import CacheRule
 from .io import Samples
 from .model import Finding, Outcome, unknown
@@ -36,10 +35,8 @@ def _same_placement(reference: bytes, candidate: bytes) -> bool:
 
 
 def detect_support(samples: Samples) -> Finding:
-    region = max(audio_regions(samples.session.layout), key=lambda item: item.count)
     try:
-        for start in (region.start, region.start + region.count // 2, region.end - 1):
-            samples.read(start, c2=True)
+        samples.probe_targets(c2=True)
     except DeviceError as error:
         if error.code == DeviceErrorCode.UNSUPPORTED:
             return Finding(Outcome.NO, "The read path rejected C2 commands")
@@ -70,7 +67,7 @@ def detect_reliability(
             ).most_common(1)[0]
             if votes < 4:
                 return unknown(
-                    "No independent PCM reference consensus for C2 comparison"
+                    "No independent PCM reference agreement for C2 comparison"
                 )
             expected.extend(value)
         if len({bytes(expected[i : i + 4]) for i in range(0, len(expected), 4)}) < 128:
@@ -84,7 +81,10 @@ def detect_reliability(
                     "C2 audio placement differs or cannot be established "
                     "against the reference"
                 )
-            if sum(observed.flags) > len(observed.flags) // 10:
+            if (
+                len(observed.flags) - observed.flags.count(0)
+                > len(observed.flags) // 10
+            ):
                 return unknown(
                     "Too many C2 flags to establish selective error reporting"
                 )
@@ -93,7 +93,12 @@ def detect_reliability(
                 if observed.pcm[offset : offset + 4] != expected[offset : offset + 4]:
                     differences += 1
                     region_errors += 1
-                    if not observed.flags[offset // 4]:
+                    mask = observed.flags[offset // 4]
+                    if any(
+                        observed.pcm[offset + byte] != expected[offset + byte]
+                        and not mask & (8 >> byte)
+                        for byte in range(4)
+                    ):
                         return Finding(
                             Outcome.NO,
                             "C2 missed audio differences against independent reads",
@@ -110,6 +115,6 @@ def detect_reliability(
         Outcome.YES,
         "C2 covered observed audio differences in at least two regions. "
         "This is a bounded "
-        "comparison, not a guarantee for all errors; secure rereading remains enabled.",
+        "comparison, not a guarantee that every error will be flagged.",
         differences,
     )

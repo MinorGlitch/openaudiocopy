@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from openaudiocopy.core.loudness.model import GainMode
 from openaudiocopy.encoding.model import TERMINAL, EncodingStatus
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.ui.availability import PREVIEW_ONLY, mark_unimplemented
@@ -42,24 +43,20 @@ class CompressionQueueDialog(QDialog):
 
         self.setWindowTitle("Compression Queue Control Center")
         self.resize(600, 560)
+        self.setMinimumWidth(540)
         self._tasks = list(tasks)
         self.queue = queue
 
         layout = QVBoxLayout(self)
-        notice = QLabel(
-            "UI preview tasks only. No compressor is connected; no files are changed."
-            if queue is None
-            else "Resume interrupted outputs or discard unfinished work. "
-            "Discard removes owned temporary audio; original input files are kept."
-        )
-        notice.setWordWrap(True)
-        layout.addWidget(notice)
+        if queue is None:
+            notice = QLabel("UI preview. No encoding tasks are running.")
+            layout.addWidget(notice)
 
         self.task_list = QTreeWidget()
         self.task_list.setHeaderLabels(
             ["Filename", "Path"]
             if queue is None
-            else ["Filename", "State", "Progress", "Path"]
+            else ["Filename", "Path", "State", "Progress"]
         )
         self.task_list.setRootIsDecorated(False)
         self.task_list.setSelectionMode(
@@ -69,7 +66,7 @@ class CompressionQueueDialog(QDialog):
             0, QHeaderView.ResizeMode.Interactive
         )
         self.task_list.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.task_list.setColumnWidth(0, 240)
+        self.task_list.setColumnWidth(0, 180)
         self.task_list.itemSelectionChanged.connect(self._selection_changed)
         layout.addWidget(self.task_list, 1)
 
@@ -82,6 +79,10 @@ class CompressionQueueDialog(QDialog):
         self.delete_button = QPushButton("Delete Task(s)")
         mark_unimplemented(self.delete_button, PREVIEW_ONLY if queue is None else "")
         self.delete_button.setEnabled(False)
+        self.delete_button.setToolTip(
+            "Remove selected tasks and unused temporary audio. "
+            "Original input files and published outputs are kept."
+        )
         self.delete_button.clicked.connect(self.confirm_remove_selected)
 
         self.ok_button = QPushButton("OK")
@@ -136,7 +137,7 @@ class CompressionQueueDialog(QDialog):
             for snapshot in self.queue.snapshots():
                 request = snapshot.request
                 percent = (
-                    snapshot.done_frames * 100 // max(1, request.artifact.digest.frames)
+                    snapshot.done_frames * 100 // max(1, request.source.digest.frames)
                 )
                 progress = (
                     f"{percent}%"
@@ -147,28 +148,28 @@ class CompressionQueueDialog(QDialog):
                 item = QTreeWidgetItem(
                     [
                         request.destination.name,
+                        str(request.destination.parent),
                         snapshot.status.value,
                         progress,
-                        str(request.destination.parent),
                     ]
                 )
                 item.setData(0, Qt.ItemDataRole.UserRole, snapshot.identifier)
-                item.setToolTip(1, snapshot.error or request.identity.version)
+                item.setToolTip(2, snapshot.error or request.identity.version)
                 self.task_list.addTopLevelItem(item)
                 item.setSelected(snapshot.identifier in selected)
             for identifier, directory, error in self.queue.maintenance.pending():
                 item = QTreeWidgetItem(
                     [
                         directory.parent.name,
+                        str(directory.parent),
                         "Cleanup needs attention" if error else "Finishing cleanup",
                         "—",
-                        str(directory.parent),
                     ]
                 )
                 key = "cleanup:" + identifier
                 item.setData(0, Qt.ItemDataRole.UserRole, key)
                 item.setToolTip(
-                    1,
+                    2,
                     error
                     or "Encoding is complete; temporary audio cleanup is pending.",
                 )
@@ -178,14 +179,14 @@ class CompressionQueueDialog(QDialog):
                 item = QTreeWidgetItem(
                     [
                         directory.name,
+                        str(directory),
                         "Reading was interrupted",
                         f"{missing} files unfinished",
-                        str(directory),
                     ]
                 )
                 item.setData(0, Qt.ItemDataRole.UserRole, "batch:" + identifier)
                 item.setToolTip(
-                    1,
+                    2,
                     "Partial reads cannot resume. "
                     "Complete encoding tasks are listed separately.",
                 )
@@ -210,20 +211,37 @@ class CompressionQueueDialog(QDialog):
             batches = any(key.startswith("batch:") for key in ids)
             cleanup = any(key.startswith("cleanup:") for key in ids)
             selected = self.queue.snapshots(ids)
+            has_album = any(
+                s.request.preset.replay_gain == GainMode.ALBUM for s in selected
+            )
+            self.cancel_button.setText(
+                "Cancel album batch" if has_album else "Cancel selected"
+            )
+            self.delete_button.setText(
+                "Discard album batch" if has_album else "Delete Task(s)"
+            )
             self.retry_button.setEnabled(
                 bool(selected or cleanup)
                 and not batches
                 and all(
                     not s.in_extraction
                     and (
-                        s.status in (EncodingStatus.FAILED, EncodingStatus.CANCELLED)
+                        s.status
+                        in (
+                            EncodingStatus.FAILED,
+                            EncodingStatus.CANCELLED,
+                            EncodingStatus.WAITING_ALBUM,
+                        )
                         or bool(s.error)
                     )
                     for s in selected
                 )
             )
             self.cancel_button.setEnabled(
-                any(s.status not in TERMINAL for s in selected)
+                any(
+                    s.status not in TERMINAL or s.status == EncodingStatus.WAITING_ALBUM
+                    for s in selected
+                )
             )
             self.delete_button.setEnabled(
                 bool(selected or batches)
@@ -255,7 +273,8 @@ class CompressionQueueDialog(QDialog):
             "Delete Task(s)",
             (
                 "Remove the selected tasks and any temporary audio "
-                "that no remaining task needs? A repair is discarded as one batch. "
+                "that no remaining task needs? Repairs and ReplayGain albums "
+                "are discarded as whole batches. "
                 "Original inputs and published files are kept."
             )
             if self.queue is not None

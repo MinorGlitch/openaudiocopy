@@ -29,6 +29,12 @@ class PlaybackController(QObject):
         self.window = controller.window
         self.service = PlaybackService(self)
         self.apply_preferences()
+        self._volume_timer = QTimer(self)
+        self._volume_timer.setSingleShot(True)
+        self._volume_timer.setInterval(250)
+        self._volume_timer.timeout.connect(self.save_volume)
+        self.service.volume_changed.connect(self._volume_changed)
+        self.service.gain_mode_changed.connect(self._gain_changed)
         self._handoff: Callable[[], None] | None = None
         self._scan = 0
         self._owns_notice = False
@@ -37,21 +43,58 @@ class PlaybackController(QObject):
         self._scan_timer.setInterval(500)
         self._scan_timer.timeout.connect(self._scan_step)
         self.service.changed.connect(self.refresh)
+        self.service.position_changed.connect(self.refresh_position)
         self.service.idle.connect(self._released)
         self.service.error.connect(self._error)
         self.window.position.sliderReleased.connect(self._seek)
         self.window.position.actionTriggered.connect(self._slider_action)
         self.controller.engine.progress.connect(self.refresh)
-        self.controller.engine.idle.connect(self.refresh)
+        self.controller.workspaces.changed.connect(self.refresh)
 
     def apply_preferences(self) -> None:
         self.service.set_volume(
             (int(self.controller.settings.get("playback/volume")) / 100) ** 2
         )
         self.service.set_device(str(self.controller.settings.get("playback/device")))
+        self.service.set_gain_mode(
+            str(self.controller.settings.get("playback/replay_gain"))
+        )
+
+    def _gain_changed(self, mode: str) -> None:
+        try:
+            self.controller.settings.update({"playback/replay_gain": mode})
+        except (OSError, ValueError) as error:
+            self._error(f"Could not save playback mode: {error}")
+
+    def _volume_changed(self, _volume: float) -> None:
+        self._volume_timer.start()
+
+    def save_volume(self) -> None:
+        self._volume_timer.stop()
+        value = round(self.service.volume**0.5 * 100)
+        if value == self.controller.settings.get("playback/volume"):
+            return
+        try:
+            self.controller.settings.update({"playback/volume": value})
+        except (OSError, ValueError) as error:
+            self._error(f"Could not save volume: {error}")
+
+    def disc_removed(self, media_id: str) -> None:
+        source = self.service.source
+        if isinstance(source, DiscSource) and source.drive.layout.media_id == media_id:
+            self._scan_timer.stop()
+            self._scan = 0
+            self.service.stop()
 
     def handoff(self, action: Callable[[], None]) -> bool:
         """Return true if the caller must defer until playback releases its source."""
+
+        def after_poll() -> None:
+            if not self.handoff(action):
+                action()
+
+        if self.controller.media.handoff(after_poll):
+            return True
         self._scan_timer.stop()
         self._scan = 0
         if self._handoff is not None and not self.service.busy:
@@ -91,6 +134,7 @@ class PlaybackController(QObject):
     def _controls_available(self) -> bool:
         return (
             not self.window.closing
+            and not self.controller.media.busy
             and self._handoff is None
             and not self.controller.engine.reading
             and not (
@@ -100,6 +144,8 @@ class PlaybackController(QObject):
         )
 
     def command(self, command: str) -> None:
+        if self.controller.media.handoff(lambda: self.command(command)):
+            return
         service = self.service
         if not self._controls_available:
             return
@@ -212,6 +258,12 @@ class PlaybackController(QObject):
         buttons["rewind"].setChecked(self._scan == -1)
         buttons["forward"].setChecked(self._scan == 1)
         self.window.position.setEnabled(active and self._controls_available)
+        self.refresh_position()
+        self.controller.media.refresh_controls()
+
+    def refresh_position(self) -> None:
+        service = self.service
+        active = service.busy or service.state == PlaybackState.PAUSED
         if service.playlist is not None and active:
             if not self.window.position.isSliderDown():
                 self.window.position.setRange(0, (service.playlist.frames + 587) // 588)
@@ -224,8 +276,10 @@ class PlaybackController(QObject):
                 f"{seconds // 60}:{seconds % 60:02d} / "
                 f"{total // 60}:{total % 60:02d}"
             )
-            self.window.position.setToolTip(text)
-            self.window.profiles.notice.setText(text)
+            if self.window.position.toolTip() != text:
+                self.window.position.setToolTip(text)
+            if self.window.profiles.notice.text() != text:
+                self.window.profiles.notice.setText(text)
             self._owns_notice = True
         elif not active:
             self.window.position.setValue(0)
@@ -238,6 +292,7 @@ class PlaybackController(QObject):
         dialog: CopyRangeDialog,
         *,
         correction: SampleFrameOffset | None = None,
+        overread: bool = False,
     ) -> None:
         drive = self.controller.audio_drive
         if drive is None:
@@ -259,7 +314,11 @@ class PlaybackController(QObject):
                 ("Selected range",),
             )
             service.play(
-                DiscSource(drive, correction=correction or SampleFrameOffset(0)),
+                DiscSource(
+                    drive,
+                    correction=correction or SampleFrameOffset(0),
+                    overread=overread,
+                ),
                 playlist,
             )
 
@@ -280,6 +339,9 @@ class PlaybackController(QObject):
                 self._controls_available
                 and (service.busy or service.state == PlaybackState.PAUSED)
             )
+            update_position()
+
+        def update_position() -> None:
             if service.playlist is not None:
                 _, address = service.playlist.locate(service.position)
                 dialog.set_play_position(address // 588)
@@ -288,11 +350,13 @@ class PlaybackController(QObject):
         dialog.pause_button.clicked.connect(lambda: self.command("pause"))
         dialog.stop_button.clicked.connect(lambda: self.command("stop"))
         service.changed.connect(update)
+        service.position_changed.connect(update_position)
         dialog.start_position.changed.connect(update)
         dialog.end_position.changed.connect(update)
 
         def close() -> None:
             service.changed.disconnect(update)
+            service.position_changed.disconnect(update_position)
             service.stop()
 
         dialog.finished.connect(close)

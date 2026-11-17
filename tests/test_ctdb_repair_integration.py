@@ -1,4 +1,4 @@
-"""Repair is a checked replacement, with immutable original read evidence."""
+"""Repair is a checked replacement, with immutable original read results."""
 
 import json
 import wave
@@ -8,17 +8,18 @@ import pytest
 from core.test_selected_extraction import interval
 from external.test_accuraterip_provider import Transport
 from fixtures.ctdb.repair.helpers import ORIGINAL, RECOVERY, drive, response
+from recovery.jobs import start_job
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.application.repair_model import RepairProposal
 from openaudiocopy.application.repair_prepare import assess_repair, prepare_repair
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.jobs.model import JobPhase
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import MissingSamples
 from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.encoding import OutputPreset
 from openaudiocopy.core.models.output import OutputMode
+from openaudiocopy.core.models.playlist import PlaylistSettings
 from openaudiocopy.core.models.units import SampleFrameOffset
 from openaudiocopy.core.models.verification import VerificationStatus
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
@@ -40,6 +41,7 @@ def setup_repair(
     eac_log_compatibility: bool = False,
     encodings: tuple[OutputPreset, ...] = (),
     keep_wave: bool = False,
+    playlist: PlaylistSettings | None = None,
 ) -> RepairProposal:
     source = drive()
     local = tmp_path / "ctdb.xml"
@@ -68,8 +70,9 @@ def setup_repair(
         eac_log_compatibility=eac_log_compatibility,
         encodings=encodings,
         keep_wave=keep_wave,
+        playlist=playlist or PlaylistSettings(),
     )
-    result = ExtractionJob(plan, source, CancellationToken(), lambda _event: None).run()
+    result = start_job(plan, source, CancellationToken(), lambda _event: None)
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.repair_audio is not None
     transport = Transport(Response(200, RECOVERY))
@@ -158,7 +161,7 @@ def test_boundary_padding_retains_audio_for_a_complete_repair_window(
         create_cue=mode in (OutputMode.TRACKS, OutputMode.IMAGE),
     )
     token = CancellationToken()
-    result = ExtractionJob(plan, source, token).run()
+    result = start_job(plan, source, token)
     assert result.phase == JobPhase.COMPLETED
     assert result.ctdb[0].status == VerificationStatus.INCOMPLETE
     assert result.repair_audio is not None and result.repair_audio.missing_ranges
@@ -205,7 +208,7 @@ def test_audio_without_any_complete_candidate_window_is_discarded(
         ),
         ctdb_file=local,
     )
-    result = ExtractionJob(plan, source, CancellationToken()).run()
+    result = start_job(plan, source, CancellationToken())
     assert result.phase == JobPhase.COMPLETED
     assert result.ctdb[0].status == VerificationStatus.INCOMPLETE
     assert result.repair_audio is None

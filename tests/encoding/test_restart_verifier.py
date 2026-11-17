@@ -1,4 +1,4 @@
-"""Independent repair restart probes for staged evidence and cleanup durability."""
+"""Independent repair restart probes for staged file records and cleanup durability."""
 
 import hashlib
 import json
@@ -12,13 +12,13 @@ from unittest.mock import patch
 import pytest
 from external.test_accuraterip_provider import Transport
 from fixtures.ctdb.repair.helpers import RECOVERY, drive, response
+from recovery.jobs import start_job
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.application.repair_model import RepairContext
 from openaudiocopy.application.repair_prepare import assess_repair, prepare_repair
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobResult
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.encoding import OutputPreset
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.encoding.flac import FlacAdapter
@@ -48,7 +48,7 @@ def _failed_repair(root: Path) -> tuple[Path, JobResult, RepairContext, str, Pat
         encodings=(OutputPreset(),),
         keep_wave=True,
     )
-    original = ExtractionJob(plan, source, CancellationToken()).run()
+    original = start_job(plan, source, CancellationToken())
     assert original.failure is None
     provider = CTDBProvider(
         ResourceClient(
@@ -134,7 +134,7 @@ sys.path.insert(0, str(Path.cwd() / "tests"))
 from tests.encoding.test_restart_verifier import _failed_repair
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.encoding.queue import EncodingQueue
-from openaudiocopy.encoding.replacement import ReplacementJournal
+from openaudiocopy.outputs.replacement import ReplacementJournal
 
 database, _, _, _, _ = _failed_repair(Path(sys.argv[1]))
 queue = EncodingQueue(database=database)

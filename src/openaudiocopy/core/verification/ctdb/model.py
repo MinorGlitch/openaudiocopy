@@ -1,6 +1,6 @@
-"""CTDB program, track, and read-only difference evidence for each read pass."""
+"""CTDB disc and track checksums, and measured differences for each read pass."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from openaudiocopy.core.models.operation import ReadPass
@@ -146,8 +146,7 @@ class CTDBTrackResult:
 
 
 @dataclass(frozen=True, slots=True)
-class CTDBPassResult:
-    kind: ReadPass
+class CTDBResult:
     status: VerificationStatus
     detail: str
     disc_id: str | None = None
@@ -162,3 +161,8 @@ class CTDBPassResult:
     tracks: tuple[CTDBTrackResult, ...] = ()
     localization: tuple[CTDBLocalization, ...] = ()
     comparison_offsets: tuple[CTDBComparisonOffset, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class CTDBPassResult(CTDBResult):
+    kind: ReadPass = field(kw_only=True)

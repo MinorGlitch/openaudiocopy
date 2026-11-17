@@ -5,6 +5,7 @@ import json
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 
+from .emphasis import DiscEmphasis, Emphasis
 from .units import SampleFrameCount, SectorAddress, SectorCount, sector_frames
 
 
@@ -39,7 +40,7 @@ class DiscTrack:
     indices: tuple[TrackIndex, ...] = ()
     pregap_known: bool = True
     indices_complete: bool = True
-    pre_emphasis: bool = False
+    emphasis: DiscEmphasis = DiscEmphasis()
     copy_permitted: bool = False
 
     def __post_init__(self) -> None:
@@ -53,11 +54,12 @@ class DiscTrack:
             for value in (
                 self.pregap_known,
                 self.indices_complete,
-                self.pre_emphasis,
                 self.copy_permitted,
             )
         ):
             raise ValueError("Index discovery status must be boolean")
+        if not isinstance(self.emphasis, DiscEmphasis):
+            raise ValueError("Track requires typed pre-emphasis observations")
         if not self.pregap_known and any(index.number == 0 for index in self.indices):
             raise ValueError("An unknown pregap cannot have an INDEX 00 boundary")
 
@@ -79,6 +81,10 @@ class DiscTrack:
                 raise ValueError(
                     "Track indices must have increasing numbers and positions"
                 )
+
+    @property
+    def pre_emphasis(self) -> bool:
+        return self.emphasis.status == Emphasis.PRESENT
 
     @property
     def pregap_start(self) -> SectorAddress:
@@ -159,8 +165,12 @@ class DiscLayout:
                 following = members[index + 1] if index + 1 < len(members) else None
                 if following is not None and following.kind == TrackKind.DATA:
                     if not following.pregap_known:
-                        continue
-                    end = min(end, following.pregap_start)
+                        # The known INDEX 00 lies before this audio INDEX 01.
+                        # An unknown later data boundary only excludes program
+                        # audio; it cannot invalidate the preceding pregap.
+                        end = track.start
+                    else:
+                        end = min(end, following.pregap_start)
                 if start >= end:
                     continue
 

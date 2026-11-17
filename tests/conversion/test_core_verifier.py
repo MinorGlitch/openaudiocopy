@@ -138,7 +138,7 @@ def test_multi_file_multi_format_batch_recovers_all_consumers(tmp_path: Path) ->
         for task in finished:
             assert (
                 read_audio(task.request.destination)
-                == expected[task.request.artifact.path]
+                == expected[task.request.source.path]
             )
             queue.discard(task.identifier)
             assert task.request.destination.exists()

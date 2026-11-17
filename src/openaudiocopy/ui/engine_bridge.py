@@ -1,18 +1,20 @@
 """The only Qt worker boundary around the synchronous extraction engine."""
 
-from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
 
-from openaudiocopy.application.extraction import extract
-from openaudiocopy.application.extraction_records import ExtractionRecords
-from openaudiocopy.core.devices import AudioDrive
+from openaudiocopy.application.extraction import extraction_service
+from openaudiocopy.core.control import JobCancelled
 from openaudiocopy.core.jobs.control import ExtractionControl
-from openaudiocopy.core.jobs.model import JobPhase, JobProgress, JobResult
+from openaudiocopy.core.jobs.model import (
+    JobFailure,
+    JobPhase,
+    JobProgress,
+    JobResult,
+    TrackResult,
+)
 from openaudiocopy.core.models.operation import ReadPass
 from openaudiocopy.core.planning.plan import ExtractionPlan
-from openaudiocopy.encoding.queue import EncodingQueue
-from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
-from openaudiocopy.external.ctdb.provider import CTDBProvider
-from openaudiocopy.external.resources import FetchMode
+from openaudiocopy.ui.extraction_context import ExtractionContext
 
 
 class _JobThread(QThread):
@@ -22,66 +24,76 @@ class _JobThread(QThread):
     def __init__(
         self,
         plan: ExtractionPlan,
-        drive: AudioDrive,
+        context: ExtractionContext,
         token: ExtractionControl,
         parent: QObject,
-        provider: AccurateRipProvider | None,
-        mode: FetchMode,
-        encoders: EncodingQueue,
-        records: ExtractionRecords | None,
-        ctdb_provider: CTDBProvider | None,
+        resume_id: str | None = None,
     ) -> None:
         super().__init__(parent)
 
         self.result: JobResult | None = None
-        self.plan, self.drive, self.token = plan, drive, token
-        self.provider, self.mode = provider, mode
-        self.encoders = encoders
-        self.records = records
-        self.ctdb_provider = ctdb_provider
+        self.plan, self.context, self.token = plan, context, token
+        self.resume_id = resume_id
 
     def run(self) -> None:
-        self.result = extract(
-            self.plan,
-            self.drive,
-            self.token,
-            self.progress.emit,
-            self.provider,
-            self.mode,
-            self.encoders,
-            self.records,
-            self.ctdb_provider,
-            prepared=self.prepared.emit,
-        )
+        try:
+            self._run()
+        except Exception as error:
+            self.result = JobResult(
+                job_id=self.plan.job_id,
+                phase=JobPhase.CANCELLED
+                if isinstance(error, JobCancelled)
+                else JobPhase.FAILED,
+                virtual_source=self.plan.drive.virtual,
+                tracks=tuple(
+                    TrackResult(t.source.number, t.title) for t in self.plan.tracks
+                ),
+                directory=None,
+                failure=JobFailure("extraction", str(error)),
+            )
+
+    def _run(self) -> None:
+        with extraction_service(self.plan, self.context.tasks) as tasks:
+            if self.resume_id is not None:
+                self.result = tasks.resume(
+                    self.resume_id,
+                    self.context.drive,
+                    self.token,
+                    self.progress.emit,
+                    self.context.accuraterip,
+                    self.context.mode,
+                    self.context.ctdb,
+                    self.context.records,
+                    quality=self.plan.settings.secure.quality,
+                )
+                self.prepared.emit(tasks.store.load(self.resume_id).plan)
+            else:
+                if self.context.drive is None:
+                    raise ValueError("Insert a disc before starting extraction")
+                self.result = tasks.start(
+                    self.plan,
+                    self.context.drive,
+                    self.token,
+                    self.progress.emit,
+                    self.context.accuraterip,
+                    self.context.mode,
+                    self.context.ctdb,
+                    self.context.records,
+                    prepared=self.prepared.emit,
+                )
 
 
 class EngineBridge(QObject):
     progress = Signal(object)
     prepared = Signal(object)
     completed = Signal(object)
-    idle = Signal()
+    activity_changed = Signal()
 
-    def __init__(
-        self,
-        parent: QObject | None = None,
-        *,
-        provider: AccurateRipProvider | None = None,
-        ctdb_provider: CTDBProvider | None = None,
-        encoders: EncodingQueue | None = None,
-    ) -> None:
+    def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
-
         self._worker: _JobThread | None = None
         self._cancel: ExtractionControl | None = None
-        self.provider = provider
-        self.ctdb_provider = ctdb_provider
-        self.encoders = encoders if encoders is not None else EncodingQueue()
-        self._encoding_busy = False
         self._drive_finished = False
-        self._timer = QTimer(self)
-        self._timer.setInterval(100)
-        self._timer.timeout.connect(self._check_encoding)
-        self._timer.start()
 
     @property
     def reading(self) -> bool:
@@ -89,38 +101,26 @@ class EngineBridge(QObject):
 
     @property
     def busy(self) -> bool:
-        return self._worker is not None or self.encoders.busy
-
-    def _check_encoding(self) -> None:
-        active = self.encoders.busy
-        if self._encoding_busy and not active and self._worker is None:
-            self.idle.emit()
-        self._encoding_busy = active
+        return self._worker is not None
 
     def start(
         self,
         plan: ExtractionPlan,
-        drive: AudioDrive,
+        context: ExtractionContext,
         *,
-        online: bool = False,
-        records: ExtractionRecords | None = None,
+        resume_id: str | None = None,
     ) -> None:
         if self.busy:
             raise RuntimeError("An extraction is already running")
 
         self._drive_finished = False
         self._cancel = ExtractionControl()
-        self.encoders.configure(plan.encoding_workers)
         self._worker = _JobThread(
             plan,
-            drive,
+            context,
             self._cancel,
             self,
-            self.provider,
-            FetchMode.ONLINE if online else FetchMode.OFFLINE,
-            self.encoders,
-            records,
-            self.ctdb_provider,
+            resume_id,
         )
         self._worker.progress.connect(
             self._forward_progress, Qt.ConnectionType.QueuedConnection
@@ -131,6 +131,7 @@ class EngineBridge(QObject):
         self._worker.finished.connect(
             self._finished, Qt.ConnectionType.QueuedConnection
         )
+        self.activity_changed.emit()
         self._worker.start()
 
     def skip_track(self, number: int, kind: ReadPass) -> bool:
@@ -139,15 +140,15 @@ class EngineBridge(QObject):
         return self._cancel.skip_track((number, kind))
 
     def cancel(self) -> None:
-        self.encoders.cancel()
         if self._cancel is not None:
             self._cancel.cancel()
 
     @Slot(object)
     def _forward_progress(self, event: JobProgress) -> None:
         # ENCODING is emitted only after the extraction session context closes.
-        if event.phase == JobPhase.ENCODING:
+        if event.phase == JobPhase.ENCODING and not self._drive_finished:
             self._drive_finished = True
+            self.activity_changed.emit()
         self.progress.emit(event)
 
     @Slot()
@@ -162,4 +163,4 @@ class EngineBridge(QObject):
         worker.deleteLater()
         # Completion reaches the UI only after the worker has actually stopped.
         self.completed.emit(result)
-        self.idle.emit()
+        self.activity_changed.emit()

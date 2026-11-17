@@ -11,6 +11,7 @@ from openaudiocopy.devices.hardware.detection.store import CapabilityStore
 from openaudiocopy.devices.hardware.detection.strategy import configure
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.hardware.service import HardwareService
+from openaudiocopy.devices.offsets.model import DriveOffset, OffsetOrigin
 from openaudiocopy.devices.offsets.store import OffsetStore
 from openaudiocopy.external.cache import ResponseCache
 from openaudiocopy.external.cover_art import CoverArtProvider
@@ -21,7 +22,9 @@ from openaudiocopy.library.repository import Library
 
 from .backend import DemoBackend
 from .catalog import Album, Scenario
+from .library import seed_library
 from .services import resources
+from .writing import VirtualWriter
 
 DEMO_CONTACT = "virtual-workspace.invalid"
 
@@ -36,21 +39,24 @@ class DemoWorkspace:
     capabilities: CapabilityStore
     offsets: OffsetStore
     record: DiscRecord
+    hardware: HardwareService
+    backend: DemoBackend
+    writer: VirtualWriter
+
+    def prepare_drive(self, drive: HardwareDrive) -> HardwareDrive:
+        return configure_virtual(drive, self.backend, self.capabilities)
+
+    def load_record(self) -> DiscRecord | None:
+        records = Library(self.library_path).find_by_toc(self.drive.layout.toc_hash)
+        return records[0] if len(records) == 1 else None
 
 
-def open_workspace(root: Path, album: Album, scenario: Scenario) -> DemoWorkspace:
-    token = CancellationToken()
-    backend = DemoBackend(
-        album,
-        scenario,
-        fast=os.environ.get("OPENAUDIOCOPY_VIRTUAL_FAST") == "1",
-    )
-    drive = HardwareService(backend).load(backend.info.identifier, token)
+def configure_virtual(
+    drive: HardwareDrive, backend: DemoBackend, capabilities: CapabilityStore
+) -> HardwareDrive:
     drive = drive.with_declared_features(backend.read_features)
-    if album.mixed:
-        # A later session has no bounded pregap search. Its authored data-track
-        # indices are available explicitly; audio indices still require Q discovery.
-        authored = {track.number: track for track in album.layout.tracks}
+    if backend.album.mixed:
+        authored = {track.number: track for track in backend.album.layout.tracks}
         drive = drive.with_layout(
             replace(
                 drive.layout,
@@ -60,10 +66,21 @@ def open_workspace(root: Path, album: Album, scenario: Scenario) -> DemoWorkspac
                 ),
             )
         )
-    capabilities = CapabilityStore(root / "drive-capabilities")
     saved = capabilities.load(drive.identity)
-    if saved is not None:
-        drive = configure(drive, saved)
+    return configure(drive, saved) if saved is not None else drive
+
+
+def open_workspace(root: Path, album: Album, scenario: Scenario) -> DemoWorkspace:
+    token = CancellationToken()
+    backend = DemoBackend(
+        album,
+        scenario,
+        fast=os.environ.get("OPENAUDIOCOPY_VIRTUAL_FAST") == "1",
+    )
+    hardware = HardwareService(backend)
+    drive = hardware.load(backend.info.identifier, token)
+    capabilities = CapabilityStore(root / "drive-capabilities")
+    drive = configure_virtual(drive, backend, capabilities)
     client = resources(
         album,
         scenario,
@@ -85,6 +102,19 @@ def open_workspace(root: Path, album: Album, scenario: Scenario) -> DemoWorkspac
             replace(candidate.record, artwork=(cover,)),
             token,
         )
+    offsets = OffsetStore(root / "drive-offsets")
+    if scenario == Scenario.LIBRARY:
+        seed_library(library_path, client)
+    if scenario.read_correction and offsets.load(drive.identity) is None:
+        # Authored virtual hardware, isolated from real-drive settings. Service
+        # fixtures continue to describe the unshifted, undamaged album.
+        offsets.save(
+            DriveOffset(
+                identity=backend.hardware_identity,
+                frames=scenario.read_correction,
+                origin=OffsetOrigin.MANUAL,
+            )
+        )
     return DemoWorkspace(
         album=album,
         scenario=scenario,
@@ -92,6 +122,9 @@ def open_workspace(root: Path, album: Album, scenario: Scenario) -> DemoWorkspac
         resources=client,
         library_path=library_path,
         capabilities=capabilities,
-        offsets=OffsetStore(root / "drive-offsets"),
+        offsets=offsets,
         record=record,
+        hardware=hardware,
+        backend=backend,
+        writer=VirtualWriter(root / "writing"),
     )

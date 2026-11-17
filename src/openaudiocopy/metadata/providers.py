@@ -14,10 +14,10 @@ class ProviderInfo:
 PROVIDERS = (
     ProviderInfo("musicbrainz", "MusicBrainz"),
     ProviderInfo("local", "Local library", online=False),
-    ProviderInfo("accuraterip", "AccurateRip metadata", available=False),
-    ProviderInfo("ctdb", "CUETools DB", available=False),
-    ProviderInfo("freedb", "freedb", available=False),
-    ProviderInfo("gd3", "GD3", available=False),
+    ProviderInfo("accuraterip", "AccurateRip metadata"),
+    ProviderInfo("ctdb", "CUETools DB"),
+    ProviderInfo("freedb", "GNUDB"),
+    ProviderInfo("gd3", "GD3"),
 )
 
 

@@ -21,6 +21,17 @@
   then run Ruff and inspect the result.
 - Keep formatting-only changes free of behavior changes and unrelated refactors.
 
+# Naming
+
+- Name the actual data or operation: read statistics, verification ranges,
+  calibration results, source locations, PCM files and adapter interfaces.
+- Give different concepts different names. A checksum match, a fresh drive read
+  and a successfully written file are separate results.
+- Use established audio terms where they add precision. Explain internal details
+  in comments and developer documentation; write UI text around the user's task.
+- Update callers, tests, saved-field readers/writers and documentation together
+  when renaming a concept. Do not add aliases for unreleased internal names.
+
 # Extraction logs
 
 - Use EAC's section order, field names and result conventions for human-readable

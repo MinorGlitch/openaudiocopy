@@ -9,17 +9,17 @@ from unittest.mock import patch
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.encoding import AudioTags, front_cover
 from openaudiocopy.encoding import flac
-from openaudiocopy.encoding.artifacts import Artifacts
 from openaudiocopy.encoding.model import EncodingSnapshot, EncodingStatus
+from openaudiocopy.encoding.pcm_files import PcmFiles
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.encoding.store import JobStore
 
-from .helpers import PNG, artifact, request
+from .helpers import PNG, pcm_input, request
 
 
 def main() -> None:
     root, stage = Path(sys.argv[1]), sys.argv[2]
-    source = artifact(root / ".audio")
+    source = pcm_input(root / ".audio")
     planned = replace(
         request(source, root / "output.flac"),
         tags=AudioTags(
@@ -62,7 +62,7 @@ def main() -> None:
 
         JobStore.update = update
     if stage == "cleanup":
-        Artifacts.discard = lambda *_args, **_kwargs: os._exit(71)
+        PcmFiles.discard = lambda *_args, **_kwargs: os._exit(71)
 
     queue = EncodingQueue(database=root / "encoding.sqlite3")
     if stage == "queued":

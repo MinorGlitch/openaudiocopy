@@ -59,7 +59,7 @@ def _regions(words: tuple[int, ...]) -> tuple[CTDBDifferenceRegion, ...]:
     return tuple(regions)
 
 
-def _apply_evidence(
+def _apply_track_results(
     result: CTDBPassResult,
     audio: CTDBAccumulator,
     plan: RepairPlan,
@@ -77,7 +77,7 @@ def _apply_evidence(
             for change in plan.corrections
             if start <= change.word < end
         )
-        # A parity proof replaces the weaker CRC evidence for the same entry;
+        # A parity comparison replaces the CRC-only result for the same entry;
         # it must never contribute its confidence twice.
         matches = tuple(m for m in track.matches if m.entry_id != plan.entry_id)
         differences = tuple(d for d in track.differences if d.entry_id != plan.entry_id)
@@ -129,7 +129,7 @@ def localize_passes(
 
     The live accumulator already contains the needed syndromes. No PCM is read,
     retained, modified, or published here. Budget omissions and retrieval failures
-    remain explicit evidence gaps and do not invalidate completed extraction.
+    remain unverified and do not invalidate completed extraction.
     """
     outcomes = dict(results)
     used_entries = 0
@@ -192,7 +192,9 @@ def localize_passes(
                         record.source_sha256,
                     )
                 else:
-                    outcomes[kind] = _apply_evidence(outcomes[kind], audio[kind], plan)
+                    outcomes[kind] = _apply_track_results(
+                        outcomes[kind], audio[kind], plan
+                    )
                     outcome = CTDBLocalization(
                         entry.identifier,
                         "localized",

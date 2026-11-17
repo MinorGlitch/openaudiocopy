@@ -34,8 +34,19 @@ def select_strategy(
     use_c2 = _supported(result.c2_support.outcome, declared_c2) and (
         options.c2 == Choice.ON
         or options.c2 == Choice.AUTO
-        and _supported(result.c2_reliable.outcome, declared_c2)
+        and result.c2_reliable.outcome != Outcome.NO
     )
+    if (
+        use_c2
+        and options.c2 == Choice.AUTO
+        and options.cache == CacheChoice.AUTO
+        and result.cache.rule is not None
+        and result.c2_cache.rule is not None
+        and result.read_timings is not None
+        and result.read_timings.pcm_faster
+    ):
+        use_c2 = False
+        notes.append("PCM measured faster for both individual and grouped secure reads")
     cache = result.c2_cache if use_c2 else result.cache
     rule = cache.rule
     declared_cache = (
@@ -87,15 +98,11 @@ def select_strategy(
         notes.append(
             "Assumption: C2 pointers are reliable; command support is still required"
         )
-    if (
-        use_c2
-        and declared_c2
-        and Outcome.INCONCLUSIVE
-        in (
-            result.c2_support.outcome,
-            result.c2_reliable.outcome,
+    if use_c2 and result.c2_reliable.outcome == Outcome.INCONCLUSIVE:
+        notes.append(
+            "C2 error reporting is unproven; clean reads rely on the drive's pointers"
         )
-    ):
+    if use_c2 and declared_c2 and result.c2_support.outcome == Outcome.INCONCLUSIVE:
         notes.append("Using C2 handling guaranteed by the source adapter")
     return ReadingStrategy(
         rule,

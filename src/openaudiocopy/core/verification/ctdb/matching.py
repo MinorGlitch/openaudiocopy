@@ -7,16 +7,16 @@ from openaudiocopy.core.models.verification import VerificationStatus
 
 from .accumulator import CTDBAccumulator
 from .disc import MAX_OFFSET
-from .model import CTDBDatabase, CTDBMatch, CTDBPassResult
+from .model import CTDBDatabase, CTDBMatch, CTDBResult
 from .offsets import comparison_offsets
 
 
-def match_disc(
+def match_disc[T: CTDBResult](
     audio: CTDBAccumulator,
     database: CTDBDatabase,
-    result: CTDBPassResult,
+    result: T,
     cancel: CancellationToken,
-) -> CTDBPassResult:
+) -> T:
     result = replace(
         result,
         matches=(),

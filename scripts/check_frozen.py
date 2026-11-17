@@ -38,7 +38,10 @@ def check_frozen(command: list[str]) -> None:
         if result.returncode or status != {"ok": True}:
             raise RuntimeError(f"Packaged application smoke test failed: {status}")
 
-    print("Packaged Qt, virtual discs, FLAC/MP3, AccurateRip and SQLCE worker passed.")
+    print(
+        "Packaged Qt, virtual discs, FLAC/MP3/ALAC/Opus, "
+        "AccurateRip and SQLCE worker passed."
+    )
 
 
 def main() -> None:

@@ -9,13 +9,13 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from recovery.jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError
 from openaudiocopy.core.extraction.samples import PcmBlock, read_samples
 from openaudiocopy.core.extraction.sequential import ShortReadError
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackIndex, TrackKind
 from openaudiocopy.core.models.units import (
@@ -66,12 +66,12 @@ def layout_with_gap() -> DiscLayout:
         (GapPolicy.NEXT, ((0, 1176), (1176, 3528))),
     ],
 )
-def test_gap_policy_changes_output_but_not_canonical_audio(
+def test_gap_policy_changes_output_but_not_verification_audio(
     policy: GapPolicy, outputs: tuple[tuple[int, int], ...]
 ) -> None:
     layout = layout_with_gap()
 
-    for track, output, canonical in zip(
+    for track, output, verification in zip(
         layout.tracks[:2],
         outputs,
         ((0, 1764), (1764, 3528)),
@@ -80,7 +80,7 @@ def test_gap_policy_changes_output_but_not_canonical_audio(
         spans = track_audio_ranges(layout, track, policy)
 
         assert spans.output == frame_range(*output)
-        assert spans.canonical == frame_range(*canonical)
+        assert spans.verification == frame_range(*verification)
         assert spans.available == frame_range(0, 3528)
 
     with pytest.raises(ValueError, match="audio"):
@@ -98,7 +98,7 @@ def test_initial_pregap_has_explicit_negative_disc_positions() -> None:
     spans = track_audio_ranges(layout, track, GapPolicy.NEXT)
 
     assert spans.output == spans.available == frame_range(-588, 588)
-    assert spans.canonical == frame_range(0, 588)
+    assert spans.verification == frame_range(0, 588)
 
     audio = bytes.fromhex("11112222") * 588 + bytes.fromhex("33334444") * 588
     drive = VirtualDrive(layout, MemoryPcm(audio, SampleFramePosition(-588)))
@@ -257,7 +257,7 @@ def test_job_writes_corrected_gap_ranges_and_reports_missing_samples(
     )
     plan = make_plan(drive.info, layout, [2, 1], {}, tmp_path, settings)
     events: list[JobProgress] = []
-    result = ExtractionJob(plan, drive, CancellationToken(), events.append).run()
+    result = start_job(plan, drive, CancellationToken(), events.append)
 
     assert result.phase == JobPhase.COMPLETED
 

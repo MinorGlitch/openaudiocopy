@@ -24,7 +24,7 @@ def window(qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Mai
     def network_forbidden(*_args: object, **_kwargs: object) -> None:
         pytest.fail("The virtual workspace attempted a real HTTP request")
 
-    monkeypatch.setattr(HttpxTransport, "get", network_forbidden)
+    monkeypatch.setattr(HttpxTransport, "send", network_forbidden)
     widget = MainWindow(settings=Preferences(tmp_path / "current.cfg"))
     qtbot.addWidget(widget)
     widget.show()
@@ -54,7 +54,7 @@ def test_metadata_candidates_artwork_library_and_eject(
     assert controller.virtual_workspace is None
     assert controller.persistence.library_location() != workspace.library_path
     assert controller.resources is controller._normal_resources
-    assert controller.engine.provider is controller.accuraterip
+    assert controller.accuraterip.resources is controller.resources
 
 
 def test_drive_offset_lookup_is_available_and_persists(

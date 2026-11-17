@@ -3,9 +3,14 @@
 from PySide6.QtCore import QIODevice
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices, QtAudio
 
+from openaudiocopy.core.models.pcm import CD_PCM, PcmFormat
+
 
 class QtPcmOutput:
-    def __init__(self) -> None:
+    def __init__(self, format: PcmFormat = CD_PCM) -> None:
+        if format.bits_per_sample not in (16, 32) or format.channels not in (1, 2):
+            raise ValueError("Qt output supports mono/stereo signed 16- or 32-bit PCM")
+        self.format = format
         self.sink: QAudioSink | None = None
         self.device: QIODevice | None = None
         self.written = 0
@@ -30,18 +35,26 @@ class QtPcmOutput:
             raise ValueError("No audio output device is available")
 
         audio_format = QAudioFormat()
-        audio_format.setSampleRate(44100)
-        audio_format.setChannelCount(2)
-        audio_format.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+        audio_format.setSampleRate(self.format.sample_rate)
+        audio_format.setChannelCount(self.format.channels)
+        audio_format.setSampleFormat(
+            QAudioFormat.SampleFormat.Int16
+            if self.format.bits_per_sample == 16
+            else QAudioFormat.SampleFormat.Int32
+        )
         if not device.isFormatSupported(audio_format):
-            raise ValueError("This output does not support stereo 44.1 kHz audio")
+            raise ValueError(
+                f"This output does not support {self.format.description} audio"
+            )
 
         self._identifier = device.id().data().hex()
         self._removed = False
         self.media = QMediaDevices()
         self.media.audioOutputsChanged.connect(self._outputs_changed)
         self.sink = QAudioSink(device, audio_format)
-        self.sink.setBufferFrameCount(4410)
+        # Keep half a second ahead of the hardware. GUI work never refills this
+        # buffer, and reset() still discards it immediately for pause/seek/stop.
+        self.sink.setBufferFrameCount(self.format.sample_rate // 2)
         self.sink.setVolume(volume)
         self.device = self.sink.start()
         self.written = 0
@@ -73,20 +86,24 @@ class QtPcmOutput:
     def write(self, pcm: bytes) -> int:
         self._check()
         assert self.sink is not None and self.device is not None
-        count = min(len(pcm), self.sink.bytesFree()) // 4 * 4
+        width = self.format.frame_bytes
+        count = min(len(pcm), self.sink.bytesFree()) // width * width
         if not count:
             return 0
         written = self.device.write(pcm[:count])
-        if written < 0 or written % 4:
+        if written < 0 or written % width:
             raise OSError("Audio output rejected a PCM frame")
-        self.written += written // 4
+        self.written += written // width
         return written
 
     def position(self) -> int:
         self._check()
         if self.sink is None:
             return 0
-        return min(self.written, self.sink.processedUSecs() * 44100 // 1_000_000)
+        return min(
+            self.written,
+            self.sink.processedUSecs() * self.format.sample_rate // 1_000_000,
+        )
 
     def drained(self) -> bool:
         self._check()

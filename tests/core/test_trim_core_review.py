@@ -1,4 +1,4 @@
-"""Independent core probes for silence trimming and extraction evidence."""
+"""Independent core probes for silence trimming and extraction results."""
 
 import hashlib
 import struct
@@ -19,6 +19,7 @@ from openaudiocopy.core.jobs.model import (
     PassComparison,
     PassStatus,
 )
+from openaudiocopy.core.jobs.progress import ExtractionProgress
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackIndex
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
@@ -114,7 +115,9 @@ def test_skipping_trimmed_pass_cleans_scratch_and_finishes_later_tracks(
         if not requested and event.phase == phase and event.track_number == 1:
             requested = control.skip_track((1, kind))
 
-    result = ExtractionJob(plan, drive, control, progress).run()
+    result = ExtractionJob(
+        plan, drive, control, ExtractionProgress(plan, progress)
+    ).run()
 
     assert requested and result.phase == JobPhase.COMPLETED, result.failure
     skipped = result.tracks[0].pass_result(kind)
@@ -128,7 +131,7 @@ def test_skipping_trimmed_pass_cleans_scratch_and_finishes_later_tracks(
     assert [output.track_numbers[0] for output in result.outputs] == expected
 
 
-def test_trim_render_failure_preserves_complete_read_evidence(
+def test_trim_render_failure_preserves_complete_read_results(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     drive = indexed_drive()
@@ -194,7 +197,9 @@ def test_index_files_trim_independently_at_each_logical_file_origin(
     )
     events = []
 
-    result = ExtractionJob(plan, drive, CancellationToken(), events.append).run()
+    result = ExtractionJob(
+        plan, drive, CancellationToken(), ExtractionProgress(plan, events.append)
+    ).run()
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert [read_wave(output.path) for output in result.outputs] == [
@@ -252,7 +257,7 @@ def test_retained_span_mapping_matches_explicit_source_addresses() -> None:
             assert actual == expected
 
 
-def test_trimming_does_not_change_raw_accuraterip_or_ctdb_evidence(
+def test_trimming_does_not_change_raw_accuraterip_or_ctdb_results(
     tmp_path: Path,
 ) -> None:
     layout = ctdb_drive().layout

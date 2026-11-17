@@ -1,21 +1,17 @@
 """Job-owned staging and publication. Existing user output is never overwritten."""
 
-import hashlib
-import json
 import os
 import shutil
-from dataclasses import asdict
-from importlib.metadata import version
 from pathlib import Path
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.jobs.model import JobResult
 from openaudiocopy.core.models.output import OutputMode
+from openaudiocopy.core.planning.output_paths import output_destinations
 from openaudiocopy.core.planning.plan import ExtractionPlan
+from openaudiocopy.encoding.planning import extraction_encoding
+from openaudiocopy.encoding.playlist import plan_playlist
 
 from .publication import publish_files
-from .report import result_text, save_report
-from .report_paths import ReportPaths
 
 
 class JobWorkspace:
@@ -26,7 +22,6 @@ class JobWorkspace:
             f".work-{plan.job_id}" if plan.output_mode == OutputMode.RANGE else ".work"
         )
         self.created = False
-        self._manifest_owned = False
 
     @property
     def log_path(self) -> Path:
@@ -37,10 +32,7 @@ class JobWorkspace:
         )
         return self.directory / name
 
-    def write_log(self, result: JobResult) -> None:
-        save_report(self.log_path, result_text(result), overwrite=False)
-
-    def create(self) -> None:
+    def check_available(self) -> None:
         if not self.plan.destination.is_dir():
             raise NotADirectoryError(
                 f"Output directory does not exist: {self.plan.destination}"
@@ -48,74 +40,45 @@ class JobWorkspace:
 
         if not self.directory.resolve().is_relative_to(self.plan.destination.resolve()):
             raise ValueError("Album folder resolves outside the output directory")
+        playlists = []
+        if self.plan.playlist.enabled and self.plan.operation.writes_audio:
+            encoding = extraction_encoding(self.plan)
+            if not self.plan.encodings or self.plan.keep_wave:
+                playlists.append(plan_playlist(encoding, self.directory))
+            playlists.extend(
+                plan_playlist(encoding, self.directory, preset)
+                for preset in self.plan.encodings
+            )
         if self.plan.output_mode == OutputMode.RANGE:
             paths = [self.directory / self.plan.manifest_filename]
+            paths.extend(playlist.destination for playlist in playlists)
             if self.plan.write_report:
                 paths.append(self.log_path)
-            paths.extend(
-                self.directory / f.filename
-                for f in self.plan.output.files
-                if not self.plan.encodings or self.plan.keep_wave
-            )
+            if self.plan.operation.writes_audio:
+                paths.extend(
+                    path
+                    for file in self.plan.output.files
+                    for path in output_destinations(
+                        self.directory,
+                        file.filename,
+                        self.plan.output_mode,
+                        self.plan.encodings,
+                        keep_wave=self.plan.keep_wave,
+                    )
+                )
             for path in paths:
-                if path.exists():
+                if path.exists() or path.is_symlink():
                     raise FileExistsError(f"Output already exists: {path}")
-        else:
+        elif self.directory.exists() or self.directory.is_symlink():
+            raise FileExistsError(f"Output folder already exists: {self.directory}")
+
+    def create(self) -> None:
+        self.check_available()
+        if self.plan.output_mode != OutputMode.RANGE:
             self.directory.parent.mkdir(parents=True, exist_ok=True)
             self.directory.mkdir()
         self.staging.mkdir()
-        try:
-            self.record(None)
-        except BaseException:
-            shutil.rmtree(self.staging)
-            raise
         self.created = True
-
-    def record(self, result: JobResult | None) -> None:
-        plan = asdict(self.plan)
-        plan["tags"]["pictures"] = [
-            {
-                "bytes": len(picture.data),
-                "sha256": hashlib.sha256(picture.data).hexdigest(),
-                "role": picture.role,
-                "description": picture.description,
-            }
-            for picture in self.plan.tags.pictures
-        ]
-        manifest = {
-            "schema_version": 1,
-            "writer": {"name": "OpenAudioCopy", "version": version("openaudiocopy")},
-            "plan": plan,
-            "effective_audio": (
-                "44100 Hz, signed 16-bit little-endian stereo; "
-                "processing declared per output file"
-            ),
-            "checksum": "CRC-32/ISO-HDLC over all PCM bytes; SHA-256",
-            "result": asdict(result) if result is not None else None,
-        }
-
-        temporary = self.staging / ".job.json.tmp"
-        if not self.staging.exists():
-            temporary = self.directory / f".{self.plan.job_id}.json.tmp"
-
-        with temporary.open("w", encoding="utf-8") as output:
-            paths = ReportPaths(self.directory, self.plan.private_report_paths)
-            json.dump(
-                paths.document(manifest),
-                output,
-                indent=2,
-                ensure_ascii=False,
-                default=str,
-            )
-            output.write("\n")
-
-        destination = self.directory / self.plan.manifest_filename
-        if self._manifest_owned:
-            temporary.replace(destination)
-        else:
-            os.link(temporary, destination)
-            self._manifest_owned = True
-            temporary.unlink()
 
     def publish(self, staged: Path, filename: str) -> Path:
         target = self.directory / filename

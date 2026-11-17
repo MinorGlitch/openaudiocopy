@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from openaudiocopy.core.jobs.model import JobResult, OutputFileResult
+from openaudiocopy.core.models.units import SampleRange
 from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.core.repair.ctdb.analysis import RepairPlan
 from openaudiocopy.core.repair.ctdb.records import RecoveryRecord
@@ -20,6 +21,8 @@ class RepairContext:
     audio: CTDBAccumulator
     database: CTDBDatabase
     file_hashes: tuple[tuple[Path, str], ...]
+    erasures: tuple[SampleRange, ...]
+    uncertain: tuple[SampleRange, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,3 +40,6 @@ class RepairOutcome:
     corrected_frames: int
     log_text: str
     warnings: tuple[str, ...] = ()
+    retained_audio: RepairAudio | None = None
+    cue_sheets: tuple[Path, ...] = ()
+    playlists: tuple[Path, ...] = ()

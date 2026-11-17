@@ -2,7 +2,7 @@
 
 from openaudiocopy.core.models.disc import DiscLayout, TrackKind
 
-from .contracts import InconclusiveLayout
+from .interfaces import InconclusiveLayout
 
 
 def session_bounds(layout: DiscLayout, address: int) -> tuple[int, int]:
@@ -18,7 +18,7 @@ def playback_bounds(layout: DiscLayout, address: int) -> tuple[int, int]:
     """Never play data or cross an unbounded audio/data pregap.
 
     Adjacent audio tracks form one safe interval even before their internal gaps
-    are known. A later session's lead-in remains outside the readable contract.
+    are known. A later session's lead-in remains outside the readable range.
     """
     lower, upper = session_bounds(layout, address)
     members = [t for t in layout.tracks if lower <= t.start < upper]

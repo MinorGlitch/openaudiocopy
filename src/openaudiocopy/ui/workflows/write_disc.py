@@ -1,0 +1,119 @@
+"""Compose native or isolated virtual recording behind the same writing window."""
+
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import QTimer
+
+from openaudiocopy.application.writing.project import OpenProject, open_files
+from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.demo.catalog import ARTIST
+from openaudiocopy.demo.writing import VirtualWriter, album_files
+from openaudiocopy.ui.writing.job import RecorderJobWindow
+from openaudiocopy.ui.writing.virtual import VirtualDiscDialog
+from openaudiocopy.ui.writing.window import WritingWindow
+
+from .recorders import recording_context
+
+if TYPE_CHECKING:
+    from openaudiocopy.demo.workspace import DemoWorkspace
+    from openaudiocopy.ui.controller import WindowController
+
+
+def _virtual_controls(
+    window: WritingWindow, workspace: DemoWorkspace, backend: VirtualWriter
+) -> None:
+    dialog = VirtualDiscDialog(window, album=True)
+    window.virtual_disc_button.show()
+    window.virtual_disc_button.clicked.connect(dialog.open)
+
+    def load(token: CancellationToken) -> OpenProject:
+        paths = album_files(workspace.album, backend.root / "album", token)
+        opened = open_files(paths, token)
+        return replace(
+            opened,
+            project=replace(
+                opened.project, title=workspace.album.title, performer=ARTIST
+            ),
+        )
+
+    def inserted(_: object) -> None:
+        QTimer.singleShot(0, window, window.inspect)
+
+    def new_disc(selected: str) -> None:
+        window.run(
+            "Inserting virtual disc…",
+            lambda token: backend.insert(selected, token),
+            inserted,
+        )
+
+    dialog.album_requested.connect(
+        lambda: window.run("Preparing virtual album…", load, window.set_project)
+    )
+    dialog.insert_requested.connect(new_disc)
+    dialog.close_tray_requested.connect(
+        lambda: window.run(
+            "Closing virtual tray…",
+            lambda token: backend.close_tray(backend.recorder.identifier, token),
+            inserted,
+        )
+    )
+
+
+def show_writing(controller: WindowController) -> None:
+    if controller.window.closing:
+        return
+    for existing in controller.window.document_windows:
+        if isinstance(existing, WritingWindow):
+            existing.raise_()
+            existing.activateWindow()
+            return
+    workspace = controller.virtual_workspace
+    context = recording_context(controller)
+    window = WritingWindow(context.service, controller.window)
+    window.beep = bool(controller.settings.get("general/beep"))
+    window.corrections = context.corrections
+    selector = controller.window.drive.selector
+    window.recorder_labels = {
+        selector.itemData(i): selector.itemText(i)
+        for i in range(selector.count())
+        if isinstance(selector.itemData(i), str)
+    }
+    window.default_copy_permitted = bool(
+        controller.settings.get("write/disable_copy_flag")
+    )
+    window.uppercase = bool(controller.settings.get("write/uppercase"))
+    window.include_artist = bool(controller.settings.get("write/include_artist"))
+    if workspace is not None:
+        _virtual_controls(window, workspace, workspace.writer)
+    snapshot = controller.settings.snapshot
+    window.overread.setChecked(bool(snapshot.get("drive/offset/overread")))
+    window.cdtext.setChecked(bool(snapshot.get("drive/writer/write_cd_text")))
+    window.codes.setChecked(bool(snapshot.get("drive/writer/write_codes")))
+    controller.window.show_document_window(window)
+    QTimer.singleShot(0, window, window.discover)
+
+
+def virtual_media_controls(window: RecorderJobWindow, backend: VirtualWriter) -> None:
+    dialog = VirtualDiscDialog(window)
+    window.virtual_disc_button.show()
+    window.virtual_disc_button.clicked.connect(dialog.open)
+
+    def inspected(_: object) -> None:
+        QTimer.singleShot(0, window, window.inspect)
+
+    def new_disc(selected: str) -> None:
+        window.run(
+            "Inserting virtual disc…",
+            lambda token: backend.insert(selected, token),
+            inspected,
+        )
+
+    dialog.insert_requested.connect(new_disc)
+    dialog.close_tray_requested.connect(
+        lambda: window.run(
+            "Closing virtual tray…",
+            lambda token: backend.close_tray(backend.recorder.identifier, token),
+            inspected,
+        )
+    )

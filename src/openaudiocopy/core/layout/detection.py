@@ -1,4 +1,4 @@
-"""Select retrieval methods without mixing their calibration or partial evidence."""
+"""Keep each retrieval method's calibration and partial position results separate."""
 
 import time
 from collections.abc import Callable
@@ -8,14 +8,14 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 
 from .calibration import calibrate
-from .contracts import (
+from .discovery import discover_layout
+from .interfaces import (
     DiscoveryProgress,
     InconclusiveLayout,
     LayoutDiscoveryResult,
     LayoutIssue,
     SubchannelSession,
 )
-from .discovery import discover_layout
 from .retrieval import Retrieval
 from .settings import GapMethod, GapSettings
 
@@ -29,12 +29,21 @@ def detect_layout(
     include_indices: bool = True,
     progress: Callable[[DiscoveryProgress], None] | None = None,
     clock: Callable[[], float] = time.monotonic,
+    track_numbers: tuple[int, ...] | None = None,
 ) -> LayoutDiscoveryResult:
     cancel.check()
     settings = settings or GapSettings()
+    selected = (
+        set(track_numbers)
+        if track_numbers is not None
+        else {t.number for t in session.layout.tracks}
+    )
+    if not selected or not selected.issubset(t.number for t in session.layout.tracks):
+        raise ValueError("Select existing tracks for gap discovery")
     if all(
         t.pregap_known and (not include_indices or t.indices_complete)
         for t in session.layout.tracks
+        if t.number in selected
     ):
         return LayoutDiscoveryResult(session.layout)
     methods = (settings.method,)
@@ -79,6 +88,7 @@ def detect_layout(
                 policy=policy,
                 clock=clock,
                 source=retrieval,
+                track_numbers=track_numbers,
             )
         except InconclusiveLayout as error:
             failures.append(f"Method {method.upper()}: {error}")
@@ -100,6 +110,7 @@ def detect_layout(
         count = sum(
             int(t.pregap_known) + (int(t.indices_complete) if include_indices else 0)
             for t in result.layout.tracks
+            if t.number in selected
         )
         if count > best_count:
             best = replace(result, method=method.value)
@@ -107,6 +118,7 @@ def detect_layout(
         if all(
             t.pregap_known and (not include_indices or t.indices_complete)
             for t in result.layout.tracks
+            if t.number in selected
         ):
             return replace(result, method=method.value)
     cancel.check()
@@ -115,5 +127,9 @@ def detect_layout(
     message = "; ".join(failures) or "No supported retrieval method"
     return LayoutDiscoveryResult(
         session.layout,
-        tuple(LayoutIssue(t.number, message) for t in session.layout.tracks),
+        tuple(
+            LayoutIssue(t.number, message)
+            for t in session.layout.tracks
+            if t.number in selected
+        ),
     )

@@ -42,10 +42,10 @@ def test_profile_import_is_partial_native_and_keeps_source_unchanged(
 
     assert result.outputs[0].executable == "/existing/encoder"
 
-    undo_path = result.settings.get("editor/general/undo_path")
-
-    assert isinstance(undo_path, str) and undo_path.startswith("C:\\Synthetic")
-    assert preferences.get("editor/general/undo_path") == ""
+    assert "editor/general/undo_path" not in incoming.settings.values
+    assert "editor/general/undo_path" not in result.settings.values
+    assert any(note.field == "UndoPath" for note in incoming.notes)
+    assert "editor/general/undo_path" not in preferences.snapshot.resolved()
     assert hashlib.sha256(source.read_bytes()).digest() == digest
 
 

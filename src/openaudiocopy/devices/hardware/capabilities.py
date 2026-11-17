@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from openaudiocopy.core.models.disc import DriveInfo
+from openaudiocopy.core.models.drive_speed import validate_rate
 from openaudiocopy.core.models.units import SectorCount
 
 MAX_DISPLACEMENT_SECTORS = 8192
@@ -58,7 +59,7 @@ def native_identity(
 class CacheRule:
     """Executable cache settings, separate from how they were determined.
 
-    DISPLACE requires evidence that this many distinct, consecutive audio sectors
+    DISPLACE requires a measured eviction bound. This many consecutive audio sectors
     evict earlier target data for any allowed command split. Read-ahead is an
     independently established maximum in either direction. No FIFO/LRU behavior
     is assumed by the executor.
@@ -68,8 +69,19 @@ class CacheRule:
     eviction_sectors: SectorCount = SectorCount(0)
     read_ahead_sectors: SectorCount = SectorCount(0)
     max_read_sectors: SectorCount = SectorCount(64)
+    # None is an explicit unrestricted assumption. Empty means the unchanged
+    # mode only; otherwise entries are the tested numeric/automatic requests.
+    tested_speeds: tuple[int | None, ...] | None = None
 
     def __post_init__(self) -> None:
+        if self.tested_speeds is not None:
+            if type(self.tested_speeds) is not tuple or len(self.tested_speeds) > 17:
+                raise ValueError("Invalid cache-tested speed requests")
+            if len(set(self.tested_speeds)) != len(self.tested_speeds):
+                raise ValueError("Duplicate cache-tested speed request")
+            for rate in self.tested_speeds:
+                if rate is not None:
+                    validate_rate(rate)
         if not isinstance(self.method, CacheMethod):
             raise ValueError("Unknown cache method")
         if any(

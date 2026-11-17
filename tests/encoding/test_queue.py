@@ -18,7 +18,7 @@ from openaudiocopy.encoding.model import EncodingStatus
 from openaudiocopy.encoding.process import EncoderError
 from openaudiocopy.encoding.queue import EncodingQueue
 
-from .helpers import artifact, decode, pcm, request
+from .helpers import decode, pcm, pcm_input, request
 
 
 def test_preflight_with_no_submitted_audio_does_not_retain_batch(
@@ -53,7 +53,7 @@ def test_all_consumers_own_source_until_failed_output_retries(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    source = artifact(tmp_path / ".audio")
+    source = pcm_input(tmp_path / ".audio")
     first, second = tmp_path / "one.flac", tmp_path / "two.flac"
     fail = True
 
@@ -107,7 +107,7 @@ def test_all_consumers_own_source_until_failed_output_retries(
 
 
 def test_paused_queue_cancel_and_retry_preserves_source(tmp_path: Path) -> None:
-    source = artifact(tmp_path / ".audio")
+    source = pcm_input(tmp_path / ".audio")
     queue = EncodingQueue()
     try:
         queue.pause(True)
@@ -134,7 +134,7 @@ def test_changed_source_or_existing_destination_never_overwrites(
     tmp_path: Path,
     damaged_source: bool,
 ) -> None:
-    source = artifact(tmp_path / ".audio")
+    source = pcm_input(tmp_path / ".audio")
     output = tmp_path / "one.flac"
     if damaged_source:
         source.path.write_bytes(bytes(len(pcm())))

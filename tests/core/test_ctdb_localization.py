@@ -1,4 +1,4 @@
-"""Read-only log localization against frozen upstream recovery evidence."""
+"""Read-only log localization against frozen upstream recovery results."""
 
 from dataclasses import replace
 
@@ -79,7 +79,7 @@ def test_localizes_original_channel_sample_positions_without_changing_reads() ->
     assert loader.calls == [42]
 
 
-def test_clean_tracks_gain_independent_parity_evidence() -> None:
+def test_clean_tracks_gain_independent_parity_results() -> None:
     checked = verifier()
     checked.update(ReadPass.COPY, 0, damage((24000, 24001)), True)
     checked.finish(CancellationToken())
@@ -100,7 +100,7 @@ def test_clean_tracks_gain_independent_parity_evidence() -> None:
     ]
 
 
-def test_parity_download_is_shared_but_test_copy_evidence_is_independent() -> None:
+def test_parity_download_is_shared_but_test_copy_results_is_independent() -> None:
     checked = verifier((ReadPass.TEST, ReadPass.COPY))
     checked.update(ReadPass.TEST, 0, damage((13000,)), True)
     checked.update(ReadPass.COPY, 0, damage((24001,)), True)

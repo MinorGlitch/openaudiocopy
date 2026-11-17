@@ -1,0 +1,323 @@
+"""Disc information, write choices and progress stay separate from the layout."""
+
+from PySide6.QtCore import QElapsedTimer, Qt, Signal
+from PySide6.QtGui import QCloseEvent, QFontDatabase
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QGridLayout,
+    QGroupBox,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QSizePolicy,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from openaudiocopy.application.writing.service import WriteResult
+from openaudiocopy.core.writing.devices import WritableMedia, WriteProgress
+
+from .results import write_message
+
+
+def cd_time(sectors: int) -> str:
+    sign = "−" if sectors < 0 else ""
+    minutes, remainder = divmod(abs(sectors), 75 * 60)
+    seconds, frames = divmod(remainder, 75)
+    return f"{sign}{minutes:02d}:{seconds:02d}.{frames:02d}"
+
+
+class DiscInformationDialog(QDialog):
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("CD Information")
+        self.resize(480, 230)
+        self.title = QLineEdit()
+        self.performer = QLineEdit()
+        self.composer = QLineEdit()
+        self.catalog = QLineEdit()
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        form.addRow("Title", self.title)
+        form.addRow("Performer", self.performer)
+        form.addRow("Composer", self.composer)
+        form.addRow("Catalog number", self.catalog)
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(buttons)
+
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+
+class WriteOptionsDialog(QDialog):
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("CD Write Options")
+        self.resize(460, 350)
+        self.available = QLabel("—")
+        self.required = QLabel("—")
+        self.speed = QComboBox()
+        self.speed.addItem("Recorder default", 0)
+        self.simulate = QCheckBox("Test write")
+        self.verify = QCheckBox("Read back and compare audio")
+        self.verify.setChecked(True)
+        self.cdtext = QCheckBox("Write CD-Text")
+        self.cdtext.setChecked(True)
+        self.codes = QCheckBox("Write MCN / ISRC")
+        self.codes.setChecked(True)
+        self.overread = QCheckBox("Read disc edges for offset correction")
+        self.write_offset = QSpinBox()
+        self.write_offset.setRange(-999999, 999999)
+        self.write_offset.setSuffix(" samples")
+        self.read_offset = QSpinBox()
+        self.read_offset.setRange(-999999, 999999)
+        self.read_offset.setSuffix(" samples")
+        self.error = QLabel()
+        self.error.setTextFormat(Qt.TextFormat.PlainText)
+        self.error.setWordWrap(True)
+        self.write = QPushButton("Write CD")
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        buttons.addButton(self.write, QDialogButtonBox.ButtonRole.ActionRole)
+
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        form.addRow("Free space on CD", self.available)
+        form.addRow("Space needed", self.required)
+        form.addRow("Write speed", self.speed)
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        for option in (self.simulate, self.verify, self.cdtext, self.codes):
+            layout.addWidget(option)
+        corrections = QGroupBox("Sample offsets")
+        correction_form = QFormLayout(corrections)
+        correction_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        correction_form.setFieldGrowthPolicy(
+            QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
+        )
+        correction_form.addRow("Write correction", self.write_offset)
+        correction_form.addRow("Read correction", self.read_offset)
+        correction_form.addRow(self.overread)
+        layout.addWidget(corrections)
+        layout.addWidget(self.error)
+        layout.addWidget(buttons)
+
+        buttons.rejected.connect(self.reject)
+
+    def describe(self, media: WritableMedia | None, sectors: int) -> None:
+        self.available.setText(cd_time(media.capacity) if media else "No writable disc")
+        self.required.setText(cd_time(sectors))
+        self.error.clear()
+
+
+class WriteProgressDialog(QDialog):
+    cancel_requested = Signal()
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("CD Write")
+        self.setWindowModality(Qt.WindowModality.WindowModal)
+        self.setMinimumWidth(520)
+        self.running = False
+        self.compact = False
+        self.stopping = False
+        self.clock = QElapsedTimer()
+        self.track = QLabel("—")
+        self.status = QLabel()
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        self.status.setWordWrap(True)
+        self.status.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.status.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum
+        )
+        self.elapsed = QLabel("00:00")
+        self.remaining = QLabel("—")
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 1000)
+        self.progress.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self.cancel = QPushButton("Cancel")
+        self.result_prompt = QMessageBox(parent)
+        self.result_prompt.setWindowModality(Qt.WindowModality.WindowModal)
+        self.result_prompt.setTextFormat(Qt.TextFormat.PlainText)
+        self.result_prompt.setStandardButtons(QMessageBox.StandardButton.Ok)
+        buttons = QDialogButtonBox()
+        buttons.addButton(self.cancel, QDialogButtonBox.ButtonRole.ActionRole)
+        buttons.setCenterButtons(True)
+        buttons.setMinimumHeight(self.cancel.sizeHint().height())
+
+        form = QGridLayout()
+        form.setColumnStretch(1, 1)
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(10)
+        self._field_labels: dict[str, QLabel] = {}
+        for row, (name, field) in enumerate(
+            (
+                ("Track", self.track),
+                ("CD", self.progress),
+                ("Status", self.status),
+                ("Time", self.elapsed),
+                ("Est. Remaining", self.remaining),
+            )
+        ):
+            label = QLabel(name)
+            label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+            self._field_labels[name] = label
+            form.addWidget(label, row, 0)
+            form.addWidget(field, row, 1)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(14)
+        layout.addLayout(form)
+        layout.addWidget(buttons)
+
+        self.cancel.clicked.connect(self.request_cancel)
+        self.set_compact(False)
+
+    def set_compact(self, compact: bool) -> None:
+        """Use EAC's small offset-test template with the same job lifecycle."""
+        self.compact = compact
+        self._field_labels["CD"].setText("Done" if compact else "CD")
+        for name, field in (("Track", self.track), ("Time", self.elapsed)):
+            self._field_labels[name].setVisible(not compact)
+            field.setVisible(not compact)
+        self._field_labels["Status"].setVisible(not compact)
+        self.status.setVisible(not compact)
+        self._field_labels["Est. Remaining"].setVisible(compact)
+        self.remaining.setVisible(compact)
+
+    def begin(self, title: str = "CD Write") -> None:
+        self.setWindowTitle(title)
+        self.running = True
+        self.stopping = False
+        self.set_compact(self.compact)
+        self.clock.start()
+        self.track.setText("—")
+        self.status.setText("Preparing audio…")
+        self.progress.setRange(0, 0)
+        self.result_prompt.reject()
+        self.cancel.setEnabled(True)
+        self.cancel.show()
+        self.adjustSize()
+        self.show()
+
+    def update_progress(self, value: WriteProgress) -> None:
+        self.track.setText(f"{value.track:02d}" if value.track is not None else "—")
+        if not self.stopping:
+            self.status.setText(value.stage.value)
+        if value.total:
+            self.progress.setRange(0, 1000)
+            self.progress.setValue(min(1000, value.completed * 1000 // value.total))
+        else:
+            self.progress.setRange(0, 0)
+        seconds = self.clock.elapsed() // 1000 if self.clock.isValid() else 0
+        self.elapsed.setText(f"{seconds // 60:02d}:{seconds % 60:02d}")
+
+    def finish(
+        self,
+        message: str,
+        *,
+        success: bool = False,
+        show_result: bool = True,
+        write_result: WriteResult | None = None,
+    ) -> None:
+        self.running = False
+        self.progress.setRange(0, 1000)
+        self.progress.setValue(1000 if success else 0)
+        lines = message.splitlines()
+        summary = [line for line in lines[:2] if not line.startswith("Report:")]
+        self.status.setText("\n".join(summary) if summary else "Finished")
+        super().accept()
+
+        parent = self.parentWidget()
+        if self.compact or not show_result or parent is None or not parent.isVisible():
+            return
+        self.result_prompt.setWindowTitle(self.windowTitle())
+        if write_result is not None:
+            presentation = write_message(write_result)
+            heading = presentation.heading
+            detail = presentation.detail
+            warning = presentation.warning
+        else:
+            heading = summary[0] if summary else "Finished"
+            detail = "\n".join(summary[1:])
+            warning = not success
+        self.result_prompt.setIcon(
+            QMessageBox.Icon.Warning if warning else QMessageBox.Icon.Information
+        )
+        self.result_prompt.setText(heading)
+        self.result_prompt.setInformativeText(detail)
+        self.result_prompt.setDetailedText(message if len(lines) > len(summary) else "")
+        self.result_prompt.open()
+
+    def request_cancel(self) -> None:
+        if self.running:
+            self.stopping = True
+            self.cancel.setEnabled(False)
+            self.status.setText("Stopping…")
+            self._field_labels["Status"].show()
+            self.status.show()
+            self.adjustSize()
+            self.cancel_requested.emit()
+
+    def reject(self) -> None:
+        if self.running:
+            self.request_cancel()
+        else:
+            self.result_prompt.reject()
+            super().reject()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.running:
+            self.request_cancel()
+            event.ignore()
+        else:
+            super().closeEvent(event)
+
+
+class CueEditorDialog(QDialog):
+    apply_requested = Signal(str)
+
+    def __init__(self, text: str, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Edit CUE Sheet")
+        self.resize(760, 520)
+        self.editor = QPlainTextEdit(text)
+        self.editor.setFont(
+            QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        )
+        self.error = QLabel()
+        self.error.setTextFormat(Qt.TextFormat.PlainText)
+        self.error.setWordWrap(True)
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.editor, 1)
+        layout.addWidget(self.error)
+        layout.addWidget(self.buttons)
+        self.buttons.accepted.connect(
+            lambda: self.apply_requested.emit(self.editor.toPlainText())
+        )
+        self.buttons.rejected.connect(self.reject)
+
+    def set_busy(self, busy: bool) -> None:
+        self.editor.setEnabled(not busy)
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(not busy)

@@ -1,0 +1,178 @@
+"""Ownership, insertion changes and extraction cleanup through real sessions."""
+
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from openaudiocopy.application.media import check_disc
+from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
+from openaudiocopy.core.jobs.model import JobPhase
+from openaudiocopy.core.jobs.runner import ExtractionJob
+from openaudiocopy.core.models.drive_speed import SpeedSettings
+from openaudiocopy.core.models.encoding import OutputPreset
+from openaudiocopy.core.models.operation import ExtractionOperation
+from openaudiocopy.core.models.units import SectorAddress, SectorCount
+from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
+from openaudiocopy.devices.hardware.service import HardwareService
+
+from .helpers import TrayBackend
+
+
+def extraction(
+    backend: TrayBackend,
+    destination: Path,
+    token: CancellationToken | None = None,
+    *,
+    operation: ExtractionOperation = ExtractionOperation.TEST_COPY,
+    compressed: bool = False,
+) -> ExtractionJob:
+    token = token or CancellationToken()
+    drive = HardwareService(backend).load(backend.info.identifier, token)
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [1, 2],
+        {},
+        destination,
+        ExtractionSettings(
+            lock_tray=True,
+            eject_when_read=True,
+            use_accuraterip=False,
+            speed=SpeedSettings(requested_kbps=1400),
+        ),
+        operation=operation,
+        encodings=(OutputPreset(),) if compressed else (),
+    )
+    return ExtractionJob(plan, drive, token)
+
+
+@pytest.mark.parametrize("operation", list(ExtractionOperation))
+def test_eject_follows_restore_unlock_and_all_reads(
+    tmp_path: Path, operation: ExtractionOperation
+) -> None:
+    backend = TrayBackend()
+    result = extraction(backend, tmp_path, operation=operation).run()
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert backend.commands == ["lock", "speed:1400", "speed:1400", "unlock", "eject"]
+    assert not backend.locked
+    assert all(c.closed for c in backend.connections)
+
+
+@pytest.mark.parametrize("failure", ["cancel", "read", "media", "output"])
+def test_failed_or_cancelled_extraction_releases_tray_without_eject(
+    tmp_path: Path, failure: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend = TrayBackend()
+    token = CancellationToken()
+    job = extraction(backend, tmp_path, token)
+    if failure == "cancel":
+        backend.after_read = token.cancel
+    elif failure == "read":
+        backend.after_read = lambda: setattr(
+            backend, "error", DeviceErrorCode.READ_FAILED
+        )
+    elif failure == "media":
+        backend.after_read = lambda: setattr(
+            backend, "snapshot", replace(backend.snapshot, generation="second")
+        )
+    else:
+
+        def fail(*_args: object, **_kwargs: object) -> None:
+            raise OSError("Disk full")
+
+        monkeypatch.setattr("openaudiocopy.core.jobs.runner.publish_wave", fail)
+    result = job.run()
+    assert result.phase in (JobPhase.FAILED, JobPhase.CANCELLED)
+    assert not backend.locked
+    assert "eject" not in backend.commands
+    assert all(c.closed for c in backend.connections)
+
+
+@pytest.mark.parametrize("failure", ["restore", "unlock", "eject"])
+def test_optional_cleanup_failure_is_reported_and_preserves_audio(
+    tmp_path: Path, failure: str
+) -> None:
+    backend = TrayBackend()
+    if failure == "restore":
+        backend.after_read = lambda: setattr(backend, "reject_speed", True)
+    backend.unlock_failures = int(failure == "unlock")
+    backend.reject_eject = failure == "eject"
+    result = extraction(backend, tmp_path).run()
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert result.outputs and all(output.path.is_file() for output in result.outputs)
+    assert result.warnings
+    assert not backend.locked
+    assert "eject" not in backend.commands
+
+
+def test_tray_and_poll_cannot_interrupt_owned_session() -> None:
+    backend = TrayBackend()
+    hardware = HardwareService(backend)
+    token = CancellationToken()
+    drive = hardware.load(backend.info.identifier, token)
+    with drive.open(drive.layout.media_id) as session:
+        assert (
+            check_disc(hardware, drive.info.identifier, drive, token).error
+            == DeviceErrorCode.BUSY
+        )
+        for action in (
+            lambda: drive.eject(token),
+            lambda: hardware.close_tray(drive.info.identifier, token),
+            lambda: hardware.discover(token),
+        ):
+            with pytest.raises(DeviceError) as error:
+                action()
+            assert error.value.code == DeviceErrorCode.BUSY
+        assert (
+            session.read(SectorAddress(0), SectorCount(1), token).pcm
+            == backend.raw[:2352]
+        )
+    assert backend.commands == []
+
+
+def test_same_toc_reinsertion_invalidates_old_drive_and_eject() -> None:
+    backend = TrayBackend()
+    hardware = HardwareService(backend)
+    token = CancellationToken()
+    old = hardware.load(backend.info.identifier, token)
+    assert check_disc(hardware, old.info.identifier, old, token).drive is old
+    backend.snapshot = replace(backend.snapshot, generation="insertion-2")
+    new = check_disc(hardware, old.info.identifier, old, token).drive
+    assert new is not None and new.layout.media_id != old.layout.media_id
+    with pytest.raises(DeviceError) as error:
+        old.eject(token)
+    assert error.value.code == DeviceErrorCode.MEDIA_CHANGED
+    assert not backend.commands
+    new.eject(token)
+    assert (
+        check_disc(hardware, new.info.identifier, new, token).error
+        == DeviceErrorCode.NO_MEDIA
+    )
+    hardware.close_tray(new.info.identifier, token)
+    assert check_disc(hardware, new.info.identifier, new, token).drive is not None
+
+
+def test_file_encoding_finishes_after_drive_restoration_and_eject(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend = TrayBackend()
+    job = extraction(backend, tmp_path, compressed=True)
+    finish = job._finish_encoding
+    reached: list[bool] = []
+
+    def finish_after_eject() -> None:
+        assert backend.commands[-3:] == ["speed:1400", "unlock", "eject"]
+        assert not backend.locked and all(c.closed for c in backend.connections)
+        reached.append(True)
+        finish()
+
+    monkeypatch.setattr(job, "_finish_encoding", finish_after_eject)
+    result = job.run()
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert reached == [True]
+    assert len(result.outputs) == 2
+    assert all(
+        output.path.suffix == ".flac" and output.checked for output in result.outputs
+    )

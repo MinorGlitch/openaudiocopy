@@ -12,7 +12,7 @@ from openaudiocopy.core.models.checksums import ChecksumResult, result_from_dict
 
 from .merge import Conflict, MergeMode, conflicts, merge_records
 from .model import AlbumMetadata, Artwork, DiscIdentifier, DiscRecord, TrackRecord
-from .schema import APPLICATION_ID, SCHEMA, VERSION
+from .schema import APPLICATION_ID, SCHEMA, validate_library_schema
 
 METADATA_COLUMNS = tuple(attribute.name for attribute in fields(AlbumMetadata))
 
@@ -51,7 +51,7 @@ class Library:
                 app_id = db.execute("PRAGMA application_id").fetchone()[0]
                 tables = db.execute(
                     "SELECT name FROM sqlite_master "
-                    "WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                    "WHERE type='table' AND name NOT GLOB 'sqlite_*'"
                 ).fetchall()
 
                 if app_id == 0 and not tables:
@@ -62,29 +62,7 @@ class Library:
                 elif app_id != APPLICATION_ID:
                     raise ValueError("This is not an OpenAudioCopy library")
 
-                version = db.execute(
-                    "SELECT MAX(version) FROM schema_migrations"
-                ).fetchone()[0]
-                if version != VERSION:
-                    raise ValueError("Unsupported library schema version")
-
-                # Early development schemas also used version 1. Do not accept
-                # checksum history from those layouts by assuming completeness.
-                coverage = next(
-                    (
-                        column
-                        for column in db.execute("PRAGMA table_info(checksum_results)")
-                        if column["name"] == "complete"
-                    ),
-                    None,
-                )
-                if (
-                    coverage is None
-                    or coverage["notnull"]
-                    or coverage["dflt_value"] is not None
-                ):
-                    raise ValueError("Unsupported development library schema")
-
+                validate_library_schema(db)
                 db.execute("COMMIT")
             except BaseException:
                 db.execute("ROLLBACK")
@@ -504,10 +482,16 @@ class Library:
 
                     if item.target is not None:
                         row = db.execute(
-                            "SELECT revision FROM discs WHERE id=?",
+                            "SELECT revision,content_hash FROM discs WHERE id=?",
                             (item.target.identifier,),
                         ).fetchone()
-                        if row is None or row[0] != item.revision:
+                        # A deleted record can return through restore with a
+                        # reused revision. Check the reviewed contents as well.
+                        if (
+                            row is None
+                            or row["revision"] != item.revision
+                            or row["content_hash"] != item.target.content_hash
+                        ):
                             raise StalePreviewError(
                                 "Library metadata changed; review the import again"
                             )

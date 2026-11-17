@@ -31,7 +31,7 @@ def observations(
         start = index % 3
         pcm = bytearray(frame * (5 * 588))
         if index >= clean:
-            # Distinct nonconstant observations remain unknown placement evidence.
+            # Distinct nonconstant observations remain unplaced reads.
             struct.pack_into("<h", pcm, (3 - start) * 2352 + 200, index + 17)
         blocks.append(
             ReadBlock(
@@ -40,7 +40,7 @@ def observations(
                 pcm=bytes(pcm),
                 acquisition_id=index + 1,
                 fresh=True,
-                c2_errors=bytes(5 * 588),
+                c2_masks=bytes(5 * 588),
             )
         )
     return blocks
@@ -57,8 +57,8 @@ def test_constant_majority_uses_whole_observed_windows_independently_of_order(
     elif order == "reverse":
         blocks.reverse()
     result = reconstruct(blocks, WANTED, None, 6, CancellationToken())
-    assert result.consensus.pcm == struct.pack("<hh", word, word) * WANTED.frames
-    assert not result.consensus.unresolved
+    assert result.agreement.pcm == struct.pack("<hh", word, word) * WANTED.frames
+    assert not result.agreement.unresolved
 
 
 @pytest.mark.parametrize("clean", [5, 6, 8])
@@ -66,14 +66,14 @@ def test_unknown_nonconstant_observations_cannot_make_a_constant_minority_win(
     clean: int,
 ) -> None:
     result = reconstruct(observations(clean), WANTED, None, 6, CancellationToken())
-    assert result.consensus.pcm is None
-    assert result.consensus.unresolved
+    assert result.agreement.pcm is None
+    assert result.agreement.unresolved
 
 
-def test_constant_proof_still_requires_explicit_minimum_count() -> None:
+def test_constant_agreement_still_requires_explicit_minimum_count() -> None:
     blocks = observations(4)[:5]
     result = reconstruct(blocks, WANTED, None, 6, CancellationToken())
-    assert result.consensus.pcm is None
+    assert result.agreement.pcm is None
 
 
 @pytest.mark.parametrize("guard", ["before", "after"])
@@ -82,12 +82,12 @@ def test_c2_warning_in_placement_guard_does_not_count_as_clean_support(
 ) -> None:
     blocks = observations(9)
     block = blocks[0]
-    flags = bytearray(block.c2_errors or b"")
+    flags = bytearray(block.c2_masks or b"")
     position = WANTED.start - 1 if guard == "before" else WANTED.end
-    flags[position - block.start * 588] = 1
-    blocks[0] = replace(block, c2_errors=bytes(flags))
+    flags[position - block.start * 588] = 0xF
+    blocks[0] = replace(block, c2_masks=bytes(flags))
     result = reconstruct(blocks, WANTED, None, 6, CancellationToken())
-    assert result.consensus.pcm is None
+    assert result.agreement.pcm is None
 
 
 @pytest.mark.parametrize("guard", ["before", "after"])
@@ -101,14 +101,14 @@ def test_nonconstant_placement_guard_is_unknown_even_with_constant_requested_aud
     struct.pack_into("<h", data, (position - block.start * 588) * 4, 1)
     blocks[0] = replace(block, pcm=bytes(data))
     result = reconstruct(blocks, WANTED, None, 6, CancellationToken())
-    assert result.consensus.pcm is None
+    assert result.agreement.pcm is None
 
 
 def test_stereo_channels_do_not_establish_ambiguous_word_phase() -> None:
     result = reconstruct(
         observations(9, word=123, right=-123), WANTED, None, 6, CancellationToken()
     )
-    assert result.consensus.pcm is None
+    assert result.agreement.pcm is None
 
 
 @pytest.mark.parametrize("c2", [False, True])
@@ -121,7 +121,7 @@ def test_one_corrupted_initial_gap_read_recovers_from_fifteen_clean_reads(
                 call=1,
                 kind=FaultKind.CORRUPT,
                 corrupt_frames=(50,),
-                c2_frames=(50,) if c2 else (),
+                c2_masks=((50, 0xF),) if c2 else (),
             ),
         ),
     )

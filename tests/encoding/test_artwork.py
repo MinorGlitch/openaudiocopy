@@ -22,7 +22,7 @@ from openaudiocopy.encoding.process import EncoderError
 from openaudiocopy.library.model import Artwork
 from openaudiocopy.ui.metadata_records import record_from_disc
 
-from .helpers import artifact, decode, pcm
+from .helpers import decode, pcm, pcm_input
 
 
 def picture_bytes(format: str, mode: str = "RGB") -> bytes:
@@ -58,7 +58,7 @@ def test_native_artwork_formats_encode_with_explicit_image_properties(
     assert metadata.pictures
     assert metadata.pictures[0].data == picture
     assert metadata.pictures[0].info.media_type == mime
-    source = artifact(tmp_path)
+    source = pcm_input(tmp_path)
     output = tmp_path / "audio.flac"
     encode_flac(
         source.path,

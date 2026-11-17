@@ -1,4 +1,4 @@
-"""Complete repair records from durable codec evidence before replacing outputs."""
+"""Copy saved codec validation into repair records before replacing outputs."""
 
 import copy
 import hashlib
@@ -11,7 +11,7 @@ from pathlib import Path
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.outputs.replacement import file_sha256
 
-from .artifacts import file_identity, sync_directory
+from .pcm_files import file_identity, sync_directory
 from .store import JobStore
 
 
@@ -22,13 +22,16 @@ class RepairRecords:
     output_tasks: tuple[str | None, ...]
 
     def document(self) -> dict:
-        """Freeze templates and task bindings while encoding is still pending."""
+        """Freeze one manifest, including its repair, while encoding is pending."""
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        report = json.loads(self.report.read_text(encoding="utf-8"))
+        if manifest["repair"] != report:
+            raise ValueError("Repair report and extraction manifest disagree")
         return {
             "report": str(self.report),
             "manifest": str(self.manifest),
             "output_tasks": self.output_tasks,
-            "report_template": json.loads(self.report.read_text(encoding="utf-8")),
-            "manifest_template": json.loads(self.manifest.read_text(encoding="utf-8")),
+            "template": manifest,
         }
 
 
@@ -42,7 +45,7 @@ def _write_record(
     expected = hashlib.sha256(data).hexdigest()
     actual = file_sha256(path, cancel)
 
-    # A restart may see the completed record before its updated proof was saved.
+    # After a restart, a completed task may still need its validation results saved.
     # Otherwise only the unchanged, registered template may be replaced.
     if actual != expected:
         if file_identity(path) != item["identity"] or actual != item["sha256"]:
@@ -71,7 +74,8 @@ def complete_repair_records(
     records = document.get("records")
     if records is None:
         return
-    report = copy.deepcopy(records["report_template"])
+    manifest = copy.deepcopy(records["template"])
+    report = manifest["repair"]
     for output, identifier in zip(
         report["outputs"], records["output_tasks"], strict=True
     ):
@@ -82,8 +86,6 @@ def complete_repair_records(
             raise ValueError("Repaired output has no completed codec validation")
         output["validation"] = asdict(validation)
 
-    manifest = copy.deepcopy(records["manifest_template"])
-    manifest["repair"] = report
     items = {item["source"]: item for item in document["items"]}
     _write_record(items[records["report"]], report, cancel)
     _write_record(items[records["manifest"]], manifest, cancel)

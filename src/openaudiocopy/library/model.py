@@ -11,7 +11,7 @@ from openaudiocopy.core.models.encoding import AudioTags
 from openaudiocopy.core.models.tags import TagValues
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
-# Library geometry is archived metadata, not a certification of a physical CD.
+# Library geometry is archived metadata, not a measurement of a physical CD.
 # Device adapters validate the medium before extraction. Avoid a 100-minute
 # library cap that would discard longer archived records.
 MAX_SECTOR = 2**31 - 1

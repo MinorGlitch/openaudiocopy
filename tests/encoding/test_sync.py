@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from openaudiocopy.encoding.artifacts import sync_file
+from openaudiocopy.encoding.pcm_files import sync_file
 
 
 def test_sync_preserves_data_with_a_writable_handle(

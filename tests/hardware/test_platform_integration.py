@@ -1,14 +1,16 @@
 """Exercise both real native adapters through loading, sessions and WAV extraction."""
 
 import wave
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
-from openaudiocopy.core.jobs.model import JobPhase
+from openaudiocopy.core.jobs.model import JobPhase, TrackStatus
 from openaudiocopy.core.jobs.runner import ExtractionJob
+from openaudiocopy.core.models.read_policy import ReadPolicy
 from openaudiocopy.core.models.recovery import ReadMode
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
@@ -72,9 +74,50 @@ def test_native_read_failure_discards_output_and_closes(
         expected = (
             DeviceErrorCode.MEDIA_CHANGED
             if failure == "media"
-            else DeviceErrorCode.INVALID_RESPONSE
+            else DeviceErrorCode.READ_FAILED
         )
         assert caught.value.code == expected
+    assert len(harness.closed) == len(harness.opened)
+
+
+@pytest.mark.parametrize("factory", [LinuxHarness, WindowsHarness])
+def test_native_short_audio_can_skip_track_and_continue(
+    factory: type[LinuxHarness | WindowsHarness], tmp_path: Path
+) -> None:
+    harness = factory()
+    token = CancellationToken()
+    drive = HardwareService(harness.backend).load(harness.devices[0].identifier, token)
+    drive = drive.with_layout(
+        replace(
+            drive.layout,
+            tracks=tuple(
+                replace(track, pregap_known=True, indices_complete=True)
+                for track in drive.layout.tracks
+            ),
+        )
+    )
+    original = harness.raw
+    harness.raw = original[:2351]
+    harness.after_read = lambda: setattr(harness, "raw", original)
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [1, 2],
+        {},
+        tmp_path,
+        ExtractionSettings(
+            read_mode=ReadMode.SEQUENTIAL,
+            use_accuraterip=False,
+            policy=ReadPolicy(skip_errors=True),
+        ),
+    )
+    result = ExtractionJob(plan, drive, token).run()
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert result.tracks[0].status == TrackStatus.SKIPPED
+    assert result.tracks[1].status == TrackStatus.WRITTEN
+    assert len(result.outputs) == 1
+    with wave.open(str(result.outputs[0].path)) as output:
+        assert output.readframes(output.getnframes()) == original[4 * 2352 :]
     assert len(harness.closed) == len(harness.opened)
 
 

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate,
     QStyleOptionViewItem,
     QTableView,
+    QTabWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -190,7 +191,7 @@ class DatabaseImportDialog(TaskDialog):
         super().__init__(parent)
 
         self.setWindowTitle("Import EAC Database")
-        self.resize(950, 620)
+        self.resize(880, 580)
         self.library: Library | None = None
         self.model: ImportTableModel | None = None
         self.import_result: CommitResult | None = None
@@ -215,12 +216,12 @@ class DatabaseImportDialog(TaskDialog):
 
         self.details = QTextEdit()
         self.details.setReadOnly(True)
-        layout.addWidget(self.details, 1)
-
         self.notes = QTextEdit()
         self.notes.setReadOnly(True)
-        self.notes.setMaximumHeight(120)
-        layout.addWidget(self.notes)
+        self.information = QTabWidget()
+        self.information.addTab(self.details, "Selected disc")
+        self.information.addTab(self.notes, "Import notes")
+        layout.addWidget(self.information, 1)
 
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -277,6 +278,7 @@ class DatabaseImportDialog(TaskDialog):
         self.notes.setPlainText(
             "\n".join(f"{note.field}: {note.message}" for note in result.value.notes)
         )
+        self.information.setTabText(1, f"Import notes ({len(result.value.notes)})")
         self._update_status()
 
         if self.model.items:
@@ -288,9 +290,7 @@ class DatabaseImportDialog(TaskDialog):
 
         unresolved = len(self.model.items) - len(self.model.choices)
         self.status.setText(
-            f"{len(self.model.items)} discs. {unresolved} need an identity choice. "
-            "Existing nonempty information is kept by default. "
-            "Double-click an import choice to change it."
+            f"{len(self.model.items)} discs · {unresolved} need an import choice"
         )
         self.import_button.setEnabled(
             bool(self.model.items) and not unresolved and not self.busy

@@ -53,15 +53,20 @@ class ResourceClient:
         mode: FetchMode,
         validate: Callable[[bytes], object],
         ttl: float = 86400,
+        prepare_response: Callable[[Response], Response] | None = None,
     ) -> Resource:
         cancel.check()
         now = self.clock()
         entry = None
         # A disposable cache failure cannot prevent an online query.
         with suppress(OSError, sqlite3.Error):
-            entry = self.cache.load(namespace, request.url, request.max_bytes)
+            entry = self.cache.load(namespace, request.storage_key, request.max_bytes)
         if entry is not None:
             try:
+                if prepare_response is not None:
+                    entry = CachedResponse(
+                        prepare_response(entry.response), entry.stored_at
+                    )
                 if entry.response.status == 200:
                     validate(entry.response.body)
             except ValueError:
@@ -76,10 +81,12 @@ class ResourceClient:
         if mode == FetchMode.OFFLINE:
             raise TransportError("No usable cached response; online lookup is disabled")
 
-        response = self.transport.get(request, cancel)
+        response = self.transport.send(request, cancel)
         cancel.check()
         if len(response.body) > request.max_bytes:
             raise ValueError("Response exceeds the provider's size limit")
+        if prepare_response is not None:
+            response = prepare_response(response)
         if response.status == 200:
             validate(response.body)
         elif response.status != 404:
@@ -87,6 +94,8 @@ class ResourceClient:
         cancel.check()
         stored = self.clock()
         with suppress(OSError, sqlite3.Error):
-            self.cache.save(namespace, request.url, CachedResponse(response, stored))
+            self.cache.save(
+                namespace, request.storage_key, CachedResponse(response, stored)
+            )
         cancel.check()
         return Resource(response, False, False, stored)

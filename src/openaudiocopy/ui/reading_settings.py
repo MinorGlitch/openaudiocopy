@@ -3,11 +3,14 @@
 from dataclasses import dataclass, replace
 
 from openaudiocopy.core.devices import AudioDrive
+from openaudiocopy.core.models.drive_speed import SpeedSettings
+from openaudiocopy.core.models.read_policy import ReadPolicy
 from openaudiocopy.core.models.recovery import ReadMode, RecoveryQuality, SecureSettings
 from openaudiocopy.core.models.units import SampleFrameOffset
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.offsets.store import OffsetStore
 from openaudiocopy.preferences import Preferences
+from openaudiocopy.preferences.reading import read_speed
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,6 +19,9 @@ class ReadingSettings:
     correction: SampleFrameOffset
     secure: SecureSettings
     offset_description: str
+    overread: bool = False
+    speed: SpeedSettings = SpeedSettings()
+    policy: ReadPolicy = ReadPolicy()
 
 
 def reading_settings(
@@ -66,4 +72,24 @@ def reading_settings(
         correction=correction,
         secure=secure,
         offset_description=description,
+        overread=bool(preferences.get("drive/offset/overread")),
+        speed=read_speed(preferences),
+        policy=ReadPolicy(
+            skip_errors=bool(preferences.get("extraction/skip_errors")),
+            duration_multiplier=(
+                int(preferences.get("extraction/duration_multiplier"))
+                if preferences.get("extraction/limit_duration")
+                else None
+            ),
+            cooling_interval_seconds=(
+                60 * int(preferences.get("extraction/cool_interval"))
+                if preferences.get("extraction/cool_drive")
+                else 0
+            ),
+            cooling_duration_seconds=(
+                60 * int(preferences.get("extraction/cool_duration"))
+                if preferences.get("extraction/cool_drive")
+                else 0
+            ),
+        ),
     )

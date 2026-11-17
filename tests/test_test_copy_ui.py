@@ -47,7 +47,12 @@ def test_commands_run_passes_persist_results_and_export_same_log(
     qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=15000)
     result = dialog.job_result
     assert result is not None and result.phase == JobPhase.COMPLETED, result
-    assert not result.warnings
+    # This small read-only fixture has no tray mechanism. The full virtual
+    # workspace exercises supported locking through the hardware interfaces.
+    assert result.warnings == (
+        "Drive tray locking is unavailable.",
+        "The drive's read-speed request was not accepted.",
+    )
     assert all(t.test_crc for t in controller.disc.tracks)
     if command == "test_tracks":
         assert controller.disc.tracks[0].copy_crc == "11223344"

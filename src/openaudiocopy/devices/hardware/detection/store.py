@@ -4,12 +4,14 @@ import configparser
 import hashlib
 import io
 import json
+import logging
 import os
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
 from openaudiocopy.core.models.units import SectorCount
+from openaudiocopy.persistence.records import RecordCodec
 
 from ..capabilities import CacheMethod, CacheRule, HardwareIdentity
 from .model import (
@@ -21,9 +23,11 @@ from .model import (
     DriveRecord,
     Finding,
     Outcome,
+    ReadFormatTimings,
 )
 
 MAX_BYTES = 65536
+logger = logging.getLogger(__name__)
 
 
 def encode(record: DriveRecord) -> bytes:
@@ -58,11 +62,20 @@ def encode(record: DriveRecord) -> bytes:
         ("c2_cache.rule", result.c2_cache),
     ):
         if cache.rule is not None:
+            if cache.rule.tested_speeds is None:
+                raise ValueError("Detected cache settings require tested read speeds")
             parser[name] = {
-                key: str(value) for key, value in asdict(cache.rule).items()
+                "method": cache.rule.method.value,
+                "eviction_sectors": str(cache.rule.eviction_sectors),
+                "read_ahead_sectors": str(cache.rule.read_ahead_sectors),
+                "max_read_sectors": str(cache.rule.max_read_sectors),
+                "tested_speeds": json.dumps(cache.rule.tested_speeds),
             }
     parser["settings"] = {
         key: str(value) for key, value in asdict(record.options).items()
+    }
+    parser["read_timings"] = {
+        "data": RecordCodec(ReadFormatTimings).encode(result.read_timings),
     }
     text = io.StringIO()
     parser.write(text)
@@ -89,6 +102,7 @@ def decode(data: bytes) -> DriveRecord:
             "c2_reliable",
             "c2_cache",
             "settings",
+            "read_timings",
         }
         if (
             parser.defaults()
@@ -139,16 +153,27 @@ def decode(data: bytes) -> DriveRecord:
                         "eviction_sectors",
                         "read_ahead_sectors",
                         "max_read_sectors",
+                        "tested_speeds",
                     ),
                 )
+                speeds = json.loads(value["tested_speeds"])
+                if not isinstance(speeds, list):
+                    raise ValueError("Expected cache-tested speed requests")
                 rule = CacheRule(
                     method=CacheMethod(value["method"]),
                     eviction_sectors=SectorCount(int(value["eviction_sectors"])),
                     read_ahead_sectors=SectorCount(int(value["read_ahead_sectors"])),
                     max_read_sectors=SectorCount(int(value["max_read_sectors"])),
+                    tested_speeds=tuple(speeds),
                 )
             return CacheDetection(finding(name), rule)
 
+        timing_text = section("read_timings", ("data",))["data"]
+        timings = None
+        if timing_text != "null":
+            timings = RecordCodec(ReadFormatTimings).decode(
+                timing_text, ReadFormatTimings
+            )
         result = DriveDetection(
             identity=key,
             completed_at=header["completed_at"],
@@ -158,6 +183,7 @@ def decode(data: bytes) -> DriveRecord:
             c2_support=finding("c2_support"),
             c2_reliable=finding("c2_reliable"),
             c2_cache=cache("c2_cache"),
+            read_timings=timings,
             version=int(header["version"]),
         )
         settings = section(
@@ -188,29 +214,38 @@ class CapabilityStore:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
 
-    def _path(self, identity: HardwareIdentity) -> Path:
+    def path(self, identity: HardwareIdentity) -> Path:
         key = json.dumps(asdict(identity), sort_keys=True).encode()
         return self.directory / f"{hashlib.sha256(key).hexdigest()}.cfg"
 
     def load(self, identity: HardwareIdentity | None) -> DriveRecord | None:
         if identity is None:
             return None
-        path = self._path(identity)
+        path = self.path(identity)
         try:
             with path.open("rb") as source:
                 data = source.read(MAX_BYTES + 1)
         except FileNotFoundError:
             return None
-        record = decode(data)
-        if record.detection.identity != identity:
-            raise ValueError("Saved detection does not match this drive and firmware")
+        try:
+            record = decode(data)
+            if record.detection.identity != identity:
+                raise ValueError(
+                    "Saved detection does not match this drive and firmware"
+                )
+        except ValueError as error:
+            # Invalid detection must disable its settings, not hide an inserted
+            # CD or prevent the user from running detection again.
+            logger.warning("Could not load saved drive tests at %s: %s", path, error)
+            return None
+
         return record
 
     def save(self, record: DriveRecord) -> None:
         data = encode(record)
         identity = record.detection.identity
         assert identity is not None
-        path = self._path(identity)
+        path = self.path(identity)
         self.directory.mkdir(parents=True, exist_ok=True)
         fd, temporary = tempfile.mkstemp(prefix=".drive-", dir=self.directory)
         try:

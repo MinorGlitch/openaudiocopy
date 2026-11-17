@@ -3,7 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtWidgets import QComboBox, QToolButton
+from PySide6.QtWidgets import QCheckBox, QComboBox, QToolButton
 from pytestqt.qtbot import QtBot
 
 from openaudiocopy.core.control import CancellationToken
@@ -27,7 +27,7 @@ def test_toolbar_opens_the_selected_provider_and_searches_automatically(
     assert selector.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup
     assert selector.menu() is not None
     assert button.menu() is None
-    assert not window.drive.provider_actions["ctdb"].isEnabled()
+    assert window.drive.provider_actions["ctdb"].isEnabled()
     window.drive.provider_actions["local"].trigger()
     assert window.controller.settings.get("metadata/provider/name") == "local"
     assert (
@@ -72,10 +72,10 @@ def test_toolbar_opens_the_selected_provider_and_searches_automatically(
 class UnavailableTransport(FakeTransport):
     available = False
 
-    def get(self, request: Request, cancel: CancellationToken) -> Response:
+    def send(self, request: Request, cancel: CancellationToken) -> Response:
         cancel.check()
         if self.available:
-            return super().get(request, cancel)
+            return super().send(request, cancel)
         return Response(503, b"")
 
 
@@ -142,7 +142,7 @@ def test_selected_online_provider_is_not_replaced_by_a_local_result(
     dialog.reject()
     assert library.get(stored.identifier).metadata.title == "Local edition"
 
-    controller.settings.update({"metadata/musicbrainz/offline": True})
+    controller.settings.update({"metadata/provider/offline": True})
     window.drive.buttons["metadata"].click()
     dialog = window.active_dialog
     assert isinstance(dialog, MetadataDialog)
@@ -165,3 +165,43 @@ def test_provider_settings_update_toolbar_on_accept_only(
     dialog.accept()
     assert window.drive.provider_actions["local"].isChecked()
     assert window.controller.settings.get("metadata/provider/name") == "local"
+
+
+def test_eac_subscription_setting_is_opt_in_and_reaches_gd3_requests(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    from openaudiocopy.preferences import Preferences
+
+    from .test_gd3 import ACCOUNT, Transport, client
+
+    window, _transport = window_for(qtbot, tmp_path)
+    controller = window.controller
+    assert controller.settings.get("metadata/gd3/eac_subscription") is False
+    controller.execute("settings_metadata")
+    settings = window.active_dialog
+    assert isinstance(settings, SettingsDialog)
+    page = settings.pages["Metadata Provider"]
+    sources = page.controls["name"]
+    assert isinstance(sources, QComboBox)
+    sources.setCurrentIndex(sources.findData("gd3"))
+    option = page.findChild(QCheckBox, "eac_subscription")
+    assert option is not None and not option.isChecked()
+    option.setChecked(True)
+    settings.accept()
+    assert Preferences(controller.settings.path).get("metadata/gd3/eac_subscription")
+
+    transport = Transport()
+    controller.resources = client(transport, tmp_path)
+    controller.gd3_credentials = ACCOUNT
+    controller.execute("get_metadata")
+    dialog = window.active_dialog
+    assert isinstance(dialog, MetadataDialog)
+    qtbot.waitUntil(lambda: not dialog.busy)
+    assert dialog.candidates
+    assert len(transport.requests) == 1
+    assert b"EACCDRipper" in transport.requests[0].body
+    assert transport.requests[0].user_agent.startswith(
+        "Mozilla/4.0 (compatible; MSIE 6.0; MS Web Services Client Protocol "
+    )
+    assert controller.settings.path is not None
+    assert ACCOUNT.password not in controller.settings.path.read_text()

@@ -10,8 +10,10 @@ from collections.abc import Callable
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.layout.subchannel import QPosition
+from openaudiocopy.core.models.drive_speed import DriveSpeed
 from openaudiocopy.core.models.units import SECTOR_BYTES, SectorAddress, SectorCount
 
+from ..mmc_audio import read_cd_audio, read_cd_subchannel
 from ..mmc_metadata import (
     IDENTIFIER_BYTES,
     decode_identifier,
@@ -19,6 +21,7 @@ from ..mmc_metadata import (
     read_cd_text,
 )
 from ..mmc_position import position_samples
+from ..mmc_speed import read_speed, set_speed
 from ..toc import MAX_TOC_BYTES
 from .discovery import LinuxDevice
 from .limits import transfer_limit
@@ -28,6 +31,9 @@ DRIVE_STATUS = 0x5326
 TIMED_MEDIA_CHANGE = 0x5396
 GET_DISK_SEQUENCE = 0x80081280
 CURRENT_SLOT = 0x7FFFFFFF
+EJECT = 0x5309
+CLOSE_TRAY = 0x5319
+LOCK_DOOR = 0x5329
 SUBCHANNEL_BYTES = 96
 IoctlCall = Callable[[int, int, int | bytearray], int]
 
@@ -127,6 +133,26 @@ class NativeCd:
         self._fd, self._call, self._closer = fd, call, closer
         self._max_transfer_bytes = max_transfer_bytes
         self._closed = False
+        self._tray_locked = False
+
+    def set_tray(self, opened: bool, cancel: CancellationToken) -> None:
+        self._invoke(EJECT if opened else CLOSE_TRAY, 0, cancel)
+
+    def set_tray_locked(self, locked: bool, cancel: CancellationToken) -> None:
+        cancel.check()
+        if locked == self._tray_locked:
+            return
+        if locked:
+            self._tray_locked = True
+        try:
+            self._invoke(LOCK_DOOR, int(locked), cancel)
+        except DeviceError as error:
+            # Linux sets keeplocked before issuing the hardware command. A
+            # failed lock still needs an unlock unless the ioctl is unsupported.
+            if locked and error.code == DeviceErrorCode.UNSUPPORTED:
+                self._tray_locked = False
+            raise
+        self._tray_locked = locked
 
     @classmethod
     def open(cls, device: LinuxDevice) -> NativeCd:
@@ -195,9 +221,16 @@ class NativeCd:
         return decode_identifier(data, track=track_number)
 
     def generation(self, cancel: CancellationToken) -> str:
-        if self._invoke(DRIVE_STATUS, CURRENT_SLOT, cancel) != 4:
+        status = self._invoke(DRIVE_STATUS, CURRENT_SLOT, cancel)
+        if status == 3:
+            raise DeviceError(DeviceErrorCode.BUSY, "Optical drive is becoming ready")
+        if status in (1, 2):
             raise DeviceError(
                 DeviceErrorCode.NO_MEDIA, "No ready CD media in the drive"
+            )
+        if status != 4:
+            raise DeviceError(
+                DeviceErrorCode.READ_FAILED, "Cannot determine the drive's media state"
             )
 
         # The timed ioctl polls media events and retains a timestamp even if
@@ -268,6 +301,14 @@ class NativeCd:
     ) -> tuple[QPosition, ...]:
         return position_samples(self._read_command, start, end, cancel, play=play)
 
+    def read_speed(self, cancel: CancellationToken) -> DriveSpeed:
+        return read_speed(
+            self._read_command, cancel, maximum_bytes=self._max_transfer_bytes
+        )
+
+    def set_read_speed(self, kbps: int | None, cancel: CancellationToken) -> None:
+        set_speed(self._read_command, kbps, cancel)
+
     def toc(self, cancel: CancellationToken) -> bytes:
         command = bytearray(10)
         command[0], command[1], command[2] = 0x43, 2, 2
@@ -302,30 +343,24 @@ class NativeCd:
             raise DeviceError(
                 DeviceErrorCode.OUT_OF_RANGE, "Invalid native CD audio range"
             )
-        chunks = []
-        consumed = 0
-        stride = SECTOR_BYTES + (294 if c2 else 0)
-        limit = min(64, self._max_transfer_bytes // stride)
-        if limit < 1:
-            raise DeviceError(
-                DeviceErrorCode.UNSUPPORTED, "Transfer limit cannot fit a C2 sector"
-            )
-        while consumed < count:
-            amount = min(limit, count - consumed)
-            command = bytearray(12)
-            command[0], command[1], command[9] = 0xBE, 4, 0x12 if c2 else 0x10
-            command[2:6] = (start + consumed).to_bytes(4, "big")
-            command[6:9] = amount.to_bytes(3, "big")
-            capacity = amount * stride
-            data = self._read_command(bytes(command), capacity, cancel)
-            if len(data) != capacity:
-                raise DeviceError(
-                    DeviceErrorCode.INVALID_RESPONSE,
-                    "Linux returned an incomplete audio transfer",
-                )
-            chunks.append(data)
-            consumed += amount
-        return b"".join(chunks)
+        return self.edge_audio(start, count, cancel, c2=c2)
+
+    def edge_audio(
+        self,
+        start: SectorAddress,
+        count: SectorCount,
+        cancel: CancellationToken,
+        *,
+        c2: bool = False,
+    ) -> bytes:
+        return read_cd_audio(
+            self._read_command,
+            start,
+            count,
+            self._max_transfer_bytes,
+            cancel,
+            c2=c2,
+        )
 
     def subchannel(
         self,
@@ -333,38 +368,14 @@ class NativeCd:
         count: SectorCount,
         cancel: CancellationToken,
     ) -> bytes:
-        """Read addressed, interleaved raw P-W bytes without main-channel data."""
-        if (
-            not 0 <= start <= 0xFFFFFFFF
-            or not 1 <= count <= 64
-            or start + count > 0x100000000
-        ):
-            raise DeviceError(
-                DeviceErrorCode.OUT_OF_RANGE, "Invalid native CD subchannel range"
-            )
-
-        chunks = []
-        consumed = 0
-        limit = min(64, self._max_transfer_bytes // SUBCHANNEL_BYTES)
-        while consumed < count:
-            amount = min(limit, count - consumed)
-            command = bytearray(12)
-            # READ CD: any sector type, no main-channel areas, raw P-W selector.
-            command[0], command[10] = 0xBE, 1
-            command[2:6] = (start + consumed).to_bytes(4, "big")
-            command[6:9] = amount.to_bytes(3, "big")
-            capacity = amount * SUBCHANNEL_BYTES
-            data = self._read_command(bytes(command), capacity, cancel)
-            if len(data) != capacity:
-                raise DeviceError(
-                    DeviceErrorCode.INVALID_RESPONSE,
-                    "Linux returned an incomplete subchannel transfer",
-                )
-            chunks.append(data)
-            consumed += amount
-        return b"".join(chunks)
+        return read_cd_subchannel(
+            self._read_command, start, count, self._max_transfer_bytes, cancel
+        )
 
     def close(self) -> None:
         if not self._closed:
-            self._closed = True
-            self._closer(self._fd)
+            try:
+                self.set_tray_locked(False, CancellationToken())
+            finally:
+                self._closed = True
+                self._closer(self._fd)

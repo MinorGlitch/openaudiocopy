@@ -48,8 +48,8 @@ def run_split(
         plan.directory.parent.mkdir(parents=True, exist_ok=True)
         plan.directory.mkdir()
         created = True
-        artifacts = plan.directory / ".audio"
-        artifacts.mkdir()
+        pcm_directory = plan.directory / ".audio"
+        pcm_directory.mkdir()
         with tempfile.TemporaryDirectory(
             prefix=".work-", dir=plan.directory
         ) as temporary:
@@ -57,7 +57,7 @@ def run_split(
             for ordinal, item in enumerate(plan.layout.files):
                 cancel.check()
                 file = item.output
-                source_path = (artifacts if batch else staging) / f"{ordinal}.pcm"
+                source_path = (pcm_directory if batch else staging) / f"{ordinal}.pcm"
                 if batch:
                     batch.reserve(source_path)
                 measured = render_file(
@@ -135,14 +135,14 @@ def run_split(
                     outputs.append(
                         OutputFileResult(
                             path=request.destination,
-                            digest=request.artifact.digest,
+                            digest=request.source.digest,
                             track_numbers=request.track_numbers,
                             preset=request.preset.identifier,
                             encoder_version=request.identity.version,
                             encoder_sha256=request.identity.sha256,
                             validation=item.validation,
                             source_filename=request.source_filename,
-                            processing=request.artifact.processing,
+                            processing=request.source.processing,
                         )
                     )
             batch.cleanup_unsubmitted()

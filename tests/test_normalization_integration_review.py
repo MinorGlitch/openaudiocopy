@@ -1,4 +1,4 @@
-"""Independent normalization integration checks across repair and saved evidence."""
+"""Independent normalization integration checks across repair and saved read results."""
 
 import json
 from functools import partial
@@ -12,6 +12,7 @@ from core.test_selected_extraction import read_wave
 from encoding.helpers import decode
 from fixtures.ctdb.repair.helpers import ORIGINAL
 from pytestqt.qtbot import QtBot
+from recovery.jobs import start_job
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.core.control import CancellationToken
@@ -99,9 +100,9 @@ def test_normalized_range_dialog_keeps_source_crc_separate(
 ) -> None:
     from core.test_selected_extraction import indexed_drive, interval
 
-    from openaudiocopy.core.jobs.runner import ExtractionJob
     from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
     from openaudiocopy.ui.engine_bridge import EngineBridge
+    from openaudiocopy.ui.extraction_context import ExtractionContext
     from openaudiocopy.ui.workflows.engine_extraction import EngineExtractionDialog
 
     drive = indexed_drive()
@@ -116,11 +117,11 @@ def test_normalized_range_dialog_keeps_source_crc_separate(
         selection=interval(3, 4),
         normalization=NormalizationSettings(enabled=True),
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     (read,) = result.file_passes
     assert read.source_digest and read.digest and read.source_digest != read.digest
     bridge = EngineBridge()
-    dialog = EngineExtractionDialog(plan, drive, bridge)
+    dialog = EngineExtractionDialog(plan, ExtractionContext(drive=drive), bridge)
     qtbot.addWidget(dialog)
     try:
         dialog._completed(result)
@@ -134,7 +135,8 @@ def test_normalized_range_dialog_keeps_source_crc_separate(
             read.digest.crc32 in message and "Output" in message for message in messages
         )
     finally:
-        bridge.encoders.close()
+        bridge.cancel()
+        qtbot.waitUntil(lambda: not bridge.busy)
         bridge.deleteLater()
 
 
@@ -146,7 +148,6 @@ def test_peak_grid_projects_source_measurement_without_replacing_excerpt_history
     from test_selected_extraction_ui import make_window
 
     from openaudiocopy.core.jobs.model import JobPhase
-    from openaudiocopy.core.jobs.runner import ExtractionJob
     from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 
     window = make_window(qtbot, tmp_path)
@@ -167,7 +168,7 @@ def test_peak_grid_projects_source_measurement_without_replacing_excerpt_history
     try:
         for track in window.controller.disc.tracks:
             track.peak = "12.3 %"
-        result = ExtractionJob(plan, drive, CancellationToken()).run()
+        result = start_job(plan, drive, CancellationToken())
         assert result.phase == JobPhase.COMPLETED
         window.controller._extraction_completed(result)
         for read_track in result.tracks:
@@ -195,7 +196,6 @@ def test_normalization_log_settings_and_measurement_order(
     from core.test_selected_extraction import indexed_drive
 
     from openaudiocopy.core.jobs.model import JobPhase
-    from openaudiocopy.core.jobs.runner import ExtractionJob
     from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
     from openaudiocopy.core.models.units import SampleFrameOffset
     from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
@@ -217,7 +217,7 @@ def test_normalization_log_settings_and_measurement_order(
         output_mode=mode,
         normalization=NormalizationSettings(enabled=True),
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED
     text = result_text(result)
     assert (

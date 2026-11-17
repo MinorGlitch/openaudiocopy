@@ -8,11 +8,11 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from recovery.jobs import start_job
 
 from openaudiocopy.application.cue_export import save_cue
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress, TrackStatus
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
 from openaudiocopy.core.models.disc import DiscLayout, DiscSession, DiscTrack
 from openaudiocopy.core.models.output import CueSheet, OutputMode
@@ -65,7 +65,7 @@ def test_later_image_cancel_preserves_only_the_first_complete_pair(
         if event.phase == phase and event.track_number == 2:
             token.cancel()
 
-    result = ExtractionJob(plan, drive, token, cancel_second).run()
+    result = start_job(plan, drive, token, cancel_second)
     assert result.phase == JobPhase.CANCELLED
     assert [track.status for track in result.tracks] == [
         TrackStatus.WRITTEN,
@@ -78,9 +78,14 @@ def test_later_image_cancel_preserves_only_the_first_complete_pair(
     assert result.tracks[1].output is None
     assert not result.tracks[1].output_checked
     assert result.outputs[0].path.is_file() and result.cue_sheets[0].is_file()
-    assert len(list(tmp_path.rglob("*.wav"))) == 1
-    assert len(list(tmp_path.rglob("*.cue"))) == 1
-    assert not list(tmp_path.rglob("*.pcm"))
+    assert tuple(plan.output_directory.rglob("*.wav")) == (result.outputs[0].path,)
+    assert tuple(plan.output_directory.rglob("*.cue")) == result.cue_sheets
+    assert not tuple(plan.output_directory.rglob("*.pcm"))
+    assert result.saved_audio is not None
+    assert set(tmp_path.rglob("*.pcm")) == {result.saved_audio.path}
+    assert all(
+        path.samefile(result.outputs[0].path) for path in tmp_path.rglob("*.wav")
+    )
 
     assert result.directory is not None
     manifest = json.loads((result.directory / "job.json").read_text())
@@ -120,7 +125,7 @@ def test_corrupted_later_image_fails_reread_and_retains_prior_complete_pair(
             destination.write_bytes(content)
 
     monkeypatch.setattr("openaudiocopy.outputs.audio.write_wave", corrupt_written_audio)
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.FAILED
     assert result.failure is not None
     assert result.failure.code == "output_integrity"
@@ -133,7 +138,9 @@ def test_corrupted_later_image_fails_reread_and_retains_prior_complete_pair(
     assert result.tracks[1].output is None
     assert not result.tracks[1].output_checked
     assert not list(tmp_path.rglob(damaged_name))
-    assert not list(tmp_path.rglob("*.pcm"))
+    assert not tuple(plan.output_directory.rglob("*.pcm"))
+    assert result.saved_audio is not None
+    assert set(tmp_path.rglob("*.pcm")) == {result.saved_audio.path}
 
 
 @pytest.mark.parametrize("offset", (-17, 0, 23))
@@ -158,8 +165,8 @@ def test_image_is_exact_concatenation_of_same_policy_track_outputs(
         settings,
         output_mode=OutputMode.IMAGE,
     )
-    tracks = ExtractionJob(tracks_plan, drive, CancellationToken()).run()
-    image = ExtractionJob(image_plan, drive, CancellationToken()).run()
+    tracks = start_job(tracks_plan, drive, CancellationToken())
+    image = start_job(image_plan, drive, CancellationToken())
     assert tracks.phase == image.phase == JobPhase.COMPLETED
     joined = b"".join(_pcm(output.path) for output in tracks.outputs)
     assert _pcm(image.outputs[0].path) == joined

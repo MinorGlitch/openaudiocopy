@@ -7,16 +7,19 @@ from pathlib import Path
 import pytest
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.encoding.replacement import ReplacementJournal
 from openaudiocopy.encoding.store import JobStore
-from openaudiocopy.outputs.replacement import Replacement, file_sha256
+from openaudiocopy.outputs.replacement import (
+    Replacement,
+    ReplacementJournal,
+    file_sha256,
+)
 
 CHILD = """
 import os, sys
 from pathlib import Path
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.encoding.store import JobStore
-from openaudiocopy.encoding.replacement import ReplacementJournal
+from openaudiocopy.outputs.replacement import ReplacementJournal
 store = JobStore(Path(sys.argv[1]))
 original = os.replace
 def interrupted(source, destination):
@@ -31,7 +34,7 @@ import os, sys
 from pathlib import Path
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.encoding.store import JobStore
-from openaudiocopy.encoding.replacement import ReplacementJournal
+from openaudiocopy.outputs.replacement import ReplacementJournal
 store = JobStore(Path(sys.argv[1]))
 operation, checkpoint = sys.argv[2:]
 original_link, original_replace = os.link, os.replace

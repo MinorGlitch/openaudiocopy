@@ -1,4 +1,4 @@
-"""Independent end-to-end probes for normalization evidence and failure handling."""
+"""Independent end-to-end probes for normalization measurements and failure handling."""
 
 import struct
 from pathlib import Path
@@ -15,6 +15,7 @@ from openaudiocopy.core.jobs.model import (
     PassComparison,
     PassStatus,
 )
+from openaudiocopy.core.jobs.progress import ExtractionProgress
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import MissingSamples
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
@@ -109,7 +110,9 @@ def test_skip_leaves_no_partial_normalized_file_and_preserves_progress(
         if not requested and event.phase == phase and event.track_number == 1:
             requested = control.skip_track((1, kind))
 
-    result = ExtractionJob(plan, drive, control, progress).run()
+    result = ExtractionJob(
+        plan, drive, control, ExtractionProgress(plan, progress)
+    ).run()
     assert requested and result.phase == JobPhase.COMPLETED, result.failure
     first = result.tracks[0].pass_result(kind)
     assert first and first.status == PassStatus.SKIPPED
@@ -145,7 +148,7 @@ def test_gain_output_failure_keeps_source_pass_and_never_publishes(
     assert not tuple(plan.output_directory.rglob("*.pcm"))
 
 
-def test_negative_offset_padding_remains_incomplete_evidence(tmp_path: Path) -> None:
+def test_negative_offset_padding_remains_incomplete_results(tmp_path: Path) -> None:
     raw = struct.pack("<hh", 100, -200) * 588
     layout = DiscLayout(
         "padding", (DiscTrack(1, SectorAddress(0), SectorAddress(1)),), SectorAddress(1)

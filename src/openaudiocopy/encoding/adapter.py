@@ -8,8 +8,10 @@ from typing import Protocol
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.codec import CodecValidation
 from openaudiocopy.core.models.encoding import (
+    AlacSettings,
     FlacSettings,
     Mp3Settings,
+    OpusSettings,
     OutputPreset,
     WaveSettings,
 )
@@ -72,4 +74,12 @@ def adapter_for(preset: OutputPreset) -> CodecAdapter:
         from .mp3 import Mp3Adapter
 
         return Mp3Adapter()
+    if isinstance(preset.settings, AlacSettings):
+        from .alac import AlacAdapter
+
+        return AlacAdapter()
+    if isinstance(preset.settings, OpusSettings):
+        from .opus import OpusAdapter
+
+        return OpusAdapter()
     raise EncoderError(f"Unsupported output codec: {preset.codec}")

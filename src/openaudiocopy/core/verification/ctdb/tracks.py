@@ -1,4 +1,4 @@
-"""CTDB track CRC evidence without guessing which track caused a disc mismatch."""
+"""CTDB track CRC matches without guessing which track caused a disc mismatch."""
 
 import zlib
 from dataclasses import replace
@@ -8,7 +8,7 @@ from openaudiocopy.core.models.verification import VerificationStatus
 
 from .crc import apply, shift_matrix
 from .disc import MAX_OFFSET, STRIDE_FRAMES, CTDBDisc
-from .model import CTDBDatabase, CTDBPassResult, CTDBTrackMatch, CTDBTrackResult
+from .model import CTDBDatabase, CTDBResult, CTDBTrackMatch, CTDBTrackResult
 
 # CUEToolsDB.GenerateLog searches this track-CRC offset interval after the
 # signature-established offset. TrackCRC uses CTDBCRC's first/last trimming.
@@ -48,9 +48,7 @@ class TrackCRCs:
         frames, remainder = divmod(len(pcm), 4)
         end = relative + frames
         if remainder or relative != self.position or end > self.disc.frames:
-            raise ValueError(
-                "CTDB track audio must be complete frames in canonical order"
-            )
+            raise ValueError("CTDB track audio must be complete frames in disc order")
         if not observed and frames:
             for index, (first, last) in enumerate(self.windows):
                 low = max(-MAX_OFFSET, relative - last + 1)
@@ -96,12 +94,12 @@ class TrackCRCs:
         )
 
 
-def match_tracks(
+def match_tracks[T: CTDBResult](
     audio: TrackCRCs | None,
     database: CTDBDatabase,
-    result: CTDBPassResult,
+    result: T,
     cancel: CancellationToken,
-) -> CTDBPassResult:
+) -> T:
     program = {match.entry_id: match for match in result.matches}
     established = {
         alignment.entry_id: alignment.offset_frames
@@ -169,14 +167,16 @@ def match_tracks(
                 )
         if matches:
             status = VerificationStatus.VERIFIED
-            detail = "Confirmed CTDB program or track checksum evidence"
+            detail = "CTDB program or track checksum matches with positive confidence"
         elif (
             unconfirmed
             or (audio is not None and not complete)
             or (audio is None and result.status == VerificationStatus.INCOMPLETE)
         ):
             status = VerificationStatus.INCOMPLETE
-            detail = "CTDB track coverage or positive-confidence evidence is incomplete"
+            detail = (
+                "CTDB track samples are missing or no confirmed reference is available"
+            )
         elif any(entry.track_crcs for entry in database.entries):
             status = VerificationStatus.MISMATCH
             detail = "No CTDB track checksum matches within the supported offset window"

@@ -6,6 +6,7 @@ from enum import StrEnum
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode, ReadSession
+from openaudiocopy.core.extraction.edges import BoundaryReader
 from openaudiocopy.core.extraction.samples import ZERO_CORRECTION, read_samples
 from openaudiocopy.core.extraction.secure.reader import SecureReader
 from openaudiocopy.core.extraction.sequential import ShortReadError
@@ -53,8 +54,10 @@ def analyze_gaps(
     *,
     correction: SampleFrameOffset = ZERO_CORRECTION,
     secure: SecureSettings | None = None,
+    overread: bool = False,
     block_sectors: SectorCount = DEFAULT_BLOCK_SECTORS,
     progress: Callable[[GapProgress], None] | None = None,
+    track_numbers: tuple[int, ...] | None = None,
 ) -> tuple[GapResult, ...]:
     if (
         type(correction) is not int
@@ -71,7 +74,9 @@ def analyze_gaps(
     results = []
     for track in layout.tracks:
         cancel.check()
-        if track.kind != TrackKind.AUDIO:
+        if track.kind != TrackKind.AUDIO or (
+            track_numbers is not None and track.number not in track_numbers
+        ):
             continue
         if not track.pregap_known:
             results.append(
@@ -118,6 +123,7 @@ def analyze_gaps(
                 available=available,
                 correction=correction,
                 secure=secure,
+                overread=overread,
                 block_sectors=block_sectors,
                 progress=progress,
             )
@@ -137,6 +143,7 @@ def _measure_gap(
     available: SampleRange,
     correction: SampleFrameOffset,
     secure: SecureSettings | None,
+    overread: bool,
     block_sectors: SectorCount,
     progress: Callable[[GapProgress], None] | None,
 ) -> GapResult:
@@ -144,8 +151,16 @@ def _measure_gap(
     reason = ""
     try:
         reader: ReadSession = session
+        if overread:
+            boundary = BoundaryReader(session, available)
+            boundary.prepare(
+                extent.shifted(correction),
+                cancel,
+                c2=secure is not None and secure.use_c2,
+            )
+            reader, available = boundary, boundary.available
         if secure is not None:
-            reader = SecureReader(session, drive, available, secure)
+            reader = SecureReader(reader, drive, available, secure)
         for block in read_samples(
             reader,
             extent,
@@ -173,6 +188,7 @@ def _measure_gap(
             DeviceErrorCode.TIMEOUT,
             DeviceErrorCode.UNRESOLVED,
             DeviceErrorCode.OUT_OF_RANGE,
+            DeviceErrorCode.UNSUPPORTED,
         ):
             raise
         reason = str(error)

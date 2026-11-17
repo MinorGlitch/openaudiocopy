@@ -1,0 +1,322 @@
+#include "writer.hpp"
+#include "macos_cf.hpp"
+#include <DiscRecording/DiscRecording.h>
+#include <IOKit/IOKitLib.h>
+#include <algorithm>
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+
+namespace oac {
+namespace {
+class IOObject {
+public:
+    io_object_t value;
+    explicit IOObject(io_object_t object) : value(object) {}
+    ~IOObject() { if (value) IOObjectRelease(value); }
+    IOObject(const IOObject&) = delete;
+};
+
+std::uint64_t registry_id(io_registry_entry_t entry) {
+    std::uint64_t value = 0;
+    if (IORegistryEntryGetRegistryEntryID(entry, &value) != KERN_SUCCESS || !value)
+        throw std::runtime_error("Cannot identify the optical device");
+    return value;
+}
+
+std::string device_id(DRDeviceRef device) {
+    CF<CFDictionaryRef> info(DRDeviceCopyInfo(device));
+    auto path = utf8(get(info, kDRDeviceIORegistryEntryPathKey));
+    IOObject entry(IORegistryEntryFromPath(kIOMainPortDefault, path.c_str()));
+    if (!entry.value) throw std::runtime_error("Optical device disconnected");
+    // DiscRecording exposes the same Type05 drive entry used by our reader.
+    return "macos:" + std::to_string(registry_id(entry.value));
+}
+
+CF<DRDeviceRef> open_device(const std::string& identifier) {
+    if (identifier.rfind("macos:", 0) != 0) throw std::runtime_error("Invalid recorder identity");
+    auto decimal = identifier.substr(6);
+    if (decimal.empty() || decimal.find_first_not_of("0123456789") != std::string::npos)
+        throw std::runtime_error("Invalid recorder identity");
+    IOObject entry(IOServiceGetMatchingService(kIOMainPortDefault,
+        IORegistryEntryIDMatching(std::stoull(decimal))));
+    if (!entry.value) throw std::runtime_error("Optical device disconnected");
+    io_string_t path;
+    if (IORegistryEntryGetPath(entry.value, kIOServicePlane, path) != KERN_SUCCESS)
+        throw std::runtime_error("Cannot locate the optical device");
+    return CF<DRDeviceRef>(DRDeviceCopyDeviceForIORegistryEntryPath(string(path)));
+}
+
+std::string media_generation(DRDeviceRef device) {
+    CF<CFDictionaryRef> info(DRDeviceCopyInfo(device));
+    auto path = utf8(get(info, kDRDeviceIORegistryEntryPathKey));
+    IOObject root(IORegistryEntryFromPath(kIOMainPortDefault, path.c_str()));
+    io_iterator_t iterator = 0;
+    if (!root.value || IORegistryEntryCreateIterator(root.value, kIOServicePlane,
+            kIORegistryIterateRecursively, &iterator) != KERN_SUCCESS)
+        throw std::runtime_error("Cannot identify the inserted disc");
+    IOObject children(iterator);
+    std::string generation;
+    while (auto child = IOIteratorNext(iterator)) {
+        IOObject item(child);
+        if (IOObjectConformsTo(child, "IOCDMedia")) {
+            if (!generation.empty()) throw std::runtime_error("Ambiguous inserted disc");
+            generation = std::to_string(registry_id(child));
+        }
+    }
+    if (generation.empty()) throw std::runtime_error("Insert a CD");
+    return generation;
+}
+
+Json recorder(DRDeviceRef device) {
+    CF<CFDictionaryRef> info(DRDeviceCopyInfo(device));
+    return {{"identifier", device_id(device)},
+        {"name", utf8(get(info, kDRDeviceVendorNameKey)) + " " + utf8(get(info, kDRDeviceProductNameKey))}};
+}
+
+Json inspect(DRDeviceRef device) {
+    CF<CFDictionaryRef> info(DRDeviceCopyInfo(device));
+    CF<CFDictionaryRef> status(DRDeviceCopyStatus(device));
+    auto media = dictionary(get(status, kDRDeviceMediaInfoKey));
+    auto caps = dictionary(get(info, kDRDeviceWriteCapabilitiesKey));
+    auto type = get(media, kDRDeviceMediaTypeKey);
+    std::string kind = "Other";
+    if (type && CFEqual(type, kDRDeviceMediaTypeCDROM)) kind = "CD-ROM";
+    else if (type && CFEqual(type, kDRDeviceMediaTypeCDR)) kind = "CD-R";
+    else if (type && CFEqual(type, kDRDeviceMediaTypeCDRW)) kind = "CD-RW";
+    Json speeds = Json::array();
+    auto speed_list = get(status, kDRDeviceBurnSpeedsKey);
+    if (speed_list && CFGetTypeID(speed_list) == CFArrayGetTypeID()) {
+        auto array = static_cast<CFArrayRef>(speed_list);
+        for (CFIndex i = 0; i < CFArrayGetCount(array); ++i) {
+            auto value = static_cast<int>(numeric(CFArrayGetValueAtIndex(array, i)));
+            if (value > 0) speeds.push_back(value);
+        }
+    }
+    return {{"recorder", recorder(device)}, {"generation", media_generation(device)},
+        {"kind", kind}, {"blank", yes(media, kDRDeviceMediaIsBlankKey)},
+        {"erasable", yes(media, kDRDeviceMediaIsErasableKey)},
+        {"capacity", static_cast<std::int64_t>(numeric(get(media, kDRDeviceMediaBlocksFreeKey)))},
+        {"speeds", speeds}, {"capabilities", {
+            {"cd_text", yes(caps, kDRDeviceCanWriteCDTextKey)},
+            {"codes", yes(caps, kDRDeviceCanWriteISRCKey)},
+            {"indices", yes(caps, kDRDeviceCanWriteIndexPointsKey)},
+            {"recorded_pregaps", yes(caps, kDRDeviceCanWriteCDSAOKey)},
+            {"negative_prefix", false}, {"simulation", yes(caps, kDRDeviceCanTestWriteCDKey)}}}};
+}
+
+struct Exclusive {
+    DRDeviceRef device;
+    explicit Exclusive(DRDeviceRef value) : device(value) {
+        status_check(DRDeviceAcquireExclusiveAccess(device), "Exclusive recorder access");
+    }
+    ~Exclusive() { DRDeviceReleaseExclusiveAccess(device); }
+};
+
+struct Audio {
+    PcmFile source;
+    Track track;
+    std::mutex mutex;
+    std::string error;
+    Audio(const Plan& plan, const Track& value) : source(plan), track(value) {}
+};
+std::unordered_map<DRTrackRef, std::unique_ptr<Audio>> audio;
+
+OSStatus produce(DRTrackRef track, DRTrackMessage message, void* parameter) {
+    auto found = audio.find(track);
+    if (found == audio.end()) return kDRFunctionNotSupportedErr;
+    auto& data = *found->second;
+    std::lock_guard<std::mutex> guard(data.mutex);
+    try {
+        if (message == kDRTrackMessagePreBurn || message == kDRTrackMessagePostBurn) return noErr;
+        if (message == kDRTrackMessageEstimateLength) {
+            *static_cast<UInt64*>(parameter) = data.track.end - data.track.index_one;
+            return noErr;
+        }
+        if (message != kDRTrackMessageProduceData && message != kDRTrackMessageProducePreGap)
+            return kDRFunctionNotSupportedErr;
+        auto& output = *static_cast<DRTrackProductionInfo*>(parameter);
+        output.actCount = 0;
+        const bool pregap = message == kDRTrackMessageProducePreGap;
+        auto start = pregap ? data.track.start : data.track.index_one;
+        auto end = pregap ? data.track.index_one : data.track.end;
+        auto length = static_cast<std::uint64_t>((end - start) * 2352);
+        if (output.blockSize != 2352 || output.requestedAddress > length ||
+            output.requestedAddress % 2352)
+            throw std::runtime_error("Unexpected audio request from DiscRecording");
+        // reqCount is buffer capacity, not a sector-aligned transfer length.
+        // DiscRecording's own production test supplies 131072-byte buffers.
+        const auto capacity = output.reqCount - output.reqCount % 2352;
+        if (output.requestedAddress < length && (!capacity || !output.buffer))
+            throw std::runtime_error("DiscRecording supplied no room for an audio sector");
+        auto count = static_cast<UInt32>(std::min<std::uint64_t>(capacity, length - output.requestedAddress));
+        if (count) data.source.read((start + 150) * 2352 + output.requestedAddress,
+            static_cast<char*>(output.buffer), count);
+        output.actCount = count;
+        if (output.requestedAddress + count == length) output.flags |= kDRFlagNoMoreData;
+        return noErr;
+    } catch (const std::exception& error) {
+        data.error = error.what();
+        return kDRInternalErr;
+    }
+}
+
+void add_text(DRCDTextBlockRef block, CFIndex track, CFStringRef key, const std::string& value) {
+    auto original = string(value);
+    DRCDTextBlockSetValue(block, track, key, original);
+    auto saved = DRCDTextBlockGetValue(block, track, key);
+    if (!saved || !CFEqual(original, saved))
+        throw std::runtime_error("CD-Text contains characters outside ISO-8859-1");
+}
+
+CF<DRCDTextBlockRef> cd_text(const Plan& plan) {
+    CF<DRCDTextBlockRef> block(DRCDTextBlockCreate(CFSTR(""), kCFStringEncodingISOLatin1));
+    add_text(block, 0, kDRCDTextTitleKey, plan.title);
+    add_text(block, 0, kDRCDTextPerformerKey, plan.performer);
+    add_text(block, 0, kDRCDTextComposerKey, plan.composer);
+    add_text(block, 0, kDRCDTextMCNISRCKey, plan.catalog);
+    for (const auto& track : plan.tracks) {
+        add_text(block, track.number, kDRCDTextTitleKey, track.title);
+        add_text(block, track.number, kDRCDTextPerformerKey, track.performer);
+        add_text(block, track.number, kDRCDTextComposerKey, track.composer);
+        add_text(block, track.number, kDRCDTextMCNISRCKey, track.isrc);
+    }
+    if (DRCDTextBlockFlatten(block)) throw std::runtime_error("The project's CD-Text is too large for a CD");
+    return block;
+}
+
+std::string failure(CFDictionaryRef status) {
+    CF<CFStringRef> description(CFCopyDescription(status));
+    return "DiscRecording failed: " + utf8(description);
+}
+
+void wait_burn(DRBurnRef burn) {
+    bool abort_sent = false;
+    for (;;) {
+        CF<CFDictionaryRef> status(DRBurnCopyStatus(burn));
+        auto state = get(status, kDRStatusStateKey);
+        if (state && CFEqual(state, kDRStatusStateDone)) return;
+        if (state && CFEqual(state, kDRStatusStateFailed)) {
+            if (abort_sent) throw Cancelled();
+            for (const auto& item : audio) {
+                std::lock_guard<std::mutex> guard(item.second->mutex);
+                if (!item.second->error.empty()) throw std::runtime_error(item.second->error);
+            }
+            throw std::runtime_error(failure(status));
+        }
+        if (cancelled.load() && !abort_sent) { DRBurnAbort(burn); abort_sent = true; }
+        auto stage = abort_sent ? "Cancelling" :
+            state && CFEqual(state, kDRStatusStateTrackWrite) ? "Writing" : "Finishing disc";
+        progress(stage, static_cast<int>(numeric(get(status, kDRStatusPercentCompleteKey)) * 10000),
+            10000, static_cast<int>(numeric(get(status, kDRStatusCurrentTrackKey))));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+}
+} // namespace
+
+Json platform_discover() {
+    CF<CFArrayRef> devices(DRCopyDeviceArray());
+    Json result = Json::array();
+    for (CFIndex i = 0; i < CFArrayGetCount(devices); ++i) {
+        auto device = static_cast<DRDeviceRef>(const_cast<void*>(CFArrayGetValueAtIndex(devices, i)));
+        CF<CFDictionaryRef> info(DRDeviceCopyInfo(device));
+        if (yes(dictionary(get(info, kDRDeviceWriteCapabilitiesKey)), kDRDeviceCanWriteCDSAOKey))
+            result.push_back(recorder(device));
+    }
+    return result;
+}
+
+Json platform_inspect(const std::string& identifier) {
+    auto device = open_device(identifier);
+    return inspect(device);
+}
+
+void platform_validate(const Plan& plan) {
+    if (plan.has_text()) cd_text(plan);
+}
+
+std::string platform_write(const Json& request, const Plan& plan) {
+    auto device = open_device(text(request, "device"));
+    Exclusive ownership(device);
+    check_media(inspect(device), request, &plan);
+    CF<DRBurnRef> burn(DRBurnCreate(device));
+    auto props = properties();
+    CFDictionarySetValue(props, kDRBurnStrategyKey, kDRBurnStrategyCDSAO);
+    CFDictionarySetValue(props, kDRBurnStrategyIsRequiredKey, kCFBooleanTrue);
+    CFDictionarySetValue(props, kDRBurnAppendableKey, kCFBooleanFalse);
+    CFDictionarySetValue(props, kDRBurnOverwriteDiscKey, kCFBooleanFalse);
+    CFDictionarySetValue(props, kDRBurnVerifyDiscKey, kCFBooleanFalse);
+    CFDictionarySetValue(props, kDRSynchronousBehaviorKey, kCFBooleanFalse);
+    CFDictionarySetValue(props, kDRBurnCompletionActionKey, kDRBurnCompletionActionMount);
+    CFDictionarySetValue(props, kDRBurnFailureActionKey, kDRBurnFailureActionNone);
+    CFDictionarySetValue(props, kDRBurnTestingKey, request.at("simulate").get<bool>() ? kCFBooleanTrue : kCFBooleanFalse);
+    CFDictionarySetValue(props, kDRBurnUnderrunProtectionKey, kCFBooleanTrue);
+    auto speed = integer(request, "speed_kbps", 0, 1000000);
+    if (speed) set_number(props, kDRBurnRequestedSpeedKey, speed);
+    set_data(props, kDRMediaCatalogNumberKey, plan.catalog);
+    if (plan.has_text()) {
+        auto block = cd_text(plan);
+        const void* item = block.get();
+        CF<CFArrayRef> blocks(CFArrayCreate(nullptr, &item, 1, &kCFTypeArrayCallBacks));
+        CFDictionarySetValue(props, kDRCDTextKey, blocks);
+    }
+    DRBurnSetProperties(burn, props);
+
+    CF<CFMutableArrayRef> tracks(CFArrayCreateMutable(nullptr, 0, &kCFTypeArrayCallBacks));
+    struct Clear { ~Clear() { audio.clear(); } } clear;
+    for (const auto& track : plan.tracks) {
+        auto p = properties();
+        set_number(p, kDRTrackLengthKey, track.end - track.index_one);
+        set_number(p, kDRBlockSizeKey, kDRBlockSizeAudio);
+        set_number(p, kDRBlockTypeKey, kDRBlockTypeAudio);
+        set_number(p, kDRDataFormKey, kDRDataFormAudio);
+        set_number(p, kDRSessionFormatKey, kDRSessionFormatAudio);
+        set_number(p, kDRTrackModeKey, kDRTrackModeAudio);
+        set_number(p, kDRPreGapLengthKey, track.index_one - track.start);
+        CFDictionarySetValue(p, kDRPreGapIsRequiredKey, kCFBooleanTrue);
+        CFDictionarySetValue(p, kDRAudioPreEmphasisKey, track.emphasis ? kCFBooleanTrue : kCFBooleanFalse);
+        CFDictionarySetValue(p, kDRAudioFourChannelKey, kCFBooleanFalse);
+        CFDictionarySetValue(p, kDRSerialCopyManagementStateKey,
+            track.copy ? kDRSCMSCopyrightFree : kDRSCMSCopyrightProtectedCopy);
+        CFDictionarySetValue(p, kDRVerificationTypeKey, kDRVerificationTypeNone);
+        set_data(p, kDRTrackISRCKey, track.isrc);
+        CF<CFMutableArrayRef> indices(CFArrayCreateMutable(nullptr, 0, &kCFTypeArrayCallBacks));
+        for (auto position : track.indices) {
+            auto value = number(position - track.index_one);
+            CFArrayAppendValue(indices, value);
+        }
+        if (!track.indices.empty()) CFDictionarySetValue(p, kDRIndexPointsKey, indices);
+        CF<DRTrackRef> native(DRTrackCreate(p, produce));
+        audio.emplace(native, std::make_unique<Audio>(plan, track));
+        CFArrayAppendValue(tracks, native);
+    }
+    check_cancel();
+    status_check(DRBurnWriteLayout(burn, tracks), "Starting disc writing");
+    wait_burn(burn);
+    return completed_generation([&] { return media_generation(device); });
+}
+
+void platform_erase(const Json& request) {
+    auto device = open_device(text(request, "device"));
+    Exclusive ownership(device);
+    check_media(inspect(device), request, nullptr);
+    CF<DREraseRef> erase(DREraseCreate(device));
+    auto props = properties();
+    CFDictionarySetValue(props, kDREraseTypeKey, kDREraseTypeComplete);
+    DREraseSetProperties(erase, props);
+    check_cancel();
+    status_check(DREraseStart(erase), "Starting CD-RW erasure");
+    // DiscRecording exposes no erase-abort API. Keep ownership until it settles,
+    // even if the parent closes, rather than killing a physical erase halfway.
+    for (;;) {
+        CF<CFDictionaryRef> status(DREraseCopyStatus(erase));
+        auto state = get(status, kDRStatusStateKey);
+        if (state && CFEqual(state, kDRStatusStateDone)) return;
+        if (state && CFEqual(state, kDRStatusStateFailed)) throw std::runtime_error(failure(status));
+        progress("Erasing", static_cast<int>(numeric(get(status, kDRStatusPercentCompleteKey)) * 10000), 10000);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+}
+} // namespace oac

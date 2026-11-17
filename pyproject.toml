@@ -12,22 +12,41 @@ dependencies = [
     "openaudiocopy-sqlce==0.3.1.post1",
     "openaudiocopy-flac==1.5.0.post1",
     "openaudiocopy-mp3==0.1.0",
+    "openaudiocopy-alac==0.1.0",
+    "openaudiocopy-opus==0.1.0",
     "openaudiocopy-kernels==0.1.0",
+    "openaudiocopy-writer==0.1.0",
+    "openaudiocopy-optical==0.1.0; sys_platform == 'darwin'",
     "psutil>=7.2.2",
     "httpx>=0.28.1,<1",
     "pillow>=13.0.0",
     "packaging>=26.3",
     "mutagen>=1.47,<2",
+    "soxr>=1.0,<2",
+    "numpy>=2.3,<3",
 ]
 
 [tool.uv.workspace]
-members = ["vendor/sqlce", "vendor/flac-runtime", "native/audio-kernels", "vendor/mp3-runtime"]
+members = [
+    "vendor/sqlce",
+    "vendor/flac-runtime",
+    "native/audio-kernels",
+    "native/disc-writer",
+    "native/optical-access",
+    "vendor/mp3-runtime",
+    "vendor/alac-runtime",
+    "vendor/opus-runtime",
+]
 
 [tool.uv.sources]
 openaudiocopy-sqlce = { workspace = true }
 openaudiocopy-flac = { workspace = true }
 openaudiocopy-mp3 = { workspace = true }
+openaudiocopy-alac = { workspace = true }
+openaudiocopy-opus = { workspace = true }
 openaudiocopy-kernels = { workspace = true }
+openaudiocopy-writer = { workspace = true }
+openaudiocopy-optical = { workspace = true }
 
 [project.scripts]
 openaudiocopy = "openaudiocopy.app:main"
@@ -64,7 +83,7 @@ skip-magic-trailing-comma = false
 
 [tool.pyrefly]
 project-includes = ["src/**/*.py", "tests/**/*.py", "scripts/**/*.py"]
-search-path = ["src", "tests", "scripts"]
+search-path = ["src", "tests", "scripts", "native/optical-access/python"]
 python-version = "3.14"
 
 [tool.pytest.ini_options]

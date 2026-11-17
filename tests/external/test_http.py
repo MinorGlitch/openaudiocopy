@@ -63,14 +63,14 @@ def server() -> Iterator[str]:
 def test_http_status_and_redirect_policy(server: str) -> None:
     transport = HttpxTransport()
     assert (
-        transport.get(Request(server + "/ok", 100), CancellationToken()).body == b"abc"
+        transport.send(Request(server + "/ok", 100), CancellationToken()).body == b"abc"
     )
     assert (
-        transport.get(Request(server + "/absent", 100), CancellationToken()).status
+        transport.send(Request(server + "/absent", 100), CancellationToken()).status
         == 404
     )
     assert (
-        transport.get(Request(server + "/redirect", 100), CancellationToken()).status
+        transport.send(Request(server + "/redirect", 100), CancellationToken()).status
         == 302
     )
 
@@ -78,15 +78,15 @@ def test_http_status_and_redirect_policy(server: str) -> None:
 @pytest.mark.parametrize("endpoint", ["/too-large", "/truncated", "/gzip"])
 def test_http_rejects_unusable_bodies(server: str, endpoint: str) -> None:
     with pytest.raises(TransportError):
-        HttpxTransport().get(Request(server + endpoint, 10), CancellationToken())
+        HttpxTransport().send(Request(server + endpoint, 10), CancellationToken())
 
 
 def test_streaming_body_limit_and_total_deadline(server: str) -> None:
     with pytest.raises(TransportError):
-        HttpxTransport().get(Request(server + "/drip", 2), CancellationToken())
+        HttpxTransport().send(Request(server + "/drip", 2), CancellationToken())
     start = time.monotonic()
     with pytest.raises(TransportError):
-        HttpxTransport().get(
+        HttpxTransport().send(
             Request(server + "/drip", 100, timeout=0.25), CancellationToken()
         )
     assert time.monotonic() - start < 1
@@ -100,7 +100,7 @@ def test_cancellation_interrupts_headers_and_body(server: str, endpoint: str) ->
     start = time.monotonic()
     try:
         with pytest.raises(JobCancelled):
-            HttpxTransport().get(Request(server + endpoint, 100), cancel)
+            HttpxTransport().send(Request(server + endpoint, 100), cancel)
         assert time.monotonic() - start < 0.8
     finally:
         timer.join()

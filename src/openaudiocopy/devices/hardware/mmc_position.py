@@ -97,6 +97,7 @@ def decode_current_position(data: bytes) -> CurrentPosition:
         absolute=SectorAddress(int.from_bytes(data[8:12], "big", signed=True)),
         relative=relative,
         kind=TrackKind.DATA if data[5] & 4 else TrackKind.AUDIO,
+        pre_emphasis=bool(data[5] & 1),
     )
     return CurrentPosition(position=position, audio_status=data[1])
 
@@ -123,7 +124,7 @@ def _poll_positions(
             )
         samples.append(response.position)
         # Completion may describe the previous PLAY, even after a new command.
-        # Collect within the fixed budget instead of treating status as proof
+        # Collect within the fixed budget instead of treating status as confirmation
         # that the current position window has finished.
         if time.monotonic() >= deadline:
             break

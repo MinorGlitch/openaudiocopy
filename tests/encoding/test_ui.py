@@ -29,7 +29,7 @@ def test_output_presets_stage_edits_and_selected_executable(
     qtbot.addWidget(cancelled)
     page = cancelled.pages["Output Presets"]
     assert isinstance(page, OutputPresetsPage)
-    page.level.setValue(8)
+    page.codec_options.level.setValue(8)
     cancelled.reject()
     assert preferences.output_presets == original
 
@@ -38,7 +38,7 @@ def test_output_presets_stage_edits_and_selected_executable(
     page = accepted.pages["Output Presets"]
     assert isinstance(page, OutputPresetsPage)
     page.name.setText("My archive")
-    page.level.setValue(8)
+    page.codec_options.level.setValue(8)
     page.enabled.setChecked(False)
     monkeypatch.setattr(
         QFileDialog, "getOpenFileName", lambda *_args: ("/my encoder", "")
@@ -46,7 +46,7 @@ def test_output_presets_stage_edits_and_selected_executable(
     page._browse()
     page._add()
     page.name.setText("Quick copy")
-    page.level.setValue(0)
+    page.codec_options.level.setValue(0)
     accepted.accept()
     saved = load_profile(tmp_path / "current.cfg").outputs
     assert saved[0].name == "My archive" and not saved[0].enabled
@@ -107,5 +107,9 @@ def test_compressed_commands_run_real_pipeline(
     assert result.outputs and all(
         item.path.suffix == ".flac" for item in result.outputs
     )
-    assert not result.retained_audio and window.controller.engine.encoders.snapshots()
+    assert not result.retained_audio
+    assert result.encodings and all(item.validation for item in result.encodings)
+    tasks = window.controller.workspaces.current.extractions
+    assert tasks is not None and not tasks.store.has_pending()
+    assert tasks.store.load(result.job_id).result == result
     qtbot.waitUntil(lambda: not window.controller.engine.busy)

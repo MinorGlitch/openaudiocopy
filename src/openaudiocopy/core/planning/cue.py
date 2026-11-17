@@ -116,6 +116,8 @@ def plan_cue(
             if enabled
         )
         tags = _cue_tags(track.tags, include_text=include_text)
+        if source.emphasis.status.value in ("unknown", "conflict"):
+            tags += (("PRE_EMPHASIS", source.emphasis.status.value),)
         if include_text and track.composer:
             tags = edit_tag_fields(tags, {"COMPOSER": track.composer})
 

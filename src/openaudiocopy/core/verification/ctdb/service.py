@@ -37,7 +37,9 @@ class CTDBVerifier:
         path: Path | None = None,
     ) -> None:
         self._results = {
-            kind: CTDBPassResult(kind, VerificationStatus.NOT_RUN, "CTDB is disabled")
+            kind: CTDBPassResult(
+                kind=kind, status=VerificationStatus.NOT_RUN, detail="CTDB is disabled"
+            )
             for kind in passes
         }
         self._audio: dict[ReadPass, CTDBAccumulator] = {}
@@ -199,7 +201,7 @@ class CTDBVerifier:
         *,
         budget: LocalizationBudget = DEFAULT_LOCALIZATION_BUDGET,
     ) -> None:
-        """Add read-only parity evidence after the read passes have finished."""
+        """Add parity comparison results after the read passes have finished."""
         if self._database is None:
             return
         pending = {
@@ -241,7 +243,7 @@ class CTDBVerifier:
         """Retain audio when a confirmed reference has an observed candidate window.
 
         Incomplete verification can mean only some comparison offsets lack audio.
-        Repair assessment must still prove alignment, every syndrome and the CRC
+        Repair assessment must still verify alignment, every syndrome and the CRC
         at its chosen offset before any output can be changed.
         """
         if (

@@ -28,14 +28,14 @@ def test_online_ctdb_runs_from_extraction_and_exports_same_log(
     controller.settings.update({"drive/offset/accuraterip": False})
     transport = Transport(Response(200, response()))
     controller.resources.transport = transport
-    controller.engine.ctdb_provider = CTDBProvider(controller.resources)
+    controller.ctdb = CTDBProvider(controller.resources)
     dialog = controller.start_extraction(
         tmp_path, operation=ExtractionOperation.TEST_COPY
     )
     assert dialog.plan.settings.use_ctdb
-    assert dialog.mode == FetchMode.OFFLINE
+    assert dialog.context.mode == FetchMode.OFFLINE
     # This test explicitly supplies a closed fake transport for online lookup.
-    dialog.mode = FetchMode.ONLINE
+    dialog.context = replace(dialog.context, mode=FetchMode.ONLINE)
     dialog.start()
     qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=15000)
     result = dialog.job_result
@@ -65,14 +65,14 @@ def test_local_response_precedes_network_and_disabled_ctdb_does_not_read_it(
     controller.settings.update({"drive/offset/accuraterip": False})
     transport = Transport(Response(503, b""))
     controller.resources.transport = transport
-    controller.engine.ctdb_provider = CTDBProvider(controller.resources)
+    controller.ctdb = CTDBProvider(controller.resources)
     path = tmp_path / "ctdb.xml"
     path.write_bytes(response())
     original = controller._plan_output
     plan = replace(original(tmp_path), ctdb_file=path)
     monkeypatch.setattr(controller, "_plan_output", lambda *_args, **_kwargs: plan)
     dialog = controller.start_extraction(tmp_path)
-    dialog.mode = FetchMode.ONLINE
+    dialog.context = replace(dialog.context, mode=FetchMode.ONLINE)
     dialog.start()
     qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=15000)
     assert (

@@ -1,16 +1,28 @@
-"""UI-thread orchestration. Source and output workers settle before any handoff."""
+"""Coordinate playback on the UI thread; stop both workers before releasing a source."""
 
+import time
 from collections.abc import Callable
 from threading import Thread
 
+from openaudiocopy_kernels import pcm_gain
 from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
+from openaudiocopy.core.loudness.model import GainMode
+from openaudiocopy.core.loudness.tags import playback_gain
+from openaudiocopy.core.models.encoding import AudioTags
 from openaudiocopy.core.playback.buffer import PcmBuffer
+from openaudiocopy.core.playback.emphasis import stream_audible
 from openaudiocopy.core.playback.model import PlaybackState, Playlist
 from openaudiocopy.core.playback.output import PcmOutput
-from openaudiocopy.core.playback.source import PlaybackSource
+from openaudiocopy.core.playback.source import (
+    DeferredPlaybackSource,
+    EmphasisPlaybackSource,
+    PlaybackSource,
+    TaggedPlaybackSource,
+)
 
+from .output_status import LatestOutputStatus
 from .output_worker import OutputRun, OutputWorker
 
 
@@ -26,8 +38,12 @@ def qt_output() -> PcmOutput:
 
 class PlaybackService(QObject):
     changed = Signal()
+    position_changed = Signal()
     error = Signal(str)
     idle = Signal()
+    volume_changed = Signal(float)
+    device_changed = Signal(str)
+    gain_mode_changed = Signal(str)
     _start_output = Signal(object)
     _volume = Signal(float)
 
@@ -39,17 +55,23 @@ class PlaybackService(QObject):
     ) -> None:
         super().__init__(parent)
         self.state = PlaybackState.STOPPED
-        self.position = 0
+        self._position = 0
+        self._status = LatestOutputStatus()
+        self._reported_position = 0
         self.playlist: Playlist | None = None
         self.source: PlaybackSource | None = None
         self.device_id = ""
-        self.volume = 0.25
+        self.volume = 1.0
+        self.gain_mode = GainMode.OFF
+        self._tags: AudioTags | None = None
         self._generation = 0
         self._base = 0
         self._cancel = CancellationToken()
         self._reader: Thread | None = None
         self._output_done = True
-        self._pending: tuple[PlaybackSource, Playlist, int] | None = None
+        self._pending: tuple[PlaybackSource, Playlist, int, AudioTags | None] | None = (
+            None
+        )
         self._target = PlaybackState.STOPPED
         self._error = ""
         self._closing = False
@@ -61,18 +83,34 @@ class PlaybackService(QObject):
         self._thread.finished.connect(self._worker.deleteLater)
         self._start_output.connect(self._worker.start)
         self._volume.connect(self._worker.set_volume)
-        self._worker.progress.connect(self._progress)
         self._worker.ended.connect(self._ended)
         self._timer = QTimer(self)
-        self._timer.setInterval(10)
+        self._timer.setInterval(33)
         self._timer.timeout.connect(self._settle)
 
     @property
     def busy(self) -> bool:
         return self._reader is not None or not self._output_done
 
+    @property
+    def position(self) -> int:
+        return self.current_position()
+
+    def current_position(self) -> int:
+        """Processed-audio position with bounded display interpolation."""
+        if self._output_done or self._cancel.cancelled:
+            return self._position
+        current = self._base + self._status.read().position(time.monotonic())
+        current = min(current, self.playlist.frames) if self.playlist else current
+        return current
+
     def play(
-        self, source: PlaybackSource, playlist: Playlist, position: int = 0
+        self,
+        source: PlaybackSource,
+        playlist: Playlist,
+        position: int = 0,
+        *,
+        tags: AudioTags | None = None,
     ) -> None:
         if self._closing:
             return
@@ -80,10 +118,11 @@ class PlaybackService(QObject):
         if position == playlist.frames:
             self.stop()
             return
-        self._pending = (source, playlist, position)
+        self._pending = (source, playlist, position, tags)
         self._interrupt(PlaybackState.BUFFERING)
 
     def _interrupt(self, target: PlaybackState) -> None:
+        self._position = self.current_position()
         self._target = target
         self._cancel.cancel()
         self.state = PlaybackState.STOPPING if self.busy else target
@@ -94,7 +133,7 @@ class PlaybackService(QObject):
     def pause(self) -> None:
         if self.state == PlaybackState.PAUSED:
             if self.source is not None and self.playlist is not None:
-                self.play(self.source, self.playlist, self.position)
+                self.play(self.source, self.playlist, self.position, tags=self._tags)
             return
         self._pending = None
         self._interrupt(PlaybackState.PAUSED)
@@ -113,19 +152,39 @@ class PlaybackService(QObject):
             # Consecutive seeks still replace a pending playback request.
             return
         if self.state == PlaybackState.PAUSED:
-            self.position = max(0, min(position, self.playlist.frames))
-            self.changed.emit()
+            self._position = max(0, min(position, self.playlist.frames))
+            self.position_changed.emit()
         else:
-            self.play(self.source, self.playlist, position)
+            self.play(self.source, self.playlist, position, tags=self._tags)
+
+    def set_gain_mode(self, value: str) -> None:
+        mode = GainMode(value)
+        if self.gain_mode == mode:
+            return
+        self.gain_mode = mode
+        self.gain_mode_changed.emit(mode.value)
+        if self.busy and self._pending is None:
+            self.seek(self.current_position())
 
     def set_volume(self, value: float) -> None:
-        self.volume = max(0.0, min(value, 1.0))
+        volume = max(0.0, min(value, 1.0))
+        if volume == self.volume:
+            return
+        self.volume = volume
         self._volume.emit(self.volume)
+        self.volume_changed.emit(self.volume)
+
+    def current_levels(self) -> tuple[float, float]:
+        if self._output_done or self._cancel.cancelled:
+            return 0.0, 0.0
+        left, right = self._status.take_levels()
+        return left / 32768 * self.volume, right / 32768 * self.volume
 
     def set_device(self, identifier: str) -> None:
         if identifier == self.device_id:
             return
         self.device_id = identifier
+        self.device_changed.emit(identifier)
         if self.busy:
             self.seek(self.position)
 
@@ -142,9 +201,19 @@ class PlaybackService(QObject):
         self._closed = True
         return True
 
-    def _begin(self, source: PlaybackSource, playlist: Playlist, position: int) -> None:
-        self.source, self.playlist, self.position = source, playlist, position
+    def _begin(
+        self,
+        source: PlaybackSource,
+        playlist: Playlist,
+        position: int,
+        tags: AudioTags | None = None,
+    ) -> None:
+        self.source, self.playlist, self._position = source, playlist, position
+        self._tags = tags
+        gain_mode = self.gain_mode
         self._base = position
+        self._status = LatestOutputStatus()
+        self._reported_position = position
         self._generation += 1
         self._cancel = CancellationToken()
         self._error = ""
@@ -157,6 +226,20 @@ class PlaybackService(QObject):
 
         def read() -> None:
             try:
+                prepared = (
+                    source.prepare(cancel)
+                    if isinstance(source, DeferredPlaybackSource)
+                    else source
+                )
+                values = tags
+                if values is None and gain_mode != GainMode.OFF:
+                    values = (
+                        prepared.playback_tags(cancel)
+                        if isinstance(prepared, TaggedPlaybackSource)
+                        else AudioTags()
+                    )
+                gain = playback_gain(values or AudioTags(), gain_mode)
+                numerator = round(gain.multiplier * 1_000_000)
                 received = 0
                 expected = sum(region.frames for region in ranges)
 
@@ -165,9 +248,19 @@ class PlaybackService(QObject):
                     received += len(pcm) // 4
                     if received > expected:
                         raise ValueError("Playback source exceeded the requested range")
-                    buffer.put(pcm, cancel)
+                    adjusted = (
+                        pcm_gain(pcm, numerator, 1_000_000)
+                        if numerator != 1_000_000
+                        else pcm
+                    )
+                    buffer.put(adjusted, cancel)
 
-                source.stream(ranges, cancel, consume)
+                regions = (
+                    prepared.emphasis_regions(cancel)
+                    if isinstance(prepared, EmphasisPlaybackSource)
+                    else ()
+                )
+                stream_audible(prepared, ranges, regions, cancel, consume)
                 if received != expected:
                     raise ValueError("Playback source ended before the requested range")
                 buffer.finish()
@@ -187,23 +280,30 @@ class PlaybackService(QObject):
                 cancel=cancel,
                 device_id=self.device_id,
                 volume=self.volume,
+                frames=sum(region.frames for region in ranges),
+                status=self._status,
             )
         )
         self.changed.emit()
 
-    @Slot(int, int, bool)
-    def _progress(self, generation: int, frames: int, buffering: bool) -> None:
-        if generation != self._generation or self._cancel.cancelled:
+    def _poll_position(self) -> None:
+        if self._output_done or self._cancel.cancelled:
             return
-        self.position = self._base + frames
-        self.state = PlaybackState.BUFFERING if buffering else PlaybackState.PLAYING
-        self.changed.emit()
+        status = self._status.read()
+        state = PlaybackState.BUFFERING if status.buffering else PlaybackState.PLAYING
+        self._position = self.current_position()
+        if self.state != state:
+            self.state = state
+            self.changed.emit()
+        if self._position != self._reported_position:
+            self._reported_position = self._position
+            self.position_changed.emit()
 
     @Slot(int, int, str)
     def _ended(self, generation: int, frames: int, error: str) -> None:
         if generation != self._generation:
             return
-        self.position = self._base + frames
+        self._position = self._base + frames
         self._output_done = True
         self._error = error
         self._cancel.cancel()
@@ -218,6 +318,7 @@ class PlaybackService(QObject):
             self._reader.join()
             self._reader = None
         if self.busy:
+            self._poll_position()
             return
         if self._pending is not None:
             pending, self._pending = self._pending, None
@@ -225,9 +326,16 @@ class PlaybackService(QObject):
             return
         self._timer.stop()
         self.state = self._target
+        if self.state != PlaybackState.PAUSED:
+            # Workers have stopped and there is no pending request. Only pause
+            # needs to retain the source for resume; finished playback does not.
+            self.source = None
+            self.playlist = None
+            self._tags = None
         if self.state == PlaybackState.STOPPED:
-            self.position = 0
+            self._position = 0
         self.changed.emit()
+        self.position_changed.emit()
         if self._error:
             error, self._error = self._error, ""
             self.error.emit(error)

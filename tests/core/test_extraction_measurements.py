@@ -51,15 +51,19 @@ def test_secure_work_counts_varied_window_sizes_and_every_attempt(
         report = reader.report
 
     assert block.pcm == PCM[: 2 * 2352]
-    # First block cycles lengths 3,2,1 for 16 attempts: 33 requested sectors.
-    # The next clean block's two translated windows each contain three sectors.
+    # An initial read failure resolves after six clean originals. Conflicting
+    # or cached PCM finishes the sixteen-read comparison round.
+    attempts = 7 if fault == FaultKind.READ_ERROR else 16
+    requested = 15 if fault == FaultKind.READ_ERROR else 33
+    # First block cycles lengths 3,2,1.
+    # The next clean block's two windows each contain three sectors.
     assert observed == [
-        ReadEffort(interval(0, 1), 5, 33),
+        ReadEffort(interval(0, 1), 5, requested),
         ReadEffort(interval(1, 2), 6, 6),
     ]
     assert report.baseline_sectors == 11
-    assert report.requested_sectors == 39
-    assert report.attempts == 18
+    assert report.requested_sectors == requested + 6
+    assert report.attempts == attempts + 2
 
 
 def test_cancelled_attempt_keeps_work_without_claiming_complete_baseline() -> None:

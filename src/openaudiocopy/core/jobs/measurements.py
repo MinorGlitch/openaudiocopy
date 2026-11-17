@@ -29,7 +29,7 @@ class FileMeasurements:
                 for span in file.spans
             )
         )
-        # Canonical verification may need context beyond selected output. That
+        # Track verification may need context beyond selected output. That
         # work still belongs to this track, rather than disappearing from speed.
         return affected or tuple(file.filename for file in track_files)
 
@@ -63,3 +63,16 @@ class FileMeasurements:
 
     def result(self, filename: str) -> ExtractionMeasurements:
         return self._values[filename]
+
+    def pending(
+        self, number: int, work: ReadEffort, seconds: float
+    ) -> dict[str, ExtractionMeasurements]:
+        """Snapshot an in-flight block without counting it twice at completion."""
+        saved = self._values
+        self._values = saved.copy()
+        try:
+            self.effort(number, work)
+            self.reading(number, work.source, seconds)
+            return self._values.copy()
+        finally:
+            self._values = saved

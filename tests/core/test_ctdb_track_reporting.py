@@ -1,4 +1,4 @@
-"""CTDB log evidence from real verification and independent sliced-PCM CRCs."""
+"""CTDB log results from real verification and independent sliced-PCM CRCs."""
 
 import zlib
 from dataclasses import replace
@@ -135,7 +135,7 @@ def test_per_track_matches_do_not_inherit_whole_disc_mismatch() -> None:
 
 
 @pytest.mark.parametrize("damage_second", [False, True])
-def test_missing_track_samples_do_not_hide_other_track_evidence(
+def test_missing_track_samples_do_not_hide_other_track_results(
     damage_second: bool,
 ) -> None:
     checked = verifier(database())
@@ -196,7 +196,7 @@ def test_no_positive_confidence_never_prints_verified_tracks() -> None:
     assert "Accurately ripped" not in "\n".join(ctdb_lines((result,)))
 
 
-def test_incomplete_pass_does_not_reuse_other_pass_track_evidence() -> None:
+def test_incomplete_pass_does_not_reuse_other_pass_track_results() -> None:
     checked = verifier(database(), (ReadPass.TEST, ReadPass.COPY))
     checked.update(ReadPass.TEST, 0, pcm(83), True)
     checked.update(ReadPass.COPY, 0, pcm(20), True)

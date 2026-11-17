@@ -5,6 +5,7 @@ A measured INDEX01 correction aligns those positions with the TOC. Q timing is
 validated without inventing track/index values for invalid packets.
 """
 
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import replace
@@ -13,15 +14,19 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
-from .contracts import (
+from .edges import MIN_CD_LBA
+from .interfaces import (
     DiscoveryPolicy,
     InconclusiveLayout,
     PositionSession,
     SubchannelSession,
 )
 from .intervals import playback_bounds, session_bounds
+from .raw_positions import AddressCorrection, decode_window
 from .settings import GapMethod
-from .subchannel import QPosition, decode_position
+from .subchannel import QPosition
+
+logger = logging.getLogger(__name__)
 
 
 class Retrieval:
@@ -34,9 +39,11 @@ class Retrieval:
         *,
         clock: Callable[[], float] = time.monotonic,
         deadline: float | None = None,
+        first_pregap: bool = False,
     ) -> None:
         self.session = session
         self.method = method
+        self.first_pregap = first_pregap
         self.cancel = cancel
         self.policy = policy
         self.clock = clock
@@ -45,15 +52,25 @@ class Retrieval:
         )
         self.queries = 0
         self.correction = 0
+        self.calibrated = False
         self._samples: dict[int, QPosition] = {}
+        self._address_corrections: dict[int, AddressCorrection] = {}
         self._seek_hints: dict[tuple[int, int], tuple[int, int]] = {}
 
     def reset(self) -> None:
         self._samples.clear()
+        self._address_corrections.clear()
 
     def bounds(self, address: int) -> tuple[int, int]:
         if self.method == GapMethod.C:
             return playback_bounds(self.session.layout, address)
+        first = self.session.layout.sessions[0]
+        if (
+            self.first_pregap
+            and self.method == GapMethod.A
+            and MIN_CD_LBA <= address < first.lead_out
+        ):
+            return MIN_CD_LBA, first.lead_out
         return session_bounds(self.session.layout, address)
 
     def sample_window(self, address: int) -> dict[int, QPosition]:
@@ -82,6 +99,7 @@ class Retrieval:
 
     def _collect(self, center: int) -> dict[int, QPosition]:
         self._check()
+        self._address_corrections.clear()
         lower, upper = self.bounds(center)
         self.queries += 1
         if self.method == GapMethod.A:
@@ -104,14 +122,13 @@ class Retrieval:
                 raise DeviceError(
                     DeviceErrorCode.INVALID_RESPONSE, "Incomplete subchannel window"
                 )
-            observations = []
-            for offset in range(end - start):
-                try:
-                    position = decode_position(raw[offset * 96 : (offset + 1) * 96])
-                except ValueError:
-                    continue
-                if position is not None:
-                    observations.append((start + offset, position))
+            positions, self._address_corrections = decode_window(
+                raw,
+                start,
+                self.session.layout,
+                self.correction if self.calibrated else None,
+            )
+            observations = list(positions.items())
         else:
             if not isinstance(self.session, PositionSession):
                 raise DeviceError(
@@ -147,11 +164,38 @@ class Retrieval:
             self._samples[coordinate] = position
         return dict(observations)
 
+    def _confirm_address(self, address: int, requested: int) -> QPosition | None:
+        candidate = self._address_corrections.get(address)
+        if candidate is None:
+            return None
+
+        # Even Inaccurate mode requires a second acquisition for a correction.
+        # Each window must supply its own unchanged surrounding positions.
+        self._collect(requested)
+        position = self._samples.get(address)
+        if position is not None:
+            if position != candidate.position:
+                raise DeviceError(
+                    DeviceErrorCode.INVALID_RESPONSE,
+                    f"Conflicting position Q at sector {candidate.position.absolute}",
+                )
+            return position
+        if self._address_corrections.get(address) != candidate:
+            return None
+
+        logger.debug(
+            "Subchannel address corrected and CRC checked at sector %d; received %s",
+            candidate.position.absolute,
+            candidate.original.hex(),
+        )
+        self._samples[address] = candidate.position
+        return candidate.position
+
     def coordinate(
         self, address: int, *, requested: int, fresh: bool = False
     ) -> QPosition:
         if fresh:
-            self._samples.clear()
+            self.reset()
         lower, upper = self.bounds(requested)
         origin = requested
         if self.method == GapMethod.B:
@@ -166,6 +210,7 @@ class Retrieval:
                 return position
             try:
                 observations = self._collect(requested)
+                corrected = self._confirm_address(address, requested)
             except DeviceError as error:
                 if error.code not in (
                     DeviceErrorCode.READ_FAILED,
@@ -174,6 +219,9 @@ class Retrieval:
                     raise
                 reason = str(error)
                 continue
+
+            if corrected is not None:
+                return corrected
 
             if address in observations:
                 if self.method == GapMethod.B:

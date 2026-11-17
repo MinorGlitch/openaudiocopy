@@ -7,7 +7,6 @@ from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackIndex, TrackKind
 from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.models.units import (
-    SampleFramePosition,
     SampleRange,
     sector_position,
 )
@@ -56,15 +55,35 @@ def selected_track_numbers(
 
 
 def _range_audio(layout: DiscLayout, track: DiscTrack) -> TrackAudioRanges:
-    audio = track_audio_ranges(layout, track, GapPolicy.NEXT)
-    # A continuous range follows TOC ownership, so a track's following pregap
-    # contributes to its canonical checksum. Include initial hidden audio only
-    # for the first track in a contiguous audio region.
-    start = audio.canonical.start
-    if audio.available.start == sector_position(track.pregap_start):
-        start = audio.available.start
-    end = min(audio.canonical.end, audio.available.end)
-    return replace(audio, output=SampleRange(start, end))
+    # Resolve TOC ownership inside the known audio region. An unrelated later
+    # pregap must not block a selected interval that is already safe to read.
+    session = layout.session_for(track)
+    position = layout.tracks.index(track)
+    toc_end = (
+        layout.tracks[position + 1].start
+        if track.number < session.last_track
+        else session.lead_out
+    )
+    available = next(
+        (
+            SampleRange(sector_position(start), sector_position(end))
+            for start, end in layout.audio_regions()
+            if start <= track.pregap_start < end and track.start <= end
+        ),
+        None,
+    )
+    if available is None:
+        raise ValueError("Selected track does not have a determined audio extent")
+    start = sector_position(track.start)
+    if available.start == sector_position(track.pregap_start):
+        start = available.start
+    return TrackAudioRanges(
+        output=SampleRange(start, min(sector_position(toc_end), available.end)),
+        verification=SampleRange(
+            sector_position(track.start), sector_position(toc_end)
+        ),
+        available=available,
+    )
 
 
 def planned_audio(
@@ -84,12 +103,6 @@ def planned_audio(
         if catalog is None:
             raise ValueError("Catalog extraction needs excerpt settings")
         return replace(audio, output=catalog_range(audio.output, catalog))
-    if mode == OutputMode.INDICES and audio.output.start < 0:
-        # EAC's range/index commands begin at LBA 0; drive offset correction
-        # remains a separate sample-domain concern in the reader.
-        audio = replace(
-            audio, output=SampleRange(SampleFramePosition(0), audio.output.end)
-        )
     if mode == OutputMode.RANGE:
         if selected is None:
             raise ValueError("Range extraction needs a selected interval")

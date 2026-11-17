@@ -150,6 +150,7 @@ def test_frozen_python_license_uses_bundled_copy(
     python.mkdir(parents=True)
     (python / "LICENSE.txt").write_text("Bundled Python license", encoding="utf-8")
     (licenses / "SQLite.txt").write_text("SQLite notice", encoding="utf-8")
+    (licenses / "SoX.txt").write_text("SoX notice", encoding="utf-8")
     monkeypatch.setattr(notices, "_dependencies", lambda: [])
     monkeypatch.setattr(notices, "files", lambda package: tmp_path)
     monkeypatch.setattr(notices.sysconfig, "get_path", lambda name: str(tmp_path))

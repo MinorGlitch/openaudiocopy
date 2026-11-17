@@ -1,4 +1,4 @@
-"""Windows media lifetime and raw-read contracts, independent of physical media."""
+"""Windows media lifetime and raw-read requirements, independent of physical media."""
 
 import mmap
 from dataclasses import replace

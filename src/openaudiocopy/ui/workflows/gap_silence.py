@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from openaudiocopy.application.gaps import GapAnalysis, analyze_drive_gaps
 from openaudiocopy.core.analysis.gaps import GapProgress, GapResult
+from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.models.disc import TrackKind
 from openaudiocopy.core.models.recovery import ReadMode
@@ -31,6 +32,7 @@ from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
 
 class GapSilenceDialog(TaskDialog):
     phase = Signal(object)
+    analyzed = Signal(object)
 
     def __init__(
         self,
@@ -39,9 +41,12 @@ class GapSilenceDialog(TaskDialog):
         playback: PlaybackService,
         is_current: Callable[[], bool],
         parent: QWidget | None = None,
+        *,
+        first_only: bool = False,
     ) -> None:
         super().__init__(parent)
         self.drive = drive
+        self.track_numbers = (drive.layout.tracks[0].number,) if first_only else None
         self.settings = settings
         self.playback = playback
         self.is_current = is_current
@@ -66,7 +71,10 @@ class GapSilenceDialog(TaskDialog):
         )
         self.table.header().setStretchLastSection(True)
         for track in drive.layout.tracks:
-            if track.kind != TrackKind.AUDIO:
+            if track.kind != TrackKind.AUDIO or (
+                self.track_numbers is not None
+                and track.number not in self.track_numbers
+            ):
                 continue
             length = (
                 format_frames(track.start - track.pregap_start)
@@ -88,7 +96,7 @@ class GapSilenceDialog(TaskDialog):
         self.close_button = QPushButton("Cancel")
         self.close_button.setDefault(True)
 
-        controls = QHBoxLayout()
+        self.controls = controls = QHBoxLayout()
         controls.addWidget(self.play_button)
         controls.addWidget(self.stop_button)
         controls.addStretch()
@@ -115,17 +123,21 @@ class GapSilenceDialog(TaskDialog):
             self.task_finished(TaskResult(error="The loaded CD changed."))
             return
         self._started = True
-        drive, settings, report = self.drive, self.settings, self.phase.emit
-        self.runner.start(
-            lambda cancel: analyze_drive_gaps(
-                drive,
-                cancel,
-                correction=settings.correction,
-                secure=settings.secure if settings.mode == ReadMode.SECURE else None,
-                progress=report,
-            )
-        )
+        self.runner.start(self.operation())
         self.refresh()
+
+    def operation(self) -> Callable[[CancellationToken], object]:
+        drive, settings, report = self.drive, self.settings, self.phase.emit
+        track_numbers = self.track_numbers
+        return lambda cancel: analyze_drive_gaps(
+            drive,
+            cancel,
+            correction=settings.correction,
+            overread=settings.overread,
+            secure=settings.secure if settings.mode == ReadMode.SECURE else None,
+            progress=report,
+            track_numbers=track_numbers,
+        )
 
     @Slot(object)
     def _progress(self, update: object) -> None:
@@ -158,9 +170,12 @@ class GapSilenceDialog(TaskDialog):
             raise TypeError("Invalid gap analysis result")
 
         self.analysis = result.value
+        self.analyzed.emit(self.analysis)
         self._results = {gap.track_number: gap for gap in self.analysis.gaps}
         for gap in self.analysis.gaps:
             row = self._rows[gap.track_number]
+            if gap.extent is not None:
+                row.setText(1, format_frames(gap.extent.frames // 588))
             measured = gap.measurement
             if (
                 measured is not None
@@ -205,7 +220,11 @@ class GapSilenceDialog(TaskDialog):
         selected = self._selection()
         assert selected is not None and selected.extent is not None
         self.playback.play(
-            DiscSource(self.drive, correction=self.settings.correction),
+            DiscSource(
+                self.drive,
+                correction=self.settings.correction,
+                overread=self.settings.overread,
+            ),
             Playlist(
                 (selected.extent,), (f"Gap before track {selected.track_number:02d}",)
             ),

@@ -9,6 +9,7 @@ from uuid import uuid4
 from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
 from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.disc import DiscLayout, DriveInfo, TrackKind
+from openaudiocopy.core.models.drive_speed import SpeedSettings
 from openaudiocopy.core.models.encoding import AudioTags, OutputPreset, validate_presets
 from openaudiocopy.core.models.naming import (
     DEFAULT_NAMING,
@@ -28,6 +29,8 @@ from openaudiocopy.core.models.output import (
     OutputLayout,
     OutputMode,
 )
+from openaudiocopy.core.models.playlist import DEFAULT_PLAYLIST, PlaylistSettings
+from openaudiocopy.core.models.read_policy import ReadPolicy
 from openaudiocopy.core.models.recovery import ReadMode, SecureSettings
 from openaudiocopy.core.models.tags import TagValues
 from openaudiocopy.core.models.units import (
@@ -51,7 +54,7 @@ from .track import PlannedTrack as PlannedTrack
 
 @dataclass(frozen=True, slots=True)
 class ExtractionSettings:
-    read_sectors: SectorCount = SectorCount(32)
+    read_sectors: SectorCount = SectorCount(64)
     read_offset_frames: SampleFrameOffset = SampleFrameOffset(0)
     gap_policy: GapPolicy = GapPolicy.PREVIOUS
     missing_samples: MissingSamples = MissingSamples.ERROR
@@ -61,6 +64,11 @@ class ExtractionSettings:
     offset_description: str = "Manual extraction setting"
     use_ctdb: bool = False
     allow_ctdb_repair: bool = False
+    overread: bool = False
+    speed: SpeedSettings = SpeedSettings()
+    lock_tray: bool = True
+    eject_when_read: bool = False
+    policy: ReadPolicy = ReadPolicy()
 
     def uses_cache_bypass(
         self, drive: DriveInfo, operation: ExtractionOperation
@@ -74,6 +82,8 @@ class ExtractionSettings:
         return operation != ExtractionOperation.COPY
 
     def __post_init__(self) -> None:
+        if not isinstance(self.policy, ReadPolicy):
+            raise ValueError("Expected typed extraction read policy")
         if not isinstance(self.read_mode, ReadMode) or not isinstance(
             self.secure, SecureSettings
         ):
@@ -91,6 +101,12 @@ class ExtractionSettings:
             raise ValueError("CTDB selection must be boolean")
         if type(self.allow_ctdb_repair) is not bool:
             raise ValueError("CTDB repair selection must be boolean")
+        if not isinstance(self.speed, SpeedSettings):
+            raise ValueError("Expected typed drive-speed settings")
+        if type(self.overread) is not bool:
+            raise ValueError("Overreading selection must be boolean")
+        if type(self.lock_tray) is not bool or type(self.eject_when_read) is not bool:
+            raise ValueError("Tray settings must be boolean")
 
         if not isinstance(self.gap_policy, GapPolicy) or not isinstance(
             self.missing_samples, MissingSamples
@@ -129,11 +145,14 @@ class ExtractionPlan:
     write_report: bool = True
     report_frames: bool = False
     eac_log_compatibility: bool = False
+    playlist: PlaylistSettings = PlaylistSettings()
     output: OutputLayout = field(init=False)
-    _canonical_read: bool = field(init=False, repr=False)
+    _read_for_verification: bool = field(init=False, repr=False)
     _total_work: int = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
+        if not isinstance(self.playlist, PlaylistSettings):
+            raise ValueError("Expected typed playlist settings")
         if not isinstance(self.cue_metadata, CueMetadataSettings):
             raise ValueError("Expected typed CUE metadata settings")
         if type(self.eac_log_compatibility) is not bool:
@@ -172,9 +191,8 @@ class ExtractionPlan:
             and not self.drive.supports_fresh_reads
         ):
             raise ValueError(
-                "This drive adapter cannot establish independent audio acquisitions. "
-                "Secure extraction is unavailable; "
-                "sequential extraction remains available."
+                "Secure extraction needs confirmed cache handling for this drive. "
+                "Run Detect Read Features in Drive Options and apply the results."
             )
 
         if (
@@ -288,7 +306,9 @@ class ExtractionPlan:
 
         # Resolve disc eligibility once for this immutable plan. A replacement
         # plan runs validation again, so layout/settings changes cannot reuse it.
-        object.__setattr__(self, "_canonical_read", self._uses_canonical_audio())
+        object.__setattr__(
+            self, "_read_for_verification", self._needs_verification_audio()
+        )
         object.__setattr__(
             self, "_total_work", sum(self.track_work(track) for track in self.tracks)
         )
@@ -326,7 +346,7 @@ class ExtractionPlan:
         )
 
     @property
-    def artifact_directory(self) -> str:
+    def pcm_subdirectory(self) -> str:
         return (
             f".audio-{self.job_id}"
             if self.output_mode == OutputMode.RANGE
@@ -339,8 +359,8 @@ class ExtractionPlan:
 
     def verifies_track(self, track: PlannedTrack) -> bool:
         return self.output_mode not in (OutputMode.RANGE, OutputMode.CATALOG) or (
-            track.audio.output.start <= track.audio.canonical.start
-            and track.audio.canonical.end <= track.audio.output.end
+            track.audio.output.start <= track.audio.verification.start
+            and track.audio.verification.end <= track.audio.output.end
         )
 
     @property
@@ -349,10 +369,10 @@ class ExtractionPlan:
             t.number for t in self.layout.tracks if t.kind == TrackKind.AUDIO
         ) and all(self.verifies_track(t) for t in self.tracks)
 
-    def _uses_canonical_audio(self) -> bool:
+    def _needs_verification_audio(self) -> bool:
         if self.output_mode in (OutputMode.RANGE, OutputMode.CATALOG):
             return False
-        canonical = self.settings.use_accuraterip and (
+        needs_verification = self.settings.use_accuraterip and (
             verification_unavailable_reason(self.layout) is None
         )
         if self.settings.use_ctdb and tuple(
@@ -363,16 +383,16 @@ class ExtractionPlan:
             except ValueError:
                 pass
             else:
-                canonical = True
-        return canonical
+                needs_verification = True
+        return needs_verification
 
     def read_range(self, track: PlannedTrack) -> SampleRange:
-        if not self._canonical_read:
+        if not self._read_for_verification:
             return track.audio.output
 
         return SampleRange(
-            min(track.audio.output.start, track.audio.canonical.start),
-            max(track.audio.output.end, track.audio.canonical.end),
+            min(track.audio.output.start, track.audio.verification.start),
+            max(track.audio.output.end, track.audio.verification.end),
         )
 
     @property
@@ -383,11 +403,23 @@ class ExtractionPlan:
 
     @property
     def processing_warnings(self) -> tuple[str, ...]:
+        from .emphasis import disc_regions, output_warnings
+
+        warnings = []
         if self.trim_silence and not self.effective_trim:
-            return (
+            warnings.append(
                 "Silence trimming is disabled for CUE output to preserve disc indices.",
             )
-        return ()
+        if self.operation.writes_audio and (not self.encodings or self.keep_wave):
+            warnings.extend(
+                output_warnings(
+                    disc_regions(self.layout),
+                    corrected=False,
+                    tags=False,
+                    cue=self.create_cue,
+                )
+            )
+        return tuple(warnings)
 
     def track_work(self, track: PlannedTrack) -> int:
         wave_work = 0
@@ -441,6 +473,7 @@ def make_plan(
     write_report: bool = True,
     report_frames: bool = False,
     eac_log_compatibility: bool = False,
+    playlist: PlaylistSettings = DEFAULT_PLAYLIST,
 ) -> ExtractionPlan:
     if output_mode == OutputMode.RANGE:
         if selection is None:
@@ -487,6 +520,7 @@ def make_plan(
         write_report=write_report,
         report_frames=report_frames,
         eac_log_compatibility=eac_log_compatibility,
+        playlist=playlist,
         operation=operation,
         ctdb_file=ctdb_file.expanduser().resolve() if ctdb_file is not None else None,
         drive=drive,

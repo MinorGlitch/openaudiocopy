@@ -50,7 +50,9 @@ def test_offset_matching_requires_crc_and_signature(offset: int) -> None:
     accumulator = CTDBAccumulator(disc)
     accumulator.update(0, pcm(83), observed=True)
     database = parse_database(response(offset=offset), disc)
-    initial = CTDBPassResult(ReadPass.COPY, VerificationStatus.UNAVAILABLE, "fixture")
+    initial = CTDBPassResult(
+        kind=ReadPass.COPY, status=VerificationStatus.UNAVAILABLE, detail="fixture"
+    )
     result = match_disc(accumulator, database, initial, CancellationToken())
     assert result.status == VerificationStatus.VERIFIED
     assert result.matches[0].offset_frames == offset
@@ -73,14 +75,16 @@ def test_silence_and_multiple_offsets_do_not_establish_a_drive_correction() -> N
         database,
         entries=(replace(database.entries[0], crc32=audio.crc(0), syndrome=(0,) * 16),),
     )
-    initial = CTDBPassResult(ReadPass.COPY, VerificationStatus.UNAVAILABLE, "fixture")
+    initial = CTDBPassResult(
+        kind=ReadPass.COPY, status=VerificationStatus.UNAVAILABLE, detail="fixture"
+    )
     result = match_disc(audio, database, initial, CancellationToken())
     assert result.status == VerificationStatus.VERIFIED
     assert result.matches[0].offset_frames is None
 
 
 @pytest.mark.parametrize("missing", [0, 6000, 83 * 588 - 1])
-def test_unobserved_padding_never_becomes_matching_evidence(missing: int) -> None:
+def test_unobserved_padding_never_becomes_matching_results(missing: int) -> None:
     disc = disc_geometry(drive().layout)
     source = pcm(83)
     audio = CTDBAccumulator(disc)
@@ -90,7 +94,9 @@ def test_unobserved_padding_never_becomes_matching_evidence(missing: int) -> Non
     result = match_disc(
         audio,
         parse_database(response(), disc),
-        CTDBPassResult(ReadPass.COPY, VerificationStatus.UNAVAILABLE, "fixture"),
+        CTDBPassResult(
+            kind=ReadPass.COPY, status=VerificationStatus.UNAVAILABLE, detail="fixture"
+        ),
         CancellationToken(),
     )
     expected = (
@@ -108,7 +114,9 @@ def test_matching_is_order_independent_and_ignores_zero_confidence() -> None:
     database = parse_database(response(), disc)
     confirmed = database.entries[0]
     unconfirmed = replace(confirmed, identifier=99, confidence=0)
-    initial = CTDBPassResult(ReadPass.TEST, VerificationStatus.UNAVAILABLE, "fixture")
+    initial = CTDBPassResult(
+        kind=ReadPass.TEST, status=VerificationStatus.UNAVAILABLE, detail="fixture"
+    )
     for entries in ((unconfirmed, confirmed), (confirmed, unconfirmed)):
         result = match_disc(
             audio, replace(database, entries=entries), initial, CancellationToken()
@@ -131,7 +139,9 @@ def test_cancelled_search_stops() -> None:
         match_disc(
             audio,
             parse_database(response(), disc),
-            CTDBPassResult(ReadPass.COPY, VerificationStatus.NOT_RUN, ""),
+            CTDBPassResult(
+                kind=ReadPass.COPY, status=VerificationStatus.NOT_RUN, detail=""
+            ),
             cancel,
         )
 

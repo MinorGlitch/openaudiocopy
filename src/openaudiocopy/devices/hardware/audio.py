@@ -3,10 +3,19 @@
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.units import SECTOR_BYTES, SectorCount
 
-from .contracts import AudioTransfer, ByteOrder
+from .interfaces import AudioTransfer, ByteOrder
 
-_HIGH_FLAGS = bytes(bool(pointer & 0xF0) for pointer in range(256))
-_LOW_FLAGS = bytes(bool(pointer & 0x0F) for pointer in range(256))
+_HIGH_MASKS = bytes(pointer >> 4 for pointer in range(256))
+_LOW_MASKS = bytes(pointer & 0x0F for pointer in range(256))
+_SWAPPED_MASKS = bytes(((mask & 0xA) >> 1) | ((mask & 0x5) << 1) for mask in range(256))
+
+
+def validate_audio_size(data: bytes, expected_bytes: int) -> None:
+    """A short audio read can be retried; an excess response is a protocol error."""
+    if len(data) < expected_bytes:
+        raise DeviceError(DeviceErrorCode.READ_FAILED, "Incomplete audio transfer")
+    if len(data) > expected_bytes:
+        raise DeviceError(DeviceErrorCode.INVALID_RESPONSE, "Oversized audio response")
 
 
 def decode_audio(
@@ -18,19 +27,21 @@ def decode_audio(
         )
 
     stride = SECTOR_BYTES + (294 if c2 else 0)
-    if count <= 0 or len(transfer.data) != count * stride:
+    if count <= 0:
         raise DeviceError(
-            DeviceErrorCode.INVALID_RESPONSE, "Incomplete or oversized audio response"
+            DeviceErrorCode.INVALID_RESPONSE, "Invalid audio sector count"
         )
 
     if not isinstance(transfer.byte_order, ByteOrder):
         raise DeviceError(DeviceErrorCode.INVALID_RESPONSE, "Unknown PCM byte order")
 
+    validate_audio_size(transfer.data, count * stride)
+
     if not c2 and transfer.byte_order == ByteOrder.LITTLE:
         return transfer.data, None
 
     pcm = bytearray(count * SECTOR_BYTES)
-    flags = bytearray(count * 588) if c2 else bytearray()
+    masks = bytearray(count * 588) if c2 else bytearray()
     for offset in range(0, len(transfer.data), stride):
         sector = offset // stride
         pcm[sector * SECTOR_BYTES : (sector + 1) * SECTOR_BYTES] = transfer.data[
@@ -38,14 +49,15 @@ def decode_audio(
         ]
         if c2:
             pointers = transfer.data[offset + SECTOR_BYTES : offset + stride]
-            # Clean sectors retain the preallocated zero flags. The two nibbles
-            # cover consecutive stereo frames, regardless of PCM byte order.
+            # Keep all four byte warnings. Collapsing a nibble would discard a
+            # clean channel word needed to locate fragments around damaged audio.
             if pointers.count(0) != len(pointers):
                 first, end = sector * 588, (sector + 1) * 588
-                flags[first:end:2] = pointers.translate(_HIGH_FLAGS)
-                flags[first + 1 : end : 2] = pointers.translate(_LOW_FLAGS)
+                masks[first:end:2] = pointers.translate(_HIGH_MASKS)
+                masks[first + 1 : end : 2] = pointers.translate(_LOW_MASKS)
 
     if transfer.byte_order == ByteOrder.BIG:
         pcm[::2], pcm[1::2] = pcm[1::2], pcm[::2]
+        masks = masks.translate(_SWAPPED_MASKS)
 
-    return bytes(pcm), bytes(flags) if c2 else None
+    return bytes(pcm), bytes(masks) if c2 else None

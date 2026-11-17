@@ -1,11 +1,19 @@
 """Detection facts and user choices remain distinct in memory and on disk."""
 
+import math
 from dataclasses import dataclass
 from enum import StrEnum
 
 from ..capabilities import CacheMethod, CacheRule, HardwareIdentity
 
 DETECTOR_VERSION = 1
+
+
+@dataclass(frozen=True, slots=True)
+class DetectionProgress:
+    phase: str
+    reads: int
+    elapsed_seconds: float
 
 
 class Outcome(StrEnum):
@@ -65,6 +73,52 @@ class CacheDetection:
 
 
 @dataclass(frozen=True, slots=True)
+class ReadFormatTimings:
+    pcm_single: tuple[float, ...]
+    c2_single: tuple[float, ...]
+    pcm_grouped: tuple[float, ...]
+    c2_grouped: tuple[float, ...]
+    packet_sectors: int
+    group_packets: int
+    speed: int | None
+
+    def __post_init__(self) -> None:
+        for values in (
+            self.pcm_single,
+            self.c2_single,
+            self.pcm_grouped,
+            self.c2_grouped,
+        ):
+            if len(values) != 3 or any(
+                type(value) not in (int, float)
+                or not math.isfinite(value)
+                or value <= 0
+                for value in values
+            ):
+                raise ValueError("Read timings require three positive measurements")
+        if (
+            type(self.packet_sectors) is not int
+            or not 1 <= self.packet_sectors <= 64
+            or type(self.group_packets) is not int
+            or not 1 <= self.group_packets <= 8
+            or self.speed is not None
+            and (type(self.speed) is not int or self.speed <= 0)
+        ):
+            raise ValueError("Invalid read timing geometry or speed")
+
+    @property
+    def pcm_faster(self) -> bool:
+        return all(
+            pcm < c2
+            for pcm, c2 in zip(
+                (*self.pcm_single, *self.pcm_grouped),
+                (*self.c2_single, *self.c2_grouped),
+                strict=True,
+            )
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class DriveDetection:
     identity: HardwareIdentity | None
     completed_at: str
@@ -74,6 +128,7 @@ class DriveDetection:
     c2_support: Finding
     c2_reliable: Finding
     c2_cache: CacheDetection
+    read_timings: ReadFormatTimings | None = None
     version: int = DETECTOR_VERSION
 
     def __post_init__(self) -> None:
@@ -90,6 +145,15 @@ class DriveDetection:
             and self.c2_support.outcome != Outcome.YES
         ):
             raise ValueError("C2 reliability requires working C2 reads")
+        if self.read_timings is not None and (
+            self.c2_support.outcome != Outcome.YES
+            or any(
+                cache.rule is None
+                or self.read_timings.speed not in (cache.rule.tested_speeds or ())
+                for cache in (self.cache, self.c2_cache)
+            )
+        ):
+            raise ValueError("Read timings require both formats at a validated speed")
 
 
 @dataclass(frozen=True, slots=True)

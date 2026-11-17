@@ -1,0 +1,1 @@
+"""GNUDB CDDB protocol adapter."""

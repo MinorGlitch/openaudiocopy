@@ -147,7 +147,7 @@ def test_all_gap_modes_and_file_arrangements(
     assert not tuple(result.directory.glob(".work-*"))
     assert not tuple(result.directory.rglob("*.pcm"))
     report = json.loads((result.directory / "split.json").read_text())
-    assert report["operation"] == "cue-split"
+    assert report["format"] == "openaudiocopy-cue-split"
     assert "drive" not in report
 
 

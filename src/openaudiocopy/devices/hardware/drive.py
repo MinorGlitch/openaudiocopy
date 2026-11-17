@@ -16,7 +16,7 @@ from openaudiocopy.core.models.disc import DiscLayout, DriveInfo
 from openaudiocopy.core.models.recovery import SecureSettings
 
 from .capabilities import CacheRule, HardwareIdentity, configured_info
-from .contracts import HardwareBackend, HardwareConnection, MediaSnapshot
+from .interfaces import HardwareBackend, HardwareConnection, MediaSnapshot, TrayBackend
 from .session import HardwareSession
 
 
@@ -32,6 +32,28 @@ class HardwareDrive:
     _cache_rule: CacheRule | None = None
     secure_settings: SecureSettings | None = None
     declared_features: SecureSettings | None = None
+
+    @property
+    def insertion_generation(self) -> str:
+        return self._snapshot.generation
+
+    def eject(self, cancel: CancellationToken) -> None:
+        cancel.check()
+        if not isinstance(self._backend, TrayBackend):
+            raise DeviceError(
+                DeviceErrorCode.UNSUPPORTED, "Drive ejection is unavailable"
+            )
+        if not self._lock.acquire(blocking=False):
+            raise DeviceError(DeviceErrorCode.BUSY, "This drive has an active session")
+        try:
+            self._backend.set_tray(
+                self.info.identifier,
+                cancel,
+                opened=True,
+                generation=self._snapshot.generation,
+            )
+        finally:
+            self._lock.release()
 
     def with_declared_features(self, settings: SecureSettings) -> HardwareDrive:
         """Apply adapter guarantees as defaults, separate from measured results.
@@ -51,7 +73,7 @@ class HardwareDrive:
                 track.start,
                 track.end,
                 track.kind,
-                track.pre_emphasis,
+                track.emphasis.toc,
                 track.copy_permitted,
             )
             for track in self.layout.tracks
@@ -62,7 +84,7 @@ class HardwareDrive:
                 track.start,
                 track.end,
                 track.kind,
-                track.pre_emphasis,
+                track.emphasis.toc,
                 track.copy_permitted,
             )
             for track in enriched.tracks
@@ -148,6 +170,27 @@ class HardwareDrive:
 
         connection: HardwareConnection | None = None
         session: HardwareSession | None = None
+
+        def eject_owned(token: CancellationToken) -> None:
+            nonlocal connection
+            token.check()
+            if not isinstance(self._backend, TrayBackend):
+                raise DeviceError(
+                    DeviceErrorCode.UNSUPPORTED, "Drive ejection is unavailable"
+                )
+            assert connection is not None and session is not None
+            reader, connection = connection, None
+            session.closed = True
+            reader.close()
+            # Keep the same per-device lock while macOS unmounts/ejects and
+            # while other adapters open their short-lived control handle.
+            self._backend.set_tray(
+                self.info.identifier,
+                token,
+                opened=True,
+                generation=self._snapshot.generation,
+            )
+
         try:
             connection = self._backend.connect(self.info.identifier, cancel)
             if (
@@ -165,6 +208,7 @@ class HardwareDrive:
                 info,
                 rule,
                 clock,
+                eject=eject_owned,
             )
             session.check_media(cancel)
             yield session

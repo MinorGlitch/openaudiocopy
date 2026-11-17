@@ -1,4 +1,4 @@
-"""Per-drive corrections and deduplicated calibration evidence."""
+"""Per-drive corrections and calibration results from distinct discs."""
 
 import re
 from dataclasses import dataclass, replace
@@ -16,7 +16,7 @@ class OffsetOrigin(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class DiscEvidence:
+class DiscCalibration:
     disc_id: str
     toc_hash: str
     source_sha256: str
@@ -30,7 +30,7 @@ class DiscEvidence:
             raise ValueError("Invalid calibration disc identifier")
         for digest in (self.toc_hash, self.source_sha256):
             if not re.fullmatch(r"[a-f0-9]{64}", digest):
-                raise ValueError("Invalid calibration evidence digest")
+                raise ValueError("Invalid calibration response digest")
         if type(self.frames) is not int or not -1763 <= self.frames <= 1763:
             raise ValueError("Calibration offset outside the search window")
         if not 6 <= len(self.tracks) <= 99 or self.tracks != tuple(
@@ -48,7 +48,7 @@ class DriveOffset:
     origin: OffsetOrigin = OffsetOrigin.UNCONFIGURED
     published_frames: int | None = None
     published_sha256: str | None = None
-    evidence: tuple[DiscEvidence, ...] = ()
+    calibrations: tuple[DiscCalibration, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.origin, OffsetOrigin):
@@ -59,18 +59,18 @@ class DriveOffset:
             ):
                 raise ValueError("Invalid drive correction")
         if (self.origin == OffsetOrigin.UNCONFIGURED) != (self.frames is None):
-            raise ValueError("Configured correction and provenance must agree")
+            raise ValueError("Configured correction and its source must agree")
         if (self.published_frames is None) != (self.published_sha256 is None):
             raise ValueError("Published correction needs its source digest")
         if self.published_sha256 is not None and not re.fullmatch(
             r"[a-f0-9]{64}", self.published_sha256
         ):
             raise ValueError("Invalid published offset digest")
-        if len(self.evidence) > 10 or len(
-            {item.toc_hash for item in self.evidence}
-        ) != len(self.evidence):
+        if len(self.calibrations) > 10 or len(
+            {item.toc_hash for item in self.calibrations}
+        ) != len(self.calibrations):
             raise ValueError("Calibration discs must have distinct geometry")
-        if len({item.disc_id for item in self.evidence}) != len(self.evidence):
+        if len({item.disc_id for item in self.calibrations}) != len(self.calibrations):
             raise ValueError("Repeated AccurateRip disc identity")
         if (
             self.origin == OffsetOrigin.PUBLISHED
@@ -79,17 +79,16 @@ class DriveOffset:
             raise ValueError("Published correction differs from lookup")
         if self.origin == OffsetOrigin.CALIBRATED:
             required = 1 if self.frames == self.published_frames else 3
-            if len(self.evidence) < required or any(
-                item.frames != self.frames for item in self.evidence
+            if len(self.calibrations) < required or any(
+                item.frames != self.frames for item in self.calibrations
             ):
-                raise ValueError("Insufficient agreeing calibration evidence")
+                raise ValueError("Not enough calibration discs agree on the offset")
 
     @property
     def description(self) -> str:
         if self.frames is None:
-            return (
-                f"Offset unconfigured; {len(self.evidence)} calibration disc(s) saved"
-            )
+            count = len(self.calibrations)
+            return f"Offset not configured; {count} calibration discs saved"
         return f"Offset {self.frames:+d} frames, {self.origin.value}"
 
 
@@ -108,24 +107,27 @@ def add_calibration(record: DriveOffset, result: CalibrationResult) -> DriveOffs
         raise ValueError(
             "Disc disagrees with the calibrated correction; saved offset retained"
         )
-    if any(item.frames != frames for item in record.evidence):
+    if any(item.frames != frames for item in record.calibrations):
         raise ValueError("Calibration discs disagree; saved offset retained")
-    entry = DiscEvidence(
+    entry = DiscCalibration(
         result.disc_id,
         result.toc_hash,
         result.source_sha256,
         frames,
         tuple(item.track for item in result.tracks),
     )
-    evidence = tuple(
+    calibrations = tuple(
         item
-        for item in record.evidence
+        for item in record.calibrations
         if item.toc_hash != entry.toc_hash and item.disc_id != entry.disc_id
     )
-    evidence = (*evidence[-9:], entry)
+    calibrations = (*calibrations[-9:], entry)
     required = 1 if record.published_frames == frames else 3
-    if len(evidence) >= required:
+    if len(calibrations) >= required:
         return replace(
-            record, frames=frames, origin=OffsetOrigin.CALIBRATED, evidence=evidence
+            record,
+            frames=frames,
+            origin=OffsetOrigin.CALIBRATED,
+            calibrations=calibrations,
         )
-    return replace(record, evidence=evidence)
+    return replace(record, calibrations=calibrations)

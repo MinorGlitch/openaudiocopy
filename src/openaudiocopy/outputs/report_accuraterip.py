@@ -1,4 +1,4 @@
-"""AccurateRip evidence and EAC result categories, without inferred confirmations."""
+"""AccurateRip results in EAC's report categories, without inferred confirmations."""
 
 from collections import Counter
 
@@ -20,6 +20,39 @@ MAX_REFERENCE_LINES = 8
 
 
 def verification_lines(verification: VerificationResult) -> list[str]:
+    shifted = pressing_lines(verification)
+    if verification.pressing_verified:
+        fixed = []
+        if verification.status == VerificationStatus.VERIFIED:
+            fixed = fixed_verification_lines(verification)
+        return fixed + shifted
+    lines = fixed_verification_lines(verification)
+    if verification.pressings is not None and not verification.pressings.complete:
+        lines.append(
+            "     Some pressing offsets could not be checked: audio unavailable"
+        )
+    return lines
+
+
+def pressing_lines(verification: VerificationResult) -> list[str]:
+    search = verification.pressings
+    if search is None:
+        return []
+    matches = tuple(m for m in search.matches if m.confidence > 0)
+    lines = [
+        f"     Accurately ripped (confidence {match.confidence})  "
+        f"[{match.checksum:08X}]  (AR v1, offset {match.offset_frames:+d} samples)"
+        for match in matches[:MAX_REFERENCE_LINES]
+    ]
+    if len(matches) > MAX_REFERENCE_LINES:
+        lines.append(
+            f"     {len(matches) - MAX_REFERENCE_LINES} additional matching offsets "
+            "are recorded in the manifest"
+        )
+    return lines
+
+
+def fixed_verification_lines(verification: VerificationResult) -> list[str]:
     status = verification.status
     if status == VerificationStatus.NOT_RUN:
         return []
@@ -66,7 +99,7 @@ def verification_lines(verification: VerificationResult) -> list[str]:
             "confirmations"
         ]
     if status == VerificationStatus.VERIFIED:
-        # A contradictory supplied record is not evidence of a successful match.
+        # A contradictory supplied record is not verification of a successful match.
         return ["     AccurateRip: Incomplete; no confirmed match"]
     return [f"     AccurateRip: {status.value}"]
 
@@ -86,20 +119,22 @@ def _category(read: PassResult | None, track: TrackResult) -> str:
     if read.status != PassStatus.COMPLETE:
         return "incomplete"
 
-    evidence = read.accuraterip
-    if evidence.coverage_complete is False:
+    verification = read.accuraterip
+    if verification.pressing_verified:
+        return "verified"
+    if verification.coverage_complete is False:
         return "incomplete"
-    if evidence.status == VerificationStatus.VERIFIED:
-        if any(match.confidence > 0 for match in evidence.matches):
+    if verification.status == VerificationStatus.VERIFIED:
+        if any(match.confidence > 0 for match in verification.matches):
             return "verified"
         return "unconfirmed"
-    if evidence.status == VerificationStatus.MISMATCH:
+    if verification.status == VerificationStatus.MISMATCH:
         return "mismatch"
-    if evidence.status == VerificationStatus.ABSENT:
+    if verification.status == VerificationStatus.ABSENT:
         return "absent"
-    if evidence.status == VerificationStatus.INCOMPLETE and evidence.matches:
+    if verification.status == VerificationStatus.INCOMPLETE and verification.matches:
         return "unconfirmed"
-    if evidence.status == VerificationStatus.NOT_RUN:
+    if verification.status == VerificationStatus.NOT_RUN:
         return "not_run"
     return "unavailable"
 

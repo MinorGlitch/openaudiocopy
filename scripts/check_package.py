@@ -5,7 +5,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
+
+from build_packages import workspace_projects
+from packaging.utils import canonicalize_name, parse_wheel_filename
 
 SMOKE = """
 import base64
@@ -14,12 +18,17 @@ import struct
 import sys
 from pathlib import Path
 import openaudiocopy
+if sys.platform == 'darwin':
+    from openaudiocopy_optical import MacOSDrive
+    assert callable(MacOSDrive)
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, PassComparison
 from openaudiocopy.application.extraction import extract
 from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.models.operation import ExtractionOperation
-from openaudiocopy.core.models.encoding import Mp3Settings, OutputPreset
+from openaudiocopy.core.models.encoding import (
+    AlacSettings, OpusSettings, Mp3Settings, OutputPreset,
+)
 from openaudiocopy.core.models.verification import VerificationStatus
 from openaudiocopy.core.models.recovery import ReadMode, RecoveryStatus
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
@@ -31,11 +40,28 @@ from openaudiocopy.external.cache import ResponseCache
 from openaudiocopy.external.http import Response
 from openaudiocopy.external.resources import FetchMode, ResourceClient
 
+# Exercise the installed native writer without enumerating physical recorders.
+import wave
+from openaudiocopy.application.writing.project import open_files
+from openaudiocopy.application.writing.service import WritingService
+from openaudiocopy.core.writing.devices import WriteOptions
+from openaudiocopy.demo.writing import VirtualWriter
+writer_source = Path.cwd() / 'writer source.wav'
+with wave.open(str(writer_source), 'wb') as output:
+    output.setparams((2, 2, 44100, 0, 'NONE', 'not compressed'))
+    output.writeframes(bytes(300 * 2352))
+writer = VirtualWriter(Path.cwd() / 'recorder')
+writing = WritingService(writer, writer.root / 'jobs', writer.load, writer.reserve)
+token = CancellationToken()
+written = writing.write(open_files((writer_source,), token), writer.media,
+    WriteOptions(), token, lambda _: None)
+assert written.written and written.verification_status == 'Matched', written.error
+
 class FixtureTransport:
     def __init__(self):
         self.calls = 0
 
-    def get(self, request, cancel):
+    def send(self, request, cancel):
         cancel.check()
         self.calls += 1
         return Response(200, Path(sys.argv[2]).read_bytes())
@@ -172,6 +198,25 @@ decoded_mp3 = check_audio(FileSource.inspect(mp3_output.path), CancellationToken
 assert decoded_mp3 == mp3_output.validation.decoded
 assert mp3_output.validation.decoded.frames == mp3_output.digest.frames
 
+for codec, settings in (("alac", AlacSettings()), ("opus", OpusSettings())):
+    codec_plan = make_plan(
+        drive.info, drive.layout, [1], {}, Path.cwd(),
+        encodings=(OutputPreset(identifier=codec, settings=settings),),
+    )
+    encoded = extract(
+        codec_plan, drive, CancellationToken(), lambda _: None,
+        provider, FetchMode.OFFLINE,
+    )
+    assert encoded.phase == JobPhase.COMPLETED, encoded.failure
+    output = encoded.outputs[0]
+    actual = check_audio(FileSource.inspect(output.path), CancellationToken())
+    assert actual == output.validation.decoded
+    assert actual.frames == output.digest.frames
+    if codec == "alac":
+        assert actual == output.digest
+    else:
+        assert output.validation.encoded_sample_rate == 48000
+
 from PySide6.QtWidgets import QApplication
 import sqlce
 from openaudiocopy.importing.database import prepare_database
@@ -215,8 +260,18 @@ print(
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
     wheels = sorted((root / "dist").glob("*.whl"))
-    if len(wheels) != 5:
-        raise RuntimeError("Build all five project wheels with uv build --all-packages")
+    projects = workspace_projects(root)
+    expected = {
+        canonicalize_name(
+            tomllib.loads((p / "pyproject.toml").read_text())["project"]["name"]
+        )
+        for p in projects
+    }
+    names = [parse_wheel_filename(wheel.name)[0] for wheel in wheels]
+    if set(names) != expected or len(names) != len(expected):
+        raise RuntimeError(
+            "Build current-platform workspace wheels with scripts/build_packages.py"
+        )
 
     uv = shutil.which("uv")
     if uv is None:

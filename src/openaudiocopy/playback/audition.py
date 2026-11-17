@@ -34,7 +34,10 @@ def _reasons(track: TrackResult, copy: PassResult) -> tuple[str, ...]:
         reasons.append("Recovered by rereading")
     if track.comparison == PassComparison.MISMATCH:
         reasons.append("Test and Copy CRCs differ; exact position unknown")
-    if copy.accuraterip.status == VerificationStatus.MISMATCH:
+    if (
+        copy.accuraterip.status == VerificationStatus.MISMATCH
+        and not copy.accuraterip.pressing_verified
+    ):
         reasons.append("Copy did not match AccurateRip; exact position unknown")
     return tuple(reasons)
 
@@ -119,9 +122,9 @@ def saved_auditions(result: JobResult, plan: ExtractionPlan) -> tuple[Audition, 
                 copy.recovery.unresolved_ranges + copy.recovery.recovered_ranges,
                 plan.settings.read_offset_frames,
             )
-            mismatch = (
-                track.comparison == PassComparison.MISMATCH
-                or copy.accuraterip.status == VerificationStatus.MISMATCH
+            mismatch = track.comparison == PassComparison.MISMATCH or (
+                copy.accuraterip.status == VerificationStatus.MISMATCH
+                and not copy.accuraterip.pressing_verified
             )
             if not regions and not mismatch:
                 continue

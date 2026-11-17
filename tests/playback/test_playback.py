@@ -1,4 +1,4 @@
-"""Playback lifecycle contracts use deterministic PCM and a clocked output."""
+"""Playback lifecycle tests use deterministic PCM and a clocked output."""
 
 import struct
 from collections.abc import Callable, Iterator
@@ -143,6 +143,8 @@ def test_exact_selected_ranges_and_thread_ownership(qtbot: QtBot) -> None:
         assert outputs[0].thread not in source.threads
         assert source.active == 0
         assert service.state == PlaybackState.STOPPED
+        assert service.source is None
+        assert service.playlist is None
 
 
 def test_pause_releases_source_and_resume_uses_consumed_position(qtbot: QtBot) -> None:
@@ -155,6 +157,7 @@ def test_pause_releases_source_and_resume_uses_consumed_position(qtbot: QtBot) -
         paused = service.position
         assert source.active == 0
         assert outputs[0].closed
+        assert service.source is source
         service.pause()
         qtbot.waitUntil(lambda: len(outputs) == 2 and bool(outputs[1].pcm))
         assert bytes(outputs[1].pcm[:400]) == source.pcm[paused * 4 : paused * 4 + 400]
@@ -191,10 +194,14 @@ def test_reader_failure_and_output_failure_release_everything(qtbot: QtBot) -> N
         assert service.state == PlaybackState.FAILED
         assert errors == ["Output disconnected"]
         assert source.active == 0
+        assert service.source is None
+        assert service.playlist is None
         source.fail = True
         service.play(source, Playlist((region(0, 100000),), ("A",)))
         qtbot.waitUntil(lambda: not service.busy)
         assert errors[-1] == "Disc changed"
+        assert service.source is None
+        assert service.playlist is None
 
 
 def test_output_backpressure_is_bounded_and_cancellable(qtbot: QtBot) -> None:
@@ -238,19 +245,19 @@ def test_underrun_waits_for_more_source_audio(qtbot: QtBot) -> None:
             cancel: CancellationToken,
             consume: Callable[[bytes], None],
         ) -> None:
-            consume(b"abcd" * 100)
+            consume(b"abcd" * 12000)
             while not release.is_set():
                 cancel.wait(0.01)
-            consume(b"efgh" * 100)
+            consume(b"efgh" * 1000)
 
     with player(qtbot) as (service, outputs):
-        service.play(DelayedSource(), Playlist((region(0, 200),), ("A",)))
-        qtbot.waitUntil(lambda: bool(outputs) and len(outputs[0].pcm) == 400)
+        service.play(DelayedSource(), Playlist((region(0, 13000),), ("A",)))
+        qtbot.waitUntil(lambda: bool(outputs) and len(outputs[0].pcm) == 48000)
         qtbot.waitUntil(lambda: service.state == PlaybackState.BUFFERING)
         assert service.busy
         release.set()
         qtbot.waitUntil(lambda: not service.busy)
-        assert bytes(outputs[0].pcm) == b"abcd" * 100 + b"efgh" * 100
+        assert bytes(outputs[0].pcm) == b"abcd" * 12000 + b"efgh" * 1000
 
 
 def test_source_length_mismatch_is_not_success(qtbot: QtBot) -> None:

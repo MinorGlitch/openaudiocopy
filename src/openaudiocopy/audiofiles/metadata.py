@@ -37,6 +37,12 @@ def read_file_metadata(path: Path) -> FileMetadata:
         tags, warnings = read_id3(path)
         return FileMetadata(tags, warnings)
 
+    if path.suffix.lower() in (".m4a", ".opus"):
+        from .tagging.adapter import inspect_tags
+
+        metadata = inspect_tags(path)
+        return FileMetadata(metadata.tags, metadata.warnings)
+
     extra = []
     with path.open("rb") as stream:
         header = stream.read(12)

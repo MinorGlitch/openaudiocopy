@@ -1,4 +1,4 @@
-"""CTDB query isolation, strict parsing, cache and cancellation contracts."""
+"""CTDB query isolation, strict parsing, cache and cancellation behavior."""
 
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit

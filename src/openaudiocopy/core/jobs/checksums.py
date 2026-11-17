@@ -46,7 +46,7 @@ def checksum_results(
     if (ar := audio.accuraterip) is not None and ar.complete:
         coverage = PcmCoverage(
             plan.layout.toc_hash,
-            track.audio.canonical.start + ar.window.start,
+            track.audio.verification.start + ar.window.start,
             ar.window.frames,
             plan.settings.read_offset_frames,
             complete=True,

@@ -7,13 +7,13 @@ from pathlib import Path
 import pytest
 from core.test_selected_extraction import indexed_drive
 from pytestqt.qtbot import QtBot
+from recovery.jobs import start_job
 from test_ctdb_repair_integration import setup_repair
 from test_selected_extraction_ui import make_window
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobResult
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.operation import ExtractionOperation
 from openaudiocopy.core.models.output import OutputMode
@@ -54,7 +54,7 @@ def test_virtual_extraction_signs_only_when_requested(
         else None,
         report_checksum=enabled,
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.details is not None and result.details.report_checksum == enabled
     assert result.log_path is not None
@@ -89,7 +89,7 @@ def test_ui_preference_is_frozen_before_extraction_and_save_log(
 
         drive = window.controller.audio_drive
         assert drive is not None
-        result = ExtractionJob(plan, drive, CancellationToken()).run()
+        result = start_job(plan, drive, CancellationToken())
         assert result.phase == JobPhase.COMPLETED, result.failure
         assert result.details is not None and result.details.report_checksum == enabled
         assert result.details.report_frames

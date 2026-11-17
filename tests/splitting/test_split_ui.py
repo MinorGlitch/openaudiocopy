@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import Qt
 from pytestqt.qtbot import QtBot
 from splitting.test_metadata_policy import tagged_sources
 from splitting.test_repeated_metadata import values
@@ -44,8 +45,10 @@ def test_split_menu_uses_file_job(
     )
     try:
         window.controller.execute(command)
-        dialog = window.active_dialog
+        assert window.active_dialog is None
+        dialog = window.document_windows[-1]
         assert isinstance(dialog, SplitAudioDialog)
+        assert dialog.windowModality() == Qt.WindowModality.NonModal
         qtbot.waitUntil(lambda: not dialog.busy and dialog.plan is not None)
         assert dialog.mode == mode and dialog.start_button.isEnabled()
         dialog.start_button.click()
@@ -72,7 +75,7 @@ def test_metadata_choice_rebuilds_preview_and_controls_the_job(
         tmp_path,
         SplitMode.CORRECTED,
         window.controller.settings,
-        window.controller.engine.encoders,
+        window.controller.workspaces.current.encoders,
         window,
     )
     try:

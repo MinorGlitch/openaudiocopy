@@ -9,7 +9,12 @@ from openaudiocopy.application.conversion.job import run_conversion
 from openaudiocopy.application.conversion.model import WAVE_OUTPUT, ConversionOptions
 from openaudiocopy.application.conversion.prepare import prepare_conversion
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.models.encoding import Mp3Settings, OutputPreset
+from openaudiocopy.core.models.encoding import (
+    AlacSettings,
+    Mp3Settings,
+    OpusSettings,
+    OutputPreset,
+)
 from openaudiocopy.encoding.model import EncodingSnapshot, EncodingStatus
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.encoding.store import JobStore
@@ -20,9 +25,18 @@ def main() -> None:
     options = (
         ConversionOptions((WAVE_OUTPUT,)) if codec == "wav" else ConversionOptions()
     )
-    if codec == "mp3":
+    if codec in ("mp3", "alac", "opus"):
         options = ConversionOptions(
-            (OutputPreset(identifier="mp3", settings=Mp3Settings()),)
+            (
+                OutputPreset(
+                    identifier=codec,
+                    settings={
+                        "mp3": Mp3Settings,
+                        "alac": AlacSettings,
+                        "opus": OpusSettings,
+                    }[codec](),
+                ),
+            )
         )
     plan = prepare_conversion(
         (root / "original.flac",), root, options, CancellationToken()

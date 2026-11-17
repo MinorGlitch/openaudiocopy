@@ -54,7 +54,7 @@ def decode_fields(
         if not packs:
             continue
         if kind in (0x88, 0x89):
-            continue  # The independently acquired TOC remains authoritative.
+            continue  # Keep the track count from the separately read TOC.
         if 0x8A <= kind <= 0x8D:
             warnings.append(f"unsupported private field 0x{kind:02X} was omitted")
             continue
@@ -104,6 +104,10 @@ def _strings(packs: tuple[Pack, ...], block: Block, codec: str) -> dict[int, str
     for pack in packs:
         if pack.double_byte != (width == 2):
             raise ValueError("character width changes inside a text field")
+        if pending == b"\0" and pack.position == 0 and pack.track != current:
+            # A final padding byte may occupy an odd position after mixed-width
+            # MS-JIS. A new field header distinguishes it from continued text.
+            pending.clear()
         if pending:
             if pack.track != current or pack.position != min(len(pending) // width, 15):
                 raise ValueError("text continuation has an inconsistent position")
@@ -116,13 +120,20 @@ def _strings(packs: tuple[Pack, ...], block: Block, codec: str) -> dict[int, str
         if pack.kind == 0x86 and current != 0:
             raise ValueError("disc identification is attached to a track")
 
-        for offset in range(0, 12, width):
-            unit = pack.payload[offset : offset + width]
-            if any(unit):
+        for byte in pack.payload:
+            if byte:
                 if current > block.last_track or (pack.kind == 0x86 and current != 0):
                     raise ValueError("text extends beyond the block's track range")
-                pending.extend(unit)
+                if width == 2 and pending.endswith(b"\0"):
+                    raise ValueError("double-byte text has an incomplete terminator")
+                pending.append(byte)
                 continue
+
+            if width == 2:
+                if not pending.endswith(b"\0"):
+                    pending.append(0)
+                    continue
+                pending.pop()
 
             if pending:
                 # Disc identification is ASCII text/binary. Control bytes are
@@ -148,7 +159,7 @@ def _strings(packs: tuple[Pack, ...], block: Block, codec: str) -> dict[int, str
 
             current = block.first_track if current == 0 else current + 1
 
-    if pending:
+    if pending and pending != b"\0":
         raise ValueError("text field has no terminating null character")
     return values
 

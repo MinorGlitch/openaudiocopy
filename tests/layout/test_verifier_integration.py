@@ -107,9 +107,13 @@ class MacOSQ:
     def ioctl(self, _fd: int, code: int, argument: bytearray) -> None:
         if code == READ_CD:
             read = ReadRequest.from_buffer(argument)
-            assert read.sector_area == 1 and read.sector_type == 0
-            start, count = read.offset // 96, read.buffer_length // 96
-            data = b"".join(self.disc.packet(i) for i in range(start, start + count))
+            assert read.sector_area == 0xF9 and read.sector_type == 0
+            assert read.offset % 2448 == 0 and read.buffer_length % 2448 == 0
+            start, count = read.offset // 2448, read.buffer_length // 2448
+            data = b"".join(
+                b"\xee" * 2352 + self.disc.packet(i)
+                for i in range(start, start + count)
+            )
             ctypes.memmove(read.buffer, data, len(data))
             self.after_read()
         else:

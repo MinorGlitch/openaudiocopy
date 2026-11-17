@@ -17,24 +17,30 @@ from openaudiocopy.core.devices import (
     AudioDrive,
     DeviceError,
     DeviceErrorCode,
+    EjectSession,
 )
+from openaudiocopy.core.extraction.drive_control import DriveControl
 from openaudiocopy.core.extraction.processing import ProcessingSink
 from openaudiocopy.core.extraction.routing import FileRouter
 from openaudiocopy.core.extraction.sequential import ReadPositionError, ShortReadError
 from openaudiocopy.core.extraction.stream import PcmSink
+from openaudiocopy.core.extraction.tray import ExtractionTray
+from openaudiocopy.core.models.drive_speed import DriveControlReport
+from openaudiocopy.core.models.measurements import ReadEffort
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.models.output import AudioFile, OutputMode
 from openaudiocopy.core.models.processing import ProcessingResult
 from openaudiocopy.core.models.recovery import (
-    RECOVERY_ROUND,
-    RecoveryPhase,
-    RecoveryProgress,
+    ReadMode,
 )
-from openaudiocopy.core.models.units import SampleFrameCount
+from openaudiocopy.core.models.units import (
+    FRAMES_PER_SECTOR,
+    SectorAddress,
+    SectorCount,
+)
 from openaudiocopy.core.models.verification import NOT_VERIFIED
 from openaudiocopy.core.pcm.checksums import PcmDigest
 from openaudiocopy.core.planning.batches import OutputBatch, output_batches
-from openaudiocopy.core.planning.output_paths import output_destinations
 from openaudiocopy.core.planning.plan import ExtractionPlan, PlannedTrack
 from openaudiocopy.core.repair.model import RepairAudio
 from openaudiocopy.core.verification.accuraterip.service import AccurateRipVerifier
@@ -43,26 +49,26 @@ from openaudiocopy.core.verification.ctdb.localization import RecoveryLoader
 from openaudiocopy.core.verification.ctdb.model import CTDBSnapshot
 from openaudiocopy.core.verification.ctdb.service import CTDBVerifier
 from openaudiocopy.encoding.batch import EncodingBatch
-from openaudiocopy.encoding.model import EncodingStatus
 from openaudiocopy.encoding.planning import extraction_encoding
 from openaudiocopy.encoding.process import EncoderError
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.outputs.audio import publish_wave
 from openaudiocopy.outputs.cue import write_cue
+from openaudiocopy.outputs.extraction_playlists import publish_wave_playlist
 from openaudiocopy.outputs.pcm import PcmSpool
 from openaudiocopy.outputs.repair_audio import RepairCapture, begin_capture
+from openaudiocopy.outputs.saved_audio import SavedAudioStore, discard_saved_audio
 from openaudiocopy.outputs.wave import OutputIntegrityError
 from openaudiocopy.outputs.workspace import JobWorkspace
 
 from .comparison import compare_passes
-from .control import ExtractionControl, TrackSkipped
+from .control import ExtractionControl, TrackReadAborted, TrackSkipped
 from .measurements import FileMeasurements
 from .model import (
     EncodingOutcome,
     FilePassResult,
     JobFailure,
     JobPhase,
-    JobProgress,
     JobResult,
     OutputFileResult,
     PassComparison,
@@ -72,11 +78,12 @@ from .model import (
     TrackResult,
     TrackStatus,
 )
+from .outputs import encoded_outputs, output_tracks
+from .progress import ExtractionProgress
 from .reading import AcquisitionSession, DiscardAudio, read_pass
+from .scheduling import ReadingSchedule
 
 logger = logging.getLogger(__name__)
-ProgressSink = Callable[[JobProgress], None]
-ZERO_FRAMES = SampleFrameCount(0)
 
 
 class ExtractionJob:
@@ -87,30 +94,42 @@ class ExtractionJob:
         plan: ExtractionPlan,
         drive: AudioDrive,
         cancel: CancellationToken,
-        progress: ProgressSink | None = None,
+        events: ExtractionProgress | None = None,
         *,
         accuraterip: AccurateRipSnapshot | None = None,
         ctdb: CTDBSnapshot | None = None,
         ctdb_recovery_loader: RecoveryLoader | None = None,
         encoding_queue: EncodingQueue | None = None,
-        result_sink: Callable[[JobResult], None] | None = None,
         preparation_notices: tuple[str, ...] = (),
+        saved_audio: SavedAudioStore | None = None,
+        checkpoint: Callable[[JobResult], None] | None = None,
+        read_clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.plan = plan
         self.drive = drive
         self.cancel = cancel
-        self._progress = progress
-        self._result_sink = result_sink
+        self._events = events if events is not None else ExtractionProgress(plan)
+        self._checkpoint = checkpoint
+        self._reading_schedule = ReadingSchedule(
+            plan.settings.policy,
+            lambda message: self._events.phase(self._read_phase, message),
+            clock=read_clock,
+        )
         self._warnings: list[str] = list(preparation_notices)
         self._accuraterip = accuraterip
         self._ctdb = ctdb
         self._ctdb_recovery_loader = ctdb_recovery_loader
+        self._drive_control: DriveControl | None = None
         self._ctdb_verifier: CTDBVerifier | None = None
         self._repair_capture: RepairCapture | None = None
         self._repair_audio: RepairAudio | None = None
         self._encoding_queue = encoding_queue
         self._owns_encoding_queue = encoding_queue is None
         self._encoding_batch: EncodingBatch | None = None
+        self._saved_audio = saved_audio
+        self._owns_saved_audio = saved_audio is None
+        if saved_audio is not None and checkpoint is not None:
+            saved_audio.changed = self._save_checkpoint
 
         self._results = [
             TrackResult(number=track.source.number, title=track.title)
@@ -128,20 +147,12 @@ class ExtractionJob:
         self._finished_at = ""
         self._pass = ReadPass.COPY
         self._cue_sheets: list[Path] = []
+        self._playlists: list[Path] = []
 
         self._started = False
         self._lock = Lock()
 
-        self._sequence = 0
-        self._last_emit = 0.0
-        self._last_phase: tuple[JobPhase, int | None] | None = None
-
-        self._finished_work = 0
-        self._work_done = 0
         self._current: int | None = None
-        self._recovery_progress: RecoveryProgress | None = None
-        self._read_done = ZERO_FRAMES
-        self._file_read_done = 0
 
     def run(self, *, preparation_failure: JobFailure | None = None) -> JobResult:
         with self._lock:
@@ -153,7 +164,7 @@ class ExtractionJob:
         self._started_at = datetime.now(UTC).isoformat()
         phase = JobPhase.COMPLETED
         failure: JobFailure | None = None
-        self._emit(JobPhase.PREPARING, "Preparing extraction")
+        self._events.phase(JobPhase.PREPARING, "Preparing extraction")
 
         try:
             self.cancel.check()
@@ -162,7 +173,9 @@ class ExtractionJob:
             else:
                 self._extract_disc()
             if self._ctdb_verifier is not None and self._ctdb_recovery_loader:
-                self._emit(JobPhase.FINALIZING, "Checking CUETools DB differences")
+                self._events.phase(
+                    JobPhase.FINALIZING, "Checking CUETools DB differences"
+                )
                 self._ctdb_verifier.localize(self.cancel, self._ctdb_recovery_loader)
         except JobCancelled:
             phase = JobPhase.CANCELLED
@@ -226,13 +239,39 @@ class ExtractionJob:
                         f"Repair audio cleanup failed: {cleanup_error}"
                     )
         self._finished_at = datetime.now(UTC).isoformat()
+        if self._saved_audio is not None and self._owns_saved_audio:
+            keep = (
+                phase == JobPhase.FAILED
+                and failure is not None
+                and failure.code == DeviceErrorCode.UNRESOLVED.value
+            )
+            if phase == JobPhase.CANCELLED:
+                captured = self._saved_audio.snapshot()
+                keep = bool(captured.blocks or captured.attempts)
+            if keep:
+                try:
+                    self._saved_audio.protect_outputs(
+                        tuple(output.path for output in self._outputs)
+                        + tuple(self._cue_sheets)
+                        + tuple(self._playlists),
+                        CancellationToken(),
+                    )
+                except (OSError, ValueError, JobCancelled) as error:
+                    self._warnings.append(f"Could not retain recovery outputs: {error}")
+                    keep = False
+            if not keep:
+                try:
+                    discard_saved_audio(
+                        self._saved_audio.snapshot(), CancellationToken()
+                    )
+                    self._saved_audio = None
+                except (OSError, ValueError) as error:
+                    self._warnings.append(f"Recovery-audio cleanup failed: {error}")
         try:
             result = self._finalize_result(phase, failure)
         finally:
             if self._owns_encoding_queue and self._encoding_queue is not None:
                 self._encoding_queue.close()
-        message = result.failure.message if result.failure else result.phase.value
-        self._emit(result.phase, message)
         return result
 
     def _extract_disc(self) -> None:
@@ -271,24 +310,105 @@ class ExtractionJob:
             )
             self.cancel.check()
             self._workspace.create()
+            if (
+                self.plan.settings.read_mode == ReadMode.SECURE
+                and self._saved_audio is None
+            ):
+                self._saved_audio = SavedAudioStore.create(
+                    self.plan, self._workspace.directory
+                )
             self._repair_capture = begin_capture(self.plan, self._workspace.directory)
 
-            acquisitions = AcquisitionSession(session)
-            for batch in output_batches(self.plan.output):
-                for kind in self.plan.operation.passes:
-                    self.cancel.check()
-                    self._pass = kind
-                    try:
-                        self._run_batch(acquisitions, batch, verifier)
-                    except TrackSkipped:
-                        self._skip_pass(batch.files[0], kind)
-                    self._workspace.record(self._result(self._read_phase, None))
+            acquisitions = AcquisitionSession(session, self._reading_schedule)
+            speed = self.plan.settings.speed
+            if self.plan.settings.read_mode != ReadMode.SECURE:
+                speed = replace(speed, reduce_speed=False)
+            control = DriveControl(session, speed, self._warnings.append)
+            self._drive_control = control
+            tray = ExtractionTray(session, self._warnings.append)
+            unlocked = False
+            restored = False
+            try:
+                if self.plan.settings.lock_tray:
+                    tray.lock(self.cancel)
+                control.prepare(self.cancel)
+                if self.plan.settings.speed.spin_up:
+                    self._events.phase(JobPhase.PREPARING, "Spinning up drive")
+                    track = self.plan.tracks[0]
+                    available = track.audio.available
+                    desired = (
+                        self.plan.read_range(track).start
+                        + self.plan.settings.read_offset_frames
+                    ) // FRAMES_PER_SECTOR
+                    end = available.end // FRAMES_PER_SECTOR
+                    first = max(
+                        available.start // FRAMES_PER_SECTOR, min(desired, end - 1)
+                    )
+                    count = min(16, self.plan.drive.max_read_sectors, end - first)
+                    control.warm_up(
+                        acquisitions,
+                        SectorAddress(first),
+                        SectorCount(count),
+                        self.cancel,
+                        end=SectorAddress(end),
+                    )
+                for batch in output_batches(self.plan.output):
+                    aborted = ""
+                    for kind in self.plan.operation.passes:
+                        self.cancel.check()
+                        self._pass = kind
+                        try:
+                            self._run_batch(
+                                acquisitions, batch, verifier, skip_reason=aborted
+                            )
+                        except TrackReadAborted as error:
+                            aborted = str(error)
+                        except TrackSkipped:
+                            pass
 
-            self._current = None
-            self._emit(JobPhase.FINALIZING, "Finalizing results")
-            self.cancel.check()
-            if self.plan.operation.writes_audio:
-                self._publish_remaining_cues()
+                self._current = None
+                self._events.phase(JobPhase.FINALIZING, "Finalizing results")
+                self.cancel.check()
+                if self.plan.operation.writes_audio:
+                    self._publish_remaining_cues()
+                    if not self.plan.encodings or self.plan.keep_wave:
+                        self._playlists.extend(
+                            publish_wave_playlist(
+                                extraction_encoding(self.plan),
+                                tuple(self._outputs),
+                                self._workspace.directory,
+                                self._workspace.staging,
+                                self.cancel,
+                            )
+                        )
+            finally:
+                try:
+                    restored = control.restore()
+                finally:
+                    unlocked = tray.release()
+
+            successful = all(
+                result is not None
+                and result.status == PassStatus.COMPLETE
+                and track.comparison != PassComparison.MISMATCH
+                for track in self._results
+                for kind in self.plan.operation.passes
+                for result in (track.pass_result(kind),)
+            )
+            if (
+                self.plan.settings.eject_when_read
+                and successful
+                and unlocked
+                and restored
+            ):
+                self.cancel.check()
+                if isinstance(session, EjectSession):
+                    try:
+                        session.eject(self.cancel)
+                    except DeviceError as error:
+                        self._warnings.append(f"Could not eject the CD: {error}")
+                else:
+                    self._warnings.append("This drive cannot eject the CD.")
 
     def _finish_repair_capture(self, phase: JobPhase) -> None:
         if self._repair_capture is None:
@@ -317,42 +437,7 @@ class ExtractionJob:
             phase = JobPhase.FAILED
             failure = JobFailure("cleanup_failed", str(error))
 
-        result = self._result(phase, failure)
-        if self._result_sink is not None:
-            try:
-                self._result_sink(result)
-            except Exception as error:
-                self._warnings.append(f"Could not save checksum history: {error}")
-                result = self._result(phase, failure)
-
-        if self._workspace.created:
-            try:
-                self._workspace.record(result)
-            except OSError as error:
-                result = self._result(
-                    JobPhase.FAILED, JobFailure("manifest_failed", str(error))
-                )
-
-        if self._workspace.created and self.plan.write_report:
-            try:
-                self._workspace.write_log(result)
-            except OSError as error:
-                result = replace(
-                    result,
-                    phase=JobPhase.FAILED,
-                    failure=result.failure or JobFailure("log_failed", str(error)),
-                    log_path=None,
-                    warnings=(
-                        *result.warnings,
-                        f"Could not save extraction log: {error}",
-                    ),
-                )
-                try:
-                    self._workspace.record(result)
-                except OSError:
-                    logger.exception("Could not record log failure")
-
-        return result
+        return self._result(phase, failure)
 
     @property
     def _read_phase(self) -> JobPhase:
@@ -360,9 +445,9 @@ class ExtractionJob:
 
     def _spool_path(self, file: AudioFile) -> Path:
         if self._encoding_batch is not None:
-            self._encoding_batch.artifacts.mkdir(exist_ok=True)
+            self._encoding_batch.pcm_directory.mkdir(exist_ok=True)
             return self._encoding_batch.reserve(
-                self._encoding_batch.artifacts / (file.filename + ".pcm")
+                self._encoding_batch.pcm_directory / (file.filename + ".pcm")
             )
         return self._workspace.staging / (file.filename + ".pcm")
 
@@ -371,31 +456,51 @@ class ExtractionJob:
         session: AcquisitionSession,
         batch: OutputBatch,
         verifier: AccurateRipVerifier,
+        *,
+        skip_reason: str = "",
     ) -> None:
         # File grouping keeps one source pass per track, even when that pass
         # feeds several index files. No synthetic tracks or repeated CRC passes.
-        with ExitStack() as streams:
-            targets: dict[str, ProcessingSink] = {}
-            for file in batch.files:
-                if self._pass == ReadPass.TEST:
-                    sink = DiscardAudio()
-                else:
-                    target = streams.enter_context(self._spool_path(file).open("wb"))
-                    sink = PcmSpool(target)
-                scratch = (
-                    streams.enter_context(
-                        tempfile.TemporaryFile(dir=self._workspace.staging)
+        self._events.begin_batch()
+        try:
+            if skip_reason:
+                raise TrackReadAborted(skip_reason)
+            with ExitStack() as streams:
+                targets: dict[str, ProcessingSink] = {}
+                for file in batch.files:
+                    if self._pass == ReadPass.TEST:
+                        sink = DiscardAudio()
+                    else:
+                        target = streams.enter_context(
+                            self._spool_path(file).open("wb")
+                        )
+                        sink = PcmSpool(target)
+                    scratch = (
+                        streams.enter_context(
+                            tempfile.TemporaryFile(dir=self._workspace.staging)
+                        )
+                        if file.processing.deferred
+                        else None
                     )
-                    if file.processing.deferred
-                    else None
-                )
-                targets[file.filename] = ProcessingSink(
-                    file, sink, self.cancel, scratch=scratch
-                )
-            self._read_batch(session, batch, targets, verifier)
+                    targets[file.filename] = ProcessingSink(
+                        file, sink, self.cancel, scratch=scratch
+                    )
+                self._read_batch(session, batch, targets, verifier)
+        except TrackSkipped as error:
+            self._skip_batch(batch, self._pass, str(error))
+            raise
+        except JobCancelled:
+            self._mark_current(TrackStatus.CANCELLED)
+            raise
+        except Exception:
+            self._mark_current(TrackStatus.FAILED)
+            raise
+        finally:
+            # The read scope has closed and batch-wide skip handling has settled.
+            # This is the sole read-result publication boundary, including failure.
+            self._events.finish_reads(batch, self._pass, self._results)
 
-        self._finished_work += self._file_read_done
-        self._file_read_done = 0
+        self._events.reading_finished()
         if self._pass == ReadPass.COPY:
             for file in batch.files:
                 self.cancel.check()
@@ -411,7 +516,6 @@ class ExtractionJob:
         targets: dict[str, ProcessingSink],
         verifier: AccurateRipVerifier,
     ) -> None:
-        self._file_read_done = 0
         measurements = FileMeasurements(
             batch.files, self.plan.settings.read_offset_frames
         )
@@ -425,6 +529,7 @@ class ExtractionJob:
             for number in batch.tracks:
                 track = next(t for t in self.plan.tracks if t.source.number == number)
                 self._current = self.plan.tracks.index(track)
+                self._events.begin_read(track)
                 self.cancel.check()
                 scope = (
                     self.cancel.track_pass(number, self._pass)
@@ -435,8 +540,7 @@ class ExtractionJob:
                 router = FileRouter(number, track.audio.output, batch.files, targets)
                 with scope:
                     self._read_track(session, track, router, verifier, measurements)
-                self._emit_read_result(track)
-                self._file_read_done += self.plan.read_range(track).frames
+                self._events.read_finished(track)
 
             for file in batch.files:
                 track = next(
@@ -447,7 +551,7 @@ class ExtractionJob:
                 started = time.monotonic()
                 try:
                     targets[file.filename].finish(
-                        lambda done, file=file, track=track: self._file_progress(
+                        lambda done, file=file, track=track: self._events.file(
                             JobPhase.PROCESSING
                             if file.processing.normalization.enabled
                             else JobPhase.TRIMMING,
@@ -458,8 +562,7 @@ class ExtractionJob:
                     )
                 finally:
                     measurements.processing(file.filename, time.monotonic() - started)
-                if file.processing.deferred:
-                    self._file_read_done += file.frames
+                self._events.processing_finished(file)
                 rendered = targets[file.filename].result
                 if (
                     rendered is None
@@ -494,44 +597,47 @@ class ExtractionJob:
                     measurements=measurements.result(file.filename),
                 )
 
-    def _skip_pass(self, file: AudioFile, kind: ReadPass) -> None:
-        # Skip is only exposed for a single-track file. No partial audio is published.
-        assert len(file.spans) == 1 and self._current is not None
-        track = self.plan.tracks[self._current]
-        previous = self._results[self._current]
-        read = previous.pass_result(kind)
-        if read is not None:
-            self._record_pass(
-                replace(
+    def _skip_batch(self, batch: OutputBatch, kind: ReadPass, reason: str) -> None:
+        # Images and index files share their source reads. Stop the whole batch;
+        # never publish an image with a hole or a subset of connected index files.
+        for number in batch.tracks:
+            self._current = next(
+                i
+                for i, track in enumerate(self.plan.tracks)
+                if track.source.number == number
+            )
+            previous = self._results[self._current].pass_result(kind)
+            read = previous or PassResult(kind, PassStatus.SKIPPED)
+            if read.status != PassStatus.COMPLETE:
+                read = replace(
                     read,
                     status=PassStatus.SKIPPED,
                     digest=None,
                     checksums=(),
                     accuraterip=NOT_VERIFIED,
                 )
+            self._record_pass(read)
+            self._mark_current(TrackStatus.SKIPPED)
+            self._warnings.append(
+                f"{kind.value} of track {number:02d} skipped: {reason}"
             )
-        self._mark_current(TrackStatus.SKIPPED)
-        self._emit_read_result(track)
-        self._warnings.append(
-            f"{kind.value} of track {track.source.number:02d} skipped"
-        )
+
         if self._ctdb_verifier is not None:
             self._ctdb_verifier.skip_pass(kind)
-        work = self.plan.read_range(track).frames
-        if file.processing.deferred:
-            work += file.frames
-        if kind == ReadPass.COPY:
-            if not self.plan.encodings or self.plan.keep_wave:
-                work += 2 * file.frames
-            spool = (
-                self._encoding_batch.artifacts / (file.filename + ".pcm")
-                if self._encoding_batch is not None
-                else self._workspace.staging / (file.filename + ".pcm")
+
+        for file in batch.files:
+            prior = self._file_passes.get((file.filename, kind))
+            self._file_passes[file.filename, kind] = replace(
+                prior or FilePassResult(file, kind), status=PassStatus.SKIPPED
             )
-            spool.unlink(missing_ok=True)
-        self._finished_work += work
-        self._work_done = self._finished_work
-        self._file_read_done = 0
+            if kind == ReadPass.COPY:
+                spool = (
+                    self._encoding_batch.pcm_directory / (file.filename + ".pcm")
+                    if self._encoding_batch is not None
+                    else self._workspace.staging / (file.filename + ".pcm")
+                )
+                spool.unlink(missing_ok=True)
+        self._events.batch_skipped(batch, kind)
         self._current = None
 
     def _publish_file(
@@ -562,10 +668,10 @@ class ExtractionJob:
             directory=self._workspace.directory,
             companions=companions,
             cancel=self.cancel,
-            write_progress=lambda done: self._file_progress(
+            write_progress=lambda done: self._events.file(
                 JobPhase.WRITING, file, done, tracks[0], rendered_frames=expected.frames
             ),
-            check_progress=lambda done: self._file_progress(
+            check_progress=lambda done: self._events.file(
                 JobPhase.CHECKING,
                 file,
                 done,
@@ -576,46 +682,21 @@ class ExtractionJob:
         self._cue_sheets.extend(cues)
         self._outputs.append(replace(published, processing=processing))
         self._refresh_output_status()
-        self._finished_work += 2 * file.frames
+        self._events.file_finished(file)
         if self._encoding_batch is not None:
             self._encoding_batch.submit(
                 file, spool, expected, self.cancel, processing=processing
             )
 
     def _refresh_output_status(self) -> None:
-        for index, track in enumerate(self.plan.tracks):
-            files = self.plan.output.files_for(track.source.number)
-            destinations = tuple(
-                path
-                for file in files
-                for path in output_destinations(
-                    self._workspace.directory,
-                    file.filename,
-                    self.plan.output_mode,
-                    self.plan.encodings,
-                    keep_wave=self.plan.keep_wave,
-                )
+        self._results = list(
+            output_tracks(
+                self.plan,
+                self._workspace.directory,
+                tuple(self._results),
+                tuple(self._outputs),
             )
-            written = {item.path: item for item in self._outputs if item.checked}
-            if not destinations or any(path not in written for path in destinations):
-                continue
-            output = written[destinations[0]] if len(files) == 1 else None
-            span = next(
-                s for s in files[0].spans if s.track_number == track.source.number
-            )
-            self._results[index] = replace(
-                self._results[index],
-                status=TrackStatus.WRITTEN,
-                output=output.path if output is not None else None,
-                output_checked=True,
-                file_range=(
-                    output.processing.trim.map_range(span.file_range)
-                    if output.processing is not None
-                    else span.file_range
-                )
-                if output is not None
-                else None,
-            )
+        )
 
     def _publish_remaining_cues(self) -> None:
         if self._encoding_batch is not None and not self.plan.keep_wave:
@@ -641,44 +722,16 @@ class ExtractionJob:
 
     def _finish_encoding(self) -> None:
         assert self._encoding_batch is not None
-        self._emit(JobPhase.ENCODING, "Waiting for encoded output validation")
-        snapshots, cues = self._encoding_batch.finish(self.cancel)
+        self._events.phase(JobPhase.ENCODING, "Waiting for encoded output validation")
+        try:
+            snapshots, cues = self._encoding_batch.finish(self.cancel)
+        finally:
+            self._playlists.extend(self._encoding_batch.playlist_paths)
         self._cue_sheets.extend(cues)
-        failures = []
-        for item in snapshots:
-            request = item.request
-            self._encoding_results.append(
-                EncodingOutcome(
-                    path=request.destination,
-                    preset=request.preset.name,
-                    codec=request.preset.codec,
-                    status=item.status.value,
-                    error=item.error,
-                    version=request.identity.version,
-                    executable_sha256=request.identity.sha256,
-                    attempts=item.attempts,
-                    validation=item.validation,
-                )
-            )
-            if item.error:
-                failures.append(item.error)
-            if item.status != EncodingStatus.COMPLETE:
-                failures.append(item.error or item.status.value)
-                continue
-            self._outputs.append(
-                OutputFileResult(
-                    path=request.destination,
-                    source_filename=request.source_filename,
-                    digest=request.artifact.digest,
-                    processing=request.artifact.processing,
-                    track_numbers=request.track_numbers,
-                    preset=request.preset.identifier,
-                    encoder_version=request.identity.version,
-                    encoder_sha256=request.identity.sha256,
-                    validation=item.validation,
-                )
-            )
-            self._refresh_output_status()
+        outputs, outcomes, failures = encoded_outputs(snapshots)
+        self._outputs.extend(outputs)
+        self._encoding_results.extend(outcomes)
+        self._refresh_output_status()
         self.cancel.check()
         if failures:
             raise EncoderError("; ".join(dict.fromkeys(failures)))
@@ -691,7 +744,16 @@ class ExtractionJob:
         verifier: AccurateRipVerifier,
         measurements: FileMeasurements,
     ) -> None:
-        self._recovery_progress = None
+
+        def checkpoint(read: PassResult, work: ReadEffort, seconds: float) -> None:
+            self._record_pass(read)
+            pending = measurements.pending(track.source.number, work, seconds)
+            for name, value in pending.items():
+                key = name, self._pass
+                self._file_passes[key] = replace(
+                    self._file_passes[key], measurements=value
+                )
+
         read_pass(
             session,
             self.plan,
@@ -700,10 +762,10 @@ class ExtractionJob:
             output,
             verifier,
             self.cancel,
-            lambda done: self._reading_progress(track, done),
-            lambda event: self._secure_progress(track, event),
+            lambda done: self._events.reading(track, self._pass, done),
+            lambda event: self._events.recovery(track, self._pass, event),
             self._record_pass,
-            self._observe_canonical,
+            self._observe_verification_audio,
             self._repair_capture.write
             if self._repair_capture is not None and self._pass == ReadPass.COPY
             else None,
@@ -711,11 +773,28 @@ class ExtractionJob:
                 track.source.number, source, seconds
             ),
             effort=lambda work: measurements.effort(track.source.number, work),
+            recovery_control=self._drive_control.observe
+            if self._drive_control is not None and self._drive_control.observes_recovery
+            else None,
+            saved=self._saved_audio.reading(self._pass, track.source.number)
+            if self._saved_audio is not None
+            else None,
+            checkpoint=checkpoint if self._checkpoint is not None else None,
         )
         if self._ctdb_verifier is not None:
             self._ctdb_verifier.finish(self.cancel)
+        self._save_checkpoint()
 
-    def _observe_canonical(self, start: int, pcm: bytes, observed: bool) -> None:
+    def _save_checkpoint(self) -> None:
+        if self._checkpoint is not None:
+            phase = (
+                JobPhase.TESTING if self._pass == ReadPass.TEST else JobPhase.READING
+            )
+            self._checkpoint(self._result(phase, None))
+
+    def _observe_verification_audio(
+        self, start: int, pcm: bytes, observed: bool
+    ) -> None:
         if self._ctdb_verifier is not None:
             self._ctdb_verifier.update(self._pass, start, pcm, observed)
 
@@ -730,131 +809,16 @@ class ExtractionJob:
                 if result.kind == ReadPass.TEST
                 else TrackStatus.EXTRACTED
             )
+        elif result.status == PassStatus.SKIPPED:
+            status = TrackStatus.SKIPPED
+        elif result.status == PassStatus.CANCELLED:
+            status = TrackStatus.CANCELLED
+        elif result.status == PassStatus.FAILED:
+            status = TrackStatus.FAILED
         updated = replace(previous, status=status, passes=passes)
         self._results[self._current] = replace(
             updated, comparison=compare_passes(updated)
         )
-
-    def _emit_read_result(self, track: PlannedTrack) -> None:
-        assert self._current is not None
-        result = self._results[self._current]
-        read = result.pass_result(self._pass)
-        assert read is not None
-        self._emit(
-            self._read_phase,
-            f"{self._pass.value} of track {track.source.number:02d}: "
-            f"{read.status.value.lower()}",
-            track,
-            self._read_done,
-            track_result=result,
-        )
-
-    def _secure_progress(self, track: PlannedTrack, event: RecoveryProgress) -> None:
-        previous = self._recovery_progress
-        previous_phase = previous.phase if previous else RecoveryPhase.CHECKING
-        # A fast recovery must still reach observers and explicitly clear again.
-        transition = event.phase != previous_phase
-        round_finished = (
-            event.phase != RecoveryPhase.CHECKING
-            and event.attempt % RECOVERY_ROUND == 0
-        )
-        self._recovery_progress = event
-        self._emit(
-            self._read_phase,
-            f"Secure {self._pass.value.lower()}: track {track.source.number:02d}",
-            track,
-            self._read_done,
-            force=transition or round_finished,
-        )
-
-    def _reading_progress(self, track: PlannedTrack, done: SampleFrameCount) -> None:
-        self._read_done = done
-        self._work_done = self._finished_work + self._file_read_done + done
-        self._emit(
-            self._read_phase,
-            f"{self._read_phase.value}: track {track.source.number:02d}",
-            track,
-            done,
-        )
-
-    def _file_progress(
-        self,
-        phase: JobPhase,
-        file: AudioFile,
-        done: SampleFrameCount,
-        track: PlannedTrack,
-        *,
-        rendered_frames: SampleFrameCount | None = None,
-    ) -> None:
-        actual = file.frames if rendered_frames is None else rendered_frames
-        prior = file.frames if phase == JobPhase.CHECKING else 0
-        work = file.frames if done == actual else done
-        self._work_done = self._finished_work + self._file_read_done + prior + work
-        self._emit(
-            phase,
-            f"{phase.value}: {file.filename}",
-            track,
-            done,
-            total=actual,
-            filename=file.filename,
-        )
-
-    def _emit(
-        self,
-        phase: JobPhase,
-        message: str,
-        track: PlannedTrack | None = None,
-        done: SampleFrameCount = ZERO_FRAMES,
-        *,
-        total: SampleFrameCount | None = None,
-        track_result: TrackResult | None = None,
-        filename: str | None = None,
-        force: bool = False,
-    ) -> None:
-        now = time.monotonic()
-        number = track.source.number if track else None
-        if total is None:
-            if track is None:
-                total = ZERO_FRAMES
-            elif phase in (JobPhase.READING, JobPhase.TESTING):
-                total = self.plan.read_range(track).frames
-            else:
-                total = track.frames
-
-        key = phase, number
-        if (
-            not force
-            and track_result is None
-            and key == self._last_phase
-            and done != total
-            and now - self._last_emit < 0.05
-        ):
-            return
-
-        self._last_phase, self._last_emit = key, now
-        self._sequence += 1
-        event = JobProgress(
-            job_id=self.plan.job_id,
-            sequence=self._sequence,
-            phase=phase,
-            track_number=number,
-            track_done=done,
-            track_total=total,
-            work_done=self._work_done,
-            work_total=self.plan.total_work,
-            message=message,
-            recovery=self._recovery_progress
-            if phase in (JobPhase.READING, JobPhase.TESTING)
-            else None,
-            track_result=track_result,
-            filename=filename,
-        )
-
-        if self._progress is not None:
-            try:
-                self._progress(event)
-            except Exception:
-                logger.exception("Progress observer failed")
 
     def _mark_current(self, status: TrackStatus) -> None:
         for index, previous in enumerate(self._results):
@@ -866,6 +830,9 @@ class ExtractionJob:
     def _result(self, phase: JobPhase, failure: JobFailure | None) -> JobResult:
         return JobResult(
             job_id=self.plan.job_id,
+            drive_control=self._drive_control.report
+            if self._drive_control is not None
+            else DriveControlReport(),
             phase=phase,
             virtual_source=self.plan.drive.virtual,
             tracks=tuple(self._results),
@@ -874,6 +841,7 @@ class ExtractionJob:
             offset_description=self.plan.settings.offset_description,
             outputs=tuple(self._outputs),
             cue_sheets=tuple(self._cue_sheets),
+            playlists=tuple(dict.fromkeys(self._playlists)),
             warnings=self.plan.output.warnings
             + self.plan.processing_warnings
             + tuple(self._warnings)
@@ -912,11 +880,12 @@ class ExtractionJob:
             encodings=tuple(self._encoding_results),
             ctdb=self._ctdb_verifier.results() if self._ctdb_verifier else (),
             repair_audio=self._repair_audio,
+            saved_audio=self._saved_audio.snapshot() if self._saved_audio else None,
             file_passes=tuple(self._file_passes.values()),
             encoding_tasks=self._encoding_batch.identifiers
             if self._encoding_batch
             else (),
-            retained_audio=tuple(self._encoding_batch.artifacts.glob("*.pcm"))
+            retained_audio=tuple(self._encoding_batch.pcm_directory.glob("*.pcm"))
             if self._encoding_batch
             else (),
         )

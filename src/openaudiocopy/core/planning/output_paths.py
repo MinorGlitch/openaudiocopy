@@ -15,11 +15,9 @@ def encoded_destination(
 ) -> Path:
     if mode == OutputMode.RANGE:
         suffix = "" if preset == first_preset else f" - {preset.identifier}"
-        return directory / (Path(filename).stem + suffix + "." + preset.codec)
+        return directory / (Path(filename).stem + suffix + preset.extension)
 
-    return (
-        directory / preset.identifier / Path(filename).with_suffix("." + preset.codec)
-    )
+    return directory / preset.identifier / Path(filename).with_suffix(preset.extension)
 
 
 def output_destinations(

@@ -59,10 +59,12 @@ def test_known_virtual_read_features_reach_secure_extraction(
     operation: ExtractionOperation,
     saved_unknown: bool,
 ) -> None:
+    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
+
     def network_forbidden(*_args: object, **_kwargs: object) -> None:
         pytest.fail("The virtual workspace attempted a live request")
 
-    monkeypatch.setattr(HttpxTransport, "get", network_forbidden)
+    monkeypatch.setattr(HttpxTransport, "send", network_forbidden)
     settings = Preferences(tmp_path / "current.cfg")
     settings.update(
         {
@@ -103,7 +105,6 @@ def test_known_virtual_read_features_reach_secure_extraction(
     finally:
         controller.engine.cancel()
         qtbot.waitUntil(lambda: not controller.engine.busy)
-        controller.engine.encoders.close()
 
     result = dialog.job_result
     assert result is not None
@@ -118,7 +119,7 @@ def test_known_virtual_read_features_reach_secure_extraction(
             assert read.recovery.alignment_rejections == 0
             assert read.recovery.nonfresh_reads == 0
             if scenario in (Scenario.CLEAN, Scenario.CACHED):
-                assert read.recovery.status == RecoveryStatus.CONSISTENT
+                assert read.recovery.status == RecoveryStatus.C2_CLEAN
 
     if scenario == Scenario.RECOVERABLE:
         assert result.tracks[0].recovery.status == RecoveryStatus.RECOVERED

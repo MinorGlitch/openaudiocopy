@@ -1,14 +1,18 @@
 """CD-ROM class-driver reads with explicit device and media lifetime checks."""
 
 import mmap
+import struct
 from collections.abc import Callable
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.layout.subchannel import QPosition
+from openaudiocopy.core.models.drive_speed import DriveSpeed, validate_rate
 from openaudiocopy.core.models.units import SECTOR_BYTES, SectorAddress, SectorCount
 
+from ..audio import validate_audio_size
 from ..capabilities import HardwareIdentity, native_identity
+from ..mmc_audio import read_cd_audio, read_cd_subchannel, validate_sector_range
 from ..mmc_metadata import (
     IDENTIFIER_BYTES,
     MAX_CD_TEXT_BYTES,
@@ -17,6 +21,7 @@ from ..mmc_metadata import (
     validate_track,
 )
 from ..mmc_position import position_samples
+from ..mmc_speed import read_speed
 from ..toc import MAX_TOC_BYTES
 from .abi import (
     CD_RAW_SECTOR_WITH_C2_SIZE,
@@ -33,8 +38,8 @@ from .abi import (
 )
 from .discovery import WindowsDevice, discover_devices
 from .kernel import CommandKernelCalls, KernelApi, KernelCalls
-from .position import PositionTransport
 from .presence import DevicePresence
+from .scsi import ScsiTransport
 
 
 class NativeCd:
@@ -59,6 +64,26 @@ class NativeCd:
         self._transfer_alignment = 1
         self._alignment = mmap.PAGESIZE
         self._command_handle: int | None = None
+        self._tray_locked = False
+
+    def set_tray(self, opened: bool, cancel: CancellationToken) -> None:
+        self._control(0x2D4808 if opened else 0x2D480C, b"", 0, cancel)
+
+    def set_tray_locked(self, locked: bool, cancel: CancellationToken) -> None:
+        cancel.check()
+        if locked == self._tray_locked:
+            return
+        if locked:
+            self._tray_locked = True
+        try:
+            # EJECTION_CONTROL counts locks per handle and releases them if
+            # the process exits. MEDIA_REMOVAL has no such caller ownership.
+            self._control(0x2D0940, bytes((locked,)), 0, cancel)
+        except DeviceError as error:
+            if locked and error.code == DeviceErrorCode.UNSUPPORTED:
+                self._tray_locked = False
+            raise
+        self._tray_locked = locked
 
     @classmethod
     def open(cls, device: WindowsDevice) -> NativeCd:
@@ -314,7 +339,9 @@ class NativeCd:
             data = self._control(
                 RAW_READ, bytes(request), capacity, cancel, alignment=self._alignment
             )
-            if len(data) != capacity:
+            if mode in (CDDA, RAW_WITH_C2):
+                validate_audio_size(data, capacity)
+            elif len(data) != capacity:
                 raise DeviceError(
                     DeviceErrorCode.INVALID_RESPONSE,
                     "Windows returned an incomplete raw transfer",
@@ -362,6 +389,13 @@ class NativeCd:
         cancel: CancellationToken,
     ) -> bytes:
         """Read addressed raw P-W symbols, preserving their interleaved bits."""
+        validate_sector_range(start, count)
+        if start < 0:
+            transport = self._command_transport(cancel)
+            return read_cd_subchannel(
+                transport.command, start, count, transport.maximum_bytes, cancel
+            )
+
         # RawWithSubCode uses READ CD with any sector type and raw P-W selection
         # in Microsoft's cdrom sample (win11-22h2, ioctl.c:7317). The driver
         # returns 2352 main-channel bytes followed by 96 subchannel bytes.
@@ -386,6 +420,10 @@ class NativeCd:
         *,
         play: bool,
     ) -> tuple[QPosition, ...]:
+        transport = self._command_transport(cancel)
+        return position_samples(transport.command, start, end, cancel, play=play)
+
+    def _command_transport(self, cancel: CancellationToken) -> ScsiTransport:
         cancel.check()
         if self._closed:
             raise DeviceError(
@@ -395,19 +433,61 @@ class NativeCd:
             raise DeviceError(
                 DeviceErrorCode.UNSUPPORTED, "MMC command access is unavailable"
             )
-
-        self._transfer_limit(cancel, 16)
+        self._load_transfer_limits(cancel)
+        assert self._max_transfer_bytes is not None
+        if self._max_transfer_bytes < 16:
+            raise DeviceError(
+                DeviceErrorCode.UNSUPPORTED, "Adapter transfer limit is too small"
+            )
         if self._command_handle is None:
             self._command_handle = self._api.open_commands(self._device.path)
             cancel.check()
-        transport = PositionTransport(self._api, self._command_handle, self._alignment)
-        return position_samples(transport.command, start, end, cancel, play=play)
+        return ScsiTransport(
+            self._api,
+            self._command_handle,
+            self._alignment,
+            maximum_bytes=min(self._max_transfer_bytes, 16 * 1024),
+        )
+
+    def edge_audio(
+        self,
+        start: SectorAddress,
+        count: SectorCount,
+        cancel: CancellationToken,
+        *,
+        c2: bool = False,
+    ) -> bytes:
+        transport = self._command_transport(cancel)
+        return read_cd_audio(
+            transport.command,
+            start,
+            count,
+            transport.maximum_bytes,
+            cancel,
+            c2=c2,
+        )
+
+    def read_speed(self, cancel: CancellationToken) -> DriveSpeed:
+        transport = self._command_transport(cancel)
+        return read_speed(
+            transport.command, cancel, maximum_bytes=transport.maximum_bytes
+        )
+
+    def set_read_speed(self, kbps: int | None, cancel: CancellationToken) -> None:
+        if kbps is not None:
+            validate_rate(kbps)
+        # CDROM_SET_SPEED: request type, read/write kB/s, default rotation.
+        request = struct.pack("<IHHI", 0, 0xFFFF if kbps is None else kbps, 0xFFFF, 0)
+        self._control(0x24060, request, 0, cancel)
 
     def close(self) -> None:
         if not self._closed:
-            self._closed = True
             try:
-                if self._command_handle is not None:
-                    self._api.close(self._command_handle)
+                self.set_tray_locked(False, CancellationToken())
             finally:
-                self._api.close(self._handle)
+                self._closed = True
+                try:
+                    if self._command_handle is not None:
+                        self._api.close(self._command_handle)
+                finally:
+                    self._api.close(self._handle)

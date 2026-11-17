@@ -1,4 +1,4 @@
-"""Pre-batching ordering oracle for differential recovery tests."""
+"""Scalar ordering reference for differential recovery tests."""
 
 from array import array
 
@@ -124,8 +124,8 @@ def _extension(
         for read, mapping in zip(reads, maps, strict=True):
             extension = mapping.insertions.get(reads[0].words)
             if extension is None:
-                # Failure to map the tail is unknown evidence. Only an actual
-                # established packet end can remove this read from the quorum.
+                # Unknown tail placement still counts against the majority. Only a
+                # known packet end can remove this read from the vote count.
                 last = mapping.positions[-1]
 
                 if last == UNAVAILABLE or last >= 0 and last + 1 == read.words:
@@ -164,7 +164,7 @@ def order_words(
     *,
     unplaced_reads: int = 0,
 ) -> tuple[int, list[array[int]]]:
-    """Choose topology first. Unknown ordering stops the proven prefix."""
+    """Choose sample ordering first; stop at the first unresolved position."""
     word_count = 0
     origins = [array("i") for _ in reads]
     boundaries = {
@@ -214,7 +214,7 @@ def order_words(
         votes: list[bool | None] = []
         positions = [mapping.positions[index] for mapping in maps]
 
-        for position in positions:
+        for read, mapping, position in zip(reads, maps, positions, strict=True):
             if position == UNAVAILABLE:
                 continue
 
@@ -222,6 +222,18 @@ def order_words(
                 votes.append(False)
             elif position >= 0:
                 votes.append(True)
+            elif (
+                position == UNKNOWN
+                and 0 < index < len(mapping.positions) - 1
+                and not boundaries.intersection((index, index + 1))
+            ):
+                # A single slot's extent is known from its original neighbors.
+                # Keep the unknown origin for the subsequent audio-value check.
+                left, right = mapping.positions[index - 1], mapping.positions[index + 1]
+                if 0 <= left < right < read.words and right - left == 2:
+                    votes.append(True)
+                else:
+                    votes.append(None)
             else:
                 votes.append(None)
 

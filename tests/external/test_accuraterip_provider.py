@@ -37,7 +37,7 @@ class Transport:
         self.response = response
         self.requests: list[Request] = []
 
-    def get(self, request: Request, cancel: CancellationToken) -> Response:
+    def send(self, request: Request, cancel: CancellationToken) -> Response:
         cancel.check()
         self.requests.append(request)
         if isinstance(self.response, Exception):
@@ -143,7 +143,7 @@ def test_absence_cache_expires_and_does_not_cross_namespaces(tmp_path: Path) -> 
     )
 
 
-def test_drive_names_conflicts_and_lookup_provenance(tmp_path: Path) -> None:
+def test_drive_names_conflicts_and_lookup_source_locations(tmp_path: Path) -> None:
     parsed = parse_offsets(offset_bytes(-6))
     assert find_offset(parsed, "ACME CDROM") == parsed[0]
     assert find_offset(parsed, "ACME CDROM PLUS") is None

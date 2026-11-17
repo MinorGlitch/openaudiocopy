@@ -1,7 +1,6 @@
 """EAC-style property dialogs with staged, portable UI preferences."""
 
 from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -11,11 +10,11 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFrame,
-    QLabel,
     QMessageBox,
     QPushButton,
     QRadioButton,
     QScrollArea,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -25,11 +24,10 @@ from openaudiocopy.core.models.recovery import SecureSettings
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.preferences.catalog import catalog_settings
 from openaudiocopy.preferences.normalization import normalization_settings
-from openaudiocopy.ui.availability import SETTINGS_PENDING, mark_unimplemented
 from openaudiocopy.ui.storage import default_preferences
 from openaudiocopy.ui.theme import apply_preferences
 
-from . import compression, drive, eac, editor, metadata
+from . import drive, eac, editor, metadata
 from .outputs import OutputPresetsPage
 from .page import SettingsPage, SettingValue
 from .tabs import PropertyTabs
@@ -38,19 +36,13 @@ type SettingsCategory = Literal["eac", "drive", "compression", "metadata", "edit
 type PageFactory = Callable[[Preferences], SettingsPage]
 
 PAGE_FACTORIES: dict[SettingsCategory, tuple[tuple[str, PageFactory], ...]] = {
-    "editor": (
-        ("Editor", editor.editor),
-        ("Compare", editor.compare),
-        ("Record", editor.record),
-    ),
+    "editor": (("Editor", editor.editor),),
     "eac": (
         ("Extraction", eac.extraction),
         ("General", eac.general),
         ("Tools", eac.tools),
         ("Normalize", eac.normalize),
         ("Filename", eac.filename),
-        ("Additional Filename", partial(eac.filename, additional=True)),
-        ("Character Replacements", eac.replacements),
         ("Catalog", eac.catalog),
         ("Directories", eac.directories),
         ("Write", eac.write),
@@ -63,18 +55,8 @@ PAGE_FACTORIES: dict[SettingsCategory, tuple[tuple[str, PageFactory], ...]] = {
         ("Gap Detection", drive.gaps),
         ("Writer", drive.writer),
     ),
-    "compression": (
-        ("Waveform", compression.waveform),
-        ("Output Presets", OutputPresetsPage),
-        ("Comment", compression.comment),
-        ("ID3 Tag", compression.tags),
-    ),
-    "metadata": (
-        ("Metadata Provider", metadata.provider),
-        ("AccurateRip meta", metadata.online),
-        ("Local freedb", metadata.local),
-        ("Export", metadata.export),
-    ),
+    "compression": (("Output Presets", OutputPresetsPage),),
+    "metadata": (("Metadata Provider", metadata.provider),),
 }
 
 TITLES: dict[SettingsCategory, str] = {
@@ -99,6 +81,10 @@ class SettingsDialog(QDialog):
         offset_frames: int | None = None,
         gap_settings: GapSettings | None = None,
         prepare_gap_settings: Callable[[GapSettings], tuple[Path, bytes]] | None = None,
+        writer_calibration: Callable[[], None] | None = None,
+        writer_features: Callable[[], None] | None = None,
+        writer_offset_frames: int | None = None,
+        prepare_writer_offset: Callable[[int], tuple[Path, bytes]] | None = None,
     ) -> None:
         super().__init__(parent)
 
@@ -109,6 +95,10 @@ class SettingsDialog(QDialog):
         self.settings = settings if settings is not None else default_preferences()
         self.pages: dict[str, SettingsPage] = {}
         self._prepare_gap_settings = prepare_gap_settings
+        self._prepare_writer_offset = prepare_writer_offset
+        self._writer_offset_frames = (
+            writer_offset_frames if writer_offset_frames is not None else 0
+        )
 
         self.setWindowTitle(TITLES[self.category])
         self.setModal(True)
@@ -117,11 +107,6 @@ class SettingsDialog(QDialog):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
-
-        notice = QLabel("Red options can be saved, but do not affect extraction yet.")
-        notice.setWordWrap(True)
-        mark_unimplemented(notice, SETTINGS_PENDING)
-        layout.addWidget(notice)
 
         tab_pages: list[tuple[str, QWidget]] = []
 
@@ -137,7 +122,6 @@ class SettingsDialog(QDialog):
 
         self.tabs = PropertyTabs(tab_pages)
         self.tabs.setObjectName("settings_tabs")
-        self.tabs.mark_unimplemented(SETTINGS_PENDING)
         layout.addWidget(self.tabs)
 
         self.buttons = QDialogButtonBox(
@@ -148,6 +132,31 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.buttons)
 
         if self.category == "drive":
+            writer_page = self.pages["Writer"]
+            features_button = writer_page.findChild(QPushButton, "writer_features")
+            assert features_button is not None
+            features_button.setEnabled(writer_features is not None)
+            if writer_features is not None:
+                features_button.clicked.connect(writer_features)
+            writer_button = writer_page.findChild(QPushButton, "writer_calibration")
+            assert writer_button is not None
+            writer_button.setEnabled(writer_calibration is not None)
+            if writer_calibration is not None:
+                writer_button.clicked.connect(writer_calibration)
+            writer_control = writer_page.controls["offset"]
+            assert isinstance(writer_control, QSpinBox)
+            writer_control.setValue(self._writer_offset_frames)
+            writer_control.setEnabled(prepare_writer_offset is not None)
+            writer_control.setToolTip(
+                "Saved for this drive and firmware only."
+                if prepare_writer_offset is not None
+                else "Select an identified drive to save its writer correction."
+            )
+            writer_page.bindings = [
+                binding
+                for binding in writer_page.bindings
+                if binding.key != "drive/writer/offset"
+            ]
             if gap_settings is not None:
                 gap_page = self.pages["Gap Detection"]
                 for key, value, choices in (
@@ -248,6 +257,12 @@ class SettingsDialog(QDialog):
             additional_files = ()
             if gap_settings is not None and self._prepare_gap_settings is not None:
                 additional_files = (self._prepare_gap_settings(gap_settings),)
+            if self.category == "drive" and self._prepare_writer_offset is not None:
+                writer_control = self.pages["Writer"].controls["offset"]
+                assert isinstance(writer_control, QSpinBox)
+                writer_frames = writer_control.value()
+                if writer_frames != self._writer_offset_frames:
+                    additional_files += (self._prepare_writer_offset(writer_frames),)
             self.settings.update(
                 values,
                 additional_files=additional_files,

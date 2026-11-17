@@ -14,7 +14,7 @@ from openaudiocopy.encoding.metadata import read_metadata
 from openaudiocopy.encoding.model import EncodingStatus
 from openaudiocopy.encoding.queue import EncodingQueue
 
-from .helpers import PNG, artifact, decode, pcm, request
+from .helpers import PNG, decode, pcm, pcm_input, request
 
 
 @pytest.mark.parametrize(
@@ -82,7 +82,7 @@ def test_recovery_does_not_adopt_unrelated_matching_output(tmp_path: Path) -> No
         result = queue.wait((task.identifier,), CancellationToken())[0]
         assert result.status == EncodingStatus.FAILED
         assert output.read_bytes() == data
-        assert task.request.artifact.path.exists()
+        assert task.request.source.path.exists()
     finally:
         queue.close()
 
@@ -92,7 +92,7 @@ def test_encoder_change_requires_an_explicit_new_attempt(
 ) -> None:
     database = tmp_path / "jobs.sqlite3"
     queue = EncodingQueue(database=database)
-    planned = request(artifact(tmp_path / ".audio"), tmp_path / "out.flac")
+    planned = request(pcm_input(tmp_path / ".audio"), tmp_path / "out.flac")
     ids = queue.submit((planned,), CancellationToken(), deferred=True)
     queue.close()
     changed = replace(planned.identity, version="Changed version")
@@ -104,7 +104,7 @@ def test_encoder_change_requires_an_explicit_new_attempt(
             queue.wait(ids, CancellationToken())[0].status
             == EncodingStatus.ENCODER_CHANGED
         )
-        assert planned.artifact.path.exists()
+        assert planned.source.path.exists()
         queue.retry(ids[0], accept_encoder_change=True)
         result = queue.wait(ids, CancellationToken())[0]
         assert result.status == EncodingStatus.COMPLETE, result.error

@@ -57,7 +57,7 @@ def test_valid_flac_comment_names_survive_conversion(
 @pytest.mark.parametrize("name", ["A=B", "日本語"])
 def test_codec_limits_are_checked_by_the_adapter(name: str) -> None:
     native = AudioTags(((name, "Value"),))
-    with pytest.raises(EncoderError, match="FLAC comment names"):
+    with pytest.raises(EncoderError, match="Vorbis comment names"):
         validate_metadata(prepare_metadata(native, OutputPreset()))
     assert prepare_metadata(native, WAVE_OUTPUT) == EncoderMetadata()
 

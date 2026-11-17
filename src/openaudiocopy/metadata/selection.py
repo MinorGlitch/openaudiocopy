@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, replace
 
-from openaudiocopy.core.models.tags import edit_tag_fields, overlay_tags
+from openaudiocopy.core.models.tags import TagValues, overlay_tags, tag_text
 from openaudiocopy.library.model import AlbumMetadata, DiscRecord, TrackRecord
 
 ALBUM_FIELDS = (
@@ -25,11 +25,32 @@ ALBUM_FIELDS = (
     "various_artists",
 )
 TRACK_FIELDS = ("title", "artist", "composer", "extended")
-TAG_FIELDS = {
-    "genre": "GENRE",
-    "composer": "COMPOSER",
-    "comment": "COMMENT",
-    "upc": "BARCODE",
+ALBUM_TAG_FIELDS: dict[str, tuple[str, ...]] = {
+    "title": ("ALBUM",),
+    "artist": ("ALBUMARTIST",),
+    "year": ("DATE",),
+    "genre": ("GENRE",),
+    "composer": ("COMPOSER",),
+    "performer": ("PERFORMER",),
+    "conductor": ("CONDUCTOR",),
+    "ensemble": ("ENSEMBLE",),
+    "publisher": ("LABEL", "PUBLISHER"),
+    "comment": ("COMMENT",),
+    "upc": ("BARCODE", "UPC"),
+}
+TRACK_TAG_FIELDS: dict[str, tuple[str, ...]] = {
+    "title": ("TITLE",),
+    "artist": ("ARTIST",),
+    "composer": ("COMPOSER",),
+}
+SORT_TAGS = {
+    "ALBUM": "ALBUMSORT",
+    "TITLE": "TITLESORT",
+    "ALBUMARTIST": "ALBUMARTISTSORT",
+    "ARTIST": "ARTISTSORT",
+    "COMPOSER": "COMPOSERSORT",
+    "CONDUCTOR": "CONDUCTORSORT",
+    "SOLOIST": "SOLOISTSORT",
 }
 REVIEW_TAGS = {
     "COMMENT": "Comment",
@@ -38,7 +59,60 @@ REVIEW_TAGS = {
     "LYRICIST": "Songwriter",
     "ARRANGER": "Arranger",
     "DISC_ID": "Disc identifier",
+    "CONDUCTOR": "Conductor",
+    "ENSEMBLE": "Ensemble",
+    "CHOIR": "Choir",
+    "SOLOIST": "Soloist",
+    "STYLE": "Style",
+    "CATALOGNUMBER": "Catalogue number",
+    "RELEASECOUNTRY": "Release country",
+    "LANGUAGE": "Language",
+    "PERIOD": "Period",
+    "INSTRUMENT": "Instrument",
 }
+
+
+def _tag_fields(number: int) -> dict[str, tuple[str, ...]]:
+    return ALBUM_TAG_FIELDS if number == 0 else TRACK_TAG_FIELDS
+
+
+def _select_tags(
+    current: TagValues,
+    proposed: TagValues,
+    names: tuple[str, ...],
+    value: str,
+    original: str,
+    previous: str,
+) -> TagValues:
+    """Copy raw values only for an accepted field; edits replace its projection."""
+    incoming = tuple(pair for pair in proposed if pair[0] in names)
+    existing = tuple(pair for pair in current if pair[0] in names)
+    selected = existing
+    if incoming and value == original:
+        selected = incoming
+    elif (incoming or existing) and value != "; ".join(text for _, text in existing):
+        selected = ((names[0], value),) if value else ()
+
+    sorts = {SORT_TAGS[name] for name in names if name in SORT_TAGS}
+    incoming_sorts = tuple(pair for pair in proposed if pair[0] in sorts)
+    selected_sorts = tuple(pair for pair in current if pair[0] in sorts)
+    if value != original:
+        selected_sorts = ()
+    elif incoming_sorts:
+        selected_sorts = incoming_sorts
+    elif value != previous:
+        selected_sorts = ()
+
+    retained = tuple(pair for pair in current if pair[0] not in (*names, *sorts))
+    return retained + selected + selected_sorts
+
+
+def _unreviewed_tags(tags: TagValues, number: int) -> TagValues:
+    reviewed = {name for names in _tag_fields(number).values() for name in names} | set(
+        REVIEW_TAGS
+    )
+    reviewed.update(SORT_TAGS.values())
+    return tuple(pair for pair in tags if pair[0] not in reviewed)
 
 
 def _display(value: str | int | None) -> str:
@@ -101,9 +175,8 @@ def changes(current: DiscRecord, candidate: DiscRecord) -> tuple[MetadataChange,
         for key in REVIEW_TAGS:
             # Album comments/genres already have native fields; their track
             # counterparts are tags. Offer each value only once in the review.
-            native_fields = ALBUM_FIELDS if number == 0 else TRACK_FIELDS
             if key in {
-                TAG_FIELDS[field] for field in native_fields if field in TAG_FIELDS
+                name for names in _tag_fields(number).values() for name in names
             }:
                 continue
             incoming = tuple(value for name, value in new_tags if name == key)
@@ -141,20 +214,29 @@ def select_changes(
                     candidate.tags if number == 0 else getattr(new, "tags", ())
                 )
                 incoming = tuple(pair for pair in incoming_tags if pair[0] == key)
-                tags = edit_tag_fields(
-                    overlay_tags(tags, incoming), {key: change.proposed}
+                tags = _select_tags(
+                    tags,
+                    incoming_tags,
+                    (key,),
+                    change.proposed,
+                    tag_text(incoming, key),
+                    tag_text(tags, key),
                 )
                 continue
             updates[change.field] = _accepted_value(change)
-            key = TAG_FIELDS.get(change.field)
-            if key is not None:
-                incoming = tuple(
-                    pair for pair in getattr(new, "tags", ()) if pair[0] == key
+            names = _tag_fields(number).get(change.field)
+            if names is not None:
+                incoming_tags = (
+                    candidate.tags if number == 0 else getattr(new, "tags", ())
                 )
-                if number == 0:
-                    incoming = tuple(pair for pair in candidate.tags if pair[0] == key)
-                tags = overlay_tags(tags, incoming)
-                tags = edit_tag_fields(tags, {key: change.proposed})
+                tags = _select_tags(
+                    tags,
+                    incoming_tags,
+                    names,
+                    change.proposed,
+                    _display(getattr(new, change.field)),
+                    _display(getattr(old, change.field)),
+                )
         return replace(old, **updates), tags
 
     metadata, tags = apply(current.metadata, candidate.metadata, 0, current.tags)
@@ -164,21 +246,13 @@ def select_changes(
         if any(change.track == old.number for change in selected):
             values = overlay_tags(
                 values,
-                tuple(
-                    pair
-                    for pair in new.tags
-                    if pair[0] not in TAG_FIELDS.values() and pair[0] not in REVIEW_TAGS
-                ),
+                _unreviewed_tags(new.tags, old.number),
             )
         tracks.append(replace(track, tags=values))
     if selected:
         tags = overlay_tags(
             tags,
-            tuple(
-                pair
-                for pair in candidate.tags
-                if pair[0] not in TAG_FIELDS.values() and pair[0] not in REVIEW_TAGS
-            ),
+            _unreviewed_tags(candidate.tags, 0),
         )
     identifiers = current.identifiers
     if selected:

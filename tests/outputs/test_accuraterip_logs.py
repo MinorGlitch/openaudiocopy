@@ -89,7 +89,7 @@ def test_mismatch_keeps_calculations_and_unversioned_confirmed_references() -> N
     ]
 
 
-def test_reference_display_is_bounded_without_dropping_manifest_evidence() -> None:
+def test_reference_display_is_bounded_without_dropping_manifest_results() -> None:
     result = match(tuple((1, 0x1000 + i, 0) for i in range(12)))
     assert len(result.references) == 12
     lines = verification_lines(result)
@@ -127,9 +127,11 @@ def job(
                 number=number,
                 title=f"Track {number}",
                 status=TrackStatus.WRITTEN,
-                passes=(PassResult(kind, PassStatus.COMPLETE, accuraterip=evidence),),
+                passes=(
+                    PassResult(kind, PassStatus.COMPLETE, accuraterip=verification),
+                ),
             )
-            for number, evidence in enumerate(results, 1)
+            for number, verification in enumerate(results, 1)
         ),
         directory=Path("/audio"),
         operation=operation,

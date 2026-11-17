@@ -1,0 +1,34 @@
+{
+  "horizons": {
+    "file": "horizons.pressings.bin",
+    "sha256": "a731acce14d90cf75eb7b39a8c90bcee70210423cc2c96693264762ff144d53c",
+    "offsets": [
+      47,
+      -113
+    ]
+  },
+  "quick": {
+    "file": "quick.pressings.bin",
+    "sha256": "b289eab8a1019c064c74ffc6aaf81133488fff0f83388985aa03ed3ba02bf269",
+    "offsets": [
+      47,
+      -113
+    ]
+  },
+  "night": {
+    "file": "night.pressings.bin",
+    "sha256": "592295e875e5fd5905383fae3c8d0aa5ab84fd404e8c3e8a7f3c13b7135af3de",
+    "offsets": [
+      47,
+      -113
+    ]
+  },
+  "extra": {
+    "file": "extra.pressings.bin",
+    "sha256": "b166cff7a91ea1f9a92ec81a81b29a0f7d5f650c8ec1f3b39b2dd0fa21329257",
+    "offsets": [
+      47,
+      -113
+    ]
+  }
+}

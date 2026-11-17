@@ -1,0 +1,25 @@
+210 data 1000000a CD database entry follows
+# xmcd
+# Track frame offsets:
+# 450
+# 1350
+# 2400
+# 3600
+# 4575
+# 5700
+#
+# Disc length: 93 seconds
+# Artid: d71be7d0-18cd-5bfd-bfa2-97de2e12e148
+DISCID=34005706
+DTITLE=The Example Ensemble / Open Horizons · short test disc
+DYEAR=2026
+DGENRE=Jazz
+TTITLE0=First Light
+TTITLE1=Open Water
+TTITLE2=The Long Way Home
+TTITLE3=Small Hours
+TTITLE4=Between Stations
+TTITLE5=Northern Lights
+EXTD=Studio edition
+PLAYORDER=
+.

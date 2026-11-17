@@ -1,19 +1,60 @@
 """macOS supplies raw CD data and media identity, never recovery decisions."""
 
+import logging
+import subprocess
 from collections.abc import Callable
+from functools import lru_cache
+from uuid import uuid4
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.disc import DriveInfo
+from openaudiocopy.core.models.drive_speed import DriveSpeed
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
 from ..capabilities import HardwareIdentity, native_identity
-from ..contracts import AudioTransfer, DeviceListing, MediaSnapshot
+from ..interfaces import AudioTransfer, DeviceListing, MediaSnapshot
+from .direct import DirectCd, optical_error
+from .insertion import Insertions
 from .ioctl import NativeCd
 from .presence import MediaPresence
 from .registry import RegistryDrive, read_registry
+from .tray import move_tray
+
+
+@lru_cache(maxsize=1)
+def _boot_id() -> str:
+    # IORegistry entry IDs can be reused after reboot. Never assign an old
+    # connection nickname to a new unit just because its numeric ID repeats.
+    try:
+        value = (
+            subprocess.check_output(
+                ["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"],
+                timeout=2,
+                stderr=subprocess.DEVNULL,
+            )
+            .decode("ascii")
+            .strip()
+        )
+        if value:
+            return value
+    except OSError, ValueError, subprocess.SubprocessError:
+        pass
+    return str(uuid4())
+
 
 RegistryReader = Callable[[CancellationToken], tuple[RegistryDrive, ...]]
+DirectOpener = Callable[[RegistryDrive], DirectCd]
+
+
+def _open_direct(drive: RegistryDrive) -> DirectCd:
+    from openaudiocopy_optical import MacOSDrive, OpticalError
+
+    try:
+        owner = MacOSDrive(int(drive.identifier.removeprefix("macos:")))
+    except OpticalError as error:
+        raise optical_error(error) from error
+    return DirectCd(owner)
 
 
 def _info(drive: RegistryDrive) -> DriveInfo:
@@ -27,15 +68,73 @@ class MacOSBackend:
         self,
         registry: RegistryReader = read_registry,
         opener: Callable[[str], NativeCd] = NativeCd.open,
+        tray_control: Callable[
+            [RegistryDrive, bool, CancellationToken], None
+        ] = move_tray,
+        *,
+        direct_opener: DirectOpener | None = _open_direct,
     ) -> None:
         self._registry = registry
         self._opener = opener
+        self._tray_control = tray_control
         self._presence: MediaPresence | None = None
+        self._direct_opener = direct_opener
+        self._insertions = Insertions()
+
+    @property
+    def _transport(self) -> str:
+        if self._direct_opener is not None:
+            return "darwin-scsi-task-v1"
+        return "darwin-cd-ioctl-v1"
+
+    def set_tray(
+        self,
+        identifier: str,
+        cancel: CancellationToken,
+        *,
+        opened: bool,
+        generation: str | None,
+    ) -> None:
+        cancel.check()
+        drive = next(
+            (d for d in self._registry(cancel) if d.identifier == identifier), None
+        )
+        if drive is None:
+            raise DeviceError(
+                DeviceErrorCode.DISCONNECTED, "Optical drive disconnected"
+            )
+        if generation is not None and self._insertions.generation(drive) != generation:
+            raise DeviceError(
+                DeviceErrorCode.MEDIA_CHANGED, "CD was removed or replaced"
+            )
+        # No raw handle remains open here. DiscRecording requests a normal
+        # unmount and refuses eject when another application prevents it.
+        self._tray_control(drive, opened, cancel)
 
     def discover(self, cancel: CancellationToken) -> tuple[DeviceListing, ...]:
+        drives = self._registry(cancel)
+        self._insertions.disconnected({drive.identifier for drive in drives})
+        for drive in drives:
+            self._insertions.generation(drive)
         return tuple(
-            DeviceListing(_info(drive), drive.generation is not None)
-            for drive in self._registry(cancel)
+            DeviceListing(
+                _info(drive),
+                drive.generation is not None,
+                naming_id=f"{_boot_id()}:{drive.identifier}",
+            )
+            for drive in drives
+        )
+
+    def drive_identity(
+        self, identifier: str, cancel: CancellationToken
+    ) -> HardwareIdentity | None:
+        drive = next(
+            (d for d in self._registry(cancel) if d.identifier == identifier), None
+        )
+        if drive is None:
+            raise DeviceError(DeviceErrorCode.DISCONNECTED, "Drive disconnected")
+        return native_identity(
+            drive.identifier, drive.name, drive.firmware, self._transport
         )
 
     def connect(self, identifier: str, cancel: CancellationToken) -> MacOSConnection:
@@ -64,7 +163,15 @@ class MacOSBackend:
                 self._presence = MediaPresence()
             checker = self._presence.check
         native = self._opener(f"/dev/r{drive.bsd_name}")
-        return MacOSConnection(drive, native, self._registry, checker)
+        return MacOSConnection(
+            drive,
+            native,
+            self._registry,
+            checker,
+            generation=self._insertions.generation(drive),
+            direct_opener=self._direct_opener,
+            released=self._insertions.released,
+        )
 
 
 class MacOSConnection:
@@ -75,12 +182,45 @@ class MacOSConnection:
         registry: RegistryReader,
         check_presence: Callable[[RegistryDrive, CancellationToken], None]
         | None = None,
+        *,
+        generation: str | None = None,
+        direct_opener: DirectOpener | None = None,
+        released: Callable[[RegistryDrive, int | None], None] | None = None,
     ) -> None:
         self._drive = drive
         self._native = native
         self._registry = registry
         self._check_presence = check_presence
         self._snapshot: MediaSnapshot | None = None
+        self._generation = generation or drive.generation
+        self._direct_opener = direct_opener
+        self._released = released
+        self._direct: DirectCd | None = None
+        self._closed = False
+
+    def _reader(self) -> NativeCd | DirectCd:
+        return self._direct if self._direct is not None else self._native
+
+    def _take_ownership(self, cancel: CancellationToken) -> None:
+        if self._direct_opener is None or self._direct is not None:
+            return
+        self._check_generation(cancel)
+        # Cache the original TOC before exclusive access removes IOCDMedia.
+        self.media(cancel)
+        self._native.close()
+        try:
+            self._direct = self._direct_opener(self._drive)
+            assert self._drive.generation is not None
+            assert self._drive.bsd_name is not None
+            self._direct.acquire(
+                int(self._drive.generation), self._drive.bsd_name, cancel
+            )
+        except BaseException:
+            if self._direct is None:
+                self._closed = True
+            else:
+                self.close()
+            raise
 
     @property
     def info(self) -> DriveInfo:
@@ -92,10 +232,19 @@ class MacOSConnection:
             self._drive.identifier,
             self._drive.name,
             self._drive.firmware,
-            "darwin-cd-ioctl-v1",
+            "darwin-scsi-task-v1" if self._direct_opener else "darwin-cd-ioctl-v1",
         )
 
     def _check_generation(self, cancel: CancellationToken) -> None:
+        cancel.check()
+        if self._closed:
+            raise DeviceError(DeviceErrorCode.CLOSED, "The drive session is closed")
+        if self._direct is not None:
+            if not self._direct.media_unchanged:
+                raise DeviceError(
+                    DeviceErrorCode.MEDIA_CHANGED, "CD was removed, replaced or reset"
+                )
+            return
         if self._check_presence is not None:
             self._check_presence(self._drive, cancel)
             return
@@ -127,9 +276,14 @@ class MacOSConnection:
             return self._snapshot
         toc = self._native.toc(cancel)
         self._check_generation(cancel)
-        assert self._drive.generation is not None
-        self._snapshot = MediaSnapshot(self._drive.generation, toc)
+        assert self._generation is not None
+        self._snapshot = MediaSnapshot(self._generation, toc)
         return self._snapshot
+
+    def media_generation(self, cancel: CancellationToken) -> str:
+        self._check_generation(cancel)
+        assert self._generation is not None
+        return self._generation
 
     def read_audio(
         self,
@@ -140,17 +294,55 @@ class MacOSConnection:
         bypass_cache: bool,
         c2: bool,
     ) -> AudioTransfer:
+        return self._read_audio(
+            start,
+            count,
+            cancel,
+            bypass_cache=bypass_cache,
+            c2=c2,
+            edge=False,
+        )
+
+    def read_edge_audio(
+        self,
+        start: SectorAddress,
+        count: SectorCount,
+        cancel: CancellationToken,
+        *,
+        bypass_cache: bool,
+        c2: bool,
+    ) -> AudioTransfer:
+        return self._read_audio(
+            start,
+            count,
+            cancel,
+            bypass_cache=bypass_cache,
+            c2=c2,
+            edge=True,
+        )
+
+    def _read_audio(
+        self,
+        start: SectorAddress,
+        count: SectorCount,
+        cancel: CancellationToken,
+        *,
+        bypass_cache: bool,
+        c2: bool,
+        edge: bool,
+    ) -> AudioTransfer:
         if bypass_cache:
             raise DeviceError(
                 DeviceErrorCode.UNSUPPORTED,
-                "macOS CD ioctl does not establish these read capabilities",
+                "The adapter does not provide native audio-cache invalidation",
             )
 
-        # MMC CDDA words are little endian. The BSD request offers no cache
-        # invalidation evidence, so a successful command is not a fresh vote.
-        return AudioTransfer(
-            self._native.audio(start, count, cancel, c2=c2), c2_pointers=c2
-        )
+        self._take_ownership(cancel)
+        # Ownership and command completion do not establish a fresh acquisition.
+        # The shared hardware session still applies the measured cache rule.
+        reader = self._reader()
+        read = reader.edge_audio if edge else reader.audio
+        return AudioTransfer(read(start, count, cancel, c2=c2), c2_pointers=c2)
 
     def read_subchannel(
         self,
@@ -158,16 +350,41 @@ class MacOSConnection:
         count: SectorCount,
         cancel: CancellationToken,
     ) -> bytes:
-        return self._native.subchannel(start, count, cancel)
+        self._take_ownership(cancel)
+        return self._reader().subchannel(start, count, cancel)
+
+    def read_speed(self, cancel: CancellationToken) -> DriveSpeed:
+        self._take_ownership(cancel)
+        return self._reader().read_speed(cancel)
+
+    def set_read_speed(self, kbps: int | None, cancel: CancellationToken) -> None:
+        self._take_ownership(cancel)
+        self._reader().set_read_speed(kbps, cancel)
 
     def read_cd_text(self, cancel: CancellationToken) -> bytes:
-        return self._native.cd_text(cancel)
+        return self._reader().cd_text(cancel)
 
     def read_catalog(self, cancel: CancellationToken) -> str | None:
-        return self._native.catalog(cancel)
+        return self._reader().catalog(cancel)
 
     def read_isrc(self, track_number: int, cancel: CancellationToken) -> str | None:
-        return self._native.isrc(track_number, cancel)
+        return self._reader().isrc(track_number, cancel)
 
     def close(self) -> None:
-        self._native.close()
+        if self._closed:
+            return
+        self._closed = True
+        if self._direct is None:
+            self._native.close()
+            return
+
+        replacement = None
+        try:
+            replacement = self._direct.close()
+        finally:
+            if self._released is not None:
+                self._released(self._drive, replacement)
+        if self._direct.cleanup_error:
+            logging.getLogger(__name__).warning(
+                "Optical drive cleanup: %s", self._direct.cleanup_error
+            )

@@ -67,7 +67,7 @@ class FakeTransport:
         self.requests: list[Request] = []
         self.image = png()
 
-    def get(self, request: Request, cancel: CancellationToken) -> Response:
+    def send(self, request: Request, cancel: CancellationToken) -> Response:
         cancel.check()
         self.requests.append(request)
         if "/discid/" in request.url:

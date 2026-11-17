@@ -1,0 +1,18 @@
+[build-system]
+requires = ["scikit-build-core>=0.11,<0.12"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "openaudiocopy-opus"
+version = "0.1.0"
+description = "Pinned opusenc and opusdec executables for OpenAudioCopy"
+requires-python = ">=3.14"
+readme = "README.md"
+license = "BSD-3-Clause AND BSD-2-Clause"
+
+[tool.scikit-build]
+wheel.packages = ["python/openaudiocopy_opus"]
+wheel.py-api = "py3"
+sdist.include = ["upstream/*.tar.*"]
+build.targets = ["opusenc", "opusdec"]
+install.components = ["runtime"]

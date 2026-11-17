@@ -1,4 +1,4 @@
-"""A track's output audio and canonical verification window stay independent."""
+"""A track's output audio and verification window stay independent."""
 
 from dataclasses import dataclass
 

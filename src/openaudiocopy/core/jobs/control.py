@@ -13,6 +13,10 @@ class TrackSkipped(Exception):
     """The user stopped the current track pass."""
 
 
+class TrackReadAborted(TrackSkipped):
+    """A selected read limit or error policy stopped the current output batch."""
+
+
 class ExtractionControl(CancellationToken):
     def __init__(self) -> None:
         super().__init__()
@@ -39,7 +43,7 @@ class ExtractionControl(CancellationToken):
             with self._lock:
                 if self._skip:
                     raise TrackSkipped("Skipped by user")
-                # Close the acceptance window atomically with the final check.
+                # Stop accepting skip requests atomically with the final check.
                 self._reading = None
         finally:
             with self._lock:

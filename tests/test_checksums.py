@@ -27,11 +27,11 @@ from openaudiocopy.library.repository import Library
 
 
 def test_fixed_crc_vectors_and_block_boundaries() -> None:
-    evidence = json.loads(
+    reference_data = json.loads(
         (Path(__file__).parent / "fixtures/pcm_checksums.json").read_text()
     )
 
-    for fixture in evidence["fixtures"]:
+    for fixture in reference_data["fixtures"]:
         data = base64.b64decode(fixture["pcm_base64"])
 
         for size in (4, 12, 2352):
@@ -232,14 +232,14 @@ def test_missing_completeness_is_unknown_and_cannot_establish_a_match() -> None:
     serialized_coverage = payload["coverage"]
     assert serialized_coverage is not None
     del serialized_coverage["complete"]
-    decoded = result_from_dict(payload)
-    assert decoded.coverage is not None and decoded.coverage.complete is None
+    with pytest.raises(ValueError, match="current schema"):
+        result_from_dict(payload)
 
     confirmed = replace(
         historical,
         run_id="confirmed-copy",
         coverage=replace(coverage, complete=True),
     )
-    for other in (decoded, confirmed):
-        assert compare_checksums(decoded, other) == ChecksumComparison.NOT_COMPARABLE
-        assert compare_checksums(other, decoded) == ChecksumComparison.NOT_COMPARABLE
+    for other in (historical, confirmed):
+        assert compare_checksums(historical, other) == ChecksumComparison.NOT_COMPARABLE
+        assert compare_checksums(other, historical) == ChecksumComparison.NOT_COMPARABLE

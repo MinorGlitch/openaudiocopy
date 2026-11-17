@@ -1,1 +1,1 @@
-"""Secure acquisition: alignment, independent evidence and bounded retries."""
+"""Secure acquisition: alignment, independent reads and bounded retries."""

@@ -6,6 +6,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialogButtonBox,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -43,45 +44,70 @@ class DriveOffsetDialog(TaskDialog):
             DriveOffset(drive.identity) if drive.identity is not None else None
         )
         self.setWindowTitle("Configure AccurateRip")
-        self.resize(620, 360)
+        self.setMinimumWidth(520)
+
         self.summary = QLabel()
         self.summary.setWordWrap(True)
-        self.status = QLabel(
-            "Look up the published correction or calibrate using this CD."
-        )
+        self.published = QLabel("Not looked up")
+        self.status = QLabel()
         self.status.setWordWrap(True)
+
         self.offline = QCheckBox("Use cached data only (offline)")
         self.lookup_button = QPushButton("Look up drive offset")
         self.calibrate_button = QPushButton("Calibrate using this CD")
         self.manual = QSpinBox()
         self.manual.setRange(-999999, 999999)
         self.manual_button = QPushButton("Use manual correction")
+        self.options_button = QPushButton("Options…")
+        self.options_button.setCheckable(True)
+        self.options_button.setAutoDefault(False)
+        self.advanced = QWidget()
+        self.advanced.hide()
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save
             | QDialogButtonBox.StandardButton.Cancel
         )
+
         manual_row = QHBoxLayout()
-        manual_row.addWidget(QLabel("Stereo sample frames"))
+        manual_row.addWidget(QLabel("Correction (samples)"))
         manual_row.addWidget(self.manual)
         manual_row.addWidget(self.manual_button)
         actions = QHBoxLayout()
         actions.addWidget(self.lookup_button)
         actions.addWidget(self.calibrate_button)
+
+        advanced_layout = QVBoxLayout(self.advanced)
+        advanced_layout.setContentsMargins(0, 8, 0, 8)
+        advanced_layout.addWidget(self.offline)
+        advanced_layout.addLayout(manual_row)
+
+        form = QFormLayout()
+        name = QLabel(drive.info.name)
+        name.setWordWrap(True)
+        form.addRow("CD drive", name)
+        form.addRow("Read correction", self.summary)
+        form.addRow("Published correction", self.published)
+
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.options_button)
+        bottom.addStretch()
+        bottom.addWidget(self.buttons)
+
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(drive.info.name))
-        layout.addWidget(self.summary)
+        layout.addLayout(form)
         layout.addWidget(self.status)
-        layout.addWidget(self.offline)
         layout.addLayout(actions)
-        layout.addLayout(manual_row)
-        layout.addWidget(self.buttons)
+        layout.addWidget(self.advanced)
+        layout.addLayout(bottom)
 
         self.lookup_button.clicked.connect(self.lookup)
         self.calibrate_button.clicked.connect(self.calibrate)
         self.manual_button.clicked.connect(self.use_manual)
+        self.options_button.toggled.connect(self._show_options)
         self.buttons.accepted.connect(self.save)
         self.buttons.rejected.connect(self.reject)
         self.phase.connect(self.status.setText)
+
         try:
             self.record = store.load(drive.identity) or self.record
         except (ValueError, OSError) as error:
@@ -89,6 +115,11 @@ class DriveOffsetDialog(TaskDialog):
         if self.record is not None and self.record.frames is not None:
             self.manual.setValue(self.record.frames)
         self._refresh()
+
+    def _show_options(self, visible: bool) -> None:
+        self.advanced.setVisible(visible)
+        self.options_button.setText("Hide options" if visible else "Options…")
+        self.adjustSize()
 
     def _refresh(self) -> None:
         usable = self.record is not None and not self.busy
@@ -98,19 +129,28 @@ class DriveOffsetDialog(TaskDialog):
             self.manual_button,
             self.manual,
             self.offline,
+            self.options_button,
         ):
             control.setEnabled(usable)
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(
             usable
             and self.record is not None
-            and (self.record.frames is not None or bool(self.record.evidence))
+            and (self.record.frames is not None or bool(self.record.calibrations))
         )
         if self.record is None:
-            self.summary.setText(
-                "Complete drive and firmware identity is required to assign an offset."
-            )
+            self.summary.setText("Unavailable: drive identity is incomplete")
+        elif self.record.frames is None:
+            self.summary.setText("Not configured")
         else:
-            self.summary.setText(self.record.description)
+            self.summary.setText(
+                f"{self.record.frames:+d} samples ({self.record.origin.value})"
+            )
+        self.summary.setToolTip("" if self.record is None else self.record.description)
+
+        correction = None if self.record is None else self.record.published_frames
+        self.published.setText(
+            "Not looked up" if correction is None else f"{correction:+d} samples"
+        )
 
     def _mode(self) -> FetchMode:
         return FetchMode.OFFLINE if self.offline.isChecked() else FetchMode.ONLINE
@@ -150,7 +190,7 @@ class DriveOffsetDialog(TaskDialog):
             self.record,
             frames=self.manual.value(),
             origin=OffsetOrigin.MANUAL,
-            evidence=(),
+            calibrations=(),
         )
         self.status.setText(
             "Manual correction selected. Save to apply it to this drive."

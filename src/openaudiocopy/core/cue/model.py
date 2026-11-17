@@ -37,3 +37,4 @@ class CueDocument:
     album: AlbumMetadata = AlbumMetadata()
     tags: tuple[tuple[str, str], ...] = ()
     warnings: tuple[str, ...] = ()
+    cdtext_file: str | None = None

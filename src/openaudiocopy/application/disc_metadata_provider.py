@@ -3,6 +3,7 @@
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.disc_metadata.cdtext import DiscTextBlock
+from openaudiocopy.core.disc_metadata.text_codes import language_name
 from openaudiocopy.core.models.disc import DiscLayout, TrackKind
 from openaudiocopy.core.models.units import SectorCount
 from openaudiocopy.external.resources import FetchMode
@@ -10,23 +11,6 @@ from openaudiocopy.library.model import AlbumMetadata, DiscRecord, TrackRecord
 from openaudiocopy.metadata.models import LookupResult, MetadataCandidate
 
 from .disc_metadata import DiscMetadata, read_disc_metadata
-
-_LANGUAGES = {
-    0: "Unspecified language",
-    0x06: "Czech",
-    0x07: "Danish",
-    0x08: "German",
-    0x09: "English",
-    0x0A: "Spanish",
-    0x0F: "French",
-    0x15: "Italian",
-    0x1D: "Dutch",
-    0x1E: "Norwegian",
-    0x21: "Portuguese",
-    0x27: "Finnish",
-    0x28: "Swedish",
-    0x69: "Japanese",
-}
 
 
 def _record(
@@ -109,26 +93,34 @@ class DiscMetadataProvider:
         if not any(t.kind == TrackKind.AUDIO for t in layout.tracks):
             raise ValueError("This disc contains no audio tracks")
         acquired = read_disc_metadata(self.drive, cancel)
-        blocks = acquired.text.value or ()
-        candidates = []
-        notices = list(acquired.notices)
-        for block in blocks or (None,):
-            record, conflicts = _record(layout, block, acquired)
-            notices.extend(conflicts)
-            if (
-                record.metadata == AlbumMetadata()
-                and not record.tags
-                and not any(
-                    t.title or t.artist or t.composer or t.tags for t in record.tracks
-                )
-            ):
-                continue
-            description = "Disc identifiers"
-            if block is not None:
-                description = _LANGUAGES.get(block.language, "Other language")
-            candidates.append(
-                MetadataCandidate(
-                    record=record, source="CD-Text", description=description
-                )
+        return disc_metadata_candidates(layout, acquired)
+
+
+def disc_metadata_candidates(
+    layout: DiscLayout, acquired: DiscMetadata
+) -> LookupResult:
+    """Use the same language review for native disc reads and imported packs."""
+    if not any(track.kind == TrackKind.AUDIO for track in layout.tracks):
+        raise ValueError("This disc contains no audio tracks")
+
+    blocks = acquired.text.value or ()
+    candidates = []
+    notices = [*acquired.notices, *acquired.text.details]
+    for block in blocks or (None,):
+        record, conflicts = _record(layout, block, acquired)
+        notices.extend(conflicts)
+        if (
+            record.metadata == AlbumMetadata()
+            and not record.tags
+            and not any(
+                t.title or t.artist or t.composer or t.tags for t in record.tracks
             )
-        return LookupResult(tuple(candidates), "\n".join(dict.fromkeys(notices)))
+        ):
+            continue
+        description = "Disc identifiers"
+        if block is not None:
+            description = language_name(block.language)
+        candidates.append(
+            MetadataCandidate(record=record, source="CD-Text", description=description)
+        )
+    return LookupResult(tuple(candidates), "\n".join(dict.fromkeys(notices)))

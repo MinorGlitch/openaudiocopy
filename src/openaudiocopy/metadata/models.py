@@ -1,7 +1,9 @@
 """Native records cross the provider boundary; remote payloads stay in adapters."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.disc import DiscLayout
@@ -26,6 +28,12 @@ class ReleaseDetails:
 
 
 @dataclass(frozen=True, slots=True)
+class ArtworkSource:
+    provider: str
+    identifier: str
+
+
+@dataclass(frozen=True, slots=True)
 class MetadataCandidate:
     record: DiscRecord
     source: str
@@ -34,6 +42,9 @@ class MetadataCandidate:
     medium: int = 1
     library_id: str | None = None
     details: ReleaseDetails = field(default_factory=ReleaseDetails)
+    artwork_sources: tuple[ArtworkSource, ...] = ()
+    covers: tuple[CoverChoice, ...] = ()
+    requires_details: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,12 +59,24 @@ class CoverChoice:
     identifier: str
     label: str
     role: str
+    provider: str = "coverartarchive"
 
 
 class MetadataProvider(Protocol):
     def lookup(
         self, layout: DiscLayout, cancel: CancellationToken, *, mode: FetchMode
     ) -> LookupResult: ...
+
+
+@runtime_checkable
+class MetadataDetailProvider(Protocol):
+    def details(
+        self,
+        candidate: MetadataCandidate,
+        cancel: CancellationToken,
+        *,
+        mode: FetchMode,
+    ) -> MetadataCandidate: ...
 
 
 class ArtworkProvider(Protocol):

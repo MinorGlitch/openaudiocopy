@@ -1,0 +1,16 @@
+[build-system]
+requires = ["scikit-build-core>=0.11,<2", "pybind11>=3.0,<4"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "openaudiocopy-optical"
+version = "0.1.0"
+description = "macOS optical-device ownership and bounded SCSI commands"
+authors = [{ name = "Alex Stoyanov" }]
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+requires-python = ">=3.14"
+
+[tool.scikit-build]
+wheel.packages = ["python/openaudiocopy_optical"]
+sdist.include = ["src/**", "tests/**", "CMakeLists.txt", "README.md"]

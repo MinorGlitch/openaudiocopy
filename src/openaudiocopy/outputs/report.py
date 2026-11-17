@@ -1,5 +1,7 @@
 """Readable native logs derived entirely from immutable engine results."""
 
+from dataclasses import replace
+
 from openaudiocopy.core.jobs.model import (
     JobPhase,
     JobResult,
@@ -17,10 +19,23 @@ from .report_indices import index_lines
 from .report_pass import track_lines
 from .report_paths import ReportPaths
 from .report_range import range_lines
+from .report_recovery import recovery_text
 
 
 def result_text(result: JobResult) -> str:
     """EAC-style extraction report, with OpenAudioCopy identified as its writer."""
+    if result.before_database_recovery is not None:
+        reports = [result_text(result.before_database_recovery)]
+        for record in result.database_recovery:
+            text = recovery_text(record, ReportPaths.for_job(result))
+            if result.details is None or result.details.report_checksum:
+                text = append_checksum(text)
+            reports.append(text)
+        return "\n".join(reports)
+    if result.earlier_attempts:
+        reports = [result_text(attempt) for attempt in result.earlier_attempts]
+        reports.append(result_text(replace(result, earlier_attempts=())))
+        return "\n".join(reports)
     paths = ReportPaths.for_job(result)
     lines = header_lines(result)
     mode = result.details.output_mode if result.details else OutputMode.TRACKS
@@ -52,10 +67,43 @@ def result_text(result: JobResult) -> str:
     elif result.phase == JobPhase.CANCELLED:
         lines.append("Extraction cancelled")
     lines.extend(f"Warning: {paths.diagnostic(warning)}" for warning in result.warnings)
+    for track in result.tracks:
+        for read in track.passes:
+            if read.recovery.conflicting_read_ranges:
+                lines.append(
+                    f"Warning: Track {track.number:02d} {read.kind.value}: "
+                    "Recovery selected between conflicting drive values. "
+                    "Read agreement alone does not establish accuracy; "
+                    "see AccurateRip/CTDB verification."
+                )
+            if read.recovery.conflicting_order_ranges:
+                lines.append(
+                    f"Warning: Track {track.number:02d} {read.kind.value}: "
+                    "Drive reads gave conflicting sample-order evidence. "
+                    "Read agreement alone does not establish accuracy; "
+                    "see AccurateRip/CTDB verification."
+                )
     lines.extend(
         f"Retained source audio for encoding retry: {paths.file(path)}"
         for path in result.retained_audio
     )
+    if any(
+        output.validation is not None and output.validation.deemphasis_applied
+        for output in result.outputs
+    ):
+        lines.extend(
+            [
+                "De-emphasis applied to corrected output copies (50/15 microseconds).",
+                "Test/Copy CRCs and database verification describe the original audio.",
+                "",
+            ]
+        )
+    if any(
+        read.recovery.reused_frames for track in result.tracks for read in track.passes
+    ):
+        lines.append(
+            "Recovery retry used previously accepted audio from this extraction."
+        )
     if is_range:
         lines.extend(accuraterip_summary(result))
     if any(

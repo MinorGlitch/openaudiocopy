@@ -17,9 +17,15 @@ for package in (
     "openaudiocopy_kernels",
     "openaudiocopy_flac",
     "openaudiocopy_mp3",
+    "openaudiocopy_alac",
+    "openaudiocopy_opus",
+    "openaudiocopy_writer",
     "sqlce",
 ):
     datas += collect_data_files(package, excludes=["bin/*"])
+
+if sys.platform == "darwin":
+    datas += collect_data_files("openaudiocopy_optical")
 
 python_license = next(
     path
@@ -36,6 +42,9 @@ binaries = []
 for name, package in (
     ("openaudiocopy-flac", "openaudiocopy_flac"),
     ("openaudiocopy-mp3", "openaudiocopy_mp3"),
+    ("openaudiocopy-alac", "openaudiocopy_alac"),
+    ("openaudiocopy-opus", "openaudiocopy_opus"),
+    ("openaudiocopy-writer", "openaudiocopy_writer"),
 ):
     directory = Path(distribution(name).locate_file(f"{package}/bin"))
     binaries += [(str(path), f"{package}/bin") for path in directory.iterdir()]

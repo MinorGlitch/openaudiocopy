@@ -6,8 +6,8 @@ import pytest
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
-from openaudiocopy.core.layout.contracts import DiscoveryPolicy
 from openaudiocopy.core.layout.discovery import discover_layout
+from openaudiocopy.core.layout.interfaces import DiscoveryPolicy
 from openaudiocopy.core.layout.subchannel import decode_position
 from openaudiocopy.core.models.disc import DiscLayout, DiscSession, TrackKind
 from openaudiocopy.core.models.units import SectorAddress

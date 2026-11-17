@@ -7,6 +7,12 @@ from openaudiocopy.core.models.tags import TagValues, tag_text
 from openaudiocopy.core.planning.naming import component, folder_parts, render
 
 
+def _numbering(tags: TagValues, field: str, totals: tuple[str, str]) -> tuple[str, str]:
+    number, _, combined_total = tag_text(tags, field).partition("/")
+    total = tag_text(tags, totals[0]) or tag_text(tags, totals[1]) or combined_total
+    return number, total
+
+
 def relative_name(
     path: Path, tags: TagValues, frames: int, settings: NamingSettings | None
 ) -> Path:
@@ -16,9 +22,13 @@ def relative_name(
     def text(key: str) -> str:
         return tag_text(tags, key)
 
-    number = text("TRACKNUMBER").split("/", 1)[0]
+    number, track_total = _numbering(tags, "TRACKNUMBER", ("TRACKTOTAL", "TOTALTRACKS"))
+    disc_number, disc_total = _numbering(
+        tags, "DISCNUMBER", ("DISCTOTAL", "TOTALDISCS")
+    )
     if number and (not number.isascii() or not number.isdecimal()):
         raise ValueError("Track number is not usable in a naming template")
+
     values = {
         "title": text("TITLE") or path.stem,
         "artist": text("ARTIST"),
@@ -31,9 +41,9 @@ def relative_name(
         "albumcomposer": text("COMPOSER"),
         "interpret": text("PERFORMER"),
         "albuminterpret": text("PERFORMER"),
-        "cdnumber": text("DISCNUMBER").split("/", 1)[0],
-        "totalcds": text("DISCTOTAL") or text("TOTALDISCS"),
-        "numtracks": text("TRACKTOTAL") or text("TOTALTRACKS"),
+        "cdnumber": disc_number,
+        "totalcds": disc_total,
+        "numtracks": track_total,
         "cddbtype": "",
         "cddbid": "",
         "tracknr1": number,

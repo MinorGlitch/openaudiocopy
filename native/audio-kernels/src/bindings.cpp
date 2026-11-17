@@ -7,6 +7,9 @@
 
 namespace py = pybind11;
 
+void bind_spectral(py::module_& module);
+void bind_loudness(py::module_& module);
+
 namespace {
 
 oac::Bytes bytes_view(const py::bytes& value) {
@@ -19,6 +22,19 @@ oac::Bytes bytes_view(const py::bytes& value) {
 }  // namespace
 
 PYBIND11_MODULE(_native, module) {
+    bind_spectral(module);
+    bind_loudness(module);
+    module.def("pcm_deemphasis", [](const py::bytes& pcm, const std::array<double, 8>& state) {
+        const auto data = bytes_view(pcm);
+        std::pair<std::vector<unsigned char>, std::array<double, 8>> result;
+        {
+            const py::gil_scoped_release release;
+            result = oac::pcm_deemphasis(data, state);
+        }
+        return py::make_tuple(
+            py::bytes(reinterpret_cast<const char*>(result.first.data()), result.first.size()),
+            py::tuple(py::cast(result.second)));
+    }, py::arg("pcm").noconvert(), py::arg("state"));
     module.def("pcm_silence", [](const py::bytes& pcm) {
         const auto data = bytes_view(pcm);
         std::array<std::size_t, 4> result;
@@ -84,6 +100,13 @@ PYBIND11_MODULE(_native, module) {
         const py::gil_scoped_release release;
         return oac::accuraterip(data, first, count, weight);
     }, py::arg("pcm").noconvert(), py::arg("first"), py::arg("count"), py::arg("weight"));
+
+    module.def("accuraterip_sums", [](const py::bytes& pcm, std::size_t first,
+                                      std::size_t count) {
+        const auto data = bytes_view(pcm);
+        const py::gil_scoped_release release;
+        return oac::accuraterip_sums(data, first, count);
+    }, py::arg("pcm").noconvert(), py::arg("first"), py::arg("count"));
 
     py::class_<oac::Syndromes>(module, "Syndromes")
         .def(py::init<std::size_t, std::size_t>(), py::arg("lanes"), py::arg("count"))

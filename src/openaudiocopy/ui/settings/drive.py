@@ -13,7 +13,7 @@ from .page import SettingsPage, enabled_by, indented
 
 def extraction_method(settings: Preferences) -> SettingsPage:
     page = SettingsPage(settings, "drive/extraction")
-    group, selected = page.radio_group("mode", 3)
+    group, selected = page.radio_group("mode", 1)
 
     page.label("Secure modes")
     secure = page.radio(
@@ -34,21 +34,8 @@ def extraction_method(settings: Preferences) -> SettingsPage:
 
     enabled_by(secure, stream, cache, c2)
 
-    paranoid = page.radio(
-        group, "paranoid", "Paranoid mode (not recommended)", 1, selected
-    )
-    disable = page.check("disable_cache", "Disable CD-ROM drive cache")
-    indented(page, disable)
-    enabled_by(paranoid, disable)
-
     page.content.addSpacing(12)
-
-    page.label("Synchronized modes")
-    page.radio(group, "fast", "Fast mode", 2, selected)
-    page.content.addSpacing(12)
-
-    page.label("Burst modes")
-    burst = page.radio(group, "burst", "Burst mode", 3, selected)
+    burst = page.radio(group, "burst", "Burst mode", 1, selected)
     mark_unimplemented(burst, "")
 
     stream.setToolTip(
@@ -70,46 +57,7 @@ def extraction_method(settings: Preferences) -> SettingsPage:
 
 def drive(settings: Preferences) -> SettingsPage:
     page = SettingsPage(settings, "drive/read")
-    page.label("Drive read command")
-    command = page.choice(
-        "command",
-        (
-            "Autodetect read command",
-            "Read command MMC",
-            "Read command Read10",
-            "Read command Density",
-            "Read command D8",
-            "Read command D5",
-            "Read command D4",
-            "Read command MMC 1",
-            "Read command MMC 2",
-            "Read command MMC 3",
-            "Read command MMC 4",
-            "Read command D4 1",
-            "Read command D4 2",
-        ),
-        "Autodetect read command",
-    )
-    page.content.addWidget(command)
-    page.content.addWidget(page.backend_button("Autodetect read command now"))
-    page.content.addSpacing(20)
-
-    page.check("big_endian", '"Big Endian" byte order (Motorola)')
-    page.label('This "Big Endian" byte mode is used on some drives.', indent=24)
-
-    page.check("swap_channels", "Swap channels")
-    page.label(
-        "Very few drives will have exchanged stereo channels on extraction.", indent=24
-    )
-
     page.check("spin_up", "Spin up drive before extraction")
-    page.label(
-        "Some drives already read data on spin up. "
-        "This can cause problems on extraction.",
-        indent=24,
-    )
-
-    page.check("cd_text", "CD-Text Read capable drive")
 
     return page.finish()
 
@@ -147,8 +95,8 @@ def offset(settings: Preferences) -> SettingsPage:
     page.row(
         page.choice(
             "speed",
-            ("Actual", "1×", "2×", "4×", "8×", "16×", "24×", "32×", "48×"),
-            "Actual",
+            ("Automatic", "1×", "2×", "4×", "8×", "16×", "24×", "32×", "48×"),
+            "actual",
         ),
         "Speed selection",
     )
@@ -189,7 +137,10 @@ def gaps(settings: Preferences) -> SettingsPage:
 def writer(settings: Preferences) -> SettingsPage:
     page = SettingsPage(settings, "drive/writer")
     page.row("Write samples offset", page.number("offset", 0, -999999, 999999))
-    page.content.addWidget(page.backend_button("Create Offset Test CD"))
+    calibrate = QPushButton("Create / Measure Offset Test CD…")
+    calibrate.setObjectName("writer_calibration")
+    calibrate.setEnabled(False)
+    page.content.addWidget(calibrate)
     page.content.addSpacing(20)
 
     page.label("After burning finished")
@@ -206,8 +157,11 @@ def writer(settings: Preferences) -> SettingsPage:
 
     page.content.addSpacing(20)
 
-    page.check("write_codes", "Drive is able to write UPC/ISRC")
-    page.check("write_cd_text", "Drive is able to write CD-Text")
-    page.content.addWidget(page.backend_button("Detect Write Features..."))
+    page.check("write_codes", "Write UPC/ISRC")
+    page.check("write_cd_text", "Write CD-Text")
+    detect = QPushButton("Detect Write Features…")
+    detect.setObjectName("writer_features")
+    detect.setEnabled(False)
+    page.content.addWidget(detect)
 
     return page.finish()

@@ -79,23 +79,7 @@ class MetadataResults(QTableWidget):
         self.clearContents()
         self.setRowCount(len(candidates))
         for index, candidate in enumerate(candidates):
-            album = candidate.record.metadata
-            values = (
-                album.title or "Untitled album",
-                album.artist or "",
-                candidate.details.date or album.year or "",
-                candidate.details.country,
-                label_text(candidate),
-                candidate.details.format,
-                disc_text(candidate),
-                candidate.description,
-            )
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                item.setToolTip(value)
-                # Sorting moves rows. Store the candidate identity on each item.
-                item.setData(Qt.ItemDataRole.UserRole, index)
-                self.setItem(index, column, item)
+            self._write_row(index, index, candidate)
         self.setSortingEnabled(True)
         self.setCurrentCell(-1, -1)
         self.clearSelection()
@@ -103,6 +87,40 @@ class MetadataResults(QTableWidget):
             self.selectRow(0)
         self.blockSignals(False)
         self._selection_changed()
+
+    def _write_row(self, row: int, index: int, candidate: MetadataCandidate) -> None:
+        album = candidate.record.metadata
+        values = (
+            album.title or "Untitled album",
+            album.artist or "",
+            candidate.details.date or album.year or "",
+            candidate.details.country,
+            label_text(candidate),
+            candidate.details.format,
+            disc_text(candidate),
+            candidate.description,
+        )
+        for column, value in enumerate(values):
+            item = self.item(row, column)
+            if item is None:
+                item = QTableWidgetItem()
+                self.setItem(row, column, item)
+            item.setText(value)
+            item.setToolTip(value)
+            # Sorting moves rows; keep the candidate identity with each item.
+            item.setData(Qt.ItemDataRole.UserRole, index)
+
+    def update_candidate(self, index: int, candidate: MetadataCandidate) -> None:
+        for row in range(self.rowCount()):
+            item = self.item(row, 0)
+            if item is not None and item.data(Qt.ItemDataRole.UserRole) == index:
+                blocked = self.blockSignals(True)
+                sorting = self.isSortingEnabled()
+                self.setSortingEnabled(False)
+                self._write_row(row, index, candidate)
+                self.setSortingEnabled(sorting)
+                self.blockSignals(blocked)
+                return
 
 
 class MetadataPreview(QWidget):

@@ -1,1 +1,1 @@
-"""Portable playback ranges, bounded PCM transport and source contracts."""
+"""Portable playback ranges, bounded PCM transport and source interfaces."""

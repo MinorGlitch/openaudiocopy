@@ -6,8 +6,12 @@ from typing import BinaryIO
 from openaudiocopy.core.models.units import FRAME_BYTES
 
 
-def data_size(stream: BinaryIO, file_size: int) -> int:
-    """Return the complete declared CD-audio payload size within its container."""
+def data_size(
+    stream: BinaryIO, file_size: int, *, frame_bytes: int = FRAME_BYTES
+) -> int:
+    """Return the complete declared PCM payload size within its container."""
+    if frame_bytes < 1:
+        raise ValueError("PCM frames must contain at least one byte")
     header = stream.read(12)
     if len(header) != 12 or header[:4] != b"RIFF" or header[8:] != b"WAVE":
         raise ValueError("The audio file is not a RIFF WAVE file")
@@ -29,7 +33,7 @@ def data_size(stream: BinaryIO, file_size: int) -> int:
         if end > riff_end or end > file_size:
             raise ValueError("The WAV chunk data is truncated")
         if name == b"data":
-            if size % FRAME_BYTES:
+            if size % frame_bytes:
                 raise ValueError("WAV audio data contains an incomplete stereo frame")
             return size
 

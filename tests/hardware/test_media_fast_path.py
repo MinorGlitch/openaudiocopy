@@ -55,7 +55,7 @@ def test_configured_linux_reads_keep_live_guards_without_toc_or_double_decode(
         assert calls[SG_IO] == 1 and sum(calls.values()) == 7
         decode.assert_not_called()
         assert normalized.call_count == 1
-        assert block.c2_errors == b"\x01" + bytes(586) + b"\x01"
+        assert block.c2_masks == b"\x08" + bytes(586) + b"\x01"
 
         fixture.after_read = fixture.change_media
         with pytest.raises(DeviceError) as caught:
@@ -135,7 +135,7 @@ def test_toc_capture_rejects_reinsertion_during_initial_load(
     connection.close()
 
 
-def test_malformed_target_cannot_receive_fresh_acquisition(
+def test_short_target_cannot_receive_fresh_acquisition(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fixture = LinuxHarness()
@@ -147,5 +147,5 @@ def test_malformed_target_cannot_receive_fresh_acquisition(
         monkeypatch.setattr(reader, "audio", lambda *args, **kwargs: bytes(2351))
         with pytest.raises(DeviceError) as caught:
             session.read(SectorAddress(0), SectorCount(1), token)
-        assert caught.value.code == DeviceErrorCode.INVALID_RESPONSE
+        assert caught.value.code == DeviceErrorCode.READ_FAILED
         assert cast(HardwareSession, session)._sequence == 0

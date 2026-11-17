@@ -5,15 +5,20 @@ from enum import StrEnum
 from pathlib import Path
 
 from openaudiocopy.core.models.codec import CodecValidation
+from openaudiocopy.core.models.emphasis import EmphasisRegion
 from openaudiocopy.core.models.encoding import AudioTags, OutputPreset
 from openaudiocopy.core.models.output import CueSheet
 from openaudiocopy.core.models.processing import ProcessingResult
 from openaudiocopy.core.pcm.checksums import PcmDigest
 
 from .adapter import EncoderIdentity
+from .loudness_model import OutputLoudness
 
 
 class EncodingStatus(StrEnum):
+    PROCESSING = "Applying de-emphasis"
+    SCANNING = "Scanning loudness"
+    WAITING_ALBUM = "Awaiting album"
     QUEUED = "Queued"
     ENCODING = "Encoding"
     DECODING = "Decoding input"
@@ -27,6 +32,8 @@ class EncodingStatus(StrEnum):
 
 
 TERMINAL = set(EncodingStatus) - {
+    EncodingStatus.PROCESSING,
+    EncodingStatus.SCANNING,
     EncodingStatus.QUEUED,
     EncodingStatus.ENCODING,
     EncodingStatus.DECODING,
@@ -35,7 +42,7 @@ TERMINAL = set(EncodingStatus) - {
 
 
 @dataclass(frozen=True, slots=True)
-class PcmArtifact:
+class PcmInput:
     path: Path
     digest: PcmDigest
     processing: ProcessingResult | None = None
@@ -64,7 +71,7 @@ class OutputLocation:
 
 @dataclass(frozen=True, slots=True)
 class EncodingRequest:
-    artifact: PcmArtifact | AudioFileInput
+    source: PcmInput | AudioFileInput
     destination: Path
     preset: OutputPreset
     identity: EncoderIdentity
@@ -77,6 +84,7 @@ class EncodingRequest:
     batch_id: str | None = None
     output_location: OutputLocation | None = None
     metadata_warnings: tuple[str, ...] = ()
+    emphasis: tuple[EmphasisRegion, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,3 +97,4 @@ class EncodingSnapshot:
     attempts: int = 1
     in_extraction: bool = False
     validation: CodecValidation | None = None
+    loudness: OutputLoudness | None = None

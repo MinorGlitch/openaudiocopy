@@ -43,6 +43,8 @@ def _metadata_lines(
         "DISCNUMBER": "DISCNUMBER",
         "DISCTOTAL": "TOTALDISCS",
         "CDDB_DISCID": "DISCID",
+        "PRE_EMPHASIS": "PRE_EMPHASIS",
+        "DEEMPHASIS": "DEEMPHASIS",
     }
     lines = []
     for key, value in tags:

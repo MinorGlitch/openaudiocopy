@@ -23,7 +23,7 @@ from openaudiocopy.core.verification.accuraterip.offset import (
     SEARCH_RADIUS,
     WINDOW_FRAMES,
     CalibrationResult,
-    TrackOffsetEvidence,
+    TrackOffsetCandidates,
     candidates,
 )
 from openaudiocopy.core.verification.accuraterip.records import AccurateRipDatabase
@@ -44,7 +44,7 @@ def measure_offset(
     if database.disc != identity:
         raise ValueError("Calibration database belongs to another disc")
     tracks = tuple(track for track in layout.tracks if track.kind == TrackKind.AUDIO)
-    evidence = []
+    track_offsets = []
     with drive.open(layout.media_id, cancel=cancel) as session:
         if session.layout != layout:
             raise DeviceError(DeviceErrorCode.MEDIA_CHANGED, "Calibration disc changed")
@@ -64,8 +64,8 @@ def measure_offset(
                 SampleFramePosition(center + WINDOW_FRAMES + SEARCH_RADIUS),
             )
             if (
-                requested.start < ranges.canonical.start
-                or requested.end > ranges.canonical.end
+                requested.start < ranges.verification.start
+                or requested.end > ranges.verification.end
             ):
                 continue
             if progress is not None:
@@ -84,10 +84,10 @@ def measure_offset(
                     cancel,
                 )
             )
-            evidence.append(
-                TrackOffsetEvidence(track.number, candidates(pcm, expected, cancel))
+            track_offsets.append(
+                TrackOffsetCandidates(track.number, candidates(pcm, expected, cancel))
             )
         cancel.check()
     return CalibrationResult(
-        identity.filename, layout.toc_hash, database.source_sha256, tuple(evidence)
+        identity.filename, layout.toc_hash, database.source_sha256, tuple(track_offsets)
     )

@@ -1,31 +1,27 @@
-"""Staged setup preferences.
+"""Worker-driven configuration wizard with one reviewed, grouped save."""
 
-Drive probing is separate; FLAC is bundled with the application.
-"""
-
+from collections.abc import Callable
+from dataclasses import replace
 from enum import IntEnum
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QButtonGroup,
-    QCheckBox,
-    QComboBox,
-    QLabel,
-    QLineEdit,
-    QMessageBox,
-    QRadioButton,
-    QVBoxLayout,
-    QWidget,
-    QWizard,
-    QWizardPage,
-)
+from PySide6.QtCore import QSignalBlocker, Signal
+from PySide6.QtGui import QCloseEvent
+from PySide6.QtWidgets import QLabel, QProgressBar, QPushButton, QWidget, QWizard
 
-from openaudiocopy.preferences import Preferences
-from openaudiocopy.ui.availability import SETTINGS_PENDING, mark_unimplemented
-from openaudiocopy.ui.storage import default_preferences
-from openaudiocopy.ui.widgets.metadata_source import populate_sources
+from openaudiocopy.application.setup import SetupDrive, SetupService
+from openaudiocopy.application.setup.review import review
+from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.devices.hardware.detection.model import DetectionProgress
+from openaudiocopy.devices.hardware.interfaces import DeviceListing
+from openaudiocopy.devices.names import drive_key, validate_name
+from openaudiocopy.preferences import Profile
+from openaudiocopy.preferences.fields import SettingValue
+from openaudiocopy.ui.drive_detection import progress_text
+from openaudiocopy.ui.task_runner import TaskResult, TaskRunner
 
-from .page import SettingValue
+from .metadata import provider
+from .outputs import OutputPresetsPage
+from .setup_pages import DrivePage, FilenamePage, ReadingPage, ReviewPage, SetupForm
 
 
 class SetupPage(IntEnum):
@@ -38,322 +34,319 @@ class SetupPage(IntEnum):
     FINISH = 6
 
 
-class _Page(QWizardPage):
-    def __init__(self, title: str) -> None:
-        super().__init__()
-
-        self.setTitle(title)
-        self.content = QVBoxLayout(self)
-        self.content.setContentsMargins(10, 15, 10, 15)
-        self.content.setSpacing(16)
-
-    def paragraph(self, text: str) -> QLabel:
-        label = QLabel(text)
-        label.setWordWrap(True)
-        label.setTextFormat(Qt.TextFormat.PlainText)
-        self.content.addWidget(label)
-
-        return label
-
-
-class WelcomePage(_Page):
-    def __init__(self) -> None:
-        super().__init__("Welcome to the OpenAudioCopy setup wizard!")
-
-        self.paragraph(
-            "This wizard guides you through the main setup options: drive preferences, "
-            "external compression, metadata and filenames."
-        )
-        self.paragraph(
-            "The first step is to choose between secure extractions and faster reads. "
-            "Next you can choose an encoder preference and a naming scheme."
-        )
-        self.paragraph(
-            "Click Finish to save your preferences. Configure the loaded drive "
-            "separately with Detect Read Features and Configure AccurateRip."
-        )
-        self.paragraph("You can cancel at any time. No changes will take effect.")
-        self.content.addStretch(1)
-
-
-class DriveSelectionPage(_Page):
-    def __init__(self) -> None:
-        super().__init__("Drive Selection")
-
-        self.paragraph("Please select the drives that you want to use for extraction.")
-        self.paragraph("The drive below is demonstration data, not detected hardware.")
-
-        self.drive = QCheckBox("Drive 1 — Demonstration CD drive")
-        self.drive.setObjectName("configure_demo_drive")
-        self.drive.setChecked(True)
-        self.content.addWidget(self.drive)
-        self.paragraph(
-            "Leave it unchecked to keep the current drive preferences unchanged."
-        )
-        self.content.addStretch(1)
-
-    def nextId(self) -> int:
-        return SetupPage.EXTRACTION if self.drive.isChecked() else SetupPage.ENCODER
-
-
-class ExtractionPage(_Page):
-    def __init__(self, settings: Preferences) -> None:
-        super().__init__("Extraction Preferences")
-
-        self.paragraph("For this drive, what do you prefer?")
-        self.paragraph(
-            "You can choose between speed and accuracy. Secure mode provides error "
-            "detection and correction; burst mode prioritizes speed."
-        )
-
-        self.accurate = QRadioButton("I prefer to have accurate results")
-        self.fast = QRadioButton("Only speed is important")
-        self.accurate.setObjectName("prefer_accuracy")
-        self.fast.setObjectName("prefer_speed")
-
-        is_burst = settings.get("drive/extraction/mode") == "burst"
-        self.accurate.setChecked(not is_burst)
-        self.fast.setChecked(is_burst)
-        self.content.addWidget(self.accurate)
-        self.content.addWidget(self.fast)
-
-        self.paragraph(
-            "Drive features and offsets remain unchanged. Detection will be available "
-            "when the drive backend is connected."
-        )
-        self.content.addStretch(1)
-
-
-class EncoderPage(_Page):
-    def __init__(self) -> None:
-        super().__init__("Encoder Selection")
-
-        self.paragraph(
-            "Besides uncompressed extraction, "
-            "I would like to be able to compress my files"
-        )
-        self.options = QButtonGroup(self)
-
-        self.mp3 = QRadioButton("MP3 (LAME, variable bitrate)")
-        self.flac = QRadioButton("FLAC (around 6 MB/minute)")
-
-        self.unchanged = QRadioButton(
-            "nothing right now, I will configure it later manually"
-        )
-
-        for index, control in enumerate((self.mp3, self.flac, self.unchanged)):
-            self.options.addButton(control, index)
-
-        self.paragraph("with marginal quality losses (e.g. for portable players)")
-        self.content.addWidget(self.mp3)
-        self.paragraph("or for archiving purposes")
-        self.content.addWidget(self.flac)
-        self.content.addWidget(self.unchanged)
-        self.unchanged.setChecked(True)
-        self.paragraph(
-            "FLAC and MP3 use bundled encoders. Compression Options lets you choose "
-            "compression levels, additional output presets and an alternative "
-            "encoder executable."
-        )
-        self.content.addStretch(1)
-
-
-class MetadataPage(_Page):
-    def __init__(self, settings: Preferences) -> None:
-        super().__init__("Metadata Configuration")
-
-        self.paragraph(
-            "A metadata provider supplies album and track information for an audio CD. "
-            "Select the provider to configure later in Metadata Options."
-        )
-        self.provider = QComboBox()
-        populate_sources(self.provider, str(settings.get("metadata/provider/name")))
-
-        self.content.addWidget(self.provider)
-        self.paragraph("Contact email or website for MusicBrainz:")
-
-        self.email = QLineEdit()
-        current_email = settings.get("metadata/musicbrainz/contact")
-
-        if isinstance(current_email, str):
-            self.email.setText(current_email)
-
-        self.email.setObjectName("metadata_email")
-        self.content.addWidget(self.email)
-        self.provider.currentIndexChanged.connect(
-            lambda: self.email.setEnabled(self.provider.currentData() == "musicbrainz")
-        )
-        self.email.setEnabled(self.provider.currentData() == "musicbrainz")
-        self.paragraph("Your choices take effect when you finish setup.")
-        self.content.addStretch(1)
-
-
-NAMING_CHOICES = (
-    ("Leave naming scheme unchanged", None),
-    ("03 - Dancing Queen", "%tracknr2% - %title%"),
-    ("ABBA - 03 - Dancing Queen", "%artist% - %tracknr2% - %title%"),
-    (
-        "ABBA / Number Ones / 03 - Dancing Queen",
-        "%albumartist%/%albumtitle%/%tracknr2% - %title%",
-    ),
-)
-
-
-class FilenamePage(_Page):
-    def __init__(self) -> None:
-        super().__init__("Filename Configuration")
-
-        self.paragraph(
-            "The following list shows common naming schemes. You can change the full "
-            "scheme later in OAC Options."
-        )
-        self.paragraph(
-            'Imagine the album "Number Ones" by "ABBA" is inserted. '
-            'Track 3 is "Dancing Queen". '
-            "Choose a naming scheme using that example, "
-            "or leave the current configuration unchanged."
-        )
-
-        self.naming = QComboBox()
-        self.naming.setObjectName("naming_scheme")
-
-        for label, _ in NAMING_CHOICES:
-            self.naming.addItem(label)
-
-        self.content.addWidget(self.naming)
-        self.paragraph("No folders or audio files are created by this wizard.")
-        self.content.addStretch(1)
-
-    def selected_scheme(self) -> str | None:
-        return NAMING_CHOICES[self.naming.currentIndex()][1]
-
-
-class FinishPage(_Page):
-    def __init__(self) -> None:
-        super().__init__("Done!")
-
-        self.paragraph(
-            "The basic preferences are ready. You can change them and explore more "
-            "options in the settings dialogs at any time."
-        )
-        self.paragraph(
-            "Click Finish to save these preferences. Use the extraction commands "
-            "to write WAV or FLAC files from a loaded audio disc."
-        )
-        self.summary = self.paragraph("")
-        self.content.addStretch(1)
-
-
 class ConfigurationWizard(QWizard):
-    def __init__(
-        self,
-        parent: QWidget | None = None,
-        *,
-        settings: Preferences | None = None,
-    ) -> None:
-        super().__init__(parent)
+    progress = Signal(object)
+    owns_drive_setup = True
 
-        self.settings = settings if settings is not None else default_preferences()
+    def __init__(self, parent: QWidget | None = None, *, service: SetupService) -> None:
+        super().__init__(parent)
+        self.service = service
+        self.settings = service.settings
+        self.runner = TaskRunner(self)
+        self._closing = False
+        self._stopping = False
+        self._operation = ""
+        self._drives: dict[str, SetupDrive] = {}
+        self._selected: str | None = None
+        self._reviewed: Profile | None = None
+        self._reviewed_drives: tuple[SetupDrive, ...] = ()
+        self._discovered = False
+        self.discovered_drives: tuple[DeviceListing, ...] = ()
 
         self.setWindowTitle("Configuration Wizard")
         self.setWizardStyle(QWizard.WizardStyle.ClassicStyle)
-        self.setModal(True)
-        self.resize(720, 530)
-
-        self.setButtonText(QWizard.WizardButton.BackButton, "< Back")
-        self.setButtonText(QWizard.WizardButton.NextButton, "Next >")
-        self.setButtonText(QWizard.WizardButton.FinishButton, "Finish")
-
-        self.drives = DriveSelectionPage()
-        self.extraction = ExtractionPage(self.settings)
-        self.encoder = EncoderPage()
-        self.metadata = MetadataPage(self.settings)
-        self.filename = FilenamePage()
-        self.finish_page = FinishPage()
-
+        self.resize(850, 700)
+        self.drives = DrivePage()
+        self.extraction = ReadingPage(self.settings)
+        self.encoder = OutputPresetsPage(self.settings)
+        self.metadata = provider(self.settings)
+        self.filename = FilenamePage(self.settings)
+        self.finish_page = ReviewPage()
+        welcome = SetupForm("Set up OpenAudioCopy")
+        welcome.paragraph("Choose your drives, output formats and metadata provider.")
+        welcome.paragraph(
+            "Read tests need an audio CD. You can skip them and return here later."
+        )
+        welcome.paragraph(
+            "Preferences are saved only when you click Finish. "
+            "Opening a tray takes effect immediately."
+        )
+        welcome.content.addStretch()
         for identifier, page in (
-            (SetupPage.WELCOME, WelcomePage()),
+            (SetupPage.WELCOME, welcome),
             (SetupPage.DRIVES, self.drives),
-            (SetupPage.EXTRACTION, self.extraction),
-            (SetupPage.ENCODER, self.encoder),
-            (SetupPage.METADATA, self.metadata),
-            (SetupPage.FILENAME, self.filename),
+            (
+                SetupPage.EXTRACTION,
+                SetupForm("Reading and verification", self.extraction),
+            ),
+            (SetupPage.ENCODER, SetupForm("Output formats", self.encoder)),
+            (SetupPage.METADATA, SetupForm("Metadata", self.metadata)),
+            (SetupPage.FILENAME, SetupForm("Files and folders", self.filename)),
             (SetupPage.FINISH, self.finish_page),
         ):
             self.setPage(identifier, page)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.activity = QProgressBar()
+        self.activity.setRange(0, 0)
+        self.activity.setTextVisible(False)
+        welcome.header.addWidget(self.status)
+        welcome.header.addWidget(self.activity)
+        self.stop = QPushButton("Stop")
+        self.setButton(QWizard.WizardButton.CustomButton1, self.stop)
+        self.setOption(QWizard.WizardOption.HaveCustomButton1, True)
 
         self.currentIdChanged.connect(self._page_changed)
+        self.drives.refresh.clicked.connect(self.refresh)
+        self.drives.selector.currentIndexChanged.connect(self._select)
+        self.drives.name.textEdited.connect(self._rename)
+        self.drives.detect.clicked.connect(self.detect)
+        self.drives.lookup.clicked.connect(self.lookup)
+        self.drives.open_tray.clicked.connect(lambda: self.move_tray(opened=True))
+        self.drives.close_tray.clicked.connect(lambda: self.move_tray(opened=False))
+        self.stop.clicked.connect(self._stop)
+        self.progress.connect(self._progress)
+        self.runner.completed.connect(self._finished)
+        self.drives.display(None)
+        self._controls()
 
-        for control in self.findChildren(QWidget):
-            if isinstance(control, (QCheckBox, QRadioButton, QComboBox, QLineEdit)):
-                mark_unimplemented(control, SETTINGS_PENDING)
-        mark_unimplemented(self.metadata.provider, "")
-        mark_unimplemented(self.metadata.email, "")
+    @property
+    def configured_drives(self) -> tuple[SetupDrive, ...]:
+        return self._reviewed_drives
+
+    @property
+    def busy(self) -> bool:
+        return self.runner.busy
+
+    def _controls(self) -> None:
+        for identifier in self.pageIds():
+            page = self.page(identifier)
+            if isinstance(page, SetupForm):
+                page.body.setEnabled(not self.busy)
+            elif page is not None:
+                page.setEnabled(not self.busy)
+        for button in (
+            QWizard.WizardButton.BackButton,
+            QWizard.WizardButton.NextButton,
+        ):
+            self.button(button).setEnabled(not self.busy)
+        self.button(QWizard.WizardButton.FinishButton).setEnabled(
+            not self.busy and self._reviewed is not None
+        )
+        self.stop.setVisible(self.busy and self._operation != "save")
+        self.stop.setEnabled(not self._stopping)
+        self.activity.setVisible(self.busy)
+
+    def _progress(self, update: DetectionProgress) -> None:
+        if self.busy and not self._stopping and not self._closing:
+            self.status.setText(progress_text(update))
+
+    def _stop(self) -> None:
+        self._stopping = True
+        self.runner.cancel()
+        self.status.setText("Stopping after the current drive command…")
+        self._controls()
+
+    def _start(
+        self, name: str, action: Callable[[CancellationToken], object], status: str
+    ) -> None:
+        if self.busy or self._closing:
+            return
+        self._operation = name
+        self._stopping = False
+        self.status.setText(status)
+        self.runner.start(action)
+        self._controls()
+
+    def refresh(self) -> None:
+        self._start("discover", self.service.discover, "Looking for drives…")
+
+    def _select(self) -> None:
+        value = self.drives.selector.currentData()
+        self._selected = value if isinstance(value, str) else None
+        self.drives.display(self._drives.get(self._selected or ""))
+
+    def _rename(self, text: str) -> None:
+        if self._selected is None or self.busy:
+            return
+        try:
+            name = validate_name(text)
+        except ValueError as error:
+            self.status.setText(str(error))
+            return
+        item = replace(self._drives[self._selected], name=name)
+        self._drives[self._selected] = item
+        with QSignalBlocker(self.drives.selector):
+            self.drives.selector.setItemText(
+                self.drives.selector.currentIndex(),
+                self._label(item),
+            )
+
+    @staticmethod
+    def _label(item: SetupDrive) -> str:
+        label = item.listing.info.name
+        if item.name:
+            label = f"{item.name} — {label}"
+        # Model-only labels are ambiguous with multiple identical units.
+        return f"{label} [{item.listing.info.identifier}]"
+
+    def detect(self) -> None:
+        item = self._drives.get(self._selected or "")
+        if item is not None:
+            self._start(
+                "drive",
+                lambda cancel: self.service.detect(item, cancel, self.progress.emit),
+                "Testing read features…",
+            )
+
+    def lookup(self) -> None:
+        item = self._drives.get(self._selected or "")
+        online = not bool(
+            next(
+                binding.read()
+                for binding in self.metadata.bindings
+                if binding.key == "metadata/provider/offline"
+            )
+        )
+        if item is not None:
+            self._start(
+                "drive",
+                lambda cancel: self.service.lookup(item, cancel, online=online),
+                "Looking up read offset…",
+            )
+
+    def move_tray(self, *, opened: bool) -> None:
+        item = self._drives.get(self._selected or "")
+        if item is not None:
+            self._start(
+                "tray",
+                lambda cancel: self.service.identify(item, cancel, opened=opened),
+                "Opening tray…" if opened else "Closing tray…",
+            )
 
     def pending_values(self) -> dict[str, SettingValue]:
-        values: dict[str, SettingValue] = {
-            "metadata/provider/name": str(self.metadata.provider.currentData()),
-            "metadata/musicbrainz/contact": self.metadata.email.text(),
+        values = {
+            binding.key: binding.read()
+            for page in (self.extraction, self.encoder, self.metadata, self.filename)
+            for binding in page.bindings
         }
-
-        if self.drives.drive.isChecked():
-            values["drive/extraction/mode"] = (
-                "burst" if self.extraction.fast.isChecked() else "secure"
-            )
-
-        scheme = self.filename.selected_scheme()
-
-        if scheme is not None:
-            folder, _, filename = scheme.rpartition("/")
-            values["naming/scheme"] = filename
-            values["naming/folder"] = folder
-
+        values["general/setup_completed"] = True
         return values
 
+    def validateCurrentPage(self) -> bool:
+        if self.busy:
+            return False
+        try:
+            if self.currentId() == SetupPage.ENCODER:
+                self.encoder.output_presets()
+            if self.currentId() == SetupPage.DRIVES and self._selected:
+                self._rename(self.drives.name.text())
+                validate_name(self.drives.name.text())
+        except ValueError as error:
+            self.status.setText(str(error))
+            return False
+        return True
+
     def _page_changed(self, identifier: int) -> None:
-        if identifier == SetupPage.FINISH:
-            mode = "Burst mode" if self.extraction.fast.isChecked() else "Secure mode"
-
-            if not self.drives.drive.isChecked():
-                mode = "Unchanged"
-
-            encoder = "Unchanged"
-
-            if self.encoder.flac.isChecked():
-                encoder = "FLAC"
-            elif self.encoder.mp3.isChecked():
-                encoder = "MP3"
-
-            self.finish_page.summary.setText(
-                f"Drive preference: {mode}\nEncoder preference: {encoder}\n"
-                f"Metadata provider: {self.metadata.provider.currentText()}\n"
-                f"Filename: {self.filename.naming.currentText()}"
+        page = self.page(identifier)
+        if isinstance(page, SetupForm):
+            page.header.addWidget(self.status)
+            page.header.addWidget(self.activity)
+        self.status.clear()
+        if identifier != SetupPage.FINISH:
+            self._reviewed = None
+        if identifier == SetupPage.DRIVES and not self._discovered:
+            self.refresh()
+        elif identifier == SetupPage.FINISH:
+            try:
+                profile = Profile(
+                    "Current",
+                    self.service.original.settings.with_changes(self.pending_values()),
+                    self.service.original.drives,
+                    self.encoder.output_presets(),
+                )
+            except ValueError as error:
+                self.status.setText(str(error))
+                self._controls()
+                return
+            drives = tuple(self._drives.values())
+            self._reviewed_drives = drives
+            self._candidate = profile
+            self._start(
+                "review",
+                lambda cancel: review(profile, drives, cancel),
+                "Checking output settings…",
             )
+        self._controls()
+
+    def _finished(self, result: TaskResult) -> None:
+        self._controls()
+        if self._operation == "save" and not result.error and not result.cancelled:
+            super().accept()
+            return
+        if self._closing:
+            super().reject()
+            return
+        if result.error or result.cancelled:
+            self.status.setText(result.error or "Stopped")
+            return
+        self.status.clear()
+        if self._operation == "discover":
+            assert isinstance(result.value, tuple)
+            present = []
+            for item in result.value:
+                assert isinstance(item, SetupDrive)
+                key = drive_key(item.listing)
+                previous = self._drives.get(key)
+                if previous is not None:
+                    if item.identity is None or previous.identity == item.identity:
+                        item = replace(previous, listing=item.listing)
+                    else:
+                        item = replace(item, name=previous.name)
+                self._drives[key] = item
+                present.append((key, item))
+            # Keep staged settings for disconnected drives; disable their actions.
+            with QSignalBlocker(self.drives.selector):
+                self.drives.selector.clear()
+                for key, item in present:
+                    self.drives.selector.addItem(self._label(item), key)
+                index = self.drives.selector.findData(self._selected)
+                self.drives.selector.setCurrentIndex(max(0, index))
+            self.discovered_drives = tuple(item.listing for _, item in present)
+            self._discovered = True
+            self._select()
+        elif self._operation == "drive":
+            assert isinstance(result.value, SetupDrive)
+            item = result.value
+            self._drives[drive_key(item.listing)] = item
+            self.drives.display(item)
+        elif self._operation == "tray":
+            self.refresh()
+        elif self._operation == "review":
+            self.finish_page.summary.setText(str(result.value))
+            self._reviewed = self._candidate
+        self._controls()
 
     def accept(self) -> None:
-        if self.currentId() != SetupPage.FINISH:
+        if self.busy or self.currentId() != SetupPage.FINISH or self._reviewed is None:
             return
+        profile, drives = self._reviewed, self._reviewed_drives
+        self._start(
+            "save",
+            lambda cancel: self.service.apply(profile, drives, cancel),
+            "Saving setup…",
+        )
 
-        try:
-            from openaudiocopy.core.models.encoding import (
-                FlacSettings,
-                Mp3Settings,
-                OutputPreset,
-            )
+    def reject(self) -> None:
+        if self.busy:
+            self._closing = True
+            self.runner.cancel()
+        else:
+            super().reject()
 
-            outputs = None
-            if self.encoder.flac.isChecked() or self.encoder.mp3.isChecked():
-                flac = self.encoder.flac.isChecked()
-                outputs = (
-                    OutputPreset(
-                        identifier="flac" if flac else "mp3",
-                        name="FLAC" if flac else "MP3",
-                        settings=FlacSettings() if flac else Mp3Settings(),
-                    ),
-                )
-            self.settings.update(self.pending_values(), outputs=outputs)
-        except (ValueError, OSError) as exc:
-            QMessageBox.warning(self, "Could not save settings", str(exc))
-            return
-
-        super().accept()
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.busy:
+            self.reject()
+            event.ignore()
+        else:
+            super().closeEvent(event)

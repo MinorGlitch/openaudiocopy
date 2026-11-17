@@ -1,4 +1,4 @@
-"""Interrupted report completion reuses measured evidence without changing reads."""
+"""Finish interrupted reports from saved validation without changing read results."""
 
 import json
 import subprocess
@@ -12,16 +12,19 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.codec import CodecValidation, ValidationKind
 from openaudiocopy.core.pcm.checksums import PcmChecksums
 from openaudiocopy.encoding.repair_records import RepairRecords
-from openaudiocopy.encoding.replacement import ReplacementJournal
 from openaudiocopy.encoding.store import JobStore
-from openaudiocopy.outputs.replacement import Replacement, file_sha256
+from openaudiocopy.outputs.replacement import (
+    Replacement,
+    ReplacementJournal,
+    file_sha256,
+)
 
 CHILD = """
 import os, sys
 from pathlib import Path
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.encoding.store import JobStore
-from openaudiocopy.encoding.replacement import ReplacementJournal
+from openaudiocopy.outputs.replacement import ReplacementJournal
 store = JobStore(Path(sys.argv[1]))
 original = os.replace
 def interrupted(source, destination):
@@ -107,7 +110,7 @@ def test_record_completion_recovers_after_process_exit(
 
 
 @pytest.mark.parametrize("problem", ["changed-report", "missing-validation"])
-def test_incomplete_or_changed_evidence_cannot_publish_repair(
+def test_incomplete_or_changed_results_cannot_publish_repair(
     tmp_path: Path, problem: str
 ) -> None:
     database, staging, _validation = prepare_records(tmp_path)

@@ -42,8 +42,8 @@ def lookup_offset(
         raise ValueError(
             "Published offset conflicts with saved calibration; correction retained"
         )
-    if any(item.frames != result.offset.frames for item in record.evidence):
-        raise ValueError("Published offset conflicts with collected disc evidence")
+    if any(item.frames != result.offset.frames for item in record.calibrations):
+        raise ValueError("Published offset conflicts with saved disc calibrations")
     if record.origin in (OffsetOrigin.UNCONFIGURED, OffsetOrigin.PUBLISHED):
         updated = replace(
             record,
@@ -85,10 +85,10 @@ def calibrate_offset(
     )
     updated = add_calibration(record, result)
     if updated.origin == OffsetOrigin.CALIBRATED:
-        detail = f"Calibration agrees across {len(updated.evidence)} disc(s)."
+        detail = f"Calibration agrees across {len(updated.calibrations)} disc(s)."
     else:
         detail = (
-            f"{len(updated.evidence)} of 3 distinct calibration discs collected. "
-            "Save this evidence, then use another unrelated album."
+            f"{len(updated.calibrations)} of 3 distinct calibration discs collected. "
+            "Save these results, then use another unrelated album."
         )
     return OffsetUpdate(updated, detail)

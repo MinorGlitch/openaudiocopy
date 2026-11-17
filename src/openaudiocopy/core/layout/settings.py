@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .contracts import DiscoveryPolicy
+from .interfaces import DiscoveryPolicy
 
 
 class GapMethod(StrEnum):

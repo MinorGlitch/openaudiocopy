@@ -6,14 +6,16 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
+from openaudiocopy.audiofiles.vorbis import validate_comment_name
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.codec import CodecValidation, ValidationKind
 from openaudiocopy.core.models.encoding import FlacSettings, OutputPreset
+from openaudiocopy.core.models.pcm import CD_PCM
 from openaudiocopy.core.pcm.checksums import PcmChecksums, PcmDigest
 
 from .adapter import EncoderIdentity
 from .input import EncoderMetadata
-from .metadata import read_metadata, validate_comment_name
+from .metadata import read_metadata
 from .process import EncoderError, run_process
 
 
@@ -85,6 +87,11 @@ def verify_flac(
     progress: Callable[[int], None],
 ) -> CodecValidation:
     metadata = read_metadata(path)
+    if metadata.format != CD_PCM:
+        raise EncoderError(
+            "FLAC output changed the PCM format: "
+            f"expected {CD_PCM.description}; got {metadata.format.description}"
+        )
     wanted_tags = tuple((key.upper(), value) for key, value in tags.values)
     if metadata.frames != expected.frames or Counter(metadata.tags) != Counter(
         wanted_tags

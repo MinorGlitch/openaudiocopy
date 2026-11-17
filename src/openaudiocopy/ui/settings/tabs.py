@@ -3,7 +3,7 @@
 from functools import partial
 from typing import Protocol, cast
 
-from PySide6.QtCore import QEvent, Signal
+from PySide6.QtCore import Signal
 from PySide6.QtGui import QKeySequence, QPaintEvent, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QFrame,
@@ -15,8 +15,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-
-from openaudiocopy.ui.availability import unimplemented_color
 
 
 class _TabOption(Protocol):
@@ -66,7 +64,6 @@ class PropertyTabs(QWidget):
         self._rows: list[_TabRow] = []
         self._row_size = row_size
         self._current = -1
-        self._implementation_reason = ""
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -105,24 +102,6 @@ class PropertyTabs(QWidget):
 
     def count(self) -> int:
         return self.stack.count()
-
-    def mark_unimplemented(self, reason: str) -> None:
-        self._implementation_reason = reason
-
-        for row in self._rows:
-            for index in range(row.count()):
-                row.setTabTextColor(index, unimplemented_color(self.palette()))
-                row.setTabToolTip(index, reason)
-
-    def changeEvent(self, event: QEvent) -> None:
-        super().changeEvent(event)
-
-        if event.type() == QEvent.Type.PaletteChange and getattr(
-            self,
-            "_implementation_reason",
-            "",
-        ):
-            self.mark_unimplemented(self._implementation_reason)
 
     def tabText(self, index: int) -> str:
         return self._titles[index]

@@ -10,7 +10,9 @@ def audio_targets(samples: Samples) -> tuple[int, ...]:
     region = max(audio_regions(samples.session.layout), key=lambda item: item.count)
     if region.count < 16 or samples.maximum < 4:
         return ()
-    return (region.start + 4, region.start + region.count // 2 - 2, region.end - 8)
+    # Intro silence and end fades are poor alignment anchors. Probe inside the
+    # audio region; cache timing deliberately tests its edges separately.
+    return tuple(region.start + region.count * part // 4 - 2 for part in (1, 2, 3))
 
 
 def detect_stream(samples: Samples, rule: CacheRule | None) -> Finding:

@@ -20,9 +20,9 @@ from openaudiocopy.ui.controller import WindowController
 from openaudiocopy.ui.icons import icon
 from openaudiocopy.ui.menus import MenuBar
 from openaudiocopy.ui.models.tracks import TrackModel
-from openaudiocopy.ui.task_runner import TaskDialog
 from openaudiocopy.ui.widgets.cover import CoverPanel
 from openaudiocopy.ui.widgets.drive import DrivePanel
+from openaudiocopy.ui.widgets.hidden_audio import HiddenAudioNotice
 from openaudiocopy.ui.widgets.metadata import MetadataForm
 from openaudiocopy.ui.widgets.playback import PlaybackSlider
 from openaudiocopy.ui.widgets.profiles import ProfileBar
@@ -44,6 +44,9 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1050, 580)
 
         self.active_dialog: QDialog | None = None
+        self.document_windows: list[QDialog] = []
+        self._dialog_media_id: str | None = None
+        self._previous_dialogs: dict[QDialog, tuple[QDialog | None, str | None]] = {}
         self._close_pending = False
         self._close_retry = QTimer(self)
         self._close_retry.setSingleShot(True)
@@ -58,6 +61,7 @@ class MainWindow(QMainWindow):
         self.drive = DrivePanel()
         self.cover = CoverPanel()
         self.profiles = ProfileBar()
+        self.hidden_audio = HiddenAudioNotice()
 
         self.check_all = QCheckBox("Select/Deselect all")
         self.check_all.setObjectName("selectAllTracks")
@@ -83,6 +87,9 @@ class MainWindow(QMainWindow):
         self.profiles.command_requested.connect(self.controller.execute)
         self.metadata.edited.connect(self.controller.metadata_edited)
         self.cover.numbering_changed.connect(self.controller.numbering_edited)
+        self.cover.continue_number.clicked.connect(
+            self.controller.continue_track_numbering
+        )
         self.check_all.clicked.connect(self.controller.check_all)
         self.model.checked_changed.connect(self.controller.selection_changed)
 
@@ -145,6 +152,7 @@ class MainWindow(QMainWindow):
         tracks = QVBoxLayout()
         tracks.setSpacing(3)
         tracks.addWidget(self.check_all)
+        tracks.addWidget(self.hidden_audio)
         tracks.addWidget(self.table, 1)
         tracks.addWidget(self.position)
         content.addLayout(tracks, 1)
@@ -162,15 +170,46 @@ class MainWindow(QMainWindow):
 
         self.setCentralWidget(center)
 
-    def show_dialog(self, dialog: QDialog) -> None:
+    def show_dialog(
+        self, dialog: QDialog, *, media_id: str | None = None, visible: bool = True
+    ) -> None:
+        if dialog is not self.active_dialog:
+            self._previous_dialogs[dialog] = (self.active_dialog, self._dialog_media_id)
         self.active_dialog = dialog
+        self._dialog_media_id = media_id
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        dialog.finished.connect(self._dialog_finished)
+        dialog.finished.connect(lambda: self._dialog_finished(dialog))
         dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
-        dialog.show()
+        if visible:
+            dialog.show()
 
-    def _dialog_finished(self) -> None:
-        self.active_dialog = None
+    def show_document_window(self, window: QDialog) -> None:
+        self.document_windows.append(window)
+        window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        window.setWindowModality(Qt.WindowModality.NonModal)
+        window.finished.connect(lambda: self.document_windows.remove(window))
+        window.show()
+
+    def _dialog_finished(self, dialog: QDialog) -> None:
+        previous, media_id = self._previous_dialogs.pop(dialog, (None, None))
+        if self.active_dialog is dialog:
+            try:
+                visible = previous is not None and previous.isVisible()
+            except RuntimeError:
+                visible = False
+            self.active_dialog = previous if visible else None
+            self._dialog_media_id = media_id if visible else None
+
+    def show_cleanup_problem(self, dialog: QDialog) -> None:
+        if self.active_dialog is dialog or dialog in self.document_windows:
+            self._close_pending = False
+            self._close_retry.stop()
+            self.show()
+            dialog.show()
+
+    def disc_removed(self, media_id: str) -> None:
+        if self.active_dialog is not None and self._dialog_media_id == media_id:
+            self.active_dialog.reject()
 
     @property
     def closing(self) -> bool:
@@ -178,28 +217,48 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._close_pending = True
+        if self.active_dialog is not None:
+            self.active_dialog.reject()
+            if not self._close_pending:
+                # Cancelling an unsaved-work prompt must leave services usable.
+                event.ignore()
+                return
+            if self.active_dialog is not None:
+                # Closing a child can restore another dialog with its own work
+                # and cleanup. Unwind one at a time before shutting services down.
+                self._close_retry.start(50)
+                event.ignore()
+                return
+
+        for window in tuple(self.document_windows):
+            window.reject()
+            if not self._close_pending:
+                event.ignore()
+                return
+            if window in self.document_windows:
+                self._close_retry.start(50)
+                event.ignore()
+                return
+
+        if not self.controller.insertion.shutdown():
+            self._close_retry.start(50)
+            event.ignore()
+            return
+        if not self.controller.media.shutdown():
+            self._close_retry.start(50)
+            event.ignore()
+            return
         if not self.controller.playback.service.shutdown():
             self._close_retry.start(50)
             event.ignore()
             return
-        if isinstance(self.active_dialog, TaskDialog) and self.active_dialog.busy:
-            self.active_dialog.reject()
-            self._close_retry.start(50)
-            event.ignore()
-            return
-
-        if self.controller.engine.busy:
-            self.controller.engine.encoders.suspend()
-            self.controller.engine.cancel()
+        if not self.controller.workspaces.shutdown():
             self._close_retry.start(100)
             event.ignore()
             return
 
-        self.controller.close_encoders()
+        self.controller.playback.save_volume()
         self._close_retry.stop()
-
-        if self.active_dialog is not None:
-            self.active_dialog.close()
 
         super().closeEvent(event)
 

@@ -8,6 +8,7 @@ import pytest
 from outputs.helpers import image_drive
 from playback.test_playback import player, region
 from pytestqt.qtbot import QtBot
+from recovery.jobs import start_job
 from splitting.test_split import read_audio, write_audio
 
 from openaudiocopy.application.conversion.job import run_conversion
@@ -84,14 +85,14 @@ def test_mixed_image_restart_keeps_lossless_output_and_source_read_log(
         assert lossless.status == EncodingStatus.COMPLETE
         assert lossy.status == EncodingStatus.FAILED
         original_flac = lossless.request.destination.read_bytes()
-        retained_pcm = lossy.request.artifact.path.read_bytes()
-        assert lossless.request.artifact.path == lossy.request.artifact.path
+        retained_pcm = lossy.request.source.path.read_bytes()
+        assert lossless.request.source.path == lossy.request.source.path
         assert result.log_path is not None
         original_log = result.log_path.read_bytes()
         manifest = plan.output_directory / plan.manifest_filename
         original_manifest = manifest.read_bytes()
         queue.discard(lossless.identifier)
-        assert lossy.request.artifact.path.read_bytes() == retained_pcm
+        assert lossy.request.source.path.read_bytes() == retained_pcm
     finally:
         queue.close()
 
@@ -105,12 +106,12 @@ def test_mixed_image_restart_keeps_lossless_output_and_source_read_log(
         assert checked is not None and checked.kind == ValidationKind.LOSSY_AUDIO
         pcm = decode(resumed.request.destination)
         assert checked.decoded.sha256 == hashlib.sha256(pcm).hexdigest()
-        assert checked.decoded.sha256 != resumed.request.artifact.digest.sha256
+        assert checked.decoded.sha256 != resumed.request.source.digest.sha256
         assert len(pcm) == len(retained_pcm)
         assert lossless.request.destination.read_bytes() == original_flac
         assert result.log_path.read_bytes() == original_log
         assert manifest.read_bytes() == original_manifest
-        assert not resumed.request.artifact.path.exists()
+        assert not resumed.request.source.path.exists()
         assert not list(plan.output_directory.rglob(".encode-*"))
         mp3_cue = resumed.request.destination.with_suffix(".cue")
         assert '.mp3" MP3' in mp3_cue.read_text()
@@ -124,7 +125,8 @@ def test_recovered_mp3_result_auditions_exact_decoded_interval(
     drive = demonstration_drive(
         read_latency=0,
         faults=(
-            ReadFault(5, FaultKind.CORRUPT, corrupt_frames=(3000,), disc_relative=True),
+            # Two boundary sectors take three reads each before this payload.
+            ReadFault(7, FaultKind.CORRUPT, corrupt_frames=(3000,), disc_relative=True),
         ),
     )
     plan = make_plan(
@@ -140,7 +142,7 @@ def test_recovered_mp3_result_auditions_exact_decoded_interval(
         ),
         encodings=(MP3,),
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     (audition,) = saved_auditions(result, plan)
     assert audition.path.suffix == ".mp3"
@@ -188,7 +190,7 @@ def test_silent_mp3_receipt_reports_codec_kind_without_inventing_difference(
         task = result.tasks[0]
         assert task.validation is not None
         assert task.validation.kind == ValidationKind.LOSSY_AUDIO
-        assert task.validation.decoded.sha256 == task.request.artifact.digest.sha256
+        assert task.validation.decoded.sha256 == task.request.source.digest.sha256
         receipt = (plan.directory / "conversion.log").read_text()
         assert "Lossy output validated" in receipt
         assert "decoded samples differ from the source" not in receipt
@@ -197,7 +199,7 @@ def test_silent_mp3_receipt_reports_codec_kind_without_inventing_difference(
         queue.close()
 
 
-def test_menu_mp3_conversion_and_decompression_preserve_distinct_pcm_evidence(
+def test_menu_mp3_conversion_and_decompression_preserve_distinct_pcm_checksums(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from encoding.helpers import pcm
@@ -232,7 +234,8 @@ def test_menu_mp3_conversion_and_decompression_preserve_distinct_pcm_evidence(
         for command in ("compress_wavs", "decompress"):
             assert window.menus.actions[command].isEnabled()
             window.menus.actions[command].trigger()
-            dialog = window.active_dialog
+            assert window.active_dialog is None
+            dialog = window.document_windows[-1]
             assert isinstance(dialog, ConvertAudioDialog)
             qtbot.waitUntil(lambda view=dialog: not view.busy and view.plan is not None)
             assert "*.mp3" in filters[-1]
@@ -253,9 +256,9 @@ def test_menu_mp3_conversion_and_decompression_preserve_distinct_pcm_evidence(
                 decoded = decode(selected)
                 assert decoded != pcm(22050)
             else:
-                assert task.request.artifact.path == selected
+                assert task.request.source.path == selected
                 assert (
-                    task.request.artifact.digest.sha256
+                    task.request.source.digest.sha256
                     == hashlib.sha256(decoded).hexdigest()
                 )
                 assert read_audio(task.request.destination) == decoded

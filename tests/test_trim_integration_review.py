@@ -14,12 +14,12 @@ from external.test_accuraterip_provider import Transport
 from fixtures.ctdb.repair.helpers import ORIGINAL, drive
 from playback.test_playback import player
 from pytestqt.qtbot import QtBot
+from recovery.jobs import start_job
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.application.repair_prepare import assess_repair, prepare_repair
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import PassComparison
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.normalization import NormalizationSettings
 from openaudiocopy.core.models.operation import ExtractionOperation
@@ -32,7 +32,7 @@ from openaudiocopy.external.ctdb.provider import CTDBProvider
 from openaudiocopy.external.http import Response
 from openaudiocopy.external.resources import FetchMode, ResourceClient
 from openaudiocopy.outputs.report import result_text
-from openaudiocopy.playback.audition import Audition, saved_auditions
+from openaudiocopy.playback.audition import saved_auditions
 from openaudiocopy.ui.workflows.audition import AuditionDialog
 from openaudiocopy.ui.workflows.engine_extraction import EngineResultsDialog
 
@@ -69,7 +69,7 @@ def test_saved_auditions_use_each_trimmed_file_length(
         catalog=CatalogSettings(0, 15, 0, 0) if mode == OutputMode.CATALOG else None,
         trim_silence=True,
     )
-    result = ExtractionJob(plan, source, CancellationToken()).run()
+    result = start_job(plan, source, CancellationToken())
     assert result.failure is None
     assert result.tracks[0].comparison == PassComparison.MISMATCH
     auditions = saved_auditions(result, plan)
@@ -98,7 +98,7 @@ def test_catalog_log_distinguishes_source_retained_and_rendered_crcs(
         operation=ExtractionOperation.TEST_COPY,
         trim_silence=True,
     )
-    result = ExtractionJob(plan, source, CancellationToken()).run()
+    result = start_job(plan, source, CancellationToken())
     assert result.failure is None
     rendered = read_wave(result.outputs[0].path)
     retained = reference_trim(PCM)[0]
@@ -113,7 +113,7 @@ def test_catalog_log_distinguishes_source_retained_and_rendered_crcs(
 
 
 def test_repair_refreshes_audition_geometry_when_trim_changes(
-    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    qtbot: QtBot, tmp_path: Path
 ) -> None:
     # Track 2 starts with silence. A single erroneous sample makes its first
     # sector audible until CTDB repairs it, changing the published file length.
@@ -161,7 +161,7 @@ def test_repair_refreshes_audition_geometry_when_trim_changes(
         operation=ExtractionOperation.TEST_COPY,
         ctdb_file=lookup,
     )
-    result = ExtractionJob(plan, source, CancellationToken()).run()
+    result = start_job(plan, source, CancellationToken())
     assert result.failure is None
     assert result.repair_audio is not None
     assert result.tracks[1].comparison == PassComparison.MISMATCH
@@ -181,14 +181,6 @@ def test_repair_refreshes_audition_geometry_when_trim_changes(
         FetchMode.ONLINE,
         cancel,
     )
-    captured: list[tuple[Audition, ...]] = []
-
-    def capture(dialog: AuditionDialog) -> int:
-        captured.append(tuple(choice[0] for choice in dialog.choices.values()))
-        dialog.accept()
-        return 0
-
-    monkeypatch.setattr(AuditionDialog, "exec", capture)
     with player(qtbot) as (playback, _outputs):
         dialog = EngineResultsDialog(
             result, plan=plan, provider=provider, playback=playback
@@ -201,4 +193,7 @@ def test_repair_refreshes_audition_geometry_when_trim_changes(
 
         dialog._repair_completed(outcome)
         dialog.errors_button.click()
-        assert captured == [after]
+        audition = dialog.findChild(AuditionDialog)
+        assert audition is not None
+        assert tuple(choice[0] for choice in audition.choices.values()) == after
+        audition.accept()

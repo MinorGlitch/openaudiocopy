@@ -38,11 +38,24 @@ def refresh_marker_palette(widget: QWidget) -> None:
     widget.setPalette(palette)
 
 
-SETTINGS_PENDING = "Not implemented: saved preferences do not affect extraction yet."
+SETTINGS_PENDING = "Not implemented: this setting has no effect yet."
 PREVIEW_ONLY = "Preview only: no audio is processed or verified."
 
 IMPLEMENTED_SETTINGS = frozenset(
     {
+        "editor/general/follow_playback",
+        "editor/general/temporary_path",
+        "extraction/lock_tray",
+        "extraction/skip_errors",
+        "extraction/limit_duration",
+        "extraction/duration_multiplier",
+        "extraction/cool_drive",
+        "extraction/cool_interval",
+        "extraction/cool_duration",
+        "general/eject",
+        "general/beep",
+        "general/handle_unknown_cd",
+        "general/unknown_cd_action",
         "naming/scheme",
         "naming/various_scheme",
         "naming/use_various_scheme",
@@ -54,23 +67,35 @@ IMPLEMENTED_SETTINGS = frozenset(
         "naming/cue",
         "metadata/musicbrainz/contact",
         "metadata/provider/name",
-        "metadata/musicbrainz/offline",
+        "metadata/provider/offline",
+        "metadata/gnudb/email",
+        "metadata/gd3/eac_subscription",
+        "metadata/ctdb/search",
         "general/theme",
         "general/appearance",
         "directories/path",
         "directories/mode",
+        "drive/extraction/mode",
         "drive/extraction/accurate_stream",
         "drive/extraction/audio_cache",
         "drive/extraction/c2_errors",
         "drive/gaps/method",
         "drive/gaps/accuracy",
         "extraction/recovery_quality",
+        "drive/offset/mode",
         "drive/offset/read_samples",
         "drive/offset/combined_samples",
         "drive/offset/accuraterip",
+        "drive/offset/overread",
+        "drive/offset/speed",
+        "drive/offset/reduce_speed",
+        "drive/read/spin_up",
         "general/show_status",
         "general/display_frames",
         "tools/create_cue",
+        "tools/playlist",
+        "tools/playlist_extended",
+        "tools/playlist_utf8",
         "tools/cue_codes",
         "tools/cue_cd_text",
         "tools/write_report",
@@ -92,13 +117,40 @@ IMPLEMENTED_SETTINGS = frozenset(
         "catalog/length",
         "catalog/fade_in",
         "catalog/fade_out",
+        "write/uppercase",
+        "write/include_artist",
+        "write/disable_copy_flag",
+        "drive/writer/offset",
+        "drive/writer/eject_mode",
+        "drive/writer/write_codes",
+        "drive/writer/write_cd_text",
     }
 )
 
 IMPLEMENTED_COMMANDS = frozenset(
     {
+        "settings_eac",
+        "settings_drive",
+        "settings_compression",
+        "settings_metadata",
+        "settings_editor",
+        "wizard",
+        "hidden_audio",
+        "pre_emphasis",
         "get_cdtext",
+        "import_cdt",
+        "export_cdt",
+        "remove_tao_gaps",
         "compare_wavs",
+        "process_wav",
+        "record_wav",
+        "write_disc",
+        "copy_disc",
+        "writer_calibration",
+        "loop_record",
+        "tag_files",
+        "replay_gain",
+        "verify_rips",
         "compress_wavs",
         "decompress",
         "playback_options",
@@ -114,6 +166,9 @@ IMPLEMENTED_COMMANDS = frozenset(
         "empty_disc",
         "about",
         "help",
+        "open_settings_folder",
+        "open_library_folder",
+        "open_cache_folder",
         "select_all",
         "invert_selection",
         "rename",
@@ -141,6 +196,9 @@ IMPLEMENTED_COMMANDS = frozenset(
         "import_profile",
         "import_database",
         "browse_database",
+        "batch_metadata",
+        "export_metadata",
+        "export_database",
         "get_metadata",
         "catalog_wav",
         "catalog_compressed",
@@ -157,6 +215,7 @@ IMPLEMENTED_COMMANDS = frozenset(
         "test_image_compressed",
         "image_compressed",
         "compression_queue",
+        "saved_extractions",
         "image_wav",
         "cue_current",
         "cue_single",
@@ -165,6 +224,9 @@ IMPLEMENTED_COMMANDS = frozenset(
         "cue_corrected",
         "detect_gaps",
         "test_gaps",
+        "gaps_leave",
+        "gaps_previous",
+        "gaps_next",
     }
 )
 
@@ -200,9 +262,6 @@ def command_reason(command: str, *, demonstration: bool = False) -> str:
 
     if command in IMPLEMENTED_COMMANDS:
         return ""
-
-    if command.startswith("settings_") or command == "wizard":
-        return SETTINGS_PENDING
 
     return (
         "Not implemented: this operation has no working audio or provider backend yet."

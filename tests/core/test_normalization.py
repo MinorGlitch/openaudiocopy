@@ -13,6 +13,7 @@ from core.test_selected_extraction import PCM, indexed_drive, interval, read_wav
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.extraction.processing import ProcessingSink
 from openaudiocopy.core.jobs.model import JobPhase, PassComparison, PassStatus
+from openaudiocopy.core.jobs.progress import ExtractionProgress
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.normalization import (
@@ -182,7 +183,9 @@ def test_all_arrangements_normalize_per_file_without_rereading(
         normalization=NORMALIZE,
     )
     events = []
-    result = ExtractionJob(plan, drive, CancellationToken(), events.append).run()
+    result = ExtractionJob(
+        plan, drive, CancellationToken(), ExtractionProgress(plan, events.append)
+    ).run()
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert all(t.comparison == PassComparison.MATCH for t in result.tracks)
     for track, read_result in zip(plan.tracks, result.tracks, strict=True):
@@ -238,7 +241,9 @@ def test_cancel_during_normalization_does_not_publish(tmp_path: Path) -> None:
         plan,
         drive,
         token,
-        lambda e: token.cancel() if e.phase == JobPhase.PROCESSING else None,
+        ExtractionProgress(
+            plan, lambda e: token.cancel() if e.phase == JobPhase.PROCESSING else None
+        ),
     ).run()
     assert result.phase == JobPhase.CANCELLED and not result.outputs
     assert result.file_passes[0].status == PassStatus.CANCELLED

@@ -1,9 +1,9 @@
-"""Cancellable lookup, candidate review, artwork preview and explicit acceptance."""
+"""Look up and review metadata and artwork, then apply the selected results."""
 
 from collections.abc import Callable
 from dataclasses import replace
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -14,11 +14,13 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSplitter,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from openaudiocopy.application.metadata import MetadataService
+from openaudiocopy.application.metadata_artwork import MetadataArtwork
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.disc import DiscLayout
 from openaudiocopy.external.http import TransportError
@@ -29,7 +31,6 @@ from openaudiocopy.metadata.errors import (
     MetadataLookupError,
 )
 from openaudiocopy.metadata.models import (
-    ArtworkProvider,
     CoverChoice,
     LookupResult,
     MetadataCandidate,
@@ -43,12 +44,14 @@ from .metadata_state import MetadataDraft
 
 
 class MetadataDialog(TaskDialog):
+    account_requested = Signal()
+
     def __init__(
         self,
         layout: DiscLayout,
         current: DiscRecord,
         service: MetadataService | None,
-        artwork: ArtworkProvider,
+        artwork: MetadataArtwork,
         parent: QWidget | None = None,
         *,
         source_id: str,
@@ -70,7 +73,7 @@ class MetadataDialog(TaskDialog):
         self.accepted_record: DiscRecord | None = None
         self.stage = ""
         self.setWindowTitle(f"Get CD Information · {provider_info(source_id).name}")
-        self.resize(1000, 800)
+        self.resize(940, 580)
 
         self.status = QLabel("Finding CD information…")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
@@ -78,10 +81,14 @@ class MetadataDialog(TaskDialog):
         self.retry = QPushButton("Retry")
         self.retry.setAutoDefault(False)
         self.retry.hide()
+        self.account = QPushButton("Sign in…")
+        self.account.setAutoDefault(False)
+        self.account.setVisible(source_id == "gd3")
         self.releases = MetadataResults()
         self.preview = MetadataPreview()
         self.review = MetadataReview()
         self.use_all = QPushButton("Use all proposed values")
+        self.review_selected = QPushButton("Review selected CD")
         self.covers = QComboBox()
         self.find_covers = QPushButton("Find covers")
         self.preview_cover = QPushButton("Preview selected cover")
@@ -98,21 +105,28 @@ class MetadataDialog(TaskDialog):
         status_row = QHBoxLayout()
         status_row.addWidget(self.status, 1)
         status_row.addWidget(self.retry)
+        status_row.addWidget(self.account)
         layout_box.addLayout(status_row)
+        self.pages = QTabWidget()
+        choices = QWidget()
+        choices_layout = QVBoxLayout(choices)
+        choices_layout.setContentsMargins(0, 0, 0, 0)
         sections = QSplitter(Qt.Orientation.Vertical)
         sections.setChildrenCollapsible(False)
         sections.addWidget(self.releases)
         sections.addWidget(self.preview)
+        sections.setSizes([190, 190])
+        choices_layout.addWidget(sections, 1)
+        choices_layout.addWidget(self.review_selected)
+        self.pages.addTab(choices, "Select CD")
         review_panel = QWidget()
         review_layout = QVBoxLayout(review_panel)
         review_layout.setContentsMargins(0, 0, 0, 0)
-        review_layout.addWidget(QLabel("Changes to apply"))
         review_layout.addWidget(self.review)
         review_layout.addWidget(self.use_all)
-        sections.addWidget(review_panel)
-        sections.setSizes([150, 180, 230])
-        layout_box.addWidget(sections, 1)
-        cover_row = QHBoxLayout()
+        self.pages.addTab(review_panel, "CD information")
+        artwork_panel = QWidget()
+        cover_row = QHBoxLayout(artwork_panel)
         controls = QVBoxLayout()
         for widget in (
             self.find_covers,
@@ -124,9 +138,12 @@ class MetadataDialog(TaskDialog):
         controls.addStretch()
         cover_row.addLayout(controls)
         cover_row.addWidget(self.picture)
-        layout_box.addLayout(cover_row)
+        self.pages.addTab(artwork_panel, "Artwork")
+        layout_box.addWidget(self.pages, 1)
         layout_box.addWidget(self.buttons)
         if source_id == "cdtext":
+            self.pages.setTabText(0, "Select language")
+            self.pages.removeTab(2)
             self.releases.setAccessibleName("CD-Text languages")
             language_header = self.releases.horizontalHeaderItem(7)
             assert language_header is not None
@@ -148,8 +165,11 @@ class MetadataDialog(TaskDialog):
             ):
                 widget.hide()
 
-        self.retry.clicked.connect(lambda: self.start(refresh=True))
+        self.retry.clicked.connect(self._retry)
+        self.account.clicked.connect(self.account_requested.emit)
         self.releases.candidate_selected.connect(self._candidate_changed)
+        self.releases.itemDoubleClicked.connect(lambda _item: self._review_selected())
+        self.review_selected.clicked.connect(self._review_selected)
         self.use_all.clicked.connect(self.review.select_all)
         self.find_covers.clicked.connect(self._find_covers)
         self.preview_cover.clicked.connect(self._preview_cover)
@@ -158,6 +178,11 @@ class MetadataDialog(TaskDialog):
         )
         self.buttons.rejected.connect(self.reject)
         self._controls()
+
+    def _review_selected(self) -> None:
+        candidate = self.selected_candidate
+        if not self.busy and candidate is not None and not candidate.requires_details:
+            self.pages.setCurrentIndex(1)
 
     @property
     def selected_candidate(self) -> MetadataCandidate | None:
@@ -173,26 +198,58 @@ class MetadataDialog(TaskDialog):
         self.preview.populate(None)
         self._clear_artwork()
         self.releases.populate(candidates)
+        self.pages.setCurrentIndex(1 if len(candidates) == 1 else 0)
+
+    def show_lookup(self, result: LookupResult) -> None:
+        """Review a saved batch response through the same release/field chooser."""
+        if self.busy:
+            raise ValueError("Wait for the current metadata operation")
+        self.stage = "lookup"
+        self.task_finished(TaskResult(result))
 
     def _controls(self) -> None:
         idle = not self.busy
         candidate = self.selected_candidate
+        loaded = candidate is not None and not candidate.requires_details
+        self.pages.setTabEnabled(1, loaded)
+        self.pages.setTabEnabled(2, loaded)
+        self.review_selected.setEnabled(idle and loaded)
         self.releases.setEnabled(idle)
         for widget in (self.review, self.use_all, self.preview):
-            widget.setEnabled(idle and candidate is not None)
+            widget.setEnabled(idle and loaded)
         self.retry.setEnabled(idle and self.service is not None)
+        self.account.setEnabled(idle)
         self.find_covers.setEnabled(
             idle
             and candidate is not None
             and provider_info(self.source_id).online
-            and bool(candidate.release_id)
+            and bool(candidate.artwork_sources or candidate.covers)
+            and loaded
         )
         self.covers.setEnabled(idle and bool(self.cover_choices))
         self.preview_cover.setEnabled(idle and bool(self.cover_choices))
         self.use_cover.setEnabled(idle and self.selected_artwork is not None)
         self.buttons.button(QDialogButtonBox.StandardButton.Apply).setEnabled(
-            idle and candidate is not None
+            idle and loaded
         )
+
+    def _retry(self) -> None:
+        candidate = self.selected_candidate
+        if candidate is not None and candidate.requires_details:
+            self._load_details(candidate)
+        else:
+            self.start(refresh=True)
+
+    def _load_details(self, candidate: MetadataCandidate) -> None:
+        service = self.service
+        assert service is not None
+        self.stage = "details"
+        self.retry.hide()
+        self.status.setText("Retrieving selected release…")
+        self._request(
+            lambda cancel: service.details(candidate, cancel, mode=self.fetch_mode)
+        )
+        self._controls()
 
     def start(self, *, refresh: bool = False) -> None:
         if self.busy:
@@ -225,7 +282,7 @@ class MetadataDialog(TaskDialog):
         def run(cancel: CancellationToken) -> object:
             try:
                 return operation(cancel)
-            except MetadataConfigurationError:
+            except MetadataConfigurationError, MetadataLookupError:
                 raise
             except TransportError as error:
                 if offline:
@@ -233,7 +290,7 @@ class MetadataDialog(TaskDialog):
                         "This information is not available offline. "
                         "Connect to the internet and try again."
                     )
-                elif stage == "lookup":
+                elif stage in ("lookup", "details"):
                     message = (
                         f"{name} is unavailable right now. Please try again later."
                     )
@@ -250,7 +307,7 @@ class MetadataDialog(TaskDialog):
                 message = (
                     "The provider returned CD information that could not be read. "
                     "Try another provider or search again later."
-                    if stage == "lookup"
+                    if stage in ("lookup", "details")
                     else "This artwork could not be loaded. Choose another image."
                 )
                 raise MetadataLookupError(message) from error
@@ -293,11 +350,20 @@ class MetadataDialog(TaskDialog):
         self._candidate_index = index
         self._clear_artwork()
         candidate = self.selected_candidate
+        if candidate is not None and candidate.requires_details:
+            self.review.clear_review()
+            self.preview.populate(candidate)
+            self._load_details(candidate)
+            return
+        self._show_candidate()
+
+    def _show_candidate(self) -> None:
+        candidate = self.selected_candidate
         self.preview.populate(candidate)
         if candidate is not None:
             record = candidate.record
             self.review.populate(self.current, record)
-            draft = self._drafts.get(index)
+            draft = self._drafts.get(self._candidate_index)
             if draft is not None:
                 self._restore_draft(draft)
             elif record.artwork:
@@ -305,21 +371,27 @@ class MetadataDialog(TaskDialog):
                     (image for image in record.artwork if image.role == "front"),
                     record.artwork[0],
                 )
-                self._show_cover(front, saved_artwork=record.artwork)
+                # Local lookup restores a complete saved collection. An inline
+                # provider cover replaces the front without removing other roles.
+                saved_artwork = ()
+                if candidate.library_id is not None:
+                    saved_artwork = record.artwork
+                self._show_cover(front, saved_artwork=saved_artwork)
         else:
             self.review.clear_review()
         self._controls()
+        if len(self.candidates) == 1:
+            self._review_selected()
 
     def _find_covers(self) -> None:
         candidate = self.selected_candidate
-        if self.busy or candidate is None or not candidate.release_id:
+        if self.busy or candidate is None:
             return
-        release = candidate.release_id
         mode = self.fetch_mode
         self.stage = "covers"
         self.status.setText("Looking up cover artwork…")
         self._request(
-            lambda cancel: self.artwork_provider.choices(release, cancel, mode=mode)
+            lambda cancel: self.artwork_provider.choices(candidate, cancel, mode=mode)
         )
         self._controls()
 
@@ -366,7 +438,7 @@ class MetadataDialog(TaskDialog):
 
     def apply(self) -> None:
         candidate = self.selected_candidate
-        if self.busy or candidate is None:
+        if self.busy or candidate is None or candidate.requires_details:
             return
         if not self.can_apply():
             self.status.setText(
@@ -404,9 +476,9 @@ class MetadataDialog(TaskDialog):
             self.committing = False
             message = result.error
             if result.error and self.stage == "save":
-                message = "CD information could not be saved. Please try again."
+                message = f"CD information could not be saved: {result.error}"
             self.status.setText(message or "Cancelled.")
-            self.retry.setVisible(self.stage == "lookup")
+            self.retry.setVisible(self.stage in ("lookup", "details"))
         elif self.stage == "lookup" and isinstance(result.value, LookupResult):
             candidates = result.value.candidates
             if self.source_id == "cdtext":
@@ -423,6 +495,13 @@ class MetadataDialog(TaskDialog):
                 message = "No matching CD information was found."
             self.status.setText(message)
             self._set_candidates(candidates)
+        elif self.stage == "details" and isinstance(result.value, MetadataCandidate):
+            candidates = list(self.candidates)
+            candidates[self._candidate_index] = result.value
+            self.candidates = tuple(candidates)
+            self.releases.update_candidate(self._candidate_index, result.value)
+            self._show_candidate()
+            self.status.setText("Review the selected release.")
         elif self.stage == "covers" and isinstance(result.value, tuple):
             if not all(isinstance(choice, CoverChoice) for choice in result.value):
                 raise TypeError("Invalid artwork listing")

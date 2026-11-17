@@ -27,7 +27,7 @@ def _alignment(
         return exact[0], 0
 
     # FindOffset accepts fewer errors than half the available symbols. Reuse
-    # the portable decoder to prove positions and every syndrome equation.
+    # the portable decoder to check positions and every syndrome equation.
     if count < 4 or count % 2:
         return None
     best_errors = count // 2

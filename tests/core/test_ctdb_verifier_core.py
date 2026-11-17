@@ -106,7 +106,9 @@ def test_matching_signatures_do_not_override_a_different_crc() -> None:
     result = match_disc(
         audio,
         database,
-        CTDBPassResult(ReadPass.COPY, VerificationStatus.NOT_RUN, "fixture"),
+        CTDBPassResult(
+            kind=ReadPass.COPY, status=VerificationStatus.NOT_RUN, detail="fixture"
+        ),
         CancellationToken(),
     )
     assert result.status == VerificationStatus.MISMATCH
@@ -132,7 +134,9 @@ def test_legacy_parity_records_match_shipped_algorithm_vectors(offset: int) -> N
     result = match_disc(
         audio,
         database,
-        CTDBPassResult(ReadPass.COPY, VerificationStatus.NOT_RUN, "fixture"),
+        CTDBPassResult(
+            kind=ReadPass.COPY, status=VerificationStatus.NOT_RUN, detail="fixture"
+        ),
         CancellationToken(),
     )
     assert result.status == VerificationStatus.VERIFIED

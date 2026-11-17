@@ -1,1 +1,1 @@
-"""Portable, bounded PCM comparison and whole-file offset evidence."""
+"""Portable, bounded PCM comparison and whole-file offset results."""

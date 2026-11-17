@@ -12,6 +12,7 @@ from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import GapPolicy
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackIndex
+from openaudiocopy.core.models.emphasis import DiscEmphasis
 from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.models.units import SectorAddress
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
@@ -50,7 +51,7 @@ def test_noncompliant_body_matches_fixed_cue_expectations(
                 start=SectorAddress(start),
                 end=SectorAddress(end),
                 indices=tuple(indices),
-                pre_emphasis=bool(flags & 1),
+                emphasis=DiscEmphasis(toc=bool(flags & 1)),
                 copy_permitted=bool(flags & 2),
             )
         )

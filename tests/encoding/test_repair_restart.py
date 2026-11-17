@@ -1,4 +1,4 @@
-"""Repair completion survives the dialog and preserves original read evidence."""
+"""Repair completion survives the dialog and preserves original read results."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -6,13 +6,14 @@ from pathlib import Path
 import pytest
 from external.test_accuraterip_provider import Transport
 from fixtures.ctdb.repair.helpers import ORIGINAL, RECOVERY, drive, response
+from recovery.jobs import start_job
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.application.repair_prepare import assess_repair, prepare_repair
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.codec import CodecValidation
 from openaudiocopy.core.models.encoding import OutputPreset
+from openaudiocopy.core.models.playlist import PlaylistSettings
 from openaudiocopy.core.pcm.checksums import PcmDigest
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.encoding.adapter import EncoderIdentity
@@ -47,10 +48,13 @@ def test_repair_encoders_and_final_commit_resume_together(
         ctdb_file=xml,
         create_cue=True,
         encodings=(OutputPreset(),),
+        playlist=PlaylistSettings(enabled=True),
     )
-    original = ExtractionJob(plan, source, CancellationToken()).run()
+    original = start_job(plan, source, CancellationToken())
     assert original.log_path is not None
     before = original.log_path.read_bytes()
+    assert len(original.playlists) == 1
+    playlist_bytes = original.playlists[0].read_bytes()
     provider = CTDBProvider(
         ResourceClient(
             Transport(Response(200, RECOVERY)),
@@ -88,6 +92,7 @@ def test_repair_encoders_and_final_commit_resume_together(
         with pytest.raises(ValueError, match="temporarily unavailable"):
             apply_repair(proposal, CancellationToken(), queue=queue)
         assert original.log_path.read_bytes() == before
+        assert original.playlists[0].read_bytes() == playlist_bytes
     finally:
         queue.close()
     failed = False
@@ -104,6 +109,7 @@ def test_repair_encoders_and_final_commit_resume_together(
         ), finished
         assert b"".join(decode(item.path) for item in original.outputs) == ORIGINAL
         assert original.log_path.read_bytes().startswith(before)
+        assert original.playlists[0].read_bytes() == playlist_bytes
         assert "CTDB repair" in read_report(original.log_path)
         assert not context.source.path.exists()
         assert not tuple(plan.output_directory.glob(".repair-stage-*"))

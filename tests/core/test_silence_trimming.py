@@ -14,6 +14,7 @@ from encoding.helpers import decode
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.extraction.processing import ProcessingSink
 from openaudiocopy.core.jobs.model import JobPhase, PassComparison, PassStatus
+from openaudiocopy.core.jobs.progress import ExtractionProgress
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import MissingSamples
 from openaudiocopy.core.models.catalog import CatalogSettings
@@ -111,7 +112,7 @@ def test_bounds_are_independent_of_packet_and_stereo_channel(
 
 @pytest.mark.parametrize("block", [1, 7, 32])
 @pytest.mark.parametrize("mode", list(OutputMode))
-def test_trimmed_pipeline_keeps_source_evidence_and_exact_lengths(
+def test_trimmed_pipeline_keeps_source_checksums_and_exact_lengths(
     tmp_path: Path, block: int, mode: OutputMode
 ) -> None:
     drive = trim_drive()
@@ -129,7 +130,9 @@ def test_trimmed_pipeline_keeps_source_evidence_and_exact_lengths(
         trim_silence=True,
     )
     events = []
-    result = ExtractionJob(plan, drive, CancellationToken(), events.append).run()
+    result = ExtractionJob(
+        plan, drive, CancellationToken(), ExtractionProgress(plan, events.append)
+    ).run()
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.tracks[0].comparison == PassComparison.MATCH
     assert events[-1].work_done == events[-1].work_total
@@ -214,7 +217,9 @@ def test_empty_wav_and_flac_are_valid_and_reported(tmp_path: Path) -> None:
         keep_wave=True,
     )
     events = []
-    result = ExtractionJob(plan, drive, CancellationToken(), events.append).run()
+    result = ExtractionJob(
+        plan, drive, CancellationToken(), ExtractionProgress(plan, events.append)
+    ).run()
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert len(result.outputs) == 2
     for output in result.outputs:
@@ -298,7 +303,9 @@ def test_cancellation_during_trim_never_publishes(tmp_path: Path) -> None:
         plan,
         drive,
         cancel,
-        lambda e: cancel.cancel() if e.phase == JobPhase.TRIMMING else None,
+        ExtractionProgress(
+            plan, lambda e: cancel.cancel() if e.phase == JobPhase.TRIMMING else None
+        ),
     ).run()
     assert result.phase == JobPhase.CANCELLED and not result.outputs
     assert result.file_passes[0].status == PassStatus.CANCELLED

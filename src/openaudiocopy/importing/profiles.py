@@ -20,17 +20,21 @@ def read_profile(source: Path) -> ProfileImport:
         return prepare_profile(source)
 
     profile = load_profile(source)
-    return ProfileImport(
-        profile.settings,
-        tuple(DriveCandidate(drive.name, drive.settings) for drive in profile.drives),
-        (
+    notes: list[ImportNote] = []
+    drives = tuple(
+        DriveCandidate(drive.name, drive.settings) for drive in profile.drives
+    )
+    if drives:
+        notes.append(
             ImportNote(
                 "Drive assignments",
                 "Imported drive presets require a fresh device assignment.",
-            ),
+            )
         )
-        if profile.drives
-        else (),
+    return ProfileImport(
+        profile.settings,
+        drives,
+        tuple(notes),
         profile.outputs,
     )
 

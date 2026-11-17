@@ -6,7 +6,8 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
-from .contracts import (
+from .edges import MIN_CD_LBA
+from .interfaces import (
     DiscoveryPolicy,
     DiscoveryProgress,
     InconclusiveLayout,
@@ -38,9 +39,11 @@ class PositionReader:
         self.index_number: int | None = None
         self.positions: dict[int, QPosition] = {}
         self.source = source
+        self._countdowns: dict[int, int] = {}
 
     def reset(self) -> None:
         self.positions.clear()
+        self._countdowns.clear()
         if self.source is not None:
             self.source.reset()
 
@@ -128,7 +131,7 @@ class PositionReader:
             item for item in layout.tracks if layout.session_for(item) == session
         )
         index = members.index(track)
-        lower = members[index - 1].start if index else 0
+        lower = members[index - 1].start if index else MIN_CD_LBA
         if index == 0 and session.number > 1:
             lower = track.start
         if position.index == 0:
@@ -137,7 +140,17 @@ class PositionReader:
         else:
             valid = track.start <= address < track.end
             relative = address - track.start
-        if not valid or position.relative != relative:
+        if position.index == 0:
+            # Some discs end the countdown at zero, others at one. Absolute Q
+            # places the sector; require one consistent convention per track.
+            countdown = relative - position.relative
+            timing_valid = (
+                countdown in (0, 1)
+                and self._countdowns.get(track.number, countdown) == countdown
+            )
+        else:
+            timing_valid = position.relative == relative
+        if not valid or not timing_valid:
             raise InconclusiveLayout("Position Q timing differs from the TOC")
 
         for known_address, known in self.positions.items():
@@ -148,3 +161,6 @@ class PositionReader:
                     DeviceErrorCode.INVALID_RESPONSE,
                     "Position Q indices are not monotonic",
                 )
+
+        if position.index == 0:
+            self._countdowns[track.number] = relative - position.relative

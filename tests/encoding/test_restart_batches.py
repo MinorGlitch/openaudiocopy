@@ -1,5 +1,6 @@
 """Durable dependencies and ownership beyond an individual codec invocation."""
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 
@@ -7,6 +8,7 @@ import pytest
 from outputs.helpers import image_drive
 from pytest import MonkeyPatch
 
+from openaudiocopy.application.extraction_tasks.service import ExtractionTasks
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.jobs.runner import ExtractionJob
@@ -20,15 +22,15 @@ from openaudiocopy.encoding.model import EncodingStatus
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.encoding.store import BatchRecord
 
-from .helpers import artifact, decode, pcm, request
+from .helpers import decode, pcm, pcm_input, request
 
 
 def test_virtual_extraction_resumes_presets_and_late_cue(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
     drive = image_drive()
-    queue_path = tmp_path / "private" / "encoding.sqlite3"
-    queue = EncodingQueue(database=queue_path)
+    catalog = tmp_path / "private"
+    tasks = ExtractionTasks(catalog)
     failed = True
 
     def encode(
@@ -58,28 +60,34 @@ def test_virtual_extraction_resumes_presets_and_late_cue(
         encodings=(OutputPreset(identifier="one"), OutputPreset(identifier="two")),
         create_cue=True,
     )
-    result = ExtractionJob(plan, drive, CancellationToken(), encoding_queue=queue).run()
-    assert result.phase == JobPhase.FAILED
-    saved_manifest = (plan.output_directory / plan.manifest_filename).read_bytes()
-    queue.close()
-    failed = False
-    queue = EncodingQueue(database=queue_path)
     try:
-        for task in queue.snapshots():
-            queue.retry(task.identifier)
-        snapshots = queue.wait(result.encoding_tasks, CancellationToken())
+        result = tasks.start(plan, drive, CancellationToken(), lambda _: None)
+        assert result.phase == JobPhase.FAILED
+        saved_manifest = (plan.output_directory / plan.manifest_filename).read_bytes()
+        original_passes = tuple(track.passes for track in result.tracks)
+        assert result.encoding_tasks and result.retained_audio
+    finally:
+        tasks.close()
+    failed = False
+    tasks = ExtractionTasks(catalog)
+    try:
+        completed = tasks.resume(plan.job_id, None, CancellationToken(), lambda _: None)
+        assert completed.phase == JobPhase.COMPLETED, completed.failure
+        assert tuple(track.passes for track in completed.tracks) == original_passes
+        assert len(completed.encodings) == 4
         assert all(
-            item.status == EncodingStatus.COMPLETE and not item.error
-            for item in snapshots
+            item.status == EncodingStatus.COMPLETE for item in completed.encodings
         )
         assert len(tuple(plan.output_directory.rglob("*.flac"))) == 4
         assert len(tuple(plan.output_directory.rglob("*.cue"))) == 2
         assert not tuple(plan.output_directory.rglob("*.pcm"))
-        assert (
-            plan.output_directory / plan.manifest_filename
-        ).read_bytes() == saved_manifest
+        manifest = (plan.output_directory / plan.manifest_filename).read_bytes()
+        assert manifest != saved_manifest
+        assert json.loads(manifest)["result"]["phase"] == JobPhase.COMPLETED
+        assert not completed.encoding_tasks and not completed.retained_audio
+        assert not tasks.store.pending()
     finally:
-        queue.close()
+        tasks.close()
 
 
 def test_partial_optical_source_is_visible_but_cannot_resume(tmp_path: Path) -> None:
@@ -87,7 +95,7 @@ def test_partial_optical_source_is_visible_but_cannot_resume(tmp_path: Path) -> 
     queue = EncodingQueue(database=path)
     queue.store.add_batch(BatchRecord("batch", tmp_path / "output", ("Track.wav",), ()))
     source = tmp_path / "output" / ".audio" / "partial.pcm"
-    queue.artifacts.reserve(source, "batch")
+    queue.pcm_files.reserve(source, "batch")
     source.write_bytes(b"partial")
     queue.close()
     queue = EncodingQueue(database=path)
@@ -104,7 +112,7 @@ def test_partial_optical_source_is_visible_but_cannot_resume(tmp_path: Path) -> 
 def test_missing_working_volume_and_changed_destination_are_retryable(
     tmp_path: Path,
 ) -> None:
-    source = artifact(tmp_path / "volume" / ".audio")
+    source = pcm_input(tmp_path / "volume" / ".audio")
     path = tmp_path / "private" / "jobs.sqlite3"
     queue = EncodingQueue(database=path)
     ids = queue.submit(
@@ -180,7 +188,7 @@ def test_completed_dependencies_are_revalidated_before_cue_and_cleanup(
         queue.wait((second.identifier,), CancellationToken())
         assert queue.snapshots((first.identifier,))[0].status == EncodingStatus.FAILED
         assert queue.snapshots((second.identifier,))[0].error
-        assert second.request.artifact.path.exists()
+        assert second.request.source.path.exists()
         assert not tuple(plan.output_directory.rglob("*.cue"))
     finally:
         queue.close()
@@ -189,19 +197,19 @@ def test_completed_dependencies_are_revalidated_before_cue_and_cleanup(
 def test_refused_discard_keeps_visible_and_persisted_task(tmp_path: Path) -> None:
     database = tmp_path / "jobs.sqlite3"
     queue = EncodingQueue(database=database)
-    planned = request(artifact(tmp_path / ".audio"), tmp_path / "out.flac")
+    planned = request(pcm_input(tmp_path / ".audio"), tmp_path / "out.flac")
     identifiers = queue.submit((planned,), CancellationToken(), deferred=True)
     queue.close()
     replacement = tmp_path / "replacement.pcm"
     replacement.write_bytes(pcm())
-    replacement.replace(planned.artifact.path)
+    replacement.replace(planned.source.path)
     queue = EncodingQueue(database=database)
     try:
         with pytest.raises(ValueError, match="replaced"):
             queue.discard(identifiers[0])
         assert len(queue.snapshots()) == len(queue.store.tasks()) == 1
         assert queue.snapshots()[0].identifier == identifiers[0]
-        assert planned.artifact.path.exists()
+        assert planned.source.path.exists()
     finally:
         queue.close()
 
@@ -212,7 +220,7 @@ def test_parallel_outputs_share_one_serialized_source_cleanup(
     from threading import Barrier
     from time import sleep
 
-    source = artifact(tmp_path / ".audio")
+    source = pcm_input(tmp_path / ".audio")
     queue = EncodingQueue(workers=2)
     rendezvous = Barrier(2)
     original_release = queue._release

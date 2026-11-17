@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from openaudiocopy.application import disc_metadata
 from openaudiocopy.application.disc_metadata import MetadataStatus, read_disc_metadata
 from openaudiocopy.application.disc_metadata_provider import DiscMetadataProvider
 from openaudiocopy.core.control import CancellationToken, JobCancelled
@@ -137,3 +138,73 @@ def test_cancel_releases_the_session_without_returning_partial_metadata(
         read_disc_metadata(drive, token)
     monkeypatch.setattr(DemoConnection, "read_catalog", original)
     assert read_disc_metadata(drive, CancellationToken()).catalog.value
+
+
+def test_slow_failed_field_stops_retrying_but_other_fields_are_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drive = open_workspace(tmp_path, ALBUMS[1], Scenario.CLEAN).drive
+    now = [0.0]
+    calls = []
+    monkeypatch.setattr(disc_metadata, "monotonic", lambda: now[0])
+
+    def slow_failure(self: DemoConnection, cancel: CancellationToken) -> str | None:
+        calls.append(1)
+        now[0] += 9
+        raise DeviceError(DeviceErrorCode.READ_FAILED, "Identifier read failed")
+
+    monkeypatch.setattr(DemoConnection, "read_catalog", slow_failure)
+    result = read_disc_metadata(drive, CancellationToken(), text=False)
+
+    assert calls == [1]
+    assert result.catalog.status == MetadataStatus.TIMED_OUT
+    assert result.catalog.value is None
+    assert all(item.status == MetadataStatus.READ for _, item in result.isrcs)
+
+
+def test_total_time_limit_preserves_results_and_marks_unread_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drive = open_workspace(tmp_path, ALBUMS[1], Scenario.CLEAN).drive
+    original = DemoConnection.read_isrc
+    now = [0.0]
+    calls = []
+    monkeypatch.setattr(disc_metadata, "monotonic", lambda: now[0])
+
+    def slow_success(
+        self: DemoConnection, number: int, cancel: CancellationToken
+    ) -> str | None:
+        calls.append(number)
+        value = original(self, number, cancel)
+        now[0] += 61
+        return value
+
+    monkeypatch.setattr(DemoConnection, "read_isrc", slow_success)
+    result = read_disc_metadata(drive, CancellationToken())
+
+    assert result.text.status == result.catalog.status == MetadataStatus.READ
+    assert calls == [1]
+    assert result.isrcs[0][1].status == MetadataStatus.READ
+    assert result.isrcs[0][1].value is not None
+    assert all(
+        item.status == MetadataStatus.TIMED_OUT and item.value is None
+        for _, item in result.isrcs[1:]
+    )
+
+
+def test_cancellation_takes_precedence_over_elapsed_read_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drive = open_workspace(tmp_path, ALBUMS[1], Scenario.CLEAN).drive
+    now = [0.0]
+    token = CancellationToken()
+    monkeypatch.setattr(disc_metadata, "monotonic", lambda: now[0])
+
+    def cancelled(self: DemoConnection, cancel: CancellationToken) -> str | None:
+        now[0] += 61
+        cancel.cancel()
+        raise DeviceError(DeviceErrorCode.READ_FAILED, "Interrupted identifier read")
+
+    monkeypatch.setattr(DemoConnection, "read_catalog", cancelled)
+    with pytest.raises(JobCancelled):
+        read_disc_metadata(drive, token, text=False)

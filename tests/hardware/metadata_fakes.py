@@ -8,9 +8,11 @@ from dataclasses import replace
 from openaudiocopy.devices.hardware.linux.native import SG_IO, SgRequest
 from openaudiocopy.devices.hardware.macos.backend import MacOSBackend
 from openaudiocopy.devices.hardware.macos.ioctl import (
+    GET_SPEED,
     READ_CATALOG,
     READ_ISRC,
     READ_TOC,
+    SET_SPEED,
     CatalogRequest,
     IsrcRequest,
     NativeCd,
@@ -128,7 +130,9 @@ class MacOSMetadataHarness:
         self.metadata = MetadataReplies()
         self.devices = [RegistryDrive("macos:90", "Reader", "disk7", "200", "1.0")]
         self.backend = MacOSBackend(
-            lambda _cancel: tuple(self.devices), lambda _path: NativeCd(42, self.ioctl)
+            lambda _cancel: tuple(self.devices),
+            lambda _path: NativeCd(42, self.ioctl),
+            direct_opener=None,
         )
 
     def change_media(self) -> None:
@@ -138,6 +142,10 @@ class MacOSMetadataHarness:
 
     def ioctl(self, fd: int, command: int, payload: bytearray) -> None:
         assert fd == 42
+        if command in (GET_SPEED, SET_SPEED):
+            assert len(payload) == 2
+            raise OSError(errno.ENOTTY, "Read speed is unsupported")
+
         if command == READ_TOC:
             request = TocRequest.from_buffer(payload)
             if request.format == 5:

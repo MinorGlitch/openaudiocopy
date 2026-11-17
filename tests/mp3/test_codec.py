@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from encoding.helpers import PNG, artifact
+from encoding.helpers import PNG, pcm_input
 from openaudiocopy_mp3 import encoder
 
 from openaudiocopy.audiofiles.mp3 import inspect_mp3
@@ -49,7 +49,7 @@ def decode(path: Path, start: int = 0, end: int | None = None) -> bytes:
 def test_real_modes_gapless_length_repeated_tags_and_artwork(
     tmp_path: Path, mode: BitrateMode, tags_enabled: bool
 ) -> None:
-    source = artifact(tmp_path)
+    source = pcm_input(tmp_path)
     preset = OutputPreset(
         identifier="mp3",
         settings=Mp3Settings(mode=mode),
@@ -114,7 +114,7 @@ def test_real_modes_gapless_length_repeated_tags_and_artwork(
     "damage", ["truncated_byte", "missing_frame", "audio", "header", "garbage"]
 )
 def test_reject_damaged_or_incomplete_mp3(tmp_path: Path, damage: str) -> None:
-    source = artifact(tmp_path)
+    source = pcm_input(tmp_path)
     preset = OutputPreset(settings=Mp3Settings())
     adapter, token = Mp3Adapter(), CancellationToken()
     output = tmp_path / "audio.mp3"
@@ -147,7 +147,7 @@ def test_reject_damaged_or_incomplete_mp3(tmp_path: Path, damage: str) -> None:
 
 
 def test_selected_executable_and_wrong_settings_are_checked(tmp_path: Path) -> None:
-    source = artifact(tmp_path)
+    source = pcm_input(tmp_path)
     executable = tmp_path / ("custom lame" + encoder().suffix)
     shutil.copy2(encoder(), executable)
     preset = OutputPreset(

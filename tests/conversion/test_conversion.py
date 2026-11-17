@@ -43,7 +43,7 @@ def test_wav_flac_wav_batch_roundtrip(tmp_path: Path) -> None:
         for task in result.tasks:
             assert (
                 read_audio(task.request.destination)
-                == expected[task.request.artifact.path]
+                == expected[task.request.source.path]
             )
         assert queue.store.sources() == ()
         assert not list(plan.directory.rglob("*.pcm"))
@@ -66,7 +66,7 @@ def test_wav_flac_wav_batch_roundtrip(tmp_path: Path) -> None:
         assert "AccurateRip" not in report and "Test CRC" not in report
         saved = json.loads((plan.directory / "encoding.json").read_text())
         assert (
-            saved[0]["request"]["artifact"]["digest"]["sha256"]
+            saved["tasks"][0]["source"]["digest"]["sha256"]
             == hashlib.sha256(expected[paths[0]]).hexdigest()
         )
     finally:

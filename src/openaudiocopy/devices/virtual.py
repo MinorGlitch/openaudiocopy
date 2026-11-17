@@ -1,7 +1,7 @@
 """Deterministic audio device with exclusive sessions and scripted read failures."""
 
 import struct
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -13,7 +13,9 @@ from openaudiocopy.core.devices import (
     DeviceError,
     DeviceErrorCode,
     ReadBlock,
+    ReadRequest,
     ReadSession,
+    validate_read_group,
 )
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, DriveInfo
 from openaudiocopy.core.models.units import (
@@ -92,7 +94,7 @@ class ReadFault:
     kind: FaultKind
     shift_frames: int = 0
     corrupt_frames: tuple[int, ...] = ()
-    c2_frames: tuple[int, ...] = ()
+    c2_masks: tuple[tuple[int, int], ...] = ()
     disc_relative: bool = False
     sample_slips: tuple[SampleSlip, ...] = ()
 
@@ -100,11 +102,33 @@ class ReadFault:
         if self.call < 1:
             raise ValueError("Read ordinals start at one")
 
-        if any(frame < 0 for frame in (*self.corrupt_frames, *self.c2_frames)):
+        if any(frame < 0 for frame in self.corrupt_frames) or any(
+            frame < 0 or not 0 < mask < 16 for frame, mask in self.c2_masks
+        ):
             raise ValueError("Fault frame indices must be nonnegative")
 
 
 class VirtualDrive:
+    def with_layout(self, layout: DiscLayout) -> VirtualDrive:
+        from copy import copy
+        from dataclasses import replace
+
+        if (
+            len(layout.tracks) != len(self.layout.tracks)
+            or replace(
+                layout,
+                tracks=tuple(
+                    replace(new, emphasis=old.emphasis)
+                    for new, old in zip(layout.tracks, self.layout.tracks, strict=True)
+                ),
+            )
+            != self.layout
+        ):
+            raise ValueError("The virtual disc geometry changed")
+        drive = copy(self)
+        drive._layout = layout
+        return drive
+
     def __init__(
         self,
         layout: DiscLayout,
@@ -188,6 +212,35 @@ class _VirtualSession:
     def layout(self) -> DiscLayout:
         return self.drive.layout
 
+    @property
+    def group_read_limit(self) -> int:
+        return 8
+
+    def read_group(
+        self,
+        requests: tuple[ReadRequest, ...],
+        cancel: CancellationToken,
+        *,
+        before_read: Callable[[int], None],
+        received: Callable[[int, ReadBlock], None],
+        bypass_cache: bool = False,
+        c2: bool = False,
+    ) -> None:
+        validate_read_group(requests)
+        # Use the same fault and cache implementation as individual commands.
+        # Group membership never grants freshness to a simulated cached return.
+        for index, request in enumerate(requests):
+            cancel.check()
+            before_read(index)
+            block = self.read(
+                request.start,
+                request.count,
+                cancel,
+                bypass_cache=bypass_cache,
+                c2=c2,
+            )
+            received(index, block)
+
     def read(
         self,
         start: SectorAddress,
@@ -252,7 +305,7 @@ class _VirtualSession:
         ):
             previous = self._cache[2]
             return replace(
-                previous, fresh=False, c2_errors=previous.c2_errors if c2 else None
+                previous, fresh=False, c2_masks=previous.c2_masks if c2 else None
             )
 
         shift = fault.shift_frames if fault is not None else 0
@@ -306,12 +359,12 @@ class _VirtualSession:
             pcm = bytes(changed)
 
         flags = bytearray(len(pcm) // FRAME_BYTES)
-        marked = fault.c2_frames if fault is not None else ()
+        marked = fault.c2_masks if fault is not None else ()
 
         if kind == FaultKind.C2_ERROR and not marked:
-            marked = (0,)
+            marked = ((0, 0xF),)
 
-        for position in marked:
+        for position, mask in marked:
             frame = (
                 position - (sector_position(start) + shift)
                 if fault and fault.disc_relative
@@ -319,7 +372,7 @@ class _VirtualSession:
             )
 
             if 0 <= frame < len(flags):
-                flags[frame] = 1
+                flags[frame] |= mask
 
         if slips:
             try:
@@ -356,16 +409,16 @@ class _VirtualSession:
                     old_first * FRAME_BYTES : old_last * FRAME_BYTES
                 ]
 
-                assert previous.c2_errors is not None
+                assert previous.c2_masks is not None
 
-                flags[first:last] = previous.c2_errors[old_first:old_last]
+                flags[first:last] = previous.c2_masks[old_first:old_last]
                 block = replace(
-                    block, pcm=bytes(output), c2_errors=bytes(flags), fresh=False
+                    block, pcm=bytes(output), c2_masks=bytes(flags), fresh=False
                 )
 
         self._cache = start, count, block
         cancel.check()
-        return block if c2 else replace(block, c2_errors=None)
+        return block if c2 else replace(block, c2_masks=None)
 
 
 def demonstration_drive(

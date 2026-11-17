@@ -1,0 +1,118 @@
+"""Connect independent copying/calibration windows to the current workspace."""
+
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import QTimer
+
+from openaudiocopy.application.writing.copying import DiscCopyService
+from openaudiocopy.core.devices import AudioDrive
+from openaudiocopy.core.planning.plan import ExtractionSettings
+from openaudiocopy.external.resources import FetchMode
+from openaudiocopy.ui.reading_settings import reading_settings
+from openaudiocopy.ui.writing.copy import CopyDiscWindow
+from openaudiocopy.ui.writing.job import RecorderJobWindow
+
+from .recorders import recording_context
+from .write_disc import virtual_media_controls
+
+if TYPE_CHECKING:
+    from openaudiocopy.ui.controller import WindowController
+
+
+def _show(controller: WindowController, window: RecorderJobWindow) -> None:
+    window.beep = bool(controller.settings.get("general/beep"))
+    selector = controller.window.drive.selector
+    window.recorder_labels = {
+        selector.itemData(i): selector.itemText(i)
+        for i in range(selector.count())
+        if isinstance(selector.itemData(i), str)
+    }
+    if controller.virtual_workspace is not None:
+        virtual_media_controls(window, controller.virtual_workspace.writer)
+    controller.window.show_document_window(window)
+    QTimer.singleShot(0, window.discover)
+
+
+def show_copying(controller: WindowController) -> None:
+    if controller.window.closing:
+        return
+    for existing in controller.window.document_windows:
+        if isinstance(existing, CopyDiscWindow):
+            existing.raise_()
+            existing.activateWindow()
+            return
+    context = recording_context(controller)
+    workspace = controller.virtual_workspace
+    copy_service = DiscCopyService(
+        context.service,
+        context.service.root / "copies",
+        accuraterip=controller.accuraterip,
+        ctdb=controller.ctdb,
+        gaps=controller._gap_store(),
+    )
+
+    def source() -> tuple[AudioDrive, ExtractionSettings]:
+        if controller.virtual_workspace is not workspace:
+            raise ValueError("The workspace changed. Reopen Copy Audio CD.")
+        if controller.workspaces.busy:
+            raise ValueError("Wait for the current extraction to finish")
+        drive = controller.audio_drive
+        if drive is None:
+            raise ValueError("Load the source CD in the main window")
+        settings = reading_settings(
+            controller.settings, drive, controller.drive_offsets
+        )
+        return drive, ExtractionSettings(
+            read_offset_frames=settings.correction,
+            read_mode=settings.mode,
+            secure=settings.secure,
+            offset_description=settings.offset_description,
+            overread=settings.overread,
+            speed=settings.speed,
+            policy=settings.policy,
+            use_accuraterip=bool(controller.settings.get("drive/offset/accuraterip")),
+            use_ctdb=bool(controller.settings.get("verification/ctdb")),
+            lock_tray=bool(controller.settings.get("extraction/lock_tray")),
+        )
+
+    def handoff(action: Callable[[], None]) -> None:
+        if not controller.playback.handoff(action):
+            action()
+
+    window = CopyDiscWindow(
+        copy_service,
+        source,
+        handoff,
+        controller.window,
+        mode=FetchMode.ONLINE,
+    )
+    window.corrections = context.corrections
+    window.overread.setChecked(bool(controller.settings.get("drive/offset/overread")))
+    _show(controller, window)
+
+
+def show_writer_calibration(controller: WindowController) -> None:
+    from openaudiocopy.ui.writing.calibration import CalibrationWindow
+
+    if controller.window.closing:
+        return
+    for existing in controller.window.document_windows:
+        if isinstance(existing, CalibrationWindow):
+            existing.raise_()
+            existing.activateWindow()
+            return
+    if controller.playback.handoff(lambda: show_writer_calibration(controller)):
+        return
+    context = recording_context(controller)
+    window = CalibrationWindow(
+        service=context.service,
+        identity=context.identity,
+        offsets=context.offsets,
+        readers=context.readers,
+        load_reader=context.load_reader,
+        read_correction=context.read_correction,
+        parent=controller.window,
+    )
+    window.corrections = context.corrections
+    _show(controller, window)

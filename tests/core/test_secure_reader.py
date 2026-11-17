@@ -8,14 +8,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from recovery.jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode, ReadBlock
+from openaudiocopy.core.extraction.secure.agreement import compare_reads
 from openaudiocopy.core.extraction.secure.alignment import Anchor, Candidate, align_read
-from openaudiocopy.core.extraction.secure.consensus import compare_reads
 from openaudiocopy.core.extraction.secure.reader import SecureReader, SecureReadError
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.recovery import (
     ReadMode,
@@ -74,7 +74,7 @@ def drive(
 
 
 @pytest.mark.parametrize("sectors", [1, 2, 7, 12])
-def test_clean_independent_pairs_deliver_exact_pcm(sectors: int) -> None:
+def test_clean_independent_reads_deliver_exact_pcm(sectors: int) -> None:
     source = drive()
     events: list[RecoveryProgress] = []
 
@@ -87,7 +87,7 @@ def test_clean_independent_pairs_deliver_exact_pcm(sectors: int) -> None:
         assert result.pcm == PCM[: sectors * 2352]
         assert (
             not result.fresh
-        )  # Consensus cannot masquerade as another device observation.
+        )  # ReadAgreement cannot masquerade as another device observation.
         assert reader.report.status == RecoveryStatus.CONSISTENT
         assert events and all(e.phase == RecoveryPhase.CHECKING for e in events)
         assert events[-1].unresolved_frames == 0
@@ -150,9 +150,36 @@ def test_transient_corruption_is_recovered_with_observed_frames() -> None:
         )
 
 
+def test_sparse_damage_in_the_first_read_does_not_block_clean_rereads() -> None:
+    source = drive(
+        tuple(
+            ReadFault(
+                attempt,
+                FaultKind.CORRUPT,
+                corrupt_frames=tuple(range(820, 954, 6)),
+                disc_relative=True,
+            )
+            for attempt in range(1, 17, 3)
+        )
+    )
+
+    with source.open(source.layout.media_id) as session:
+        reader = SecureReader(
+            session,
+            source.info,
+            AVAILABLE,
+            replace(LOW, align_reads=False),
+        )
+        result = reader.read(SectorAddress(1), SectorCount(1), CancellationToken())
+
+    assert result.pcm == PCM[2352:4704]
+    assert reader.report.status == RecoveryStatus.RECOVERED
+    assert reader.report.attempts == reader.report.independent_reads == 16
+
+
 @pytest.mark.parametrize("kind", [FaultKind.READ_ERROR, FaultKind.C2_ERROR])
 def test_first_read_fault_explicitly_enters_recovery(kind: FaultKind) -> None:
-    source = drive((ReadFault(1, kind, c2_frames=(7,)),))
+    source = drive((ReadFault(1, kind, c2_masks=((7, 0xF),)),))
     events: list[RecoveryProgress] = []
 
     with source.open(source.layout.media_id) as session:
@@ -250,7 +277,7 @@ def test_c2_marked_frames_do_not_vote_even_when_their_pcm_matches(
     permanent: bool,
 ) -> None:
     faults = tuple(
-        ReadFault(i, FaultKind.C2_ERROR, c2_frames=(9,))
+        ReadFault(i, FaultKind.C2_ERROR, c2_masks=((9, 0xF),))
         for i in range(1, 17 if permanent else 4)
     )
     source = drive(faults)
@@ -310,7 +337,9 @@ def test_overlap_alignment_recovers_shifted_reads_without_losing_frames(
 
         assert audio == PCM[: 6 * 2352]
         # Negative shifts on reads starting at zero have no source pre-roll.
-        assert reader.report.shifted_reads == (8 if shift < 0 else 16)
+        # Early completion moves later faulted commands into following sectors,
+        # where ten of these shifted reads now have enough preceding audio.
+        assert reader.report.shifted_reads == (10 if shift < 0 else 16)
         assert reader.report.status == RecoveryStatus.RECOVERED
 
 
@@ -328,7 +357,7 @@ def test_equivalent_silent_alignments_preserve_all_c2_warnings() -> None:
         "silence",
         SectorAddress(0),
         bytes(20 * 4),
-        c2_errors=bytes(16) + b"\x01" + bytes(3),
+        c2_masks=bytes(16) + b"\x0f" + bytes(3),
     )
     wanted = SampleRange(SampleFramePosition(12), SampleFramePosition(16))
     anchor = Anchor(SampleFramePosition(8), bytes(4 * 4))
@@ -337,12 +366,12 @@ def test_equivalent_silent_alignments_preserve_all_c2_warnings() -> None:
     assert candidate is not None
     assert candidate.pcm == bytes(4 * 4)
     # Every frame can intersect the warning at one otherwise equivalent offset.
-    assert candidate.c2 == bytes([1, 1, 1, 1])
+    assert candidate.c2 == bytes([0xF, 0xF, 0xF, 0xF])
 
 
 def test_silent_c2_alignment_has_cancellation_checkpoints() -> None:
     block = ReadBlock(
-        "silence", SectorAddress(0), bytes(75 * 2352), c2_errors=bytes(75 * 588)
+        "silence", SectorAddress(0), bytes(75 * 2352), c2_masks=bytes(75 * 588)
     )
     wanted = SampleRange(SampleFramePosition(2 * 588), SampleFramePosition(74 * 588))
     anchor = Anchor(SampleFramePosition(588), bytes(2352))
@@ -493,7 +522,7 @@ def test_secure_extraction_still_produces_reference_accuraterip_results(
         accuraterip_file=response,
     )
     events: list[JobProgress] = []
-    result = ExtractionJob(plan, source, CancellationToken(), events.append).run()
+    result = start_job(plan, source, CancellationToken(), events.append)
 
     assert result.phase == JobPhase.COMPLETED
     assert all(t.recovery.status == RecoveryStatus.CONSISTENT for t in result.tracks)
@@ -505,11 +534,14 @@ def test_secure_extraction_still_produces_reference_accuraterip_results(
     assert any(e.recovery is not None for e in events)
 
 
-def test_unresolved_track_is_not_published_and_evidence_survives_in_manifest(
+def test_unresolved_track_is_not_published_and_results_survives_in_manifest(
     tmp_path: Path,
 ) -> None:
     source = drive(
-        tuple(ReadFault(i, FaultKind.C2_ERROR, c2_frames=(9,)) for i in range(1, 17))
+        tuple(
+            ReadFault(i, FaultKind.C2_ERROR, c2_masks=((9, 0xF),), disc_relative=True)
+            for i in range(1, 256)
+        )
     )
     plan = make_plan(
         source.info,
@@ -519,13 +551,16 @@ def test_unresolved_track_is_not_published_and_evidence_survives_in_manifest(
         tmp_path,
         ExtractionSettings(read_mode=ReadMode.SECURE, secure=replace(LOW, use_c2=True)),
     )
-    result = ExtractionJob(plan, source, CancellationToken()).run()
+    result = start_job(plan, source, CancellationToken())
 
     assert result.phase == JobPhase.FAILED
     assert result.failure is not None and result.failure.code == "unresolved_audio"
     assert result.tracks[0].recovery.status == RecoveryStatus.UNRESOLVED
     assert result.tracks[0].accuraterip.status == VerificationStatus.NOT_RUN
-    assert not list(tmp_path.rglob("*.wav")) and not list(tmp_path.rglob("*.pcm"))
+    assert not list(tmp_path.rglob("*.wav"))
+    assert result.saved_audio is not None
+    assert list(tmp_path.rglob("*.pcm")) == [result.saved_audio.path]
+    assert result.saved_audio.attempts[0].attempts == 16
     assert "Suspicious position 0:00:00" in result_text(result)
     assert result.directory is not None
 
@@ -536,7 +571,7 @@ def test_unresolved_track_is_not_published_and_evidence_survives_in_manifest(
     ] == [{"start": 9, "end": 10}]
 
 
-def test_secure_offset_delivery_preserves_correct_pcm_and_provenance(
+def test_secure_offset_delivery_preserves_correct_pcm_and_source_locations(
     tmp_path: Path,
 ) -> None:
     layout = DiscLayout(
@@ -559,7 +594,7 @@ def test_secure_offset_delivery_preserves_correct_pcm_and_provenance(
         use_accuraterip=False,
     )
     plan = make_plan(source.info, layout, [1], {}, tmp_path, settings)
-    result = ExtractionJob(plan, source, CancellationToken()).run()
+    result = start_job(plan, source, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED
 
@@ -572,7 +607,8 @@ def test_secure_offset_delivery_preserves_correct_pcm_and_provenance(
         assert audio.readframes(audio.getnframes()) == PCM[2 * 2352 + 4 : 9 * 2352 + 4]
 
 
-def test_agreeing_wrong_reads_still_fail_accuraterip(tmp_path: Path) -> None:
+@pytest.mark.parametrize("c2", [False, True])
+def test_agreeing_wrong_reads_still_fail_accuraterip(tmp_path: Path, c2: bool) -> None:
     source = demonstration_drive(
         read_latency=0,
         # Persistent disc-position damage survives varied command boundaries.
@@ -588,13 +624,14 @@ def test_agreeing_wrong_reads_still_fail_accuraterip(tmp_path: Path) -> None:
         [1],
         {},
         tmp_path,
-        ExtractionSettings(read_mode=ReadMode.SECURE, secure=LOW),
+        ExtractionSettings(read_mode=ReadMode.SECURE, secure=replace(LOW, use_c2=c2)),
         accuraterip_file=response,
     )
-    result = ExtractionJob(plan, source, CancellationToken()).run()
+    result = start_job(plan, source, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED
-    assert result.tracks[0].recovery.status == RecoveryStatus.CONSISTENT
+    expected = RecoveryStatus.C2_CLEAN if c2 else RecoveryStatus.CONSISTENT
+    assert result.tracks[0].recovery.status == expected
     assert result.tracks[0].accuraterip.status == VerificationStatus.MISMATCH
 
 
@@ -617,7 +654,7 @@ def test_recovered_pcm_matches_offline_reference_after_real_corruption(
         ExtractionSettings(read_mode=ReadMode.SECURE, secure=LOW),
         accuraterip_file=response,
     )
-    result = ExtractionJob(plan, source, CancellationToken()).run()
+    result = start_job(plan, source, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED
     assert result.tracks[0].recovery.status == RecoveryStatus.RECOVERED
@@ -634,7 +671,7 @@ def test_later_secure_failure_or_cancel_keeps_earlier_track(
     # third retry on a zero-latency virtual drive.
     ticks = iter(range(1000))
     monkeypatch.setattr(
-        "openaudiocopy.core.jobs.runner.time",
+        "openaudiocopy.core.jobs.progress.time",
         SimpleNamespace(monotonic=lambda: next(ticks)),
     )
     layout = DiscLayout(
@@ -650,9 +687,14 @@ def test_later_secure_failure_or_cancel_keeps_earlier_track(
         MemoryPcm(PCM),
         faults=tuple(
             ReadFault(
-                i, FaultKind.C2_ERROR, c2_frames=(4 * 588 + 10,), disc_relative=True
+                i,
+                FaultKind.C2_ERROR,
+                c2_masks=((4 * 588 + 10, 0xF),),
+                disc_relative=True,
             )
-            for i in range(7, 23)
+            # Keep the same track damaged regardless of whether initial reads
+            # visit adjacent blocks in a sweep or finish each block immediately.
+            for i in range(1, 128)
         ),
     )
     plan = make_plan(
@@ -674,7 +716,7 @@ def test_later_secure_failure_or_cancel_keeps_earlier_track(
         ):
             token.cancel()
 
-    result = ExtractionJob(plan, source, token, progress).run()
+    result = start_job(plan, source, token, progress)
 
     assert result.phase == (JobPhase.CANCELLED if cancelled else JobPhase.FAILED)
     assert result.tracks[0].output is not None and result.tracks[0].output.exists()
@@ -682,5 +724,15 @@ def test_later_secure_failure_or_cancel_keeps_earlier_track(
     assert result.tracks[1].recovery.status == (
         RecoveryStatus.INCOMPLETE if cancelled else RecoveryStatus.UNRESOLVED
     )
-    assert len(list(tmp_path.rglob("*.wav"))) == 1
-    assert not list(tmp_path.rglob("*.pcm"))
+    assert result.directory is not None
+    assert list(result.directory.rglob("*.wav")) == [result.tracks[0].output]
+    assert all(
+        path.samefile(result.tracks[0].output) for path in tmp_path.rglob("*.wav")
+    )
+    if cancelled:
+        assert result.saved_audio is not None
+        assert result.saved_audio.blocks
+        assert list(tmp_path.rglob("*.pcm")) == [result.saved_audio.path]
+    else:
+        assert result.saved_audio is not None
+        assert list(tmp_path.rglob("*.pcm")) == [result.saved_audio.path]

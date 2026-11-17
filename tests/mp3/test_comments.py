@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from encoding.helpers import artifact
+from encoding.helpers import pcm_input
 from mutagen.id3 import COMM, ID3
 
 from openaudiocopy.application.conversion.job import run_conversion
@@ -51,7 +51,7 @@ def test_comment_description_warning(
 def test_conversion_previews_and_records_lost_comment_description(
     tmp_path: Path,
 ) -> None:
-    source = artifact(tmp_path)
+    source = pcm_input(tmp_path)
     path = tmp_path / "original.mp3"
     token = CancellationToken()
     adapter = Mp3Adapter()

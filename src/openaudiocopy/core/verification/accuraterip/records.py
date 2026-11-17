@@ -13,7 +13,7 @@ TRACK = struct.Struct("<BII")
 
 
 class AccurateRipDataError(ValueError):
-    """An offline response cannot be used as a complete set of evidence."""
+    """The offline response is incomplete and cannot verify the requested audio."""
 
 
 @dataclass(frozen=True, slots=True)

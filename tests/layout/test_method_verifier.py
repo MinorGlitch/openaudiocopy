@@ -8,8 +8,8 @@ import pytest
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.layout.calibration import calibrate
-from openaudiocopy.core.layout.contracts import DiscoveryPolicy, InconclusiveLayout
 from openaudiocopy.core.layout.detection import detect_layout
+from openaudiocopy.core.layout.interfaces import DiscoveryPolicy, InconclusiveLayout
 from openaudiocopy.core.layout.retrieval import Retrieval
 from openaudiocopy.core.layout.settings import GapAccuracy, GapMethod, GapSettings
 from openaudiocopy.core.layout.subchannel import QPosition, decode_position

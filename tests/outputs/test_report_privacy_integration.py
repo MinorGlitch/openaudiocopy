@@ -9,6 +9,7 @@ import pytest
 from core.test_selected_extraction import indexed_drive
 from PySide6.QtWidgets import QCheckBox, QDialogButtonBox
 from pytestqt.qtbot import QtBot
+from recovery.jobs import start_job
 from splitting.test_split import fixture
 from test_ctdb_repair_integration import setup_repair
 from test_selected_extraction_ui import make_window
@@ -20,7 +21,6 @@ from openaudiocopy.application.splitting.prepare import prepare_split
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.cue.model import SplitMode
 from openaudiocopy.core.jobs.model import JobPhase
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.encoding import OutputPreset
 from openaudiocopy.core.models.operation import ExtractionOperation
@@ -71,7 +71,7 @@ def test_virtual_extraction_keeps_runtime_paths_but_projects_saved_reports(
         create_cue=mode in (OutputMode.TRACKS, OutputMode.IMAGE),
         private_report_paths=private,
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.directory is not None and result.log_path is not None
     assert result.details is not None
@@ -127,7 +127,7 @@ def test_failed_write_keeps_the_error_but_hides_its_path_in_saved_reports(
     plan = make_plan(
         drive.info, drive.layout, [1], {}, tmp_path, private_report_paths=private
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.FAILED and result.failure is not None
     assert result.failure.message == str(
         PermissionError(13, "Permission denied", str(secret))
@@ -171,7 +171,7 @@ def test_settings_persist_and_save_log_uses_the_frozen_choice(
         settings.update({"tools/private_report_paths": not private})
         drive = window.controller.audio_drive
         assert drive is not None
-        result = ExtractionJob(plan, drive, CancellationToken()).run()
+        result = start_job(plan, drive, CancellationToken())
         assert result.phase == JobPhase.COMPLETED, result.failure
         assert (
             result.details is not None

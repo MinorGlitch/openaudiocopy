@@ -27,6 +27,7 @@ def window(qtbot: QtBot, tmp_path: Path) -> MainWindow:
 
 def test_empty_disc_disables_disc_commands_and_demo_can_be_ejected(
     window: MainWindow,
+    qtbot: QtBot,
 ) -> None:
     assert not window.menus.actions["copy_wav"].isEnabled()
     assert not window.metadata.isEnabled()
@@ -37,6 +38,7 @@ def test_empty_disc_disables_disc_commands_and_demo_can_be_ejected(
     assert window.menus.actions["copy_wav"].isEnabled()
 
     window.drive.buttons["eject"].click()
+    qtbot.waitUntil(lambda: not window.controller.media.busy)
 
     assert window.model.rowCount() == 0
     assert window.profiles.status.text() == "No audio CD in drive"
@@ -144,7 +146,7 @@ def test_virtual_disc_opens_the_real_extraction_workflow(
     dialog = window.controller.start_extraction(tmp_path)
     assert isinstance(dialog, EngineExtractionDialog)
     assert [track.source.number for track in dialog.plan.tracks] == [3]
-    assert dialog.drive is window.controller.audio_drive
+    assert dialog.context.drive is window.controller.audio_drive
     dialog.reject()
 
 

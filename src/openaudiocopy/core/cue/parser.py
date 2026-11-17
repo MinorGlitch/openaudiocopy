@@ -14,6 +14,8 @@ from .model import CueDocument, Track
 MAX_CUE_FILES = 99 * 100  # Every possible track/index may name its own file.
 _TEXT = {"TITLE": "title", "PERFORMER": "performer", "SONGWRITER": "composer"}
 _REM_TAGS = {
+    "PRE_EMPHASIS": "PRE_EMPHASIS",
+    "DEEMPHASIS": "DEEMPHASIS",
     "GENRE": "GENRE",
     "DATE": "DATE",
     "COMMENT": "COMMENT",
@@ -74,7 +76,7 @@ class _Track:
         )
 
 
-def _tokens(text: str) -> list[str]:
+def cue_tokens(text: str) -> list[str]:
     tokens = []
     while text:
         text = text.lstrip()
@@ -125,13 +127,13 @@ def parse_cue(data: bytes, *, encoding: str = "auto") -> CueDocument:
     tracks: list[_Track] = []
     album: dict[str, str] = {}
     tags: list[tuple[str, str]] = []
-    warnings: list[str] = []
+    cdtext_file: str | None = None
     current_file = ""
     current: _Track | None = None
     positions: dict[str, int] = {}
     for line_number, line in enumerate(lines, 1):
         try:
-            parts = _tokens(line)
+            parts = cue_tokens(line)
             if not parts:
                 continue
             command, values = parts[0].upper(), parts[1:]
@@ -149,9 +151,7 @@ def parse_cue(data: bytes, *, encoding: str = "auto") -> CueDocument:
             if command == "FILE" and len(values) == 2:
                 filename, kind = values
                 if not filename or kind.upper() not in ("WAVE", "FLAC", "MP3"):
-                    raise ValueError(
-                        "Only WAV, FLAC and MP3 CUE audio sources are supported"
-                    )
+                    raise ValueError("Use WAVE, FLAC or MP3 for the CUE FILE type")
                 if filename != current_file:
                     if filename in files:
                         raise ValueError("CUE FILE order returns to an earlier source")
@@ -220,9 +220,9 @@ def parse_cue(data: bytes, *, encoding: str = "auto") -> CueDocument:
                     raise ValueError("CATALOG must contain thirteen digits")
                 tags.append(("BARCODE", values[0]))
             elif command == "CDTEXTFILE" and len(values) == 1:
-                warnings.append(
-                    "External CD-TEXT is not imported; CUE text fields are used."
-                )
+                if current is not None or cdtext_file is not None or not values[0]:
+                    raise ValueError("CDTEXTFILE must appear once before the tracks")
+                cdtext_file = values[0]
             else:
                 raise ValueError(f"Unsupported or malformed CUE command: {command}")
         except ValueError as error:
@@ -234,15 +234,11 @@ def parse_cue(data: bytes, *, encoding: str = "auto") -> CueDocument:
     referenced = {index.filename for track in finished for index in track.indices}
     if referenced != set(files):
         raise ValueError("Every CUE audio file must contain at least one index")
-    if any(track.pregap or track.postgap for track in finished):
-        warnings.append(
-            "Declared PREGAP/POSTGAP silence is not recorded audio "
-            "and is not synthesized when splitting."
-        )
     return CueDocument(
         tuple(files),
         finished,
         AlbumMetadata(album.get("title", ""), album.get("performer", "")),
         _metadata_tags(album, tags, album=True),
-        tuple(dict.fromkeys(warnings)),
+        (),
+        cdtext_file,
     )

@@ -9,11 +9,11 @@ import pytest
 from core.test_selected_extraction import indexed_drive, interval
 from PySide6.QtWidgets import QCheckBox
 from pytestqt.qtbot import QtBot
+from recovery.jobs import start_job
 from test_selected_extraction_ui import make_window
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.operation import ExtractionOperation
 from openaudiocopy.core.models.output import OutputMode
@@ -44,7 +44,7 @@ def test_compatibility_changes_only_headers_before_signing(
         catalog=CatalogSettings(0, 1, 0, 0) if mode == OutputMode.CATALOG else None,
         eac_log_compatibility=True,
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.details is not None and result.details.eac_log_compatibility
@@ -76,7 +76,7 @@ def test_compatibility_changes_only_headers_before_signing(
         "version": version("openaudiocopy"),
     }
     assert manifest["plan"]["eac_log_compatibility"] is True
-    assert manifest["result"]["details"]["version"] == version("openaudiocopy")
+    assert manifest["result"]["details"]["writer_version"] == version("openaudiocopy")
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -101,7 +101,7 @@ def test_checkbox_persists_and_manual_saving_keeps_frozen_header(
         settings.update({"tools/eac_log_compatibility": not enabled})
         drive = window.controller.audio_drive
         assert drive is not None
-        result = ExtractionJob(plan, drive, CancellationToken()).run()
+        result = start_job(plan, drive, CancellationToken())
         assert result.phase == JobPhase.COMPLETED, result.failure
         assert result.details is not None
         assert result.details.eac_log_compatibility is enabled

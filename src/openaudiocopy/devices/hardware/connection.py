@@ -3,13 +3,20 @@
 from typing import Protocol, runtime_checkable
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
+from openaudiocopy.core.devices import DeviceError, DeviceErrorCode, TrayLockSession
 from openaudiocopy.core.layout.subchannel import QPosition
 from openaudiocopy.core.models.disc import DriveInfo
+from openaudiocopy.core.models.drive_speed import DriveSpeed
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
 from .capabilities import HardwareIdentity
-from .contracts import AudioTransfer, MediaSnapshot, PositionConnection
+from .interfaces import (
+    AudioTransfer,
+    MediaSnapshot,
+    PositionConnection,
+    SpeedConnection,
+)
+from .tray import TrayMechanism
 
 
 class NativeReader(Protocol):
@@ -36,6 +43,18 @@ class NativeSubchannelReader(Protocol):
         start: SectorAddress,
         count: SectorCount,
         cancel: CancellationToken,
+    ) -> bytes: ...
+
+
+@runtime_checkable
+class NativeEdgeReader(Protocol):
+    def edge_audio(
+        self,
+        start: SectorAddress,
+        count: SectorCount,
+        cancel: CancellationToken,
+        *,
+        c2: bool = False,
     ) -> bytes: ...
 
 
@@ -87,6 +106,9 @@ class SequentialConnection:
         self._snapshot = MediaSnapshot(before, toc)
         return self._snapshot
 
+    def media_generation(self, cancel: CancellationToken) -> str:
+        return self._reader.generation(cancel)
+
     def read_audio(
         self,
         start: SectorAddress,
@@ -110,6 +132,52 @@ class SequentialConnection:
 
     def close(self) -> None:
         self._reader.close()
+
+    def set_tray_locked(self, locked: bool, cancel: CancellationToken) -> None:
+        if not isinstance(self._reader, TrayLockSession):
+            raise DeviceError(
+                DeviceErrorCode.UNSUPPORTED, "Drive tray locking is unavailable"
+            )
+        self._reader.set_tray_locked(locked, cancel)
+
+    def set_tray(self, opened: bool, cancel: CancellationToken) -> None:
+        if not isinstance(self._reader, TrayMechanism):
+            raise DeviceError(
+                DeviceErrorCode.UNSUPPORTED, "Tray control is unavailable"
+            )
+        self._reader.set_tray(opened, cancel)
+
+    def read_speed(self, cancel: CancellationToken) -> DriveSpeed:
+        if not isinstance(self._reader, SpeedConnection):
+            raise DeviceError(
+                DeviceErrorCode.UNSUPPORTED, "Drive speed queries are unavailable"
+            )
+        return self._reader.read_speed(cancel)
+
+    def set_read_speed(self, kbps: int | None, cancel: CancellationToken) -> None:
+        if not isinstance(self._reader, SpeedConnection):
+            raise DeviceError(
+                DeviceErrorCode.UNSUPPORTED, "Drive speed control is unavailable"
+            )
+        self._reader.set_read_speed(kbps, cancel)
+
+    def read_edge_audio(
+        self,
+        start: SectorAddress,
+        count: SectorCount,
+        cancel: CancellationToken,
+        *,
+        bypass_cache: bool,
+        c2: bool,
+    ) -> AudioTransfer:
+        if bypass_cache or not isinstance(self._reader, NativeEdgeReader):
+            raise DeviceError(
+                DeviceErrorCode.UNSUPPORTED, "Native edge-read feature is unavailable"
+            )
+        return AudioTransfer(
+            self._reader.edge_audio(start, count, cancel, c2=c2),
+            c2_pointers=c2,
+        )
 
     def _metadata_reader(self) -> NativeMetadataReader:
         if not isinstance(self._reader, NativeMetadataReader):

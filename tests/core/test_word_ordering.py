@@ -1,4 +1,4 @@
-"""Placement evidence determines length without borrowing sample-value votes."""
+"""Matching positions determine length without borrowing sample-value votes."""
 
 import random
 from array import array
@@ -8,7 +8,7 @@ import pytest
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.extraction.secure.fragments import UNKNOWN, WordRead, map_read
-from openaudiocopy.core.extraction.secure.word_consensus import order_words
+from openaudiocopy.core.extraction.secure.word_order import order_words
 
 PCM = random.Random(17031).randbytes(2356)
 

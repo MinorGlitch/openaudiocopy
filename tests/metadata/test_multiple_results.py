@@ -94,6 +94,8 @@ def test_multiple_editions_require_selection_and_sort_without_changing_identity(
     dialog, transport = start_lookup(qtbot, tmp_path)
     apply = dialog.buttons.button(QDialogButtonBox.StandardButton.Apply)
     assert dialog.releases.rowCount() == 2
+    assert dialog.pages.currentIndex() == 0
+    assert dialog.review.isHidden() or not dialog.review.isVisible()
     assert dialog.selected_candidate is None
     assert not apply.isEnabled() and not dialog.find_covers.isEnabled()
     assert not dialog.review.rows and dialog.preview.tracks.rowCount() == 0
@@ -111,6 +113,9 @@ def test_multiple_editions_require_selection_and_sort_without_changing_identity(
     assert track_title is not None and track_title.text() == "Edition B track 1"
     assert "9876543210123" in dialog.preview.details.text()
     assert "South / S-02" in dialog.preview.details.text()
+    dialog.review_selected.click()
+    assert dialog.pages.currentIndex() == 1
+    dialog.pages.setCurrentIndex(0)
     dialog.releases.sortItems(2, Qt.SortOrder.AscendingOrder)
     assert dialog.selected_candidate is dialog.candidates[1]
 

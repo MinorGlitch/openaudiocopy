@@ -10,6 +10,7 @@ from core.test_selected_extraction import interval
 from external.test_accuraterip_provider import Transport
 from fixtures.ctdb.repair.helpers import ORIGINAL, RECOVERY, damage, drive, response
 from pytestqt.qtbot import QtBot
+from recovery.jobs import start_job
 from test_ctdb_repair_integration import setup_repair
 
 from openaudiocopy.application.repair_apply import apply_repair
@@ -17,7 +18,6 @@ from openaudiocopy.application.repair_model import RepairProposal
 from openaudiocopy.application.repair_prepare import assess_repair, prepare_repair
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.jobs.model import JobPhase
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import GapPolicy
 from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.disc import TrackIndex
@@ -154,10 +154,10 @@ def test_flac_and_wave_repair_preserve_gap_spans_tags_and_cues(
         keep_wave=True,
         tags=AudioTags(values=(("COMMENT", "First"), ("COMMENT", "Second"))),
     )
-    result = ExtractionJob(plan, source, CancellationToken()).run()
+    result = start_job(plan, source, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     if mode == OutputMode.CATALOG and gap != GapPolicy.PREVIOUS:
-        # Excerpts never read extra canonical audio beyond their output spans.
+        # Excerpts never read verification audio beyond their selected output spans.
         assert result.ctdb[0].status == VerificationStatus.INCOMPLETE
         assert result.repair_audio is None
         return
@@ -301,7 +301,7 @@ def test_repair_preserves_unverified_first_track_pregap(tmp_path: Path) -> None:
         ctdb_file=xml,
         output_mode=OutputMode.IMAGE,
     )
-    result = ExtractionJob(plan, source, CancellationToken()).run()
+    result = start_job(plan, source, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     provider = provider_for(tmp_path)
     context = prepare_repair(

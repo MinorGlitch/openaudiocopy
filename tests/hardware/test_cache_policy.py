@@ -10,13 +10,66 @@ from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackKind
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
-from openaudiocopy.devices.hardware.cache import SectorRead, displacement_reads
+from openaudiocopy.devices.hardware.cache import (
+    CacheDirection,
+    CachePlanner,
+    SectorRead,
+)
 from openaudiocopy.devices.hardware.capabilities import (
     CacheMethod,
     CacheRule,
 )
 
 from .cache_fakes import CachedBackend
+
+
+def test_detection_can_require_each_direction_without_changing_runtime_selection() -> (
+    None
+):
+    layout = DiscLayout(
+        "audio", (DiscTrack(1, SectorAddress(0), SectorAddress(72)),), SectorAddress(72)
+    )
+    rule = CacheRule(CacheMethod.DISPLACE, SectorCount(8), SectorCount(4))
+    target = SectorRead(SectorAddress(30), SectorCount(1))
+    before = (
+        CachePlanner()
+        .plan(layout, target, rule, SectorCount(4), direction=CacheDirection.BEFORE)
+        .reads
+    )
+    after = (
+        CachePlanner()
+        .plan(layout, target, rule, SectorCount(4), direction=CacheDirection.AFTER)
+        .reads
+    )
+
+    assert before == (
+        SectorRead(SectorAddress(18), SectorCount(4)),
+        SectorRead(SectorAddress(22), SectorCount(4)),
+    )
+    assert after == (
+        SectorRead(SectorAddress(35), SectorCount(4)),
+        SectorRead(SectorAddress(39), SectorCount(4)),
+    )
+    assert CachePlanner().plan(layout, target, rule, SectorCount(4)).reads == after
+    assert (
+        CachePlanner()
+        .plan(
+            layout, SectorRead(SectorAddress(30), SectorCount(16)), rule, SectorCount(4)
+        )
+        .reads
+        == before
+    )
+
+    for edge, direction in ((0, CacheDirection.BEFORE), (71, CacheDirection.AFTER)):
+        with pytest.raises(DeviceError) as caught:
+            CachePlanner().plan(
+                layout,
+                SectorRead(SectorAddress(edge), SectorCount(1)),
+                rule,
+                SectorCount(4),
+                direction=direction,
+            )
+        assert caught.value.code == DeviceErrorCode.UNSUPPORTED
 
 
 def test_displacement_respects_audio_extents_read_ahead_and_command_limits() -> None:
@@ -37,11 +90,15 @@ def test_displacement_respects_audio_extents_read_ahead_and_command_limits() -> 
         needed = rng.randint(1, 9)
         maximum = rng.randint(1, 4)
         rule = CacheRule(CacheMethod.DISPLACE, SectorCount(needed), SectorCount(ahead))
-        reads = displacement_reads(
-            layout,
-            SectorRead(SectorAddress(start), SectorCount(count)),
-            rule,
-            SectorCount(maximum),
+        reads = (
+            CachePlanner()
+            .plan(
+                layout,
+                SectorRead(SectorAddress(start), SectorCount(count)),
+                rule,
+                SectorCount(maximum),
+            )
+            .reads
         )
         sectors = [
             position for read in reads for position in range(read.start, read.end)
@@ -125,7 +182,18 @@ def test_retry_starts_a_new_complete_displacement() -> None:
             SectorAddress(10), SectorCount(1), token, bypass_cache=True
         )
         assert result.fresh and result.acquisition_id == 1
-    assert backend.log[:2] == backend.log[2:4]
+    # The new attempt still reads the entire eviction window, rather than
+    # counting the old successful prefix. A failed range needs smaller packets.
+    first_window = backend.log[:2]
+    retry_window = backend.log[2:-1]
+    assert sum(count for _, count in retry_window) == backend.capacity
+    failed_start, failed_count = first_window[-1]
+    assert all(
+        count < failed_count
+        or start + count <= failed_start
+        or start >= failed_start + failed_count
+        for start, count in retry_window
+    )
 
 
 @pytest.mark.parametrize(

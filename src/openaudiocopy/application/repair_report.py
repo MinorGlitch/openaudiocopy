@@ -1,4 +1,4 @@
-"""Repair evidence supplements the original read log; it never rewrites it."""
+"""Repair results supplement the original read log; it never rewrites it."""
 
 import json
 from dataclasses import asdict
@@ -7,7 +7,16 @@ from pathlib import Path
 
 from openaudiocopy.application.repair_model import RepairProposal
 from openaudiocopy.core.jobs.model import OutputFileResult
+from openaudiocopy.core.models.units import SampleFramePosition, SampleRange
+from openaudiocopy.core.models.verification import (
+    VerificationResult,
+    VerificationStatus,
+)
+from openaudiocopy.core.verification.ctdb.disc import STRIDE_FRAMES
+from openaudiocopy.core.verification.ctdb.model import CTDBMatch, CTDBResult
 from openaudiocopy.outputs.report_paths import ReportPaths
+from openaudiocopy.outputs.verification import accuraterip_document, ctdb_document
+from openaudiocopy.persistence.documents import report_header
 
 
 def repair_report(
@@ -15,9 +24,34 @@ def repair_report(
     outputs: tuple[OutputFileResult, ...],
     *,
     prepared: bool = False,
+    cue_sheets: tuple[Path, ...] = (),
+    playlists: tuple[Path, ...] = (),
 ) -> tuple[dict[str, object], str]:
     paths = ReportPaths.for_job(proposal.context.original)
     repair = proposal.repair
+    database = proposal.context.database
+    verified = CTDBResult(
+        status=VerificationStatus.VERIFIED,
+        detail="Repaired audio matched CRC and every recovery signature",
+        disc_id=database.disc.identifier,
+        source_sha256=database.source_sha256,
+        matches=(
+            CTDBMatch(
+                entry_id=repair.entry_id,
+                confidence=repair.confidence,
+                offset_frames=repair.offset_frames,
+                crc32=repair.repaired_crc32,
+            ),
+        ),
+        checksum_window=SampleRange(
+            start=SampleFramePosition(database.disc.start_sector * 588 + STRIDE_FRAMES),
+            end=SampleFramePosition(
+                database.disc.start_sector * 588 + database.disc.window_end
+            ),
+        ),
+        database_entries=len(database.entries),
+        total_confidence=sum(entry.confidence for entry in database.entries),
+    )
     frames = sorted({change.word // 2 for change in repair.corrections})
     ranges: list[list[int]] = []
     for frame in frames:
@@ -25,28 +59,34 @@ def repair_report(
             ranges[-1][1] = frame + 1
         else:
             ranges.append([frame, frame + 1])
-    time_field = "prepared_at" if prepared else "completed_at"
     time_label = "Prepared" if prepared else "Completed"
     report: dict[str, object] = {
-        "schema_version": 1,
-        time_field: datetime.now(UTC).isoformat(),
+        **report_header("repair"),
+        "recorded_at": datetime.now(UTC).isoformat(),
+        "status": "Prepared" if prepared else "Completed",
         "source_pcm_sha256": proposal.context.source.sha256,
-        "lookup_sha256": proposal.context.database.source_sha256,
         "repair": asdict(repair),
-        "changed_frame_ranges": ranges,
+        "changed_frame_ranges": [{"start": start, "end": end} for start, end in ranges],
         "source_missing_ranges": [
             asdict(r) for r in proposal.context.source.missing_ranges
         ],
         "outputs": [asdict(output) for output in outputs],
-        "ctdb": "Verified after repair; CRC and every recovery signature matched",
-        "accuraterip": (
-            "Not rechecked after repair; earlier results describe the read audio"
-        ),
+        "cue_sheets": cue_sheets,
+        "playlists": playlists,
+        "verification": {
+            "ctdb": ctdb_document(verified),
+            "accuraterip": accuraterip_document(
+                VerificationResult(
+                    status=VerificationStatus.NOT_RUN,
+                    detail="Not checked after repair",
+                )
+            ),
+        },
     }
     lines = [
         "",
         "CTDB repair",
-        f"{time_label}: {report[time_field]}",
+        f"{time_label}: {report['recorded_at']}",
         f"Reference: {repair.entry_id}; confidence {repair.confidence}",
         f"Comparison offset: {repair.offset_frames:+d} stereo sample frames",
         f"Changed: {len(repair.corrections)} words "

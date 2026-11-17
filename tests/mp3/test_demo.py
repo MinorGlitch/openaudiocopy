@@ -19,7 +19,7 @@ from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.outputs.report import result_text
 
 
-def test_virtual_mp3_keeps_accuraterip_and_ctdb_source_evidence(
+def test_virtual_mp3_keeps_accuraterip_and_ctdb_source_checksums(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")

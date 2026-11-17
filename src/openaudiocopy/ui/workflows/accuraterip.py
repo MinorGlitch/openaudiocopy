@@ -39,7 +39,7 @@ class AccurateRipSubmissionDialog(QDialog):
         layout.addWidget(QLabel("Action"))
 
         self.action_log = QPlainTextEdit(
-            "UI preview. No submission is available until the audio core is connected."
+            "AccurateRip result submission is not available in OpenAudioCopy."
         )
         self.action_log.setReadOnly(True)
         self.action_log.setMinimumHeight(150)
@@ -66,7 +66,7 @@ class AccurateRipSubmissionDialog(QDialog):
         self.submit_button = QPushButton("Submit Now")
         self.submit_button.setEnabled(False)
         self.submit_button.setToolTip(
-            "Submission requires the future audio and network backend."
+            "AccurateRip result submission is not implemented."
         )
 
         self.close_button = QPushButton("Close")
@@ -98,7 +98,7 @@ class AccurateRipSubmissionDialog(QDialog):
             self.proxy_password,
         ):
             mark_unimplemented(
-                control, "Not implemented: AccurateRip submission and networking."
+                control, "Not implemented: AccurateRip result submission."
             )
 
     def _create_advanced_panel(self) -> QWidget:

@@ -7,6 +7,7 @@ import pytest
 from outputs.helpers import image_drive
 from PySide6.QtCore import Qt
 from pytestqt.qtbot import QtBot
+from setup_helpers import make_setup
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -17,6 +18,7 @@ from openaudiocopy.metadata.artwork import inspect_artwork
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.main_window import MainWindow
 from openaudiocopy.ui.metadata_records import record_from_disc
+from openaudiocopy.ui.models.tracks import Column
 from openaudiocopy.ui.settings import ConfigurationWizard
 from openaudiocopy.ui.workflows.metadata import MetadataDialog
 
@@ -65,6 +67,8 @@ def test_local_review_preserves_all_metadata_and_artwork(
     assert snapshot.content_hash == record.content_hash
     assert controller.disc.various_artists is True
     assert controller.disc.first_track == 7
+    assert window.model.data(window.model.index(0, Column.TRACK)) == "07"
+    assert controller.workspaces.current.numbering.last == 8
 
 
 def test_wizard_folder_choice_and_cddb_token_plan_output(
@@ -72,7 +76,7 @@ def test_wizard_folder_choice_and_cddb_token_plan_output(
 ) -> None:
     window, _transport = window_for(qtbot, tmp_path)
     settings = window.controller.settings
-    wizard = ConfigurationWizard(settings=settings)
+    wizard = ConfigurationWizard(service=make_setup(settings))
     qtbot.addWidget(wizard)
     wizard.filename.naming.setCurrentIndex(3)
     settings.update(wizard.pending_values())

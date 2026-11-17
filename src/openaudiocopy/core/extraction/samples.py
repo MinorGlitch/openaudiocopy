@@ -1,4 +1,4 @@
-"""Deliver corrected, addressed PCM while retaining missing-sample provenance."""
+"""Deliver corrected, addressed PCM while retaining missing-sample positions."""
 
 from collections.abc import Iterator
 from dataclasses import dataclass

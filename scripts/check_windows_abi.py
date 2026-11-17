@@ -23,7 +23,7 @@ from openaudiocopy.devices.hardware.windows.abi import (
     PropertyKey,
     RawReadInfo,
 )
-from openaudiocopy.devices.hardware.windows.position import (
+from openaudiocopy.devices.hardware.windows.scsi import (
     SCSI_PASS_THROUGH,
     ScsiPassThrough,
 )

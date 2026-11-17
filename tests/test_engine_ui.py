@@ -10,6 +10,7 @@ from PySide6.QtCore import QStandardPaths, Qt, QTimer
 from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
 
+from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress, TrackStatus
 from openaudiocopy.core.models.audio import GapPolicy
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackIndex
@@ -229,6 +230,12 @@ def test_cancel_is_responsive_and_terminal_delivery_is_on_the_ui_thread(
     assert not window.controller.engine.busy
     assert observed and set(observed) == {threading.get_ident()}
     assert not list(tmp_path.rglob("*.wav"))
+    tasks = window.controller.workspaces.current.extractions
+    assert tasks is not None
+    pending = tasks.store.pending()
+    assert len(pending) == 1 and pending[0].saved is not None
+    assert list(tmp_path.rglob("*.pcm")) == [pending[0].saved.path]
+    tasks.discard(pending[0].identifier, CancellationToken())
     assert not list(tmp_path.rglob("*.pcm"))
 
     dialog.cancel_button.click()
@@ -531,7 +538,8 @@ def test_secure_retries_remain_cancellable_from_the_ui(
         demonstration_drive(
             read_latency=0.03,
             faults=tuple(
-                ReadFault(i, FaultKind.C2_ERROR, c2_frames=(100,)) for i in range(1, 65)
+                ReadFault(i, FaultKind.C2_ERROR, c2_masks=((100, 0xF),))
+                for i in range(1, 65)
             ),
         )
     )
@@ -554,13 +562,10 @@ def test_secure_retries_remain_cancellable_from_the_ui(
 
 
 @pytest.mark.parametrize("mode", ["fast", "paranoid"])
-def test_unimplemented_read_modes_are_not_silently_substituted(
+def test_unsupported_read_modes_are_refused_in_settings(
     engine_window: MainWindow,
-    tmp_path: Path,
     mode: str,
 ) -> None:
     engine_window.controller.load_virtual("quick")
-    engine_window.controller.settings.update({"drive/extraction/mode": mode})
-
-    with pytest.raises(ValueError, match="Choose Secure or Burst"):
-        engine_window.controller.start_extraction(tmp_path)
+    with pytest.raises(ValueError, match="unsupported choice"):
+        engine_window.controller.settings.update({"drive/extraction/mode": mode})

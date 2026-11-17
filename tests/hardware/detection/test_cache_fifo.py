@@ -5,7 +5,7 @@ import pytest
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
-from openaudiocopy.devices.hardware.cache import SectorRead, displacement_reads
+from openaudiocopy.devices.hardware.cache import CachePlanner, SectorRead
 from openaudiocopy.devices.hardware.detection.model import DriveRecord
 from openaudiocopy.devices.hardware.detection.run import detect
 from openaudiocopy.devices.hardware.detection.strategy import configure
@@ -36,11 +36,15 @@ def test_detected_displacement_evicts_target_from_prepopulated_fifo(
     configured = configure(drive, DriveRecord(result))
 
     target = SectorAddress(target_sector)
-    windows = displacement_reads(
-        drive.layout,
-        SectorRead(start=target, count=SectorCount(1)),
-        result.cache.rule,
-        drive.info.max_read_sectors,
+    windows = (
+        CachePlanner()
+        .plan(
+            drive.layout,
+            SectorRead(start=target, count=SectorCount(1)),
+            result.cache.rule,
+            drive.info.max_read_sectors,
+        )
+        .reads
     )
     backend.cache.clear()
     backend.physical_reads.clear()

@@ -18,6 +18,7 @@ class DiscTextBlock:
     number: int
     language: int
     fields: tuple[TextField, ...]
+    encoding: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +55,14 @@ def parse_cd_text(
             fields = tuple(
                 TextField(track, name, value) for track, name, value in values
             )
-            blocks.append(DiscTextBlock(number, block.language, fields))
+            blocks.append(
+                DiscTextBlock(
+                    number=number,
+                    language=block.language,
+                    fields=fields,
+                    encoding=block.encoding,
+                )
+            )
             issues.extend(f"CD-Text block {number}: {warning}" for warning in warnings)
         except ValueError as error:
             issues.append(f"CD-Text block {number}: {error}")

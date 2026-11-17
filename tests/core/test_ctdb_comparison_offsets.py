@@ -8,10 +8,10 @@ from pathlib import Path
 import pytest
 from core.test_ctdb_track_reporting import database, track_checksums, verifier
 from fixtures.ctdb.helpers import drive, pcm
+from recovery.jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.models.units import (
@@ -79,12 +79,12 @@ def test_established_offset_verifies_clean_track_in_both_saved_passes(
         if mode == OutputMode.RANGE
         else None,
     )
-    result = ExtractionJob(
+    result = start_job(
         plan,
         source,
         CancellationToken(),
         ctdb=CTDBSnapshot(data.disc, LookupStatus.AVAILABLE, "Fixture", data),
-    ).run()
+    )
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert {item.kind for item in result.ctdb} == {ReadPass.TEST, ReadPass.COPY}
@@ -153,9 +153,9 @@ def test_missing_samples_outside_fallback_window_invalidate_known_offset(
     observed.update(missing, audio[missing * 4 : (missing + 1) * 4], observed=False)
     observed.update(missing + 1, audio[(missing + 1) * 4 :], observed=True)
     result = CTDBPassResult(
-        ReadPass.COPY,
-        VerificationStatus.MISMATCH,
-        "Fixture",
+        kind=ReadPass.COPY,
+        status=VerificationStatus.MISMATCH,
+        detail="Fixture",
         tracks=tuple(CTDBTrackResult(n, VerificationStatus.NOT_RUN) for n in (1, 2)),
         comparison_offsets=(CTDBComparisonOffset(42, offset, 0),),
     )

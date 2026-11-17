@@ -1,4 +1,4 @@
-"""Independent PCM expectations, device failures and output ownership contracts."""
+"""Independent PCM expectations, device failures and output file ownership."""
 
 import hashlib
 import json
@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from recovery.jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -84,7 +85,7 @@ def test_exact_pcm_and_checksums_are_independent_of_read_block_size(
         ExtractionSettings(SectorCount(block_sectors)),
     )
     events: list[JobProgress] = []
-    result = ExtractionJob(plan, drive, CancellationToken(), events.append).run()
+    result = start_job(plan, drive, CancellationToken(), events.append)
 
     assert result.phase == JobPhase.COMPLETED
     assert [track.number for track in result.tracks] == [1, 2]
@@ -155,14 +156,14 @@ def test_read_failures_never_publish_an_incomplete_wave(
 ) -> None:
     drive = fixture_drive((ReadFault(1, fault),))
     plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path)
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.FAILED
     assert result.failure is not None and result.failure.code == code
     assert result.tracks[0].status == TrackStatus.FAILED
     assert result.tracks[1].status == TrackStatus.NOT_STARTED
     assert not list(tmp_path.rglob("*.wav"))
-    assert not list(tmp_path.rglob("*.pcm"))
+    assert not list(plan.output_directory.rglob("*.pcm"))
     assert all(not track.output_checked for track in result.tracks)
 
     with drive.open(drive.layout.media_id):
@@ -186,7 +187,7 @@ def test_cancellation_cleans_current_track_and_retains_completed_output(
         if event.track_number == 2 and event.phase == phase and event.track_done > 0:
             token.cancel()
 
-    result = ExtractionJob(plan, drive, token, cancel_during_second_track).run()
+    result = start_job(plan, drive, token, cancel_during_second_track)
 
     assert result.phase == JobPhase.CANCELLED
     assert result.tracks[0].status == TrackStatus.WRITTEN
@@ -195,8 +196,8 @@ def test_cancellation_cleans_current_track_and_retains_completed_output(
     assert result.tracks[1].status == TrackStatus.CANCELLED
     assert result.tracks[1].output is None
 
-    assert len(list(tmp_path.rglob("*.wav"))) == 1
-    assert not list(tmp_path.rglob("*.pcm"))
+    assert len(list(plan.output_directory.rglob("*.wav"))) == 1
+    assert not list(plan.output_directory.rglob("*.pcm"))
 
     assert sum(e.phase in TERMINAL_PHASES for e in events) == 1
 
@@ -212,11 +213,11 @@ def test_cancel_before_start_creates_no_files(tmp_path: Path) -> None:
     plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
     token = CancellationToken()
     token.cancel()
-    result = ExtractionJob(plan, drive, token).run()
+    result = start_job(plan, drive, token)
 
     assert result.phase == JobPhase.CANCELLED
     assert result.directory is None
-    assert not list(tmp_path.iterdir())
+    assert not plan.output_directory.exists()
 
 
 def test_job_folder_collision_preserves_existing_content(tmp_path: Path) -> None:
@@ -226,9 +227,9 @@ def test_job_folder_collision_preserves_existing_content(tmp_path: Path) -> None
     directory.mkdir()
     sentinel = directory / "job.json"
     sentinel.write_text("user data")
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    with pytest.raises(FileExistsError):
+        start_job(plan, drive, CancellationToken())
 
-    assert result.phase == JobPhase.FAILED
     assert sentinel.read_text() == "user data"
     assert list(directory.iterdir()) == [sentinel]
 
@@ -269,16 +270,16 @@ def test_changed_layout_is_rejected_before_output(tmp_path: Path) -> None:
     plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
     changed = replace(drive.layout, media_id="replacement-disc")
     replacement = VirtualDrive(changed, MemoryPcm(SOURCE_PCM))
-    result = ExtractionJob(plan, replacement, CancellationToken()).run()
+    result = start_job(plan, replacement, CancellationToken())
 
     assert result.failure is not None and result.failure.code == "media_changed"
-    assert not list(tmp_path.iterdir())
+    assert not plan.output_directory.exists()
 
 
 def test_a_corrupt_source_is_not_mislabeled_as_verified(tmp_path: Path) -> None:
     drive = fixture_drive((ReadFault(1, FaultKind.CORRUPT),))
     plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED
 
@@ -289,14 +290,16 @@ def test_a_corrupt_source_is_not_mislabeled_as_verified(tmp_path: Path) -> None:
     with wave.open(str(track.output), "rb") as audio:
         assert audio.readframes(audio.getnframes()) != SOURCE_PCM[:4704]
 
-    assert track.output_checked  # It matches the received stream, not the test oracle.
+    assert (
+        track.output_checked
+    )  # It matches the received stream, not the expected original audio.
     assert track.accuraterip.status.value == "Not run"
 
 
 def test_payload_corruption_is_detected_on_reopen(tmp_path: Path) -> None:
     drive = fixture_drive()
     plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     track = result.tracks[0]
 
     assert track.output is not None and track.digest is not None
@@ -372,14 +375,14 @@ def test_output_failure_retains_earlier_track_and_records_failure(
         original(staged, destination)
 
     monkeypatch.setattr(os, "link", fail_second)
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.FAILED
     assert result.failure is not None and result.failure.code == "output_io"
     assert result.tracks[0].status == TrackStatus.WRITTEN
     assert result.tracks[1].status == TrackStatus.FAILED
-    assert len(list(tmp_path.rglob("*.wav"))) == 1
-    assert not list(tmp_path.rglob("*.pcm"))
+    assert len(list(plan.output_directory.rglob("*.wav"))) == 1
+    assert not list(plan.output_directory.rglob("*.pcm"))
     assert result.directory is not None
 
     manifest = json.loads((result.directory / "job.json").read_text())

@@ -1,4 +1,4 @@
-"""Independent CTDB integration probes using only generated local evidence."""
+"""Independent CTDB integration probes using only generated local database_snapshot."""
 
 from pathlib import Path
 
@@ -6,11 +6,11 @@ import pytest
 from core.test_selected_extraction import interval
 from external.test_accuraterip_provider import Transport
 from fixtures.ctdb.helpers import drive, pcm, response
+from recovery.jobs import start_job
 
 from openaudiocopy.application.extraction import extract
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress, TrackStatus
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.models.output import OutputMode
@@ -29,7 +29,7 @@ from openaudiocopy.external.resources import FetchMode, ResourceClient
 from openaudiocopy.outputs.logfile import read_report
 
 
-def evidence(source: VirtualDrive) -> CTDBSnapshot:
+def database_snapshot(source: VirtualDrive) -> CTDBSnapshot:
     disc = disc_geometry(source.layout)
     return CTDBSnapshot(
         disc=disc,
@@ -61,7 +61,7 @@ class PassAudio:
 
 @pytest.mark.parametrize("altered", list(ReadPass))
 @pytest.mark.parametrize("output_mode", list(OutputMode))
-def test_ctdb_test_and_copy_evidence_cannot_cross_between_passes(
+def test_ctdb_test_and_copy_results_cannot_cross_between_passes(
     tmp_path: Path, altered: ReadPass, output_mode: OutputMode
 ) -> None:
     audio = PassAudio(altered)
@@ -83,13 +83,13 @@ def test_ctdb_test_and_copy_evidence_cannot_cross_between_passes(
         else None,
     )
 
-    result = ExtractionJob(
+    result = start_job(
         plan,
         source,
         CancellationToken(),
         audio.progress,
-        ctdb=evidence(source),
-    ).run()
+        ctdb=database_snapshot(source),
+    )
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     by_pass = {entry.kind: entry for entry in result.ctdb}
@@ -118,9 +118,9 @@ def test_ctdb_verification_does_not_hide_a_later_audio_write_failure(
         raise OSError("Synthetic output failure after both completed reads")
 
     monkeypatch.setattr("openaudiocopy.outputs.audio.write_wave", fail_write)
-    result = ExtractionJob(
-        plan, source, CancellationToken(), ctdb=evidence(source)
-    ).run()
+    result = start_job(
+        plan, source, CancellationToken(), ctdb=database_snapshot(source)
+    )
 
     assert result.phase == JobPhase.FAILED
     assert result.failure and result.failure.code == "output_io"
@@ -184,7 +184,7 @@ def test_cancellation_during_ctdb_lookup_never_starts_audio(
     tmp_path: Path,
 ) -> None:
     class CancellingTransport:
-        def get(self, request: Request, cancel: CancellationToken) -> Response:
+        def send(self, request: Request, cancel: CancellationToken) -> Response:
             cancel.cancel()
             return Response(200, response())
 
@@ -238,7 +238,7 @@ def test_image_pregap_audio_is_not_part_of_the_ctdb_program(tmp_path: Path) -> N
         output_mode=OutputMode.IMAGE,
     )
 
-    result = ExtractionJob(plan, source, CancellationToken(), ctdb=snapshot).run()
+    result = start_job(plan, source, CancellationToken(), ctdb=snapshot)
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert all(item.status == VerificationStatus.VERIFIED for item in result.ctdb)

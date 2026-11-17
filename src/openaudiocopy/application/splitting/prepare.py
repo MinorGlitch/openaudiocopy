@@ -5,15 +5,19 @@ from dataclasses import replace
 from pathlib import Path, PureWindowsPath
 from uuid import uuid4
 
+from openaudiocopy.application.cue_text import read_cue_text
 from openaudiocopy.audiofiles.metadata import FileMetadata as SourceMetadata
 from openaudiocopy.audiofiles.metadata import read_file_metadata
 from openaudiocopy.audiofiles.source import FileSource
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.cue.emphasis import cue_emphasis, cue_emphasis_for_output
 from openaudiocopy.core.cue.export import split_cue
-from openaudiocopy.core.cue.parser import MAX_CUE_BYTES, parse_cue
 from openaudiocopy.core.cue.planning import plan_split
 from openaudiocopy.core.models.encoding import AudioPicture, AudioTags
+from openaudiocopy.core.models.formats import format_for_path
 from openaudiocopy.core.models.tags import overlay_tags
+from openaudiocopy.core.pcm.emphasis_tags import EMPHASIS_FIELDS
+from openaudiocopy.core.planning.emphasis import output_regions, output_warnings
 from openaudiocopy.core.planning.naming import album_values, component, folder_parts
 from openaudiocopy.encoding.plan import EncodingPlan, FileMetadata
 from openaudiocopy.outputs.cue import render_cue
@@ -29,8 +33,7 @@ def _reference(cue: Path, name: str) -> Path:
     path = (cue.parent / name.replace("\\", "/")).resolve(strict=True)
     if not path.is_file():
         raise ValueError(f"CUE source is not an audio file: {name}")
-    if path.suffix.lower() not in (".wav", ".wave", ".flac", ".mp3"):
-        raise ValueError(f"Only WAV, FLAC and MP3 files can be split: {name}")
+    format_for_path(path)
     return path
 
 
@@ -41,14 +44,15 @@ def prepare_split(
     cancel: CancellationToken,
     *,
     encoding: str = "auto",
+    cdtext_block: int | None = None,
 ) -> SplitPlan:
     cancel.check()
     cue_path = cue_path.resolve(strict=True)
     if not destination.is_dir():
         raise ValueError("Choose an existing output folder")
-    with cue_path.open("rb") as stream:
-        data = stream.read(MAX_CUE_BYTES + 1)
-    document = parse_cue(data, encoding=encoding)
+    data, document = read_cue_text(
+        cue_path, cancel, encoding=encoding, cdtext_block=cdtext_block
+    )
     sources = []
     metadata: dict[str, SourceMetadata] = {}
     for name in document.files:
@@ -58,16 +62,49 @@ def prepare_split(
         metadata[name] = read_file_metadata(source.path)
 
     first = next(iter(metadata.values()), None)
+    document, emphasis = cue_emphasis(
+        document,
+        {source.name: source.audio.frames for source in sources},
+        {name: info.tags for name, info in metadata.items()},
+    )
     document = resolve_metadata(
         document,
-        {name: info.tags.values for name, info in metadata.items()},
+        {
+            name: tuple(
+                p for p in info.tags.values if p[0].upper() not in EMPHASIS_FIELDS
+            )
+            for name, info in metadata.items()
+        },
         preference=options.metadata_preference,
     )
     album_tags = overlay_tags(document.tags, document.tracks[0].tags)
     album = document.album
     names = naming_metadata(album_tags, document.tracks[0].number)
     warnings = list(document.warnings)
+    if any(track.pregap or track.postgap for track in document.tracks):
+        warnings.append(
+            "Declared PREGAP/POSTGAP silence is not recorded audio "
+            "and is not synthesized when splitting."
+        )
     warnings.extend(w for info in metadata.values() for w in info.warnings)
+    if not options.encodings or options.keep_wave:
+        warnings.extend(
+            output_warnings(
+                emphasis,
+                corrected=False,
+                tags=False,
+                cue=options.create_cue,
+            )
+        )
+    for preset in options.encodings:
+        warnings.extend(
+            output_warnings(
+                emphasis,
+                corrected=preset.deemphasis,
+                tags=preset.write_tags and preset.codec != "wav",
+                cue=options.create_cue,
+            )
+        )
     processing = options.processing
     if options.create_cue and processing.trim_silence:
         processing = replace(processing, trim_silence=False)
@@ -84,6 +121,20 @@ def prepare_split(
     )
     cue_text = None
     if options.create_cue:
+        document, requires_tags = cue_emphasis_for_output(document, layout, emphasis)
+        if requires_tags and (
+            not options.encodings
+            or options.keep_wave
+            or any(
+                (not p.write_tags or p.codec == "wav") and not p.deemphasis
+                for p in options.encodings
+            )
+        ):
+            raise ValueError(
+                "Pre-emphasis changes inside a CUE track. Use a tagged output "
+                "or a corrected copy; an untagged file and CUE cannot retain "
+                "these changes."
+            )
         cue = split_cue(document, layout, component(cue_path.stem + "-split") + ".cue")
         # Inherited audio-file tags have broader limits than CUE syntax. Check
         # the complete generated sheet before admitting any output work.
@@ -139,6 +190,7 @@ def prepare_split(
                         AudioPicture(p.data, p.role, p.description) for p in pictures
                     ),
                 ),
+                output_regions(file, emphasis),
             )
         )
     encodings = EncodingPlan(

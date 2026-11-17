@@ -2,12 +2,14 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
 from openaudiocopy.library.model import DiscRecord
+from openaudiocopy.library.query import LibraryRow
 from openaudiocopy.preferences import ProfileStore
 from openaudiocopy.ui.storage import library_directory
 from openaudiocopy.ui.workflows.database_import import DatabaseImportDialog
@@ -36,11 +38,30 @@ class PersistenceController:
     def library_location(self) -> Path:
         return self.library_path or library_directory() / "library.sqlite"
 
-    def _error(self, error: Exception) -> None:
+    def open_app_folder(self, folder: Literal["settings", "library", "cache"]) -> None:
+        controller = self.window.controller
+
+        try:
+            if folder == "settings":
+                assert controller.settings.path is not None
+                path = controller.settings.path.parent
+            elif folder == "library":
+                path = self.library_location().parent
+            else:
+                path = controller.resources.cache.path.parent
+
+            path = path.absolute()
+            path.mkdir(parents=True, exist_ok=True)
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+                raise OSError(f"Could not open folder: {path}")
+        except OSError as error:
+            self._error(error, title="App Data")
+
+    def _error(self, error: Exception, *, title: str = "Library") -> None:
         self.window.show_dialog(
             QMessageBox(
                 QMessageBox.Icon.Warning,
-                "Library",
+                title,
                 str(error),
                 QMessageBox.StandardButton.Ok,
                 self.window,
@@ -69,6 +90,63 @@ class PersistenceController:
             if result == QDialog.DialogCode.Accepted and dialog.saved_name is not None:
                 self.refresh_profiles(dialog.saved_name)
 
+        dialog.finished.connect(finished)
+        self.window.show_dialog(dialog)
+
+    def batch_metadata(
+        self,
+        selected: tuple[LibraryRow, ...] = (),
+        *,
+        browser: LibraryDialog | None = None,
+    ) -> None:
+        from openaudiocopy.application.metadata_artwork import metadata_artwork
+        from openaudiocopy.ui.metadata_controller import configured_metadata_services
+        from openaudiocopy.ui.metadata_login import GD3Login
+        from openaudiocopy.ui.workflows.metadata_batch import MetadataBatchDialog
+
+        controller = self.window.controller
+        if self.window.closing:
+            return
+        path = self.library_location()
+        dialog = MetadataBatchDialog(
+            path,
+            configured_metadata_services(controller),
+            metadata_artwork(controller.resources),
+            self.window,
+            selected=selected,
+            provider=str(controller.settings.get("metadata/provider/name")),
+            offline=bool(controller.settings.get("metadata/provider/offline")),
+        )
+
+        def sign_in() -> None:
+            if dialog.busy or self.window.closing:
+                return
+            login = GD3Login(dialog)
+
+            def signed_in() -> None:
+                if self.window.closing or path != self.library_location():
+                    return
+                controller.gd3_credentials = login.credentials
+                dialog.services = configured_metadata_services(controller)
+                if dialog._review is not None and dialog._review_job is not None:
+                    from openaudiocopy.application.metadata_batch import (
+                        ReviewedMetadataService,
+                    )
+
+                    assert dialog.store is not None
+                    job = dialog._review_job
+                    dialog._review.service = ReviewedMetadataService(
+                        dialog.services[job.provider], dialog.store, job
+                    )
+
+            login.accepted.connect(signed_in)
+            self.window.show_dialog(login)
+
+        def finished(_result: int) -> None:
+            if browser is not None and not self.window.closing:
+                browser.refresh()
+
+        dialog.account_requested.connect(sign_in)
         dialog.finished.connect(finished)
         self.window.show_dialog(dialog)
 
@@ -105,25 +183,56 @@ class PersistenceController:
         self.window.show_dialog(dialog)
 
     def browse_database(self) -> None:
+        if self.window.closing:
+            return
         try:
             path_to_library = self.library_location()
         except OSError as error:
             self._error(error)
             return
 
+        controller = self.window.controller
+        disc = controller.disc
+        drive = controller.audio_drive
+        insertion = (
+            (drive.info.identifier, drive.layout.media_id)
+            if drive is not None
+            else None
+        )
         dialog = LibraryDialog(
             path_to_library,
             self.window,
-            can_apply=bool(self.window.controller.disc.tracks),
+            can_apply=bool(disc.tracks),
         )
+
+        def apply_selected(record: DiscRecord) -> None:
+            if self.window.closing or controller.disc is not disc:
+                return
+            current = controller.audio_drive
+            current_insertion = (
+                (current.info.identifier, current.layout.media_id)
+                if current is not None
+                else None
+            )
+            if (
+                current_insertion != insertion
+                or self.library_location() != path_to_library
+            ):
+                return
+            self.apply_record(record)
 
         def finished(result: int) -> None:
             if (
                 result == QDialog.DialogCode.Accepted
                 and dialog.selected_record is not None
+                and not self.window.closing
             ):
                 record = dialog.selected_record
-                QTimer.singleShot(0, lambda: self.apply_record(record))
+                QTimer.singleShot(0, self.window, lambda: apply_selected(record))
 
         dialog.finished.connect(finished)
+        dialog.lookup_requested.connect(
+            lambda selected: self.batch_metadata(selected, browser=dialog)
+        )
+        dialog.queue_requested.connect(lambda: self.batch_metadata(browser=dialog))
         self.window.show_dialog(dialog)

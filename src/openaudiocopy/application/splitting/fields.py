@@ -6,7 +6,7 @@ _ALIASES = {"YEAR": "DATE", "TOTALDISCS": "DISCTOTAL"}
 
 
 def normalize_fields(tags: TagValues) -> TagValues:
-    # Prefer an explicit canonical spelling within a source. In particular,
+    # Prefer the preferred tag spelling within a source. In particular,
     # DATE may contain a full date while YEAR contains only its year.
     present = {key for key, _ in tags}
     normalized = tuple(

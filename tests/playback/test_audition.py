@@ -8,6 +8,7 @@ from core.test_selected_extraction import interval
 from pytestqt.qtbot import QtBot
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.jobs.progress import ExtractionProgress
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
 from openaudiocopy.core.models.catalog import CatalogSettings
@@ -45,7 +46,9 @@ def test_audition_maps_corrected_source_into_saved_track_or_image(
         if mode == OutputMode.RANGE
         else None,
     )
-    result = ExtractionJob(plan, drive, CancellationToken(), lambda _event: None).run()
+    result = ExtractionJob(
+        plan, drive, CancellationToken(), ExtractionProgress(plan, lambda _event: None)
+    ).run()
     assert result.failure is None
     damaged = region(441000 + 47 + 132300, 441000 + 47 + 132301)
     track = result.tracks[1]

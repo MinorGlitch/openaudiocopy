@@ -1,7 +1,33 @@
 """Native SQLite schema. EAC fields and parser staging never live here."""
 
+import sqlite3
+
+from openaudiocopy.persistence.schema import validate_schema
+
 APPLICATION_ID = 0x4F414343
 VERSION = 1
+
+
+def validate_library_schema(db: sqlite3.Connection) -> None:
+    """Apply the same format requirements to opened libraries and restored backups."""
+    validate_schema(db, SCHEMA)
+    version = db.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
+    if version != VERSION:
+        raise ValueError("Unsupported library schema version")
+
+
+LOOKUP_SCHEMA = """CREATE TABLE metadata_queries(
+    id TEXT PRIMARY KEY,
+    disc_id TEXT NOT NULL REFERENCES discs(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    expected_hash TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('pending','ready','absent','error','applied')),
+    message TEXT NOT NULL DEFAULT '',
+    response TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(disc_id,provider)
+)"""
 
 SCHEMA = (
     "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, "
@@ -18,6 +44,7 @@ SCHEMA = (
     )""",
     "CREATE INDEX discs_toc ON discs(toc_hash)",
     "CREATE INDEX discs_content ON discs(content_hash)",
+    "CREATE INDEX discs_browse ON discs(artist,title,id)",
     """CREATE TABLE tracks(
         disc_id TEXT NOT NULL REFERENCES discs(id) ON DELETE CASCADE,
         number INTEGER NOT NULL CHECK(number BETWEEN 1 AND 99),
@@ -58,5 +85,6 @@ SCHEMA = (
         position INTEGER NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL,
         PRIMARY KEY(disc_id, track_number, position)
     )""",
+    LOOKUP_SCHEMA,
     "INSERT INTO schema_migrations(version) VALUES(1)",
 )

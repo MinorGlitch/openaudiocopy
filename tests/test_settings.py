@@ -6,6 +6,7 @@ import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialogButtonBox,
     QLineEdit,
     QRadioButton,
@@ -22,6 +23,30 @@ def preferences(tmp_path: Path) -> Preferences:
     return Preferences(tmp_path / "current.cfg")
 
 
+def test_extended_recovery_is_saved_and_reopened(
+    qtbot: QtBot, preferences: Preferences
+) -> None:
+    dialog = SettingsDialog("eac", settings=preferences)
+    qtbot.addWidget(dialog)
+    quality = dialog.findChild(QComboBox, "recovery_quality")
+    assert quality is not None
+    assert [quality.itemText(i) for i in range(quality.count())] == [
+        "Low",
+        "Medium",
+        "High",
+        "Extended",
+    ]
+    quality.setCurrentText("Extended")
+    dialog.accept()
+
+    reopened = Preferences(preferences.path)
+    assert reopened.get("extraction/recovery_quality") == "extended"
+    updated = SettingsDialog("eac", settings=reopened)
+    qtbot.addWidget(updated)
+    control = updated.findChild(QComboBox, "recovery_quality")
+    assert control is not None and control.currentText() == "Extended"
+
+
 @pytest.mark.parametrize(
     ("category", "title", "parent_key", "child_key"),
     [
@@ -29,9 +54,6 @@ def preferences(tmp_path: Path) -> Preferences:
         ("eac", "Tools", "write_report", "report_checksum"),
         ("eac", "Normalize", "enabled", "target"),
         ("drive", "Extraction Method", "secure", "accurate_stream"),
-        ("compression", "ID3 Tag", "v1", "v11"),
-        ("metadata", "Local freedb", "enabled", "path"),
-        ("editor", "Editor", "undo_enabled", "undo_path"),
     ],
 )
 def test_dependent_options_stay_below_and_indented_from_their_parent(
@@ -128,13 +150,13 @@ def test_connected_secure_controls_are_not_marked_as_unimplemented(
         assert not controls[name].property("unimplemented")
 
     for name in ("fast", "paranoid", "disable_cache"):
-        assert controls[name].property("unimplemented")
+        assert name not in controls
 
 
 def test_escape_discards_typed_changes(qtbot: QtBot, preferences: Preferences) -> None:
     dialog = SettingsDialog("metadata", settings=preferences)
     qtbot.addWidget(dialog)
-    email = dialog.pages["AccurateRip meta"].controls["email"]
+    email = dialog.pages["Metadata Provider"].findChild(QLineEdit, "contact")
 
     assert isinstance(email, QLineEdit)
 
@@ -142,7 +164,7 @@ def test_escape_discards_typed_changes(qtbot: QtBot, preferences: Preferences) -
     dialog.show()
     qtbot.keyClick(dialog, Qt.Key.Key_Escape)
 
-    assert "metadata/online/email" not in preferences.snapshot.values
+    assert "metadata/musicbrainz/contact" not in preferences.snapshot.values
     assert not dialog.isVisible()
 
 
@@ -185,11 +207,12 @@ def test_all_settings_tabs_are_visible_and_keyboard_cycles_pages(
 
     assert dialog.tabs.currentIndex() == 1
 
-    dialog.tabs.setCurrentIndex(10)
+    last = len(dialog.pages) - 1
+    dialog.tabs.setCurrentIndex(last)
 
-    assert dialog.tabs.tabText(10) == "Audio Plugins"
+    assert dialog.tabs.tabText(last) == "Audio Plugins"
 
-    widget = dialog.tabs.widget(10)
+    widget = dialog.tabs.widget(last)
 
     assert widget is not None
     assert widget.isVisible()
@@ -220,20 +243,16 @@ def test_filename_preview_tracks_template_and_space_option(
     assert example.text() == "ABBA_-_03_-_Dancing_Queen"
 
 
-def test_proxy_password_is_not_persisted(
+def test_unused_proxy_settings_are_not_offered(
     qtbot: QtBot, preferences: Preferences
 ) -> None:
     dialog = SettingsDialog("metadata", settings=preferences)
     qtbot.addWidget(dialog)
     password = dialog.findChild(QLineEdit, "proxy_password")
 
-    assert password is not None
-
-    password.setText("test-only-secret-value")
+    assert password is None
+    assert tuple(dialog.pages) == ("Metadata Provider",)
     dialog.accept()
-    saved_text = preferences.path.read_text() if preferences.path is not None else ""
-
-    assert "test-only-secret-value" not in saved_text
     assert not any("password" in key for key in preferences.snapshot.values)
 
 
@@ -250,7 +269,7 @@ def test_factory_preferences_precede_wizard_and_profile_overrides(
     assert values["drive/extraction/accurate_stream"] is True
     assert values["drive/extraction/audio_cache"] is True
     assert values["drive/extraction/c2_errors"] is False
-    assert values["drive/extraction/disable_cache"] is False
+    assert "drive/extraction/disable_cache" not in values
     assert eac.values()["extraction/recovery_quality"] == "medium"
 
     normalize = eac.pages["Normalize"].controls

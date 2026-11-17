@@ -67,8 +67,8 @@ def test_cd_extra_keeps_full_disc_id_but_ends_audio_at_first_session() -> None:
     assert verification_unavailable_reason(layout) is None
     for policy in GapPolicy:
         spans = track_audio_ranges(layout, layout.tracks[1], policy)
-        assert spans.canonical.start == spans.output.start == 10000 * 588
-        assert spans.canonical.end == spans.output.end == 30000 * 588
+        assert spans.verification.start == spans.output.start == 10000 * 588
+        assert spans.verification.end == spans.output.end == 30000 * 588
         assert (spans.available.start, spans.available.end) == (0, 30000 * 588)
 
 
@@ -76,7 +76,7 @@ def test_observed_nonstandard_session_end_is_not_replaced_by_11400() -> None:
     layout = cd_extra(audio_end=29999)
     reason = verification_unavailable_reason(layout)
     assert reason is not None and "observed audio-session lead-out" in reason
-    assert track_audio_ranges(layout, layout.tracks[1]).canonical.end == 29999 * 588
+    assert track_audio_ranges(layout, layout.tracks[1]).verification.end == 29999 * 588
     assert disc_id(layout) == disc_id(cd_extra())
 
 
@@ -104,7 +104,7 @@ def test_same_session_data_pregap_is_never_audio_output(policy: GapPolicy) -> No
     layout = DiscLayout("data-pregap", (track(1, 0, 10), data), SectorAddress(12))
     spans = track_audio_ranges(layout, layout.tracks[0], policy)
     assert spans.output.end == spans.available.end == 8 * 588
-    assert spans.canonical.end == 10 * 588
+    assert spans.verification.end == 10 * 588
     assert verification_unavailable_reason(layout) is not None
 
 
@@ -165,7 +165,7 @@ def test_gap_requirements_follow_selected_output_not_unrelated_tracks(
 
 
 class NoRequests:
-    def get(self, request: Request, cancel: CancellationToken) -> Response:
+    def send(self, request: Request, cancel: CancellationToken) -> Response:
         raise AssertionError("Unsupported layout must not query AccurateRip")
 
 
@@ -208,7 +208,7 @@ def test_cd_extra_job_uses_audio_session_checksums_and_final_disc_lookup(
     requests: list[str] = []
 
     class FixtureResponse:
-        def get(self, request: Request, cancel: CancellationToken) -> Response:
+        def send(self, request: Request, cancel: CancellationToken) -> Response:
             requests.append(request.url)
             return Response(200, body)
 
@@ -216,7 +216,7 @@ def test_cd_extra_job_uses_audio_session_checksums_and_final_disc_lookup(
         layout, MemoryPcm(bytes.fromhex("01000000") * (audio_end * 588))
     )
     plan = make_plan(drive.info, layout, [1, 2], {}, tmp_path)
-    assert plan.tracks[-1].audio.canonical.end == audio_end * 588
+    assert plan.tracks[-1].audio.verification.end == audio_end * 588
     assert plan.tracks[-1].audio.available.end == audio_end * 588
     provider = AccurateRipProvider(
         ResourceClient(FixtureResponse(), ResponseCache(tmp_path / "responses.sqlite3"))
@@ -269,7 +269,7 @@ def test_multiple_audio_sessions_extract_without_hole_or_online_lookup(
     )
     assert plan.tracks[0].audio.available.end == 4 * 588
     assert plan.tracks[1].audio.available.start == 10 * 588
-    assert plan.tracks[0].audio.canonical.end == 4 * 588
+    assert plan.tracks[0].audio.verification.end == 4 * 588
     provider = AccurateRipProvider(
         ResourceClient(NoRequests(), ResponseCache(tmp_path / "responses.sqlite3"))
     )

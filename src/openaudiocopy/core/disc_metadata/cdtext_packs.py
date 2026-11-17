@@ -1,8 +1,10 @@
-"""CD-Text envelope, pack integrity and language-block size information."""
+"""CD-Text response header, pack integrity and language-block size information."""
 
 import binascii
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+
+from .text_codes import CODECS
 
 PACK_BYTES = 18
 MAX_PACKS = 8 * 256
@@ -26,6 +28,7 @@ class Block:
     first_track: int
     last_track: int
     packs: tuple[Pack, ...]
+    encoding: int
 
 
 def decode_response(response: bytes) -> tuple[dict[int, list[bytes]], list[str]]:
@@ -104,15 +107,15 @@ def validate_block(
         track not in track_numbers for track in range(first, last + 1)
     ):
         raise ValueError("track range disagrees with the disc TOC")
-    codecs = {0: "iso8859-1", 1: "ascii", 0x80: "cp932"}
-    if size[0] not in codecs:
+    if size[0] not in CODECS:
         raise ValueError(f"unsupported character encoding 0x{size[0]:02X}")
 
     return Block(
         number=number,
         language=size[28 + number],
-        codec=codecs[size[0]],
+        codec=CODECS[size[0]],
         first_track=first,
         last_track=last,
         packs=packs,
+        encoding=size[0],
     )

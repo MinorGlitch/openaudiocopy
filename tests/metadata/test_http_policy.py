@@ -58,11 +58,11 @@ def test_redirects_follow_only_explicit_provider_hosts(
         redirect_hosts=("archive.org", ".archive.org"),
     )
     if target in ("https://archive.org/file", "https://ia1.us.archive.org/file"):
-        assert HttpxTransport().get(request, CancellationToken()).body == b"image"
+        assert HttpxTransport().send(request, CancellationToken()).body == b"image"
         assert len(requests) == 2
     else:
         with pytest.raises(TransportError):
-            HttpxTransport().get(request, CancellationToken())
+            HttpxTransport().send(request, CancellationToken())
         assert len(requests) == 1
 
 
@@ -75,7 +75,7 @@ def test_redirect_loop_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
 
     mock_client(monkeypatch, handler)
     with pytest.raises(TransportError, match="redirect"):
-        HttpxTransport().get(
+        HttpxTransport().send(
             Request("https://archive.org/loop", 10, redirect_hosts=("archive.org",)),
             CancellationToken(),
         )
@@ -93,15 +93,15 @@ def test_pacing_is_shared_and_cancel_wait_is_responsive(
 
     mock_client(monkeypatch, handler)
     request = Request("https://paced-test.invalid/data", 10, minimum_interval=0.1)
-    HttpxTransport().get(request, CancellationToken())
-    HttpxTransport().get(request, CancellationToken())
+    HttpxTransport().send(request, CancellationToken())
+    HttpxTransport().send(request, CancellationToken())
     assert times[1] - times[0] >= 0.09
     token = CancellationToken()
     timer = threading.Timer(0.03, token.cancel)
     timer.start()
     try:
         with pytest.raises(JobCancelled):
-            HttpxTransport().get(Request(request.url, 10, minimum_interval=10), token)
+            HttpxTransport().send(Request(request.url, 10, minimum_interval=10), token)
         assert len(times) == 2
     finally:
         timer.join()

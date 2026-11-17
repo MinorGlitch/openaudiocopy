@@ -7,8 +7,8 @@ from pathlib import Path
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.outputs.replacement import file_sha256
 
-from .artifacts import file_identity, sync_directory, sync_file
 from .model import EncodingSnapshot
+from .pcm_files import file_identity, sync_directory, sync_file
 from .store import JobStore
 
 
@@ -82,7 +82,7 @@ class Publications:
                     f"Output volume is unavailable: {destination.parent}"
                 )
             if destination.exists() or destination.is_symlink():
-                # Same bytes in a different file do not prove queue ownership.
+                # Same bytes in a different file do not establish queue ownership.
                 if file_identity(destination) != item["identity"]:
                     raise FileExistsError(
                         f"Output changed or is owned by another job: {destination}"
@@ -112,7 +112,7 @@ class Publications:
                 source.unlink()
                 sync_directory(source.parent)
             if source.parent.is_dir() and source.parent.name.startswith(
-                (".encode-", ".cue-")
+                (".encode-", ".cue-", ".companion-")
             ):
                 with suppress(OSError):
                     source.parent.rmdir()

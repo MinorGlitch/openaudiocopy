@@ -11,7 +11,7 @@ from pathlib import Path
 
 from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
 
-from .model import DiscEvidence, DriveOffset, OffsetOrigin
+from .model import DiscCalibration, DriveOffset, OffsetOrigin
 
 MAX_BYTES = 32768
 IDENTITY_KEYS = ("device_id", "model", "firmware", "transport", "environment")
@@ -29,7 +29,7 @@ def encode(record: DriveOffset) -> bytes:
         "published_frames": json.dumps(record.published_frames),
         "published_sha256": json.dumps(record.published_sha256),
     }
-    for index, item in enumerate(record.evidence):
+    for index, item in enumerate(record.calibrations):
         parser[f"disc.{index}"] = {
             key: json.dumps(value) for key, value in asdict(item).items()
         }
@@ -69,7 +69,7 @@ def decode(data: bytes) -> DriveOffset:
             *(f"disc.{index}" for index in range(count)),
         }:
             raise ValueError("Unknown calibration sections")
-        evidence = []
+        calibrations = []
         for index in range(count):
             section = parser[f"disc.{index}"]
             if set(section) != {
@@ -84,14 +84,14 @@ def decode(data: bytes) -> DriveOffset:
             if not isinstance(values["tracks"], list):
                 raise ValueError("Expected calibration track list")
             values["tracks"] = tuple(values["tracks"])
-            evidence.append(DiscEvidence(**values))
+            calibrations.append(DiscCalibration(**values))
         return DriveOffset(
             identity=identity,
             frames=json.loads(fields["frames"]),
             origin=OffsetOrigin(fields["origin"]),
             published_frames=json.loads(fields["published_frames"]),
             published_sha256=json.loads(fields["published_sha256"]),
-            evidence=tuple(evidence),
+            calibrations=tuple(calibrations),
         )
     except (configparser.Error, KeyError, UnicodeError, TypeError) as error:
         raise ValueError("Malformed drive-offset record") from error

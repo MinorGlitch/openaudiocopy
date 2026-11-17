@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 from core.test_selected_extraction import indexed_drive, interval, read_wave
+from recovery.jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.jobs.model import JobPhase, PassComparison
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import GapPolicy
 from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.operation import ExtractionOperation
@@ -25,7 +25,7 @@ from openaudiocopy.outputs.report import result_text
 
 
 def reference_fade(pcm: bytes, fade_in: int, fade_out: int) -> bytes:
-    """Independent scalar oracle; these bounded fixture products fit float exactly."""
+    """Independent scalar reference; fixture products fit float exactly."""
     result = bytearray()
     count = len(pcm) // 4
     for position, stereo in enumerate(struct.iter_unpack("<hh", pcm)):
@@ -143,7 +143,7 @@ def test_catalog_uses_read_pipeline_and_distinct_source_output_checksums(
     assert [t.audio.output for t in plan.tracks] == [
         t.audio.output for t in original.tracks
     ]
-    result = ExtractionJob(plan, source, CancellationToken()).run()
+    result = start_job(plan, source, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert all(t.comparison == PassComparison.MATCH for t in result.tracks)
     assert not result.cue_sheets
@@ -211,7 +211,7 @@ def test_fade_cannot_hide_test_copy_read_disagreement(tmp_path: Path) -> None:
         output_mode=OutputMode.CATALOG,
         catalog=CatalogSettings(),
     )
-    result = ExtractionJob(plan, source, CancellationToken()).run()
+    result = start_job(plan, source, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.tracks[0].comparison == PassComparison.MISMATCH
     test, copy = result.file_passes
@@ -253,7 +253,7 @@ def test_catalog_failure_does_not_publish_partial_audio(
         output_mode=OutputMode.CATALOG,
         catalog=CatalogSettings(),
     )
-    result = ExtractionJob(plan, source, token).run()
+    result = start_job(plan, source, token)
     assert result.phase == (
         JobPhase.CANCELLED if stage == "cancel" else JobPhase.FAILED
     )

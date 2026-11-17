@@ -25,7 +25,6 @@ def extraction(settings: Preferences) -> SettingsPage:
     page.check(
         "fill_missing_samples", "Fill up missing offset samples with silence", True
     )
-    page.check("synchronize_tracks", "Synchronize between tracks", True)
     page.check("trim_silence", "Delete leading and trailing silent blocks")
     page.check("skip_errors", "Skip track extraction on read or sync errors")
 
@@ -48,13 +47,10 @@ def extraction(settings: Preferences) -> SettingsPage:
     page.check("lock_tray", "Lock drive tray during extraction", True)
     page.content.addSpacing(12)
 
-    page.label("Extraction and compression priority")
-    priority = page.choice("priority", ("Idle", "Normal", "High"), "Normal")
-    priority.setMaximumWidth(190)
-    page.content.addWidget(priority)
-
     page.label("Error recovery quality")
-    quality = page.choice("recovery_quality", ("Low", "Medium", "High"), "Medium")
+    quality = page.choice(
+        "recovery_quality", ("Low", "Medium", "High", "Extended"), "Medium"
+    )
     quality.setMaximumWidth(190)
     page.row(
         quality,
@@ -82,8 +78,6 @@ def general(settings: Preferences) -> SettingsPage:
     )
     page.content.addWidget(appearance)
 
-    page.check("alternate_playback", "Use alternate CD play routines")
-
     unknown = page.check("handle_unknown_cd", "On unknown CDs,", True)
     actions, selected = page.radio_group("unknown_cd_action", 0)
     query = page.radio(
@@ -109,32 +103,9 @@ def general(settings: Preferences) -> SettingsPage:
         "Use CD frames (75 per second) instead of hundredths for pregap lengths "
         "in extraction reports."
     )
-    page.check("confirm_overwrite", "Ask before overwriting files", True)
     page.check("show_status", "Show status dialog after extraction", True)
     page.check("beep", "Beep after extraction finished")
     page.check("eject", "Eject CD after extraction finished")
-
-    page.label("On extraction offer the possibility to")
-    power, selected = page.radio_group("power_action", 0)
-
-    for value, (key, label) in enumerate(
-        (
-            ("shutdown", "shut down computer"),
-            ("restart", "restart computer"),
-            ("hibernate", "hibernate computer"),
-        )
-    ):
-        indented(page, page.radio(power, key, label, value, selected))
-
-    indented(
-        page, page.check("wait_for_compressors", "wait for external compressors", True)
-    )
-
-    page.row(
-        "Use language within application",
-        page.choice("language", ("English",), "English"),
-    )
-    page.check("english_logs", "Create log files always in English language", True)
 
     return page.finish()
 
@@ -174,32 +145,6 @@ def tools(settings: Preferences) -> SettingsPage:
         "Use paths relative to the output folder and hide external folders. "
         "Applies to automatic reports and Save Log. Uncheck to include full paths. "
         "Filenames and album metadata are kept."
-    )
-
-    page.check("convert_cover", "Convert BMP image files automatically to JPG", True)
-
-    queued = page.check(
-        "queue_compressors",
-        "On extraction, start external compressors queued in the background",
-        True,
-    )
-    threads = page.number("compressor_threads", 1, 1, 4)
-    page.row("Use", threads, "simultaneous external compressor thread(s)", indent=24)
-    enabled_by(queued, threads)
-
-    page.check("hide_compressor_window", "Do not open external compressor window", True)
-    page.check(
-        "offer_drive_submission",
-        "Submit drive features after detection (but ask for permission)",
-    )
-
-    # Beginner-mode resets depend on the future core and are not silently simulated.
-    beginner = page.check(
-        "beginner_mode", "Activate beginner mode, disable all advanced features"
-    )
-    beginner.setEnabled(False)
-    beginner.setToolTip(
-        "Beginner-mode resets will be enabled when the core settings are connected."
     )
 
     return page.finish()
@@ -276,21 +221,11 @@ FILENAME_EXAMPLE = {
 }
 
 
-def filename(settings: Preferences, *, additional: bool = False) -> SettingsPage:
-    page = SettingsPage(settings, "naming/additional" if additional else "naming")
-    page.label(
-        "Construction of save filenames"
-        + (" (when using a secondary encoder)" if additional else "")
-    )
-
-    if not additional:
-        page.row("Album folder", page.field("folder"))
-        page.label(
-            "Optional relative folder, for example %albumartist%/%albumtitle%. "
-            "An existing album folder is never overwritten."
-        )
-        page.row("Image filename", page.field("image"))
-        page.row("Track CUE filename", page.field("cue"))
+def filename(settings: Preferences) -> SettingsPage:
+    page = SettingsPage(settings, "naming")
+    page.row("Album folder", page.field("folder"))
+    page.row("Image filename", page.field("image"))
+    page.row("Track CUE filename", page.field("cue"))
     page.label("Naming scheme (without extension)")
     scheme = page.field("scheme", "%tracknr2% - %title%")
     page.content.addWidget(scheme)
@@ -300,22 +235,19 @@ def filename(settings: Preferences, *, additional: bool = False) -> SettingsPage
     page.row(various_scheme, indent=24)
     enabled_by(various, various_scheme)
 
-    if not additional:
-        separate_folder = page.check(
-            "use_various_folder", "Use a different folder for various artists"
-        )
-        various_folder = page.field("various_folder")
-        page.row("Album folder", various_folder, indent=24)
-        enabled_by(various, separate_folder)
+    separate_folder = page.check(
+        "use_various_folder", "Use a different folder for various artists"
+    )
+    various_folder = page.field("various_folder")
+    page.row("Album folder", various_folder, indent=24)
+    enabled_by(various, separate_folder)
 
-        def refresh_various_folder() -> None:
-            various_folder.setEnabled(
-                various.isChecked() and separate_folder.isChecked()
-            )
+    def refresh_various_folder() -> None:
+        various_folder.setEnabled(various.isChecked() and separate_folder.isChecked())
 
-        various.toggled.connect(refresh_various_folder)
-        separate_folder.toggled.connect(refresh_various_folder)
-        refresh_various_folder()
+    various.toggled.connect(refresh_various_folder)
+    separate_folder.toggled.connect(refresh_various_folder)
+    refresh_various_folder()
 
     tokens = QWidget()
     grid = QFormLayout(tokens)
@@ -354,37 +286,6 @@ def filename(settings: Preferences, *, additional: bool = False) -> SettingsPage
     various.toggled.connect(update_preview)
     underscores.toggled.connect(update_preview)
     update_preview()
-
-    return page.finish()
-
-
-def replacements(settings: Preferences) -> SettingsPage:
-    page = SettingsPage(settings, "replacements")
-    page.label(
-        "Replace the following characters in filenames by the given replacement strings"
-    )
-
-    for key, character in (
-        ("quote", '"'),
-        ("backslash", "\\"),
-        ("slash", "/"),
-        ("colon", ":"),
-        ("asterisk", "*"),
-        ("question", "?"),
-        ("less", "<"),
-        ("greater", ">"),
-        ("pipe", "|"),
-    ):
-        field = page.field(key, "_")
-        field.setMaximumWidth(100)
-        row = page.row(character, field)
-        row.setMaximumWidth(180)
-
-    for index in range(1, 8):
-        source = page.field(f"custom_{index}_source")
-        replacement = page.field(f"custom_{index}_replacement")
-        row = page.row(source, replacement)
-        row.setMaximumWidth(180)
 
     return page.finish()
 
@@ -450,7 +351,6 @@ def write(settings: Preferences) -> SettingsPage:
         "to the layout editor as default",
         True,
     )
-    page.check("cdrdao", "Use CDRDAO for writing in the EAC layout editor")
 
     return page.finish()
 

@@ -14,7 +14,12 @@ def check_payload(root: Path) -> None:
     from openaudiocopy.application.extraction import extract
     from openaudiocopy.core.control import CancellationToken
     from openaudiocopy.core.jobs.model import JobPhase
-    from openaudiocopy.core.models.encoding import Mp3Settings, OutputPreset
+    from openaudiocopy.core.models.encoding import (
+        AlacSettings,
+        Mp3Settings,
+        OpusSettings,
+        OutputPreset,
+    )
     from openaudiocopy.core.models.verification import VerificationStatus
     from openaudiocopy.core.planning.plan import make_plan
     from openaudiocopy.demo.catalog import ALBUMS, Scenario
@@ -22,6 +27,11 @@ def check_payload(root: Path) -> None:
     from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
     from openaudiocopy.external.resources import FetchMode
     from openaudiocopy.importing.database import _run_reader, prepare_database
+
+    if sys.platform == "darwin":
+        from openaudiocopy_optical import MacOSDrive
+
+        assert callable(MacOSDrive)
 
     # Frozen releases must not include local installation URLs from the build host.
     for package in distributions():
@@ -42,6 +52,8 @@ def check_payload(root: Path) -> None:
         encodings=(
             OutputPreset(),
             OutputPreset(identifier="mp3", name="MP3", settings=Mp3Settings()),
+            OutputPreset(identifier="alac", name="ALAC", settings=AlacSettings()),
+            OutputPreset(identifier="opus", name="Opus", settings=OpusSettings()),
         ),
     )
     result = extract(
@@ -54,8 +66,48 @@ def check_payload(root: Path) -> None:
     )
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.tracks[0].accuraterip.status == VerificationStatus.VERIFIED
-    assert {output.path.suffix for output in result.outputs} == {".flac", ".mp3"}
+    assert {output.path.suffix for output in result.outputs} == {
+        ".flac",
+        ".mp3",
+        ".m4a",
+        ".opus",
+    }
     assert all(output.path.is_file() for output in result.outputs)
+
+    from openaudiocopy.application.writing.project import open_files
+    from openaudiocopy.application.writing.service import WritingService
+    from openaudiocopy.core.writing.devices import WriteOptions
+
+    writer = workspace.writer
+    writing = WritingService(writer, writer.root / "jobs", writer.load, writer.reserve)
+    token = CancellationToken()
+    source = next(
+        output.path for output in result.outputs if output.path.suffix == ".flac"
+    )
+    written = writing.write(
+        open_files((source,), token),
+        writer.media,
+        WriteOptions(),
+        token,
+        lambda _: None,
+    )
+    assert written.written and written.verification_status == "Matched", written.error
+
+    # Exercise the bundled resampler as well as importing its Python wrapper.
+    from openaudiocopy.application.editor.opening import (
+        ConversionOffer,
+        convert_document,
+        prepare_open,
+    )
+    from openaudiocopy.demo.editor import write_import_example
+
+    token = CancellationToken()
+    import_source = write_import_example(root / "import example.wav", token)
+    offer = prepare_open(import_source, token)
+    assert isinstance(offer, ConversionOffer)
+    document = convert_document(offer, token, working_directory=root)
+    assert document.snapshot.frames == 88200 and document.modified
+    del document
 
     # A rejected file alone is insufficient: prove that the child wrote its result.
     source = root / "malformed.sdf"

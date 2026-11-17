@@ -9,7 +9,7 @@ from pytestqt.qtbot import QtBot
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.devices.hardware import HardwareService
-from openaudiocopy.devices.hardware.contracts import DeviceListing
+from openaudiocopy.devices.hardware.interfaces import DeviceListing
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.main_window import MainWindow
 from openaudiocopy.ui.workflows.hardware import HardwareDialog
@@ -79,4 +79,35 @@ def test_unsupported_platform_reports_an_error_without_loading_a_source(
     qtbot.waitUntil(lambda: "not been implemented" in dialog.status.text())
     assert dialog.selected_drive is None
     assert not dialog.load_button.isEnabled()
+    dialog.reject()
+
+
+def test_dismissed_picker_does_not_start_deferred_discovery(qtbot: QtBot) -> None:
+    calls = []
+
+    class Backend(FakeBackend):
+        def discover(self, cancel: CancellationToken) -> tuple[DeviceListing, ...]:
+            calls.append("discover")
+            return super().discover(cancel)
+
+    dialog = HardwareDialog(HardwareService(Backend()))
+    qtbot.addWidget(dialog)
+    dialog.reject()
+    qtbot.wait(20)
+    assert calls == []
+    assert not dialog.busy
+
+
+def test_drive_diagnostics_are_secondary_to_loading(qtbot: QtBot) -> None:
+    dialog = HardwareDialog(HardwareService(FakeBackend()))
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(dialog.load_button.isEnabled)
+    assert not dialog.options.isVisible()
+    assert dialog.load_button.isVisible()
+    dialog.options_button.click()
+    assert dialog.probe_button.isVisible()
+    assert dialog.features_button.isVisible()
+    dialog.options_button.click()
+    assert not dialog.options.isVisible()
     dialog.reject()

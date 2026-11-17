@@ -1,0 +1,286 @@
+"""Prepare before taking ownership; preserve writing and verification outcomes."""
+
+import json
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+from openaudiocopy.core.control import CancellationToken, JobCancelled
+from openaudiocopy.core.devices import AudioDrive, DeviceError, DeviceErrorCode
+from openaudiocopy.core.writing.codes import validate_codes
+from openaudiocopy.core.writing.devices import (
+    MediaGenerationDrive,
+    Progress,
+    Recorder,
+    WritableMedia,
+    WriteCompletionAction,
+    WriteOptions,
+    WriterBackend,
+)
+from openaudiocopy.persistence.documents import report_header
+
+from .prepare import prepare_disc
+from .project import OpenProject
+from .verification import WriteVerification, verify_written_disc
+
+
+@dataclass(frozen=True, slots=True)
+class WriteResult:
+    status: str
+    recorder: str
+    written: bool = False
+    simulated: bool = False
+    verification: WriteVerification | None = None
+    verification_status: str = "Not requested"
+    error: str = ""
+    warnings: tuple[str, ...] = ()
+    report: Path | None = None
+    completion_status: str = "Not requested"
+
+
+Reserve = Callable[[str, CancellationToken], AbstractContextManager[None]]
+LoadDrive = Callable[[str, CancellationToken], AudioDrive]
+FinishDisc = Callable[[str, str, WriteCompletionAction, CancellationToken], None]
+
+
+class WritingService:
+    def __init__(
+        self,
+        backend: WriterBackend,
+        root: Path,
+        load_drive: LoadDrive,
+        reserve: Reserve = lambda *_: nullcontext(),
+        reserve_all: Callable[
+            [CancellationToken], AbstractContextManager[None]
+        ] = lambda _: nullcontext(),
+        *,
+        finish_disc: FinishDisc | None = None,
+    ) -> None:
+        self.backend = backend
+        self.root = root
+        self.load_drive = load_drive
+        self.reserve = reserve
+        self.reserve_all = reserve_all
+        self.finish_disc = finish_disc
+
+    def discover(self, cancel: CancellationToken) -> tuple[Recorder, ...]:
+        with self.reserve_all(cancel):
+            return self.backend.discover(cancel)
+
+    def inspect(self, recorder: Recorder, cancel: CancellationToken) -> WritableMedia:
+        with self.reserve(recorder.identifier, cancel):
+            return self.backend.inspect(recorder, cancel)
+
+    def erase(
+        self, media: WritableMedia, cancel: CancellationToken, progress: Progress
+    ) -> None:
+        with self.reserve(media.recorder.identifier, cancel):
+            self.backend.erase(media, cancel, progress)
+
+    def write(
+        self,
+        opened: OpenProject,
+        media: WritableMedia,
+        options: WriteOptions,
+        cancel: CancellationToken,
+        progress: Progress,
+        *,
+        read_correction: int = 0,
+    ) -> WriteResult:
+        warnings: list[str] = []
+        generation: str | None = None
+        result = WriteResult("Preparing", media.recorder.name)
+        self.root.mkdir(parents=True, exist_ok=True)
+        report = self.root / f"write-{uuid4().hex}.json"
+        details: dict[str, object] = {
+            **report_header("disc-write"),
+            "started_at": datetime.now(UTC).isoformat(),
+            "project": asdict(opened.project),
+            "options": asdict(options),
+            "media": asdict(media),
+            "read_correction": read_correction,
+            "verification_scope": (
+                "Program-area PCM and TOC. Physical lead-in, lead-out, CD-Text "
+                "and subchannel codes are not read back by this comparison."
+            ),
+        }
+        # Confirm report storage before issuing any irreversible recorder command.
+        self._save(report, result, details)
+        try:
+            if options.codes:
+                validate_codes(opened.project)
+            with prepare_disc(
+                opened,
+                cancel,
+                progress,
+                directory=self.root / "working",
+                write_offset=options.write_offset,
+                warning=warnings.append,
+            ) as prepared:
+                details["prepared_sha256"] = prepared.sha256
+                details["written_sha256"] = prepared.written_sha256
+                result = replace(result, status="Writing")
+                self._save(report, result, details)
+                with self.reserve(media.recorder.identifier, cancel):
+                    completed = self.backend.write(
+                        media, prepared, options, cancel, progress
+                    )
+                    generation = completed.generation
+                    details["written_generation"] = generation
+                    warnings.extend(completed.warnings)
+                result = replace(
+                    result,
+                    status="Simulation completed" if options.simulate else "Written",
+                    written=not options.simulate,
+                    simulated=options.simulate,
+                )
+                if options.verify and not options.simulate:
+                    result = replace(result, verification_status="Pending")
+                result = self._update_report(report, result, details)
+
+                if options.verify and not options.simulate:
+                    try:
+                        cancel.check()
+                        drive = self._readable_disc(
+                            media.recorder.identifier, generation, cancel
+                        )
+                        verified = verify_written_disc(
+                            prepared,
+                            drive,
+                            cancel,
+                            progress,
+                            read_correction=read_correction,
+                            overread=options.overread,
+                        )
+                        status = "Matched" if verified.matched else "Mismatched"
+                        if verified.missing_frames:
+                            status = "Incomplete"
+                        result = replace(
+                            result, verification=verified, verification_status=status
+                        )
+                    except JobCancelled:
+                        result = replace(result, verification_status="Cancelled")
+                    except Exception as error:
+                        result = replace(
+                            result, verification_status="Failed", error=str(error)
+                        )
+        except JobCancelled:
+            result = replace(result, status="Cancelled")
+        except Exception as error:
+            result = replace(
+                result,
+                status="Written" if result.written else "Failed",
+                error=str(error),
+            )
+        result = replace(
+            result,
+            warnings=(*result.warnings, *warnings),
+            report=report,
+        )
+        result = self._finish_disc(result, media, generation, options, cancel)
+        return self._update_report(report, result, details)
+
+    def _finish_disc(
+        self,
+        result: WriteResult,
+        media: WritableMedia,
+        generation: str | None,
+        options: WriteOptions,
+        cancel: CancellationToken,
+    ) -> WriteResult:
+        if (
+            not result.written
+            or result.simulated
+            or result.error
+            or result.status != "Written"
+            or cancel.cancelled
+            or result.verification_status in ("Pending", "Failed", "Cancelled")
+        ):
+            return result
+        if options.completion == WriteCompletionAction.LEAVE:
+            return replace(result, completion_status="Left loaded")
+
+        try:
+            if generation is None:
+                raise ValueError("The written disc's insertion could not be confirmed")
+            if self.finish_disc is None:
+                raise ValueError("Recorder tray control is unavailable")
+            self.finish_disc(
+                media.recorder.identifier, generation, options.completion, cancel
+            )
+        except JobCancelled:
+            return replace(result, completion_status="Cancelled")
+        except Exception as error:
+            return replace(
+                result,
+                completion_status="Failed",
+                warnings=(
+                    *result.warnings,
+                    f"Could not {options.completion.value} the written disc: {error}",
+                ),
+            )
+        status = (
+            "Ejected"
+            if options.completion == WriteCompletionAction.EJECT
+            else "Reloaded"
+        )
+        return replace(result, completion_status=status)
+
+    def _update_report(
+        self, path: Path, result: WriteResult, details: dict[str, object]
+    ) -> WriteResult:
+        # Report creation must succeed before burning. After the recorder runs,
+        # a storage failure must not skip read-back or change its actual outcome.
+        try:
+            self._save(path, result, details)
+        except OSError as error:
+            warning = f"Could not update writing report: {error}"
+            if warning not in result.warnings:
+                result = replace(result, warnings=(*result.warnings, warning))
+        return result
+
+    def _readable_disc(
+        self, identifier: str, generation: str | None, cancel: CancellationToken
+    ) -> AudioDrive:
+        if generation is None:
+            raise ValueError("The written disc's insertion could not be confirmed")
+        # The writer can finish before the OS has mounted the new audio session.
+        # Retry readiness only; PCM/layout failures remain verification failures.
+        for attempt in range(61):
+            cancel.check()
+            try:
+                drive = self.load_drive(identifier, cancel)
+                if not isinstance(drive, MediaGenerationDrive):
+                    raise ValueError(
+                        "The reader cannot confirm the written disc's insertion"
+                    )
+                if (
+                    drive.info.identifier != identifier
+                    or drive.insertion_generation != generation
+                ):
+                    raise DeviceError(
+                        DeviceErrorCode.MEDIA_CHANGED,
+                        "The written CD was removed or replaced before read-back",
+                    )
+                return drive
+            except DeviceError as error:
+                if attempt == 60 or error.code not in (
+                    DeviceErrorCode.NO_MEDIA,
+                    DeviceErrorCode.BUSY,
+                    DeviceErrorCode.TIMEOUT,
+                ):
+                    raise
+                cancel.wait(0.5)
+        raise AssertionError("Disc readiness must return or raise")
+
+    @staticmethod
+    def _save(path: Path, result: WriteResult, details: dict[str, object]) -> None:
+        payload = {**details, "result": asdict(result)}
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(
+            json.dumps(payload, default=str, indent=2), encoding="utf-8"
+        )
+        temporary.replace(path)

@@ -1,8 +1,8 @@
 """Locate on-disc index transitions without inferring gaps from TOC spacing.
 
-Search uses the CD position-Q ordering contract: track and index numbers do not
+Search uses the CD position-Q ordering rule: track and index numbers do not
 decrease through a session. Exact transitions require consistent repeated Q on
-both sides. Corrupt/unsupported evidence leaves explicit per-track unknowns.
+both sides. Corrupt or unsupported position reports leaves explicit per-track unknowns.
 """
 
 import time
@@ -13,15 +13,15 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.disc import DiscTrack, TrackIndex
 from openaudiocopy.core.models.units import SectorAddress
 
-from .contracts import (
+from .interfaces import (
     DiscoveryPolicy,
     InconclusiveLayout,
     PositionSource,
     SubchannelSession,
 )
-from .contracts import DiscoveryProgress as DiscoveryProgress
-from .contracts import LayoutDiscoveryResult as LayoutDiscoveryResult
-from .contracts import LayoutIssue as LayoutIssue
+from .interfaces import DiscoveryProgress as DiscoveryProgress
+from .interfaces import LayoutDiscoveryResult as LayoutDiscoveryResult
+from .interfaces import LayoutIssue as LayoutIssue
 from .observations import PositionReader
 from .subchannel import QPosition
 
@@ -73,7 +73,8 @@ def _measure_boundary(reader: PositionReader, low: int, high: int, ordinal: int)
     return low
 
 
-def _pregap(reader: PositionReader, track: DiscTrack) -> DiscTrack:
+def discover_pregap(reader: PositionReader, track: DiscTrack) -> DiscTrack:
+    """Confirm one track's pregap using the reader's validated coordinates."""
     layout = reader.session.layout
     session = layout.session_for(track)
     members = tuple(t for t in layout.tracks if layout.session_for(t) == session)
@@ -138,6 +139,7 @@ def discover_layout(
     policy: DiscoveryPolicy | None = None,
     clock: Callable[[], float] = time.monotonic,
     source: PositionSource | None = None,
+    track_numbers: tuple[int, ...] | None = None,
 ) -> LayoutDiscoveryResult:
     """Return a staged immutable layout. Device/media/cancellation failures escape.
 
@@ -150,19 +152,28 @@ def discover_layout(
         session, cancel, policy or DiscoveryPolicy(), progress, clock, source
     )
     tracks = list(session.layout.tracks)
+    selected = (
+        set(track_numbers) if track_numbers is not None else {t.number for t in tracks}
+    )
+    if not selected or not selected.issubset(t.number for t in tracks):
+        raise ValueError("Select existing tracks for gap discovery")
     issues: list[LayoutIssue] = []
     for index, track in enumerate(tracks):
-        if track.pregap_known:
+        if track.number not in selected or track.pregap_known:
             continue
         reader.track_number, reader.stage = track.number, "Pregap"
         try:
-            tracks[index] = _pregap(reader, track)
+            tracks[index] = discover_pregap(reader, track)
         except InconclusiveLayout as error:
             issues.append(LayoutIssue(track.number, str(error)))
 
     for index, track in enumerate(tracks):
         cancel.check()
-        if not include_indices or track.indices_complete:
+        if (
+            track.number not in selected
+            or not include_indices
+            or track.indices_complete
+        ):
             continue
         reader.track_number, reader.stage = track.number, "Indices"
         reader.index_number = 1

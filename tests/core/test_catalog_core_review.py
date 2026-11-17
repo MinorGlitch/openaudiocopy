@@ -85,7 +85,7 @@ def test_catalog_offsets_are_applied_before_file_relative_fades(
     assert result.tracks[0].accuraterip.status == VerificationStatus.INCOMPLETE
     assert result.ctdb[0].status == VerificationStatus.INCOMPLETE
     assert not result.repair_audio
-    # The hardware sector contract can round only the two edge sectors. It must
+    # The hardware sector interface can round only the two edge sectors. It must
     # never turn this two-second excerpt into a five-second verification read.
     assert min(start for start, _ in audio.calls) >= 44100 + offset - 587
     assert max(start + frames for start, frames in audio.calls) <= 132300 + offset + 587

@@ -1,4 +1,4 @@
-"""Independent pass evidence, interruption, cache handling and output ownership."""
+"""Independent pass results, interruption, cache handling and output ownership."""
 
 import hashlib
 import json
@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from recovery.jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.comparison import compare_passes
@@ -18,7 +19,6 @@ from openaudiocopy.core.jobs.model import (
     PassStatus,
     TrackStatus,
 )
-from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
 from openaudiocopy.core.models.checksums import (
     ChecksumComparison,
@@ -38,7 +38,6 @@ from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.devices.virtual import FaultKind, MemoryPcm, ReadFault, VirtualDrive
 from openaudiocopy.outputs.logfile import read_report
 from openaudiocopy.outputs.report import result_text
-from openaudiocopy.outputs.workspace import JobWorkspace
 
 PCM = b"".join(struct.pack("<I", i * 2654435761 & 0xFFFFFFFF) for i in range(588 * 8))
 
@@ -97,7 +96,7 @@ def test_two_reads_share_ranges_and_only_copy_creates_audio(
         output_mode=OutputMode.IMAGE if image else OutputMode.TRACKS,
     )
     events: list[JobProgress] = []
-    result = ExtractionJob(plan, drive, CancellationToken(), events.append).run()
+    result = start_job(plan, drive, CancellationToken(), events.append)
     assert result.phase == JobPhase.COMPLETED, result.failure
     for track, planned in zip(result.tracks, plan.tracks, strict=True):
         expected = PCM[planned.audio.output.start * 4 : planned.audio.output.end * 4]
@@ -123,7 +122,7 @@ def test_two_reads_share_ranges_and_only_copy_creates_audio(
     assert [e.work_done for e in events] == sorted(e.work_done for e in events)
     assert events[-1].work_done == events[-1].work_total == plan.total_work
     assert JobPhase.TESTING in {e.phase for e in events}
-    assert not list(tmp_path.rglob("*.pcm"))
+    assert not list(plan.output_directory.rglob("*.pcm"))
     assert result.log_path and read_report(result.log_path) == result_text(result)
 
 
@@ -132,7 +131,7 @@ def test_test_only_writes_log_but_no_audio(tmp_path: Path) -> None:
     plan = make_plan(
         drive.info, drive.layout, [2], {}, tmp_path, operation=ExtractionOperation.TEST
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED
     assert result.tracks[0].status == TrackStatus.TESTED
     assert not result.outputs and not result.cue_sheets
@@ -166,7 +165,7 @@ def test_cached_corruption_is_not_accepted_as_independent_agreement(
         tmp_path,
         operation=ExtractionOperation.TEST_COPY,
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED
     assert result.tracks[0].comparison == expected
     assert result.warnings and expected.value in result_text(result)
@@ -189,7 +188,7 @@ def test_identical_padding_does_not_establish_complete_agreement(
         ),
         operation=ExtractionOperation.TEST_COPY,
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     track = result.tracks[0 if offset < 0 else 1]
     assert track.comparison == PassComparison.INCOMPLETE
     assert (
@@ -214,11 +213,11 @@ def test_cancel_between_passes_does_not_start_copy(tmp_path: Path) -> None:
         if event.phase == JobPhase.TESTING and event.track_done == event.track_total:
             token.cancel()
 
-    result = ExtractionJob(plan, drive, token, progress).run()
+    result = start_job(plan, drive, token, progress)
     assert result.phase == JobPhase.CANCELLED
     assert result.tracks[0].passes[0].status == PassStatus.CANCELLED
     assert result.tracks[0].pass_result(ReadPass.COPY) is None
-    assert not result.outputs and not list(tmp_path.rglob("*.pcm"))
+    assert not result.outputs and not list(plan.output_directory.rglob("*.pcm"))
 
 
 @pytest.mark.parametrize("fault", [FaultKind.READ_ERROR, FaultKind.MEDIA_CHANGE])
@@ -232,7 +231,7 @@ def test_failed_copy_preserves_test_result(tmp_path: Path, fault: FaultKind) -> 
         tmp_path,
         operation=ExtractionOperation.TEST_COPY,
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.FAILED
     test, copy = result.tracks[0].passes
     assert test.status == PassStatus.COMPLETE and test.digest
@@ -255,7 +254,7 @@ def test_reader_initialization_failure_terminates_pass_and_log(tmp_path: Path) -
         ),
         operation=ExtractionOperation.TEST_COPY,
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
+    result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.FAILED
     assert result.tracks[0].passes[0].status == PassStatus.FAILED
     assert result.log_path and "Test pass: Failed" in read_report(result.log_path)
@@ -274,7 +273,7 @@ def test_comparison_rejects_different_coverage(tmp_path: Path) -> None:
         tmp_path,
         operation=ExtractionOperation.TEST_COPY,
     )
-    track = ExtractionJob(plan, drive, CancellationToken()).run().tracks[0]
+    track = start_job(plan, drive, CancellationToken()).tracks[0]
     test, copy = track.passes
     original = copy.checksums[0]
     assert original.coverage
@@ -300,7 +299,9 @@ def test_log_failure_is_visible_and_audio_remains_valid(
     def fail(*args: object) -> None:
         raise OSError("log disk failure")
 
-    monkeypatch.setattr(JobWorkspace, "write_log", fail)
+    monkeypatch.setattr(
+        "openaudiocopy.application.extraction_tasks.publication.save_report", fail
+    )
     plan = make_plan(
         drive.info,
         drive.layout,
@@ -309,13 +310,9 @@ def test_log_failure_is_visible_and_audio_remains_valid(
         tmp_path,
         operation=ExtractionOperation.TEST_COPY,
     )
-    result = ExtractionJob(plan, drive, CancellationToken()).run()
-    assert result.failure is not None and result.directory is not None
-    assert result.phase == JobPhase.FAILED and result.failure.code == "log_failed"
-    assert result.log_path is None and result.outputs[0].path.is_file()
-    assert (
-        json.loads((result.directory / "job.json").read_text())["result"]["failure"][
-            "code"
-        ]
-        == "log_failed"
-    )
+    result = start_job(plan, drive, CancellationToken())
+    assert result.failure is not None and result.failure.code == "publication"
+    assert result.phase == JobPhase.FAILED
+    assert result.log_path is None and not result.outputs
+    assert result.saved_audio is not None and result.saved_audio.path.exists()
+    assert not list(plan.output_directory.glob("*.wav"))

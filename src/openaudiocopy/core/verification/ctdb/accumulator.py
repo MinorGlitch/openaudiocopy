@@ -44,7 +44,7 @@ class CTDBAccumulator:
             or relative != self.position
             or relative + count > self.disc.frames
         ):
-            raise ValueError("CTDB audio must be complete frames in canonical order")
+            raise ValueError("CTDB audio must be complete frames in disc order")
         end = relative + count
         if not observed and count:
             # An unavailable interval invalidates precisely the shifted windows

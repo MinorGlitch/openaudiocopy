@@ -71,7 +71,7 @@ def test_multiple_presets_and_retry_use_normalized_pcm_once(
         assert all(item.status == EncodingStatus.COMPLETE for item in completed)
         for item in completed:
             assert decode(item.request.destination) == expected
-            assert item.request.artifact.processing == result.outputs[0].processing
+            assert item.request.source.processing == result.outputs[0].processing
     finally:
         queue.close()
 

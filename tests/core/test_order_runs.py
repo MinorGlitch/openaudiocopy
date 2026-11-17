@@ -8,7 +8,7 @@ import secure_order_reference as reference
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.extraction.secure.fragments import PairMapping, WordRead
-from openaudiocopy.core.extraction.secure.word_consensus import order_words
+from openaudiocopy.core.extraction.secure.word_order import order_words
 
 
 @pytest.mark.parametrize("seed", range(40))

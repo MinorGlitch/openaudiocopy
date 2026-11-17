@@ -23,7 +23,7 @@ def window(qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Mai
     def forbidden(*args: object, **kwargs: object) -> None:
         pytest.fail("CD-Text must not use HTTP")
 
-    monkeypatch.setattr(HttpxTransport, "get", forbidden)
+    monkeypatch.setattr(HttpxTransport, "send", forbidden)
     widget = MainWindow(settings=Preferences(tmp_path / "current.cfg"))
     qtbot.addWidget(widget)
     widget.controller.load_virtual("quick", Scenario.MULTILINGUAL_CD_TEXT)

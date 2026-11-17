@@ -11,7 +11,7 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode, ReadSession
 from openaudiocopy.core.models.units import SectorCount
 
-from .cache import SectorRead, audio_regions, displacement_reads
+from .cache import CachePlanner, SectorRead, audio_regions
 from .capabilities import CacheMethod, CacheRule, HardwareIdentity
 from .drive import HardwareDrive
 
@@ -100,8 +100,10 @@ def observe_cache(
     )
     rule = CacheRule(CacheMethod.DISPLACE, eviction_sectors=eviction_sectors)
     try:
-        displacement = displacement_reads(
-            drive.layout, target, rule, drive.info.max_read_sectors
+        displacement = (
+            CachePlanner()
+            .plan(drive.layout, target, rule, drive.info.max_read_sectors)
+            .reads
         )
     except DeviceError as error:
         if error.code != DeviceErrorCode.UNSUPPORTED:

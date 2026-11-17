@@ -1,4 +1,4 @@
-"""Windows discovery and connections implement the shared hardware contracts."""
+"""Windows discovery and connections implement the shared hardware interfaces."""
 
 from collections.abc import Callable
 from typing import Protocol
@@ -10,7 +10,8 @@ from openaudiocopy.core.models.units import SectorCount
 
 from ..capabilities import HardwareIdentity
 from ..connection import NativeReader, SequentialConnection
-from ..contracts import DeviceListing
+from ..interfaces import DeviceListing
+from ..tray import move_tray
 from .discovery import WindowsDevice, discover_devices
 from .native import NativeCd
 
@@ -26,6 +27,21 @@ def _info(device: WindowsDevice) -> DriveInfo:
 
 
 class WindowsBackend:
+    def set_tray(
+        self,
+        identifier: str,
+        cancel: CancellationToken,
+        *,
+        opened: bool,
+        generation: str | None,
+    ) -> None:
+        move_tray(
+            self.connect(identifier, cancel),
+            cancel,
+            opened=opened,
+            generation=generation,
+        )
+
     def __init__(
         self,
         discover: Callable[

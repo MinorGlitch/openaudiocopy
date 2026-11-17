@@ -1,4 +1,4 @@
-"""Closed synthetic service transport with the normal provider/cache contracts."""
+"""Closed synthetic service transport with the normal provider/cache interfaces."""
 
 import hashlib
 import json
@@ -10,7 +10,7 @@ from openaudiocopy.external.cache import CachedResponse, ResponseCache
 from openaudiocopy.external.http import Request, Response, TransportError
 from openaudiocopy.external.resources import ResourceClient
 
-from .catalog import Album, Scenario
+from .catalog import ALBUMS, Album, Scenario
 
 
 class DemoTransport:
@@ -19,10 +19,10 @@ class DemoTransport:
     def __init__(self, responses: dict[str, Response]) -> None:
         self.responses = responses
 
-    def get(self, request: Request, cancel: CancellationToken) -> Response:
+    def send(self, request: Request, cancel: CancellationToken) -> Response:
         cancel.check()
         cancel.wait(0.15)
-        response = self.responses.get(request.url)
+        response = self.responses.get(request.storage_key)
         if response is None:
             raise TransportError("No bundled response for this virtual disc request")
         if len(response.body) > request.max_bytes:
@@ -35,7 +35,20 @@ def resources(album: Album, scenario: Scenario, cache: ResponseCache) -> Resourc
     manifest = json.loads(root.joinpath(f"{album.key}.json").read_text())
     responses = {}
     verification = {"accuraterip-disc-v1", "ctdb-verification-v1"}
-    for item in manifest["responses"]:
+    items = []
+    # Saved-library queries may refer to any bundled album, not just the inserted
+    # disc. Keep their requests on this closed transport and frozen responses.
+    for saved_album in ALBUMS:
+        if saved_album.key == album.key:
+            continue
+        saved = json.loads(root.joinpath(f"{saved_album.key}.json").read_text())
+        items.extend(
+            item for item in saved["responses"] if item["namespace"] not in verification
+        )
+    # Some demo editions share an audio TOC. Preserve the active album's frozen
+    # answer when their request keys overlap, as before library-wide lookup.
+    items.extend(manifest["responses"])
+    for item in items:
         body = root.joinpath(item["file"]).read_bytes()
         if hashlib.sha256(body).hexdigest() != item["sha256"]:
             raise ValueError("Bundled virtual disc data failed its integrity check")
@@ -45,10 +58,19 @@ def resources(album: Album, scenario: Scenario, cache: ResponseCache) -> Resourc
                 status, body = 404, b""
             elif scenario == Scenario.UNAVAILABLE:
                 status, body = 503, b""
+        if (
+            scenario == Scenario.OTHER_PRESSING
+            and item["namespace"] == "accuraterip-disc-v1"
+        ):
+            pressing = json.loads(root.joinpath("pressings.json").read_text())[
+                album.key
+            ]
+            body = root.joinpath(pressing["file"]).read_bytes()
+            if hashlib.sha256(body).hexdigest() != pressing["sha256"]:
+                raise ValueError("Bundled pressing data failed its integrity check")
         response = Response(status, body)
-        responses[item["url"]] = response
+        key = item.get("cache_key", item["url"])
+        responses[key] = response
         if status in (200, 404):
-            cache.save(
-                item["namespace"], item["url"], CachedResponse(response, time.time())
-            )
+            cache.save(item["namespace"], key, CachedResponse(response, time.time()))
     return ResourceClient(DemoTransport(responses), cache)

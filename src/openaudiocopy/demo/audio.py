@@ -65,7 +65,7 @@ class AlbumPcm:
                 offset : offset + size
             ]
         if self.hidden_audio:
-            # HTOA is outside the canonical program-area verification window.
+            # HTOA is outside the program-area checksum window.
             # Keep all frozen AR/CTDB responses valid for the unchanged program.
             first = self._audio[0]
             lo = max(start, first.pregap_start * 588 + 44100)

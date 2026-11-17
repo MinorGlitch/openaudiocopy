@@ -1,4 +1,4 @@
-"""Completed read results reach Qt before the next track is allowed to finish."""
+"""Qt receives each settled batch once; connected outputs settle together."""
 
 from pathlib import Path
 from threading import Event
@@ -19,6 +19,7 @@ from openaudiocopy.devices.virtual import (
     demonstration_drive,
 )
 from openaudiocopy.ui.engine_bridge import EngineBridge
+from openaudiocopy.ui.extraction_context import ExtractionContext
 from openaudiocopy.ui.workflows.engine_extraction import EngineExtractionDialog
 
 
@@ -30,7 +31,9 @@ class PausedSecondTrack:
         self.source = GeneratedPcm()
 
     def read(self, start: SampleFramePosition, count: SampleFrameCount) -> bytes:
-        if start >= self.boundary and not self.release.is_set():
+        # Offset checks may read a few neighboring sectors before a track's
+        # result is ready. Pause the next track's full extraction packets.
+        if start >= self.boundary and count > 6 * 588 and not self.release.is_set():
             self.entered.set()
             if not self.release.wait(10):
                 raise ValueError("Timed out waiting to release the next track")
@@ -67,7 +70,7 @@ def test_track_results_arrive_during_job_and_are_not_repeated_at_completion(
         / "fixtures/accuraterip/virtual-disc.bin",
     )
     bridge = EngineBridge()
-    dialog = EngineExtractionDialog(plan, drive, bridge)
+    dialog = EngineExtractionDialog(plan, ExtractionContext(drive=drive), bridge)
     bridge.setParent(dialog)
     qtbot.addWidget(dialog)
     dialog.show()
@@ -83,7 +86,11 @@ def test_track_results_arrive_during_job_and_are_not_repeated_at_completion(
         )
         scope = "Source " if mode == OutputMode.CATALOG else ""
         first_verification = f"Track 01: {scope}{verification} verified"
-        qtbot.waitUntil(lambda: first_verification in status_lines(dialog))
+        connected = mode in (OutputMode.IMAGE, OutputMode.RANGE)
+        if connected:
+            assert first_verification not in status_lines(dialog)
+        else:
+            qtbot.waitUntil(lambda: first_verification in status_lines(dialog))
         if mode == OutputMode.TRACKS:
             qtbot.waitUntil(
                 lambda: f"{first_kind.value} Track 02" in status_lines(dialog)
@@ -93,7 +100,7 @@ def test_track_results_arrive_during_job_and_are_not_repeated_at_completion(
         assert any(
             line.startswith(f"Track 01: {scope}{first_kind.value} CRC ")
             for line in during
-        ) == (mode != OutputMode.RANGE)
+        ) == (not connected)
         assert not any(line.startswith("Track 02:") for line in during)
         if mode == OutputMode.TRACKS:
             assert during.index(first_verification) < during.index(
@@ -126,5 +133,6 @@ def test_track_results_arrive_during_job_and_are_not_repeated_at_completion(
     finally:
         source.release.set()
         qtbot.waitUntil(lambda: not bridge.busy)
-        bridge.encoders.close()
+        bridge.cancel()
+        qtbot.waitUntil(lambda: not bridge.busy)
         dialog.reject()

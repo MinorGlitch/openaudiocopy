@@ -1,0 +1,133 @@
+"""Stream batches fit recovery windows without reducing independent confirmation."""
+
+import struct
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from core.test_secure_alignment_and_windows import TransformSession
+
+from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.jobs.model import PassResult, PassStatus
+from openaudiocopy.core.jobs.reading import AcquisitionSession, read_pass
+from openaudiocopy.core.models.audio import MissingSamples
+from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
+from openaudiocopy.core.models.operation import ReadPass
+from openaudiocopy.core.models.recovery import ReadMode, SecureSettings
+from openaudiocopy.core.models.units import (
+    SampleFrameOffset,
+    SectorAddress,
+    SectorCount,
+)
+from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
+from openaudiocopy.core.verification.accuraterip.service import AccurateRipVerifier
+from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
+
+PCM = b"".join(
+    struct.pack("<I", ((index + 1) * 0x9E3779B9) & 0xFFFFFFFF)
+    for index in range(150 * 588)
+)
+LAYOUT = DiscLayout(
+    "secure-batch-fixture",
+    (
+        DiscTrack(1, SectorAddress(0), SectorAddress(10)),
+        DiscTrack(2, SectorAddress(10), SectorAddress(134)),
+        DiscTrack(3, SectorAddress(134), SectorAddress(150)),
+    ),
+    SectorAddress(150),
+)
+
+
+class CollectedAudio:
+    def __init__(self) -> None:
+        self.pcm = bytearray()
+
+    def write(self, pcm: bytes) -> int:
+        self.pcm.extend(pcm)
+        return len(pcm)
+
+
+def read_fixture(
+    destination: Path,
+    settings: ExtractionSettings,
+    *,
+    track_number: int = 2,
+    maximum: int = 64,
+) -> tuple[bytes, PassResult, list[tuple[int, int]]]:
+    source = VirtualDrive(LAYOUT, MemoryPcm(PCM))
+    info = replace(source.info, max_read_sectors=SectorCount(maximum))
+    plan = make_plan(info, LAYOUT, [track_number], {}, destination, settings)
+    output = CollectedAudio()
+    results: list[PassResult] = []
+
+    with source.open(LAYOUT.media_id) as session:
+        transport = TransformSession(session, lambda block, call: block)
+        read_pass(
+            AcquisitionSession(transport),
+            plan,
+            plan.tracks[0],
+            ReadPass.COPY,
+            output,
+            AccurateRipVerifier(LAYOUT, None, enabled=False),
+            CancellationToken(),
+            lambda frames: None,
+            lambda progress: None,
+            results.append,
+        )
+
+    assert results[-1].status == PassStatus.COMPLETE
+    assert results[-1].nonfresh_commands == 0
+    return bytes(output.pcm), results[-1], transport.requests
+
+
+@pytest.mark.parametrize(
+    ("requested", "maximum", "align", "commands"),
+    [(64, 64, False, 4), (64, 64, True, 6), (16, 64, False, 16), (64, 16, False, 18)],
+)
+def test_stream_uses_whole_recovery_payloads(
+    tmp_path: Path, requested: int, maximum: int, align: bool, commands: int
+) -> None:
+    settings = ExtractionSettings(
+        read_sectors=SectorCount(requested),
+        use_accuraterip=False,
+        read_mode=ReadMode.SECURE,
+        secure=SecureSettings(align_reads=align),
+    )
+    audio, result, requests = read_fixture(tmp_path, settings, maximum=maximum)
+
+    assert audio == PCM[10 * 2352 : 134 * 2352]
+    assert result.read_commands == result.recovery.independent_reads == commands
+    assert all(count <= maximum for _, count in requests)
+    for index in range(0, len(requests), 2):
+        # Each PCM-only payload requires two independently acquired commands.
+        assert len({start for start, _ in requests[index : index + 2]}) == 2
+
+
+@pytest.mark.parametrize(("track", "offset"), [(1, -47), (2, 47), (3, 47)])
+@pytest.mark.parametrize("align", [False, True])
+def test_large_batches_preserve_corrected_audio_and_boundary_padding(
+    tmp_path: Path, track: int, offset: int, align: bool
+) -> None:
+    settings = ExtractionSettings(
+        read_offset_frames=SampleFrameOffset(offset),
+        use_accuraterip=False,
+        missing_samples=MissingSamples.PAD_SILENCE,
+        read_mode=ReadMode.SECURE,
+        secure=SecureSettings(align_reads=align),
+    )
+    audio, result, requests = read_fixture(tmp_path, settings, track_number=track)
+    source = LAYOUT.tracks[track - 1]
+    first = source.start * 588 + offset
+    last = source.end * 588 + offset
+    expected = (
+        bytes(max(0, -first) * 4)
+        + PCM[max(0, first) * 4 : min(len(PCM) // 4, last) * 4]
+        + bytes(max(0, last - len(PCM) // 4) * 4)
+    )
+
+    assert audio == expected
+    assert sum(value.frames for value in result.missing_ranges) == (
+        47 if track in (1, 3) else 0
+    )
+    assert all(start >= 0 and start + count <= 150 for start, count in requests)
+    assert all(count <= 64 for _, count in requests)

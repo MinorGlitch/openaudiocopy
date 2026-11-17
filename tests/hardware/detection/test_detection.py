@@ -27,9 +27,7 @@ def test_detection_directly_configures_cache_and_alignment(ahead: int) -> None:
     selected = configure(drive, DriveRecord(result))
     assert selected.info.supports_fresh_reads and selected.info.requires_cache_bypass
     assert selected.secure_settings is not None
-    assert (
-        not selected.secure_settings.align_reads and not selected.secure_settings.use_c2
-    )
+    assert not selected.secure_settings.align_reads and selected.secure_settings.use_c2
     assert all(item.closed for item in backend.connections)
 
 
@@ -49,7 +47,7 @@ def test_c2_reliability_requires_observed_errors_and_independent_comparison(
         "all": Outcome.INCONCLUSIVE,
     }
     assert result.c2_reliable.outcome == expected[fault]
-    assert select_strategy(DriveRecord(result)).secure.use_c2 == (fault == "reliable")
+    assert select_strategy(DriveRecord(result)).secure.use_c2 == (fault != "missed")
 
 
 def test_slow_cache_is_inconclusive_rather_than_falsely_uncached() -> None:

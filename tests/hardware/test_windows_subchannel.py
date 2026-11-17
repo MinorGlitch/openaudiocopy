@@ -192,7 +192,7 @@ def test_subchannel_rejects_closed_handle_even_with_cached_transfer_limit() -> N
 
 @pytest.mark.parametrize(
     ("start", "count"),
-    [(-1, 1), (0, 0), (0, 65), (0x100000000, 1), (0xFFFFFFFF, 2)],
+    [(-151, 1), (0, 0), (0, 65), (0x100000000, 1), (0xFFFFFFFF, 2)],
 )
 def test_subchannel_rejects_unaddressable_ranges(start: int, count: int) -> None:
     fixture = SubchannelHarness()

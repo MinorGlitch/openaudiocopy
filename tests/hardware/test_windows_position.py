@@ -12,10 +12,10 @@ from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.units import SectorAddress
 from openaudiocopy.devices.hardware import mmc_position as mmc
 from openaudiocopy.devices.hardware.windows import kernel
-from openaudiocopy.devices.hardware.windows.position import (
+from openaudiocopy.devices.hardware.windows.scsi import (
     SCSI_PASS_THROUGH,
-    PositionTransport,
     ScsiPassThrough,
+    ScsiTransport,
 )
 
 from .native_fakes import WindowsHarness
@@ -257,7 +257,7 @@ def test_kernel_requests_write_access_only_for_optional_commands(
 
 def test_position_transport_rejects_unbounded_request_before_io() -> None:
     fixture = PositionHarness()
-    transport = PositionTransport(fixture, 43, 8)
+    transport = ScsiTransport(fixture, 43, 8)
     with pytest.raises(ValueError):
         transport.command(bytes(17), 16, CancellationToken())
     with pytest.raises(ValueError):

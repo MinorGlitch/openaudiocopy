@@ -1,0 +1,37 @@
+210 data 10000001 CD database entry follows
+# xmcd
+# Track frame offsets:
+# 450
+# 17850
+# 39150
+# 62925
+# 77775
+# 97350
+# 123000
+# 139875
+# 161625
+# 180600
+# 203550
+# 224400
+#
+# Disc length: 3233 seconds
+# Artid: 69028698-48df-542a-b484-2196f639b0d9
+DISCID=ad0c9b0c
+DTITLE=The Example Ensemble / Open Horizons
+DYEAR=2026
+DGENRE=Jazz
+TTITLE0=First Light
+TTITLE1=Open Water
+TTITLE2=The Long Way Home
+TTITLE3=Small Hours
+TTITLE4=Between Stations
+TTITLE5=Northern Lights
+TTITLE6=After the Rain
+TTITLE7=Still Life
+TTITLE8=Last Train
+TTITLE9=A Quiet Place
+TTITLE10=Daybreak
+TTITLE11=Home Again
+EXTD=Alternative artwork
+PLAYORDER=
+.

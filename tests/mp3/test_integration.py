@@ -110,7 +110,7 @@ def test_mp3_restart_retains_validation_and_original(
         assert completed.validation.kind == ValidationKind.LOSSY_AUDIO
         assert (
             len(decode(completed.request.destination))
-            == completed.request.artifact.digest.frames * 4
+            == completed.request.source.digest.frames * 4
         )
         assert "decoded PCM matches" not in (directory / "conversion.log").read_text()
         assert not list(directory.rglob(".encode-*"))
@@ -159,11 +159,19 @@ def test_mp3_settings_roundtrip(qtbot: QtBot, tmp_path: Path) -> None:
     qtbot.addWidget(dialog)
     page = dialog.pages["Output Presets"]
     assert isinstance(page, OutputPresetsPage)
-    page._add(mp3=True)
-    assert page.quality.isEnabled() and not page.bitrate.isEnabled()
-    page.mode.setCurrentIndex(page.mode.findData(BitrateMode.ABR))
-    assert not page.quality.isEnabled() and page.bitrate.isEnabled()
-    page.bitrate.setCurrentIndex(page.bitrate.findData(256))
+    page._add(codec="mp3")
+    assert (
+        page.codec_options.quality.isEnabled()
+        and not page.codec_options.bitrate.isEnabled()
+    )
+    page.codec_options.mode.setCurrentIndex(
+        page.codec_options.mode.findData(BitrateMode.ABR)
+    )
+    assert (
+        not page.codec_options.quality.isEnabled()
+        and page.codec_options.bitrate.isEnabled()
+    )
+    page.codec_options.bitrate.setCurrentIndex(page.codec_options.bitrate.findData(256))
     page.program.setText("/my selected LAME")
     dialog.accept()
     saved = load_profile(tmp_path / "current.cfg").outputs[-1]

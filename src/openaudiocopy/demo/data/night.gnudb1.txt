@@ -1,0 +1,25 @@
+210 data 10000015 CD database entry follows
+# xmcd
+# Track frame offsets:
+# 450
+# 1425
+# 2550
+# 3825
+# 4875
+# 6075
+#
+# Disc length: 99 seconds
+# Artid: 3bc45ad6-fb76-58a1-8920-918268617a4d
+DISCID=31005d06
+DTITLE=The Example Ensemble / Night Sessions · short test disc
+DYEAR=2026
+DGENRE=Jazz
+TTITLE0=First Light
+TTITLE1=Open Water
+TTITLE2=The Long Way Home
+TTITLE3=Small Hours
+TTITLE4=Between Stations
+TTITLE5=Northern Lights
+EXTD=Alternative artwork
+PLAYORDER=
+.

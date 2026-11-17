@@ -9,6 +9,7 @@ from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.detection.model import (
     CacheChoice,
     CacheDetection,
+    DriveDetection,
     DriveOptions,
     unknown,
 )
@@ -19,6 +20,63 @@ from openaudiocopy.ui.workflows.hardware import HardwareDialog
 
 from ..cache_fakes import CachedBackend
 from .test_store_strategy import record_for
+
+
+@pytest.mark.parametrize("rate", [None, 2112])
+def test_loader_passes_selected_speed_to_detection(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rate: int | None
+) -> None:
+    backend = CachedBackend()
+    calls: list[int | None] = []
+
+    def detect(
+        *_args: object, restore_speed: int | None, **_kwargs: object
+    ) -> DriveDetection:
+        calls.append(restore_speed)
+        return record_for(backend).detection
+
+    monkeypatch.setattr("openaudiocopy.ui.workflows.drive_features.detect", detect)
+    dialog = HardwareDialog(
+        HardwareService(backend),
+        store=CapabilityStore(tmp_path),
+        restore_speed=rate,
+    )
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(dialog.features_button.isEnabled)
+    dialog.features_selected()
+    qtbot.waitUntil(lambda: dialog.features_dialog is not None)
+    features = dialog.features_dialog
+    assert features is not None
+
+    features.start_detection()
+    qtbot.waitUntil(lambda: not features.busy and features.record is not None)
+    assert calls == [rate]
+    features.reject()
+    dialog.reject()
+
+
+def test_invalid_saved_detection_keeps_cd_available_for_setup(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    backend = CachedBackend()
+    assert backend.identity is not None
+    store = CapabilityStore(tmp_path)
+    store.path(backend.identity).write_bytes(b"invalid detection")
+    dialog = HardwareDialog(HardwareService(backend), store=store)
+    qtbot.addWidget(dialog)
+    qtbot.waitUntil(dialog.load_button.isEnabled)
+
+    dialog.load_selected()
+    qtbot.waitUntil(lambda: dialog.selected_drive is not None)
+    drive = dialog.selected_drive
+    assert drive is not None
+    assert not drive.info.supports_fresh_reads
+
+    setup = DriveFeaturesDialog(drive, store)
+    qtbot.addWidget(setup)
+    assert setup.record is None
+    assert setup.detect_button.isEnabled()
+    setup.reject()
 
 
 def test_detection_is_staged_until_save_then_used_on_next_load(

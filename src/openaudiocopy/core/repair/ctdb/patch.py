@@ -1,4 +1,4 @@
-"""Apply proven word corrections to bounded copies of addressed PCM blocks."""
+"""Apply verified word corrections to bounded copies of addressed PCM blocks."""
 
 from bisect import bisect_left
 

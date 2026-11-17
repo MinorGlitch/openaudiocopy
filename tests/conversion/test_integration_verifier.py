@@ -44,7 +44,7 @@ def test_removing_completed_queue_rows_preserves_batch_receipt(tmp_path: Path) -
         assert result.status == "Completed", result.error
         receipt = (plan.directory / "conversion.log").read_text()
         manifest = json.loads((plan.directory / "encoding.json").read_text())
-        assert len(manifest) == 2
+        assert len(manifest["tasks"]) == 2
         for task in result.tasks:
             queue.discard(task.identifier)
             assert (plan.directory / "conversion.log").read_text() == receipt
@@ -75,7 +75,7 @@ def test_cancel_active_conversion_then_resume_through_queue(
     original = source.read_bytes(), source.stat().st_mtime_ns
     window = make_window(qtbot, tmp_path)
     window.controller.clear_disc()
-    queue = window.controller.engine.encoders
+    queue = window.controller.workspaces.current.encoders
     entered = threading.Event()
 
     def wait_for_cancel(
@@ -125,7 +125,7 @@ def test_cancel_active_conversion_then_resume_through_queue(
             window = MainWindow(settings=Preferences(tmp_path / "current.cfg"))
             qtbot.addWidget(window)
             window.show()
-            queue = window.controller.engine.encoders
+            queue = window.controller.workspaces.current.encoders
         window.controller.execute("compression_queue")
         controls = window.active_dialog
         assert isinstance(controls, CompressionQueueDialog)
@@ -202,8 +202,10 @@ def test_retry_after_removing_completed_sibling_refreshes_whole_receipt(
         assert receipt.count("Status: Complete") == 2
         assert "Temporarily unavailable" not in receipt
         records = json.loads((plan.directory / "encoding.json").read_text())
-        assert len(records) == 2
-        assert {row["status"] for row in records} == {EncodingStatus.COMPLETE.value}
+        assert len(records["tasks"]) == 2
+        assert {row["status"] for row in records["tasks"]} == {
+            EncodingStatus.COMPLETE.value
+        }
         queue.discard(second.identifier)
         assert receipt == (plan.directory / "conversion.log").read_text()
         assert first.request.destination.read_bytes() == completed_bytes
@@ -237,13 +239,14 @@ def test_menu_presets_naming_losses_and_workspace_isolation(
         "openaudiocopy.ui.workflows.convert_audio.QFileDialog.getExistingDirectory",
         lambda *_: str(tmp_path),
     )
-    normal = window.controller.engine.encoders
+    normal = window.controller.workspaces.current.encoders
     try:
         assert window.controller.audio_drive is None
         action = window.menus.actions["compress_wavs"]
         assert action.isEnabled()
         action.trigger()
-        dialog = window.active_dialog
+        assert window.active_dialog is None
+        dialog = window.document_windows[-1]
         assert isinstance(dialog, ConvertAudioDialog)
         qtbot.waitUntil(lambda: not dialog.busy and dialog.plan is not None)
         assert dialog.plan is not None and len(dialog.plan.requests) == 2
@@ -270,10 +273,11 @@ def test_menu_presets_naming_losses_and_workspace_isolation(
         dialog.accept()
 
         window.controller.load_virtual("quick")
-        virtual = window.controller.engine.encoders
+        virtual = window.controller.workspaces.current.encoders
         assert virtual is not normal and not virtual.snapshots()
         window.menus.actions["decompress"].trigger()
-        dialog = window.active_dialog
+        assert window.active_dialog is None
+        dialog = window.document_windows[-1]
         assert isinstance(dialog, ConvertAudioDialog)
         qtbot.waitUntil(lambda: not dialog.busy and dialog.plan is not None)
         assert dialog.queue is virtual

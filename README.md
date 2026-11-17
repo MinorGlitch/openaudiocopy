@@ -14,8 +14,7 @@
 
 </div>
 
-OpenAudioCopy is a free, open-source CD ripper. It saves audio CDs as WAV, FLAC or
-MP3 and checks extractions with AccurateRip and CUETools DB. The extraction log
+OpenAudioCopy is a free, open-source CD ripper. It saves audio CDs as WAV, FLAC, ALAC, MP3 or Opus and checks extractions with AccurateRip and CUETools DB. The extraction log
 records read errors and verification results.
 
 > OpenAudioCopy is in active, early development.
@@ -24,18 +23,43 @@ records read errors and verification results.
 
 ## Features
 
+- [Automatic disc and completion workflows](docs/AUTOMATIC_WORKFLOWS.md), including
+  saved metadata, provider lookup, extraction limits, cooling and output playlists.
+- [Audio CD authoring and writing](docs/CD_WRITING.md), with native platform
+  backends, read-back comparison and an offline virtual recorder.
+- [CD copying and writer-offset calibration](docs/CD_COPYING_AND_CALIBRATION.md),
+  with retained source images, disc swaps and separate read/write corrections.
+- [Audio recording and loop recording](docs/RECORDING.md), with rolling history,
+  input meters, optional listening and an offline virtual input.
+- [Library management and batch metadata lookup](docs/LIBRARY.md): search saved
+  discs, review provider results, and back up or export the native library.
+- [Hidden audio before track 1](docs/HTOA.md): discovery, audition and separate copying.
+- [Setup wizard](docs/SETUP.md) with drive testing, offset lookup, connection names
+  and tray identification, plus output and metadata settings.
 - Secure and burst extraction, drive-offset correction, and separate Test & Copy
   passes.
+- [Resume interrupted extractions](docs/RESUMABLE_EXTRACTION.md) after restarting
+  the app, with retained reads, retry limits and Test/Copy results.
 - AccurateRip verification, CUETools DB verification and repair, and extraction
   logs with track results and read errors.
-- WAV, FLAC and MP3 output. Save FLAC and MP3 from the same extraction, with tags
+- [Verification and reviewed repair of saved WAV/FLAC/ALAC rips](docs/SAVED_RIPS.md),
+  including CUE images and complete track sets.
+- WAV, FLAC, ALAC, MP3 and Opus output. Use several presets for one extraction, with tags
   and cover artwork.
 - Disc images and CUE sheets, gap and index detection, and extraction of selected
   tracks, ranges or indices.
-- Album information from MusicBrainz, artwork from Cover Art Archive, and CD-Text
-  and identifiers read from the disc.
+- Album information from MusicBrainz, AccurateRip, CUETools DB, GNUDB and GD3
+  (requires compatible service access), with cover artwork and CD-Text.
 - Batch file conversion, CUE-based image splitting, audio-file comparison and
   playback.
+- [TAO image gap removal](docs/TAO_IMAGES.md) with reviewed cuts, plus
+  [.CDT import/export and CD-Text language selection](docs/DISC_METADATA.md#cd-text-files-and-languages).
+- Batch tag editing and tag-based file/folder renaming for FLAC, MP3, ALAC and Opus, with
+  repeated values and artwork preserved. See [tag editing](docs/FILE_TAGGING.md).
+- ReplayGain track and album analysis, FLAC/MP3/ALAC/Opus tagging, and optional playback
+  adjustment with clipping prevention. See [ReplayGain](docs/REPLAYGAIN.md).
+- Audio editing with undo, processing previews and SoX-style spectrograms.
+  See the [editor guide](docs/AUDIO_EDITOR.md); an offline example is included.
 - Saved drive settings, output presets and filename templates, with import of
   EAC profiles and album databases.
 
@@ -91,6 +115,7 @@ GitHub Actions runs these checks on Windows, macOS and Linux.
 
 - [Core architecture](docs/CORE.md) and [drive access](docs/HARDWARE.md).
 - [Secure extraction](docs/SECURE_EXTRACTION.md).
+- [Pre-emphasis detection and de-emphasis](docs/PRE_EMPHASIS.md).
 - [Encoding](docs/ENCODING.md), [MP3](docs/MP3.md) and
   [file conversion](docs/FILE_CONVERSION.md).
 - [Virtual discs and test scenarios](docs/virtual-disc.md).

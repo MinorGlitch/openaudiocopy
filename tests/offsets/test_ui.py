@@ -26,9 +26,15 @@ def test_lookup_is_staged_and_saved_by_identity(qtbot: QtBot, tmp_path: Path) ->
     store = OffsetStore(tmp_path / "offsets")
     dialog = DriveOffsetDialog(drive, store, provider(tmp_path, transport))
     qtbot.addWidget(dialog)
+    dialog.show()
+    assert not dialog.advanced.isVisible()
+    dialog.options_button.click()
+    assert dialog.manual.isVisible() and dialog.offline.isVisible()
+    dialog.options_button.click()
     dialog.lookup_button.click()
     qtbot.waitUntil(lambda: not dialog.busy)
     assert dialog.record is not None and dialog.record.frames == 6
+    assert dialog.published.text() == "+6 samples"
     assert store.load(drive.identity) is None
     assert dialog.buttons.button(QDialogButtonBox.StandardButton.Save).isEnabled()
     dialog.save()
@@ -74,7 +80,7 @@ def test_saved_hardware_offset_overrides_profile_in_plan(
     extraction = window.controller.start_extraction(tmp_path)
     assert extraction.plan.settings.read_offset_frames == -6
     assert "manual" in extraction.plan.settings.offset_description
-    assert extraction.mode == FetchMode.ONLINE
+    assert extraction.context.mode == FetchMode.ONLINE
     extraction.reject()
     settings = SettingsDialog(
         "drive", settings=preferences, hardware_offset=lambda: None, offset_frames=-6

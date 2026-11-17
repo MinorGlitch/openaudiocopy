@@ -238,7 +238,10 @@ def cover(edition: int) -> bytes:
 
 
 if __name__ == "__main__":
+    from build_demo_metadata import build as build_metadata
+
     ROOT.mkdir(parents=True, exist_ok=True)
     # Small albums first so UI integration can be checked during generation.
     for album in (*ALBUMS[1:], ALBUMS[0]):
         build(album)
+        build_metadata(album, ALBUMS.index(album))
