@@ -149,7 +149,9 @@ Reply CommandPort::command(std::span<const std::uint8_t> cdb, std::size_t capaci
     std::array<UInt8, 16> command_bytes{};
     std::copy(cdb.begin(), cdb.end(), command_bytes.begin());
     std::vector<std::uint8_t> data(capacity);
-    SCSITaskSGElement sg{static_cast<UInt64>(reinterpret_cast<std::uintptr_t>(data.data())), capacity};
+    // validate_command bounds capacity to 16 MiB; IOByteCount is 32-bit on Intel.
+    SCSITaskSGElement sg{static_cast<UInt64>(reinterpret_cast<std::uintptr_t>(data.data())),
+                         static_cast<IOByteCount>(capacity)};
     auto status = (*task)->SetCommandDescriptorBlock(task, command_bytes.data(), static_cast<UInt8>(cdb.size()));
     if (status == kIOReturnSuccess && capacity)
         status = (*task)->SetScatterGatherEntries(task, &sg, 1, capacity, kSCSIDataTransfer_FromTargetToInitiator);

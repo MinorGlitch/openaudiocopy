@@ -2,8 +2,10 @@
 #include <setupapi.h>
 #include <initguid.h>
 #include <devpkey.h>
-#include <ntddcdrm.h>
+// winioctl.h must precede ntddcdrm.h: both define the storage interface GUIDs
+// under INITGUID, and only winioctl.h guards the shared ntddstor.h section.
 #include <winioctl.h>
+#include <ntddcdrm.h>
 #include <algorithm>
 #include <cctype>
 
