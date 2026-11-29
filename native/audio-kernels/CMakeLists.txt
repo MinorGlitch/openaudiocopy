@@ -14,7 +14,7 @@ target_include_directories(oac_kissfft PUBLIC vendor/kissfft)
 target_compile_definitions(oac_kissfft PUBLIC kiss_fft_scalar=double)
 set_target_properties(oac_kissfft PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-pybind11_add_module(_native src/bindings.cpp src/accuraterip.cpp src/syndromes.cpp src/repair.cpp src/pcm.cpp src/spectral.cpp src/loudness.cpp)
+pybind11_add_module(_native src/bindings.cpp src/fragments.cpp src/accuraterip.cpp src/syndromes.cpp src/repair.cpp src/pcm.cpp src/spectral.cpp src/loudness.cpp)
 target_link_libraries(_native PRIVATE oac_kissfft oac_ebur128)
 target_compile_features(_native PRIVATE cxx_std_20)
 set_target_properties(_native PROPERTIES CXX_EXTENSIONS OFF)

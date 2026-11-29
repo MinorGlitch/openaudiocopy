@@ -1,11 +1,17 @@
 """Bounded fragment searches preserve every clean matching offset."""
 
 import random
+from collections import Counter
 
 import pytest
+from openaudiocopy_kernels import competing_fragment, matching_word_prefix
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
-from openaudiocopy.core.extraction.secure.fragments import WordRead, _syncs
+from openaudiocopy.core.extraction.secure.fragments import (
+    WordRead,
+    _common_words,
+    _syncs,
+)
 
 
 def _read(identity: int, pcm: bytes, flags: bytes | None = None) -> WordRead:
@@ -123,3 +129,70 @@ def test_cancellation_before_between_and_after_maximum_repetitive_search(
         _syncs(reference, observed, 0, 0, cancel, maximum_skip=128)
 
     assert cancel.checks == at
+
+
+@pytest.mark.parametrize("words", [8, 16, 32])
+def test_competing_fragments_match_explicit_partner_counts(words: int) -> None:
+    rng = random.Random(128 + words)
+    outcomes = set()
+    for index in range(30):
+        count = 24 + words
+        data = rng.randbytes(count * 2)
+        if index % 3 == 0:
+            data = b"ab" * count
+        shifted = rng.choice([0, 1, 3, 4])
+        other = data[shifted * 2 :] + data[: shifted * 2]
+        flags = bytes(index % 4 == 0 and rng.random() < 0.1 for _ in range(count))
+        left, right = _read(1, data), _read(2, other, flags)
+        pairs = _all_matches(left, right, 0, 0, words, 24)
+        left_counts = Counter(a for a, b in pairs)
+        right_counts = Counter(b for a, b in pairs)
+        expected = None
+        for a, b in pairs:
+            if a == b:
+                continue
+            if expected is None:
+                expected = False
+            if left_counts[a] == right_counts[b] == 1 and any(
+                not flags[i] and data[2 * i : 2 * i + 2] != other[2 * i : 2 * i + 2]
+                for i in range(a, a + words)
+            ):
+                expected = True
+                break
+        outcomes.add(expected)
+        assert competing_fragment(data, left.flags, other, flags, words) is expected
+
+    assert outcomes == {None, False, True}
+
+
+@pytest.mark.parametrize("length", [0, 1, 31, 32, 511, 512, 513, 1024, 1025])
+def test_matching_word_prefix_counts_complete_words(length: int) -> None:
+    words = b"\x82\x31" * length
+    for mismatch in (b"\x00\x31", b"\x82\x00"):
+        left = b"abcd" + words + b"\x82\x31"
+        right = b"ef" + words + mismatch
+        assert _common_words(left, right, 2, 1, CancellationToken()) == length
+        assert matching_word_prefix(left, right, 2, 1, 512) == min(length, 512)
+    assert _common_words(words, words + b"xx", 0, 0, CancellationToken()) == length
+
+
+def test_matching_word_prefix_checks_cancel_between_batches() -> None:
+    class StopAtSecondBatch(CancellationToken):
+        calls = 0
+
+        def check(self) -> None:
+            self.calls += 1
+            if self.calls == 2:
+                self.cancel()
+            super().check()
+
+    audio = bytes(8192)
+    with pytest.raises(JobCancelled):
+        _common_words(audio, audio, 0, 0, StopAtSecondBatch())
+
+
+def test_matching_word_prefix_rejects_out_of_bounds_offsets() -> None:
+    with pytest.raises(ValueError):
+        matching_word_prefix(b"ab", b"cd", 2, 0, 512)
+    with pytest.raises(ValueError):
+        matching_word_prefix(b"ab", b"cd", 0, 2, 512)

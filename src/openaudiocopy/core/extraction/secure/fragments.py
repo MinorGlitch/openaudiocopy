@@ -1,10 +1,14 @@
 """Bounded pairwise mapping of original 16-bit sample words."""
 
 from array import array
-from collections import Counter
 from dataclasses import dataclass, replace
 
 import numpy as np
+from openaudiocopy_kernels import (
+    competing_fragment,
+    fragment_occurrences,
+    matching_word_prefix,
+)
 
 from openaudiocopy.core.control import CancellationToken
 
@@ -46,23 +50,13 @@ class PairMapping:
 def _common_words(
     left: bytes, right: bytes, a: int, b: int, cancel: CancellationToken
 ) -> int:
-    first = a
-    limit = min(len(left) // 2 - a, len(right) // 2 - b)
-
-    while a - first + SYNC_WORDS <= limit:
+    matched = 0
+    while True:
         cancel.check()
-
-        if left[2 * a : 2 * (a + SYNC_WORDS)] != right[2 * b : 2 * (b + SYNC_WORDS)]:
-            break
-
-        a += SYNC_WORDS
-        b += SYNC_WORDS
-
-    while a - first < limit and left[2 * a : 2 * a + 2] == right[2 * b : 2 * b + 2]:
-        a += 1
-        b += 1
-
-    return a - first
+        count = matching_word_prefix(left, right, a + matched, b + matched, 512)
+        matched += count
+        if count < 512:
+            return matched
 
 
 def _fragment_index(
@@ -132,52 +126,40 @@ def _matching_pieces(
     an extra or missing repetition. Gaps between pieces remain unplaced; this
     fallback cannot infer a replacement, omission or repetition from its flanks.
     """
+    cancel.check()
     # Shorter keys may locate exact islands between the longer pieces. Each
     # refinement needs the full coverage and offset checks of its own. A common
     # sample value must not erase unrelated, uniquely placed matching words.
-    best: list[tuple[int, int]] = []
+    accepted_starts: set[int] = set()
     words = SYNC_WORDS // 2
     while words:
-        first = _fragment_index(reference, a, words, SUBSTITUTION_SEARCH_WORDS, cancel)
-        second = _fragment_index(observed, b, words, SUBSTITUTION_SEARCH_WORDS, cancel)
-        matches = []
-        different = False
-        for key, left in first.items():
-            right = second.get(key)
-            if right is None:
-                continue
-            # The synchronization search excludes the pair (0, 0). Build the
-            # same occurrence sets directly instead of expanding repeated keys
-            # into a Cartesian product and immediately collapsing it again.
-            first_positions = left
-            second_positions = right
-            if right[-1] == 0:
-                first_positions = [value for value in left if value != 0]
-            if left[-1] == 0:
-                second_positions = [value for value in right if value != 0]
-            if first_positions != second_positions:
-                different = True
-                break
-            if len(first_positions) == 1:
-                position = first_positions[0]
-                matches.append((position, position))
-        if different:
-            return best
+        cancel.check()
+        window = SUBSTITUTION_SEARCH_WORDS + words
+        starts = fragment_occurrences(
+            reference.pcm[2 * a : 2 * (a + window)],
+            reference.flags[a : a + window],
+            observed.pcm[2 * b : 2 * (b + window)],
+            observed.flags[b : b + window],
+            words,
+        )
+        cancel.check()
+        if starts is None:
+            break
 
-        covered = end = 0
-        for start, _ in sorted(matches):
-            cancel.check()
-            stop = start + words
-            covered += max(0, stop - max(start, end))
-            end = max(end, stop)
-
-        if covered >= SYNC_WORDS:
-            # A word can be ambiguous alone but uniquely placed as part of a
-            # longer key. Refinement adds evidence; it must not erase a match
-            # that already passed the same coverage and offset checks.
-            best = sorted(set(best).union(matches))
+        # Distinct starts cover at least one additional word apiece. Only
+        # small, widely separated sets need the exact union calculation.
+        if starts and len(starts) + words - 1 >= SYNC_WORDS:
+            accepted_starts.update(starts)
+        elif len(starts) * words >= SYNC_WORDS:
+            covered = end = 0
+            for start in starts:
+                stop = start + words
+                covered += max(0, stop - max(start, end))
+                end = stop
+            if covered >= SYNC_WORDS:
+                accepted_starts.update(starts)
         words //= 2
-    return best
+    return [(start, start) for start in sorted(accepted_starts)]
 
 
 def _competing_order(
@@ -195,36 +177,20 @@ def _competing_order(
     establish this evidence. Inspect ordinary replacement gaps too.
     """
     for words in (SYNC_WORDS // 4, SYNC_WORDS // 2, SYNC_WORDS):
-        matches = _syncs(
-            reference,
-            observed,
-            a,
-            b,
-            cancel,
-            words=words,
-            maximum_skip=SUBSTITUTION_SEARCH_WORDS,
+        cancel.check()
+        length = SUBSTITUTION_SEARCH_WORDS + words
+        conflict = competing_fragment(
+            reference.pcm[2 * a : 2 * (a + length)],
+            reference.flags[a : a + length],
+            observed.pcm[2 * b : 2 * (b + length)],
+            observed.flags[b : b + length],
+            words,
         )
-        # Every longer competing run has a competing prefix of this size.
-        # Ordinary substitutions need no larger scans when none exists here.
-        if not any(left != right for left, right in matches):
+        cancel.check()
+        if conflict is None:
             return False
-        left_counts = Counter(left for left, _ in matches)
-        right_counts = Counter(right for _, right in matches)
-        for match_index, (left, right) in enumerate(matches):
-            if match_index % 128 == 0:
-                cancel.check()
-            if left == right or left_counts[left] != 1 or right_counts[right] != 1:
-                continue
-            if b + left + words > observed.words:
-                continue
-            for index in range(words):
-                source, nominal = a + left + index, b + left + index
-                if (
-                    not observed.flags[nominal]
-                    and reference.pcm[source * 2 : source * 2 + 2]
-                    != observed.pcm[nominal * 2 : nominal * 2 + 2]
-                ):
-                    return True
+        if conflict:
+            return True
     return False
 
 

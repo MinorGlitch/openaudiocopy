@@ -24,6 +24,27 @@ oac::Bytes bytes_view(const py::bytes& value) {
 PYBIND11_MODULE(_native, module) {
     bind_spectral(module);
     bind_loudness(module);
+    module.def("matching_word_prefix", [](const py::bytes& left, const py::bytes& right,
+                                           std::size_t left_word, std::size_t right_word,
+                                           std::size_t max_words) {
+        return oac::matching_word_prefix(bytes_view(left), bytes_view(right),
+                                         left_word, right_word, max_words);
+    }, py::arg("left"), py::arg("right"), py::arg("left_word"), py::arg("right_word"),
+       py::arg("max_words"));
+    module.def("competing_fragment", [](const py::bytes& left, const py::bytes& left_flags,
+                                          const py::bytes& right, const py::bytes& right_flags,
+                                          std::size_t words) {
+        return oac::competing_fragment(bytes_view(left), bytes_view(left_flags),
+                                         bytes_view(right), bytes_view(right_flags), words);
+    }, py::arg("left").noconvert(), py::arg("left_flags").noconvert(),
+       py::arg("right").noconvert(), py::arg("right_flags").noconvert(), py::arg("words"));
+    module.def("fragment_occurrences", [](const py::bytes& left, const py::bytes& left_flags,
+                                          const py::bytes& right, const py::bytes& right_flags,
+                                          std::size_t words) {
+        return oac::fragment_occurrences(bytes_view(left), bytes_view(left_flags),
+                                         bytes_view(right), bytes_view(right_flags), words);
+    }, py::arg("left").noconvert(), py::arg("left_flags").noconvert(),
+       py::arg("right").noconvert(), py::arg("right_flags").noconvert(), py::arg("words"));
     module.def("pcm_deemphasis", [](const py::bytes& pcm, const std::array<double, 8>& state) {
         const auto data = bytes_view(pcm);
         std::pair<std::vector<unsigned char>, std::array<double, 8>> result;
