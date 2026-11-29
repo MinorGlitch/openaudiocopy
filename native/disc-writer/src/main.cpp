@@ -1,15 +1,15 @@
 #include "writer.hpp"
 #include "raw_image.hpp"
 #include <csignal>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <thread>
 
-#ifdef _WIN32
-int wmain(int argc, wchar_t** argv) {
-#else
-int main(int argc, char** argv) {
-#endif
+namespace {
+template <typename Character>
+int serve(int argc, Character** argv) {
     using namespace oac;
     try {
 #ifdef SIGPIPE
@@ -88,4 +88,22 @@ int main(int argc, char** argv) {
         emit({{"event", "error"}, {"message", error.what()}});
         return 1;
     }
+}
+
+// The cancellation thread stays blocked reading stdin while the parent keeps
+// that pipe open, and it holds the stream lock exit() takes to flush stdio.
+// Every recorder object is destroyed by now, so leave without that flush.
+[[noreturn]] void leave(int code) {
+    std::cout.flush();
+    std::fflush(stdout);
+    std::_Exit(code);
+}
+} // namespace
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+#else
+int main(int argc, char** argv) {
+#endif
+    leave(serve(argc, argv));
 }
