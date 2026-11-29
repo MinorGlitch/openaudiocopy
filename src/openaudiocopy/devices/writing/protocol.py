@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from pathlib import Path
 from queue import Empty, Queue
 from tempfile import TemporaryDirectory
@@ -127,7 +128,10 @@ def run_helper(
 
         # Never terminate an in-progress native write to make the dialog close.
         # The helper releases its native lock only after the device settles.
-        process.stdin.close()
+        # A helper that already exited leaves an undelivered cancellation in the
+        # pipe buffer. Its exit status still decides the outcome.
+        with suppress(OSError):
+            process.stdin.close()
         returncode = process.wait()
         output_thread.join()
         error_thread.join()
