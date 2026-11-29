@@ -91,11 +91,13 @@ class CaptureWorker(QObject):
     def _read(self, *, boundary: bool = False) -> None:
         assert self.input is not None and self.run is not None
         width = self.run.settings.format.frame_bytes
-        remaining = 8 * 32768
+        # Sample the backlog once. Chasing input as it arrives would queue one
+        # tiny block per frame and exhaust the writer's bounded queue.
+        backlog = self.input.available_bytes()
+        remaining = min(8 * 32768, backlog)
         if boundary:
-            # Finish audio already received when the command arrives. Sampling
-            # the byte count once avoids chasing newly arriving input forever.
-            remaining = self.input.available_bytes()
+            # Finish audio already received when the command arrives.
+            remaining = backlog
             if not 0 <= remaining <= self.run.settings.format.sample_rate * width * 2:
                 raise OSError("The input backlog exceeded the recording buffer limit")
         while remaining:
