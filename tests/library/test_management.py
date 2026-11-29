@@ -346,6 +346,6 @@ def test_restore_rejects_unconfirmed_early_checksum_schema(tmp_path: Path) -> No
             ),
         )
         db.execute("PRAGMA writable_schema=OFF")
-    with pytest.raises(ValueError, match="Unsupported development"):
+    with pytest.raises(ValueError, match="does not match the current schema"):
         restore_library(library, backup, CancellationToken())
     assert library.get(original.identifier) == original

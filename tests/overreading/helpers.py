@@ -19,6 +19,8 @@ class EdgeBackend(FakeBackend):
         self.raw = self.literal[2 * 2352 : 10 * 2352]
         self.edge_error: DeviceErrorCode | None = None
         self.edge_reads: list[tuple[int, int]] = []
+        # Every native transfer in order, including the one behind an edge read.
+        self.transfers: list[tuple[int, int]] = []
         self.after_edge: Callable[[], None] = lambda: None
         self.available_edges = (-2, 10)
         self.corrupt_once = False
@@ -57,6 +59,7 @@ class EdgeConnection(FakeConnection):
                 data[i : i + 2352] + flags for i in range(0, len(data), 2352)
             )
         backend.reads += 1
+        backend.transfers.append((start, count))
         backend.after_read()
         return AudioTransfer(data, c2_pointers=c2, fresh=True)
 

@@ -45,7 +45,7 @@ from .test_codec import decode
 from .test_integration import MP3
 
 
-def test_mixed_image_restart_keeps_lossless_output_and_source_read_log(
+def test_mixed_image_restart_keeps_lossless_output_and_retained_source(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     drive = image_drive()
@@ -87,10 +87,8 @@ def test_mixed_image_restart_keeps_lossless_output_and_source_read_log(
         original_flac = lossless.request.destination.read_bytes()
         retained_pcm = lossy.request.source.path.read_bytes()
         assert lossless.request.source.path == lossy.request.source.path
-        assert result.log_path is not None
-        original_log = result.log_path.read_bytes()
-        manifest = plan.output_directory / plan.manifest_filename
-        original_manifest = manifest.read_bytes()
+        # A bare job publishes no log or manifest; the application lifecycle
+        # owns those files and tests/encoding covers them across restarts.
         queue.discard(lossless.identifier)
         assert lossy.request.source.path.read_bytes() == retained_pcm
     finally:
@@ -109,8 +107,6 @@ def test_mixed_image_restart_keeps_lossless_output_and_source_read_log(
         assert checked.decoded.sha256 != resumed.request.source.digest.sha256
         assert len(pcm) == len(retained_pcm)
         assert lossless.request.destination.read_bytes() == original_flac
-        assert result.log_path.read_bytes() == original_log
-        assert manifest.read_bytes() == original_manifest
         assert not resumed.request.source.path.exists()
         assert not list(plan.output_directory.rglob(".encode-*"))
         mp3_cue = resumed.request.destination.with_suffix(".cue")
@@ -125,8 +121,8 @@ def test_recovered_mp3_result_auditions_exact_decoded_interval(
     drive = demonstration_drive(
         read_latency=0,
         faults=(
-            # Two boundary sectors take three reads each before this payload.
-            ReadFault(7, FaultKind.CORRUPT, corrupt_frames=(3000,), disc_relative=True),
+            # Four boundary reads of the first sectors precede this payload.
+            ReadFault(5, FaultKind.CORRUPT, corrupt_frames=(3000,), disc_relative=True),
         ),
     )
     plan = make_plan(

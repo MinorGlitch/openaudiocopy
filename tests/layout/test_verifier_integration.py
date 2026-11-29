@@ -94,7 +94,13 @@ class MacOSQ:
         self.devices = [RegistryDrive("macos:90", "Reader", "disk7", "200")]
         self.after_read: Callable[[], None] = lambda: None
         self.opened: list[MacOSCd] = []
-        self.backend = MacOSBackend(lambda _cancel: tuple(self.devices), self.open)
+        # These cases exercise the CD ioctl path. The direct SCSI owner needs the
+        # native macOS module and a physical device.
+        self.backend = MacOSBackend(
+            lambda _cancel: tuple(self.devices),
+            self.open,
+            direct_opener=None,
+        )
 
     def open(self, _path: str) -> MacOSCd:
         reader = MacOSCd(os.open(os.devnull, os.O_RDONLY), self.ioctl)

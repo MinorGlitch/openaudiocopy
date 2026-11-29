@@ -188,7 +188,10 @@ def test_probe_audio_does_not_establish_secure_agreement(tmp_path: Path) -> None
     assert result.phase == JobPhase.COMPLETED, result.failure
     with wave.open(str(result.tracks[0].output), "rb") as stream:
         assert stream.readframes(stream.getnframes()) == backend.raw[: 4 * 2352]
-    assert len(backend.edge_reads) >= 6  # Probe plus independent reads in each pass.
+    # Each pass probes the edge, then acquires it independently. With C2, one
+    # unflagged acquisition suffices, so the flagged probe is never the source.
+    assert len(backend.edge_reads) >= 4
+    assert backend.edge_reads[1::2] == [(-1, 3)] * (len(backend.edge_reads) // 2)
 
 
 @pytest.mark.parametrize("correction", [-47, 47])

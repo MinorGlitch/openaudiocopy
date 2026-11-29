@@ -157,11 +157,15 @@ def test_displacement_uses_program_audio_and_reaches_the_edge_target() -> None:
         backend.info,
         CacheRule(CacheMethod.DISPLACE, eviction_sectors=SectorCount(2)),
     )
+    backend.transfers.clear()
     block = session.read_edge(
         SectorAddress(-1), SectorCount(1), token, bypass_cache=True
     )
     assert block.fresh and block.acquisition_id is not None
-    # Clearing uses the target's one-sector packet size but still reads both
-    # required program sectors before issuing the separate edge command.
-    assert backend.reads == 3
+    # Clearing reads both required program sectors before the separate edge
+    # command. How many commands that takes is the planner's choice.
+    *clearing, target = backend.transfers
+    assert target == (-1, 1)
+    assert sum(count for _, count in clearing) == 2
+    assert all(start >= 0 and start + count <= 8 for start, count in clearing)
     assert backend.edge_reads == [(-1, 1)]

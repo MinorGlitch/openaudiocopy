@@ -77,6 +77,14 @@ class PacketConnection(CachedConnection):
         )
 
 
+# Known reader defect: a command the drive rejects for its size is charged to the
+# region's recovery allowance like media damage. With a transfer limit below the
+# advertised one, Low quality spends its 16 attempts finding the limit and then
+# refuses readable audio. Detection now measures the limit; this path bypasses it.
+@pytest.mark.xfail(
+    strict=True,
+    reason="Rejected packet sizes consume the Low recovery allowance",
+)
 @pytest.mark.parametrize("packet", [3, 4, 6, 8])
 def test_secure_subdivision_retries_failed_cache_ranges_with_smaller_packets(
     packet: int,

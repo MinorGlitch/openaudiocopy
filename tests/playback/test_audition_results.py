@@ -35,8 +35,8 @@ def test_reread_regions_from_a_completed_copy_are_playable(
     drive = demonstration_drive(
         read_latency=0,
         faults=(
-            # Two boundary sectors take three reads each before this payload.
-            ReadFault(7, FaultKind.CORRUPT, corrupt_frames=(3000,), disc_relative=True),
+            # Four boundary reads of the first sectors precede this payload.
+            ReadFault(5, FaultKind.CORRUPT, corrupt_frames=(3000,), disc_relative=True),
         ),
     )
     plan = make_plan(

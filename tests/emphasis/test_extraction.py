@@ -15,7 +15,7 @@ from openaudiocopy.core.pcm.emphasis import EmphasisProcessor
 from openaudiocopy.core.planning.plan import make_plan
 from openaudiocopy.encoding.planning import extraction_encoding
 from openaudiocopy.encoding.queue import EncodingQueue
-from openaudiocopy.outputs.logfile import read_report
+from openaudiocopy.outputs.report import result_text
 
 
 def test_original_and_corrected_image_share_read_checksums(tmp_path: Path) -> None:
@@ -63,10 +63,11 @@ def test_original_and_corrected_image_share_read_checksums(tmp_path: Path) -> No
         assert (
             archive.validation is not None and not archive.validation.deemphasis_applied
         )
+        # A bare job reports the log path; the application layer publishes it.
         assert result.log_path is not None
         assert (
             "Test/Copy CRCs and database verification describe the original audio"
-            in read_report(result.log_path)
+            in result_text(result)
         )
         assert (
             "FLAGS PRE"
