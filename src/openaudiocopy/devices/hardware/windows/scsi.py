@@ -9,6 +9,7 @@ import ctypes
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 
+from ..scsi_sense import command_error
 from .kernel import KernelCalls
 
 SCSI_PASS_THROUGH = 0x4D004
@@ -32,27 +33,6 @@ class ScsiPassThrough(ctypes.Structure):
         ("sense_offset", ctypes.c_uint32),
         ("command", ctypes.c_uint8 * 16),
     ]
-
-
-def _command_error(sense: bytes) -> DeviceError:
-    response = sense[0] & 0x7F if sense else 0
-    if response in (0x70, 0x71) and len(sense) >= 14:
-        key, asc, ascq = sense[2] & 15, sense[12], sense[13]
-    elif response in (0x72, 0x73) and len(sense) >= 4:
-        key, asc, ascq = sense[1] & 15, sense[2], sense[3]
-    else:
-        return DeviceError(
-            DeviceErrorCode.READ_FAILED, "SCSI command failed without usable sense data"
-        )
-    if asc == 0x3A:
-        code = DeviceErrorCode.NO_MEDIA
-    elif key == 6:
-        code = DeviceErrorCode.MEDIA_CHANGED
-    elif key == 5:
-        code = DeviceErrorCode.UNSUPPORTED
-    else:
-        code = DeviceErrorCode.READ_FAILED
-    return DeviceError(code, f"SCSI sense {key:02x}/{asc:02x}/{ascq:02x}")
 
 
 class ScsiTransport:
@@ -124,7 +104,7 @@ class ScsiTransport:
             sense = response[
                 result.sense_offset : result.sense_offset + result.sense_length
             ]
-            raise _command_error(sense)
+            raise command_error(sense)
         if result.data_length and result.data_offset + result.data_length > len(
             response
         ):

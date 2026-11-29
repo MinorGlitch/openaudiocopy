@@ -18,6 +18,7 @@ class DeviceErrorCode(StrEnum):
     DISCONNECTED = "drive_disconnected"
     PERMISSION_DENIED = "drive_permission_denied"
     TIMEOUT = "drive_timeout"
+    STALLED = "drive_read_stalled"
     INVALID_RESPONSE = "invalid_device_response"
     CLOSED = "session_closed"
     MEDIA_CHANGED = "media_changed"

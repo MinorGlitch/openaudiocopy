@@ -16,6 +16,7 @@ from ..mmc_metadata import (
     read_cd_text,
 )
 from ..mmc_speed import read_speed, set_speed
+from ..scsi_sense import sense_failure, sense_fields
 from ..toc import MAX_TOC_BYTES, decode_toc
 
 COMMAND_TIMEOUT_MS = 10_000
@@ -72,24 +73,17 @@ def _io_error_code(code: int | None) -> DeviceErrorCode:
     }.get(code, DeviceErrorCode.READ_FAILED)
 
 
-def _sense_fields(sense: bytes) -> tuple[int, int, int] | None:
-    response = sense[0] & 0x7F if sense else 0
-    if response in (0x70, 0x71) and len(sense) >= 14:
-        return sense[2] & 0x0F, sense[12], sense[13]
-    if response in (0x72, 0x73) and len(sense) >= 4:
-        return sense[1] & 0x0F, sense[2], sense[3]
-    return None
-
-
 def _sense_error(fields: tuple[int, int, int] | None) -> DeviceErrorCode:
     if fields is None:
         return DeviceErrorCode.READ_FAILED
 
-    key, asc, _ = fields
+    key, asc, ascq = fields
     if key == 6 or (key == 2 and asc == 0x3A):
         return DeviceErrorCode.MEDIA_CHANGED
     if key == 5:
         return DeviceErrorCode.UNSUPPORTED
+    if (asc, ascq) == (0x3E, 0x02):
+        return DeviceErrorCode.TIMEOUT
     return DeviceErrorCode.READ_FAILED
 
 
@@ -117,7 +111,7 @@ def _completion_error(reply: CommandReply) -> DeviceError | None:
         else:
             code = DeviceErrorCode.READ_FAILED
     elif service == 2 and status == 2:
-        fields = _sense_fields(sense)
+        fields = sense_fields(sense)
         code = _sense_error(fields)
         if fields is not None:
             key, asc, ascq = fields
@@ -127,6 +121,7 @@ def _completion_error(reply: CommandReply) -> DeviceError | None:
             if len(sense) > 32:
                 raw += " ..."
             detail += f", unrecognized sense: {raw}"
+        return sense_failure(sense, fields, code, detail)
     elif service == 2 and status in (8, 0x18, 0x28):
         code = DeviceErrorCode.BUSY
     elif service == 0:

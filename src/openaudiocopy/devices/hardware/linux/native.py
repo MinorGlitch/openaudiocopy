@@ -22,11 +22,13 @@ from ..mmc_metadata import (
 )
 from ..mmc_position import position_samples
 from ..mmc_speed import read_speed, set_speed
+from ..scsi_sense import command_error
 from ..toc import MAX_TOC_BYTES
 from .discovery import LinuxDevice
 from .limits import transfer_limit
 
 SG_IO = 0x2285
+SELECT_SPEED = 0x5322
 DRIVE_STATUS = 0x5326
 TIMED_MEDIA_CHANGE = 0x5396
 GET_DISK_SEQUENCE = 0x80081280
@@ -92,28 +94,6 @@ def device_error(error: OSError) -> DeviceError:
         110: DeviceErrorCode.TIMEOUT,
     }.get(error.errno or 0, DeviceErrorCode.READ_FAILED)
     return DeviceError(code, f"Linux optical I/O failed: {error.strerror or error}")
-
-
-def _scsi_error(sense: bytes) -> DeviceError:
-    response = sense[0] & 0x7F if sense else 0
-    if response in (0x70, 0x71) and len(sense) >= 14:
-        key, asc, ascq = sense[2] & 0xF, sense[12], sense[13]
-    elif response in (0x72, 0x73) and len(sense) >= 4:
-        key, asc, ascq = sense[1] & 0xF, sense[2], sense[3]
-    else:
-        return DeviceError(
-            DeviceErrorCode.READ_FAILED, "SCSI command failed without usable sense data"
-        )
-
-    if asc == 0x3A:
-        code = DeviceErrorCode.NO_MEDIA
-    elif key == 6:
-        code = DeviceErrorCode.MEDIA_CHANGED
-    elif key == 5:
-        code = DeviceErrorCode.UNSUPPORTED
-    else:
-        code = DeviceErrorCode.READ_FAILED
-    return DeviceError(code, f"SCSI sense {key:02x}/{asc:02x}/{ascq:02x}")
 
 
 class NativeCd:
@@ -287,7 +267,7 @@ class NativeCd:
             )
             raise DeviceError(code, f"SCSI host status {result.host_status}")
         if result.status or result.driver_status or result.info & 1:
-            raise _scsi_error(sense.raw[: result.sense_length])
+            raise command_error(sense.raw[: result.sense_length])
 
         return ctypes.string_at(address, capacity - result.residual)
 
@@ -307,7 +287,15 @@ class NativeCd:
         )
 
     def set_read_speed(self, kbps: int | None, cancel: CancellationToken) -> None:
-        set_speed(self._read_command, kbps, cancel)
+        try:
+            set_speed(self._read_command, kbps, cancel)
+        except DeviceError as error:
+            if error.code != DeviceErrorCode.PERMISSION_DENIED:
+                raise
+            # The read-only SG_IO handle can reject SET CD SPEED. Linux also
+            # exposes this operation directly in integral multiples of 177 kB/s.
+            multiplier = 0 if kbps is None else max(1, (kbps + 88) // 177)
+            self._invoke(SELECT_SPEED, multiplier, cancel)
 
     def toc(self, cancel: CancellationToken) -> bytes:
         command = bytearray(10)

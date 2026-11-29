@@ -188,3 +188,22 @@ def test_segment_limit_does_not_merge_discontinuous_page_tails(
         (queue / field).write_text(str(value))
     # A 4096-byte page needs two segments; the following page needs a third.
     assert limits.transfer_limit(tmp_path) == 4096
+
+
+@pytest.mark.parametrize(("rate", "multiplier"), [(None, 0), (1765, 10), (1, 1)])
+def test_read_only_speed_selection_uses_cdrom_ioctl_when_sg_io_is_denied(
+    rate: int | None, multiplier: int
+) -> None:
+    calls = []
+
+    def ioctl(_fd: int, command: int, payload: int | bytearray) -> int:
+        calls.append(command)
+        if command == SG_IO:
+            raise PermissionError(1, "SG_IO opcode denied")
+        assert command == 0x5322 and payload == multiplier
+        return 0
+
+    NativeCd(42, ioctl, max_transfer_bytes=2352).set_read_speed(
+        rate, CancellationToken()
+    )
+    assert calls == [SG_IO, 0x5322]
