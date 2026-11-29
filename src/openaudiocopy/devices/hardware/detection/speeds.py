@@ -11,7 +11,7 @@ from openaudiocopy.core.models.drive_speed import SpeedReason
 from openaudiocopy.core.models.units import SectorCount
 
 from ..capabilities import MAX_DISPLACEMENT_SECTORS
-from .cache import detect_cache, validate_cache_rule
+from .cache import detect_cache, fit_cache_packet, validate_cache_rule
 from .io import InconclusiveDetection, Samples
 from .model import CacheDetection, Finding, Outcome
 
@@ -123,6 +123,20 @@ def validate_cache_speeds(
             # A larger window changes its physical placement too. Only replace
             # the working rule after the exact new window passes at every rate.
             candidate = rule
+            fitted = fit_cache_packet(samples, rule, c2=c2)
+            if fitted.max_read_sectors < rule.max_read_sectors:
+                for previous in (*tested, rate):
+                    select(previous)
+                    observations = validate_cache_rule(samples, fitted, c2=c2)
+                    if observations is None:
+                        break
+                    validation_observations += observations
+                else:
+                    rule = fitted
+                    tested.append(rate)
+                    continue
+                candidate = fitted
+
             for _ in range(3):
                 if candidate.eviction_sectors >= MAX_DISPLACEMENT_SECTORS:
                     raise InconclusiveDetection(

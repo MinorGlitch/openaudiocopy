@@ -15,6 +15,12 @@ from .capabilities import CacheMethod, CacheRule
 CACHE_HISTORY_LIMIT = 64
 
 
+class CacheRetry(StrEnum):
+    SMALLER_PACKET = "smaller packet"
+    DISTANT_WINDOW = "distant window"
+    DEFERRED_MEDIUM_ERROR = "deferred medium error"
+
+
 class CacheDirection(StrEnum):
     BEFORE = "before"
     AFTER = "after"
@@ -143,7 +149,9 @@ class CachePlanner:
     """
 
     def __init__(self) -> None:
-        self._failures: deque[SectorRead] = deque(maxlen=CACHE_HISTORY_LIMIT)
+        self._failures: deque[tuple[SectorRead, CacheRetry]] = deque(
+            maxlen=CACHE_HISTORY_LIMIT
+        )
         self._readable: tuple[SectorRead, ...] = ()
         self._costs: tuple[_ReadCost, ...] = ()
         self._entry_seconds: float | None = None
@@ -151,7 +159,7 @@ class CachePlanner:
 
     @property
     def failures(self) -> tuple[SectorRead, ...]:
-        return tuple(self._failures)
+        return tuple(read for read, _ in self._failures)
 
     @property
     def readable_ranges(self) -> tuple[SectorRead, ...]:
@@ -286,11 +294,25 @@ class CachePlanner:
                 )
         return tuple(sorted(windows, key=lambda window: window.start))
 
-    def failed(self, read: SectorRead) -> None:
+    def failed(
+        self, read: SectorRead, *, retry: CacheRetry = CacheRetry.SMALLER_PACKET
+    ) -> None:
         self._exclude_costs(read)
         self._bound_costs()
-        self._failures.append(read)
+        self._failures.append((read, retry))
         self._readable = _subtract(self._readable, (read,))[:CACHE_HISTORY_LIMIT]
+
+    def _local_retries_failed(self, window: SectorRead) -> bool:
+        packet_sizes = set()
+        for failed, retry in self._failures:
+            if window.overlaps(failed):
+                if retry == CacheRetry.DISTANT_WINDOW:
+                    return True
+                if retry == CacheRetry.DEFERRED_MEDIUM_ERROR and window.contains(
+                    failed
+                ):
+                    packet_sizes.add(failed.count)
+        return len(packet_sizes) >= 2
 
     def completed(
         self, window: SectorRead, timings: tuple[CacheReadTiming, ...]
@@ -384,6 +406,22 @@ class CachePlanner:
                     packet = min(packet, max(1, failed.count // 2))
             plans.append((window, packet))
 
+        if not known and all(self._local_retries_failed(window) for window in nearest):
+            # Both local choices can lie in the same damaged passage on a cold
+            # start. Try a distant window before spending the region's remaining
+            # attempts shrinking transfers there. Keep the reduced packet size
+            # in case the failures reflect a transfer limit rather than location.
+            packet = max(size for _, size in plans)
+            for region in sorted(audio_regions(layout), key=lambda r: -r.count):
+                last = region.end - rule.eviction_sectors
+                if last < region.start:
+                    continue
+                for start in ((region.start + last) // 2, region.start, last):
+                    distant = SectorRead(SectorAddress(start), rule.eviction_sectors)
+                    if distant in _nearest_windows(
+                        (distant,), target, rule, direction
+                    ) and not any(distant.overlaps(failed) for failed in failures):
+                        return self._plan_window(distant, packet, False)
         window, packet = min(
             plans,
             key=lambda plan: (
@@ -417,6 +455,16 @@ class CachePlanner:
                 estimate, _, _, window = min(alternatives)
                 packet = maximum
 
+        known_readable = any(region.contains(window) for region in self._readable)
+        return self._plan_window(window, packet, known_readable, estimate)
+
+    @staticmethod
+    def _plan_window(
+        window: SectorRead,
+        packet: int,
+        known_readable: bool,
+        estimate: float | None = None,
+    ) -> CachePlan:
         reads = tuple(
             SectorRead(
                 SectorAddress(position), SectorCount(min(packet, window.end - position))
@@ -426,6 +474,6 @@ class CachePlanner:
         return CachePlan(
             window=window,
             reads=reads,
-            known_readable=any(region.contains(window) for region in self._readable),
+            known_readable=known_readable,
             estimated_seconds=estimate,
         )

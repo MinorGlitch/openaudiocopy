@@ -21,7 +21,8 @@ def _same_placement(reference: bytes, candidate: bytes) -> bool:
             # omission/repetition, even when outer anchors still line up.
             return False
     matches = 0
-    for offset in (512, len(reference) // 2, len(reference) - 1024):
+    last = max(len(reference) - 1024, len(reference) // 2 + 256)
+    for offset in (512, len(reference) // 2, last):
         anchor = reference[offset : offset + 256]
         if reference.find(anchor) != offset or reference.find(anchor, offset + 1) >= 0:
             continue
@@ -55,11 +56,12 @@ def detect_reliability(
         return unknown(
             "C2 reliability needs independent reads in both PCM and C2 formats"
         )
+    count = min(4, samples.maximum, plain.max_read_sectors, c2.max_read_sectors)
     differences = 0
     regions_with_errors = 0
     for target in audio_targets(samples):
         # This reference does not use C2 flags to decide which values are correct.
-        refs = [samples.independent(target, 4, plain).pcm for _ in range(5)]
+        refs = [samples.independent(target, count, plain).pcm for _ in range(5)]
         expected = bytearray()
         for offset in range(0, len(refs[0]), 4):
             value, votes = Counter(
@@ -74,7 +76,7 @@ def detect_reliability(
             continue
         region_errors = 0
         for _ in range(5):
-            observed = samples.independent(target, 4, c2, c2=True)
+            observed = samples.independent(target, count, c2, c2=True)
             assert observed.flags is not None
             if not _same_placement(bytes(expected), observed.pcm):
                 return unknown(

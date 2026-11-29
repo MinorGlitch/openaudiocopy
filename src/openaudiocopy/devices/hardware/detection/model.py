@@ -6,7 +6,7 @@ from enum import StrEnum
 
 from ..capabilities import CacheMethod, CacheRule, HardwareIdentity
 
-DETECTOR_VERSION = 1
+DETECTOR_VERSION = 2
 
 
 @dataclass(frozen=True, slots=True)

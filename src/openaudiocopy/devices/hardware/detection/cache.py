@@ -7,7 +7,7 @@ from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
 from ..cache import CacheDirection, CachePlanner, SectorRead, audio_regions
 from ..capabilities import CacheMethod, CacheRule
-from .io import InconclusiveDetection, Samples
+from .io import InconclusiveDetection, Samples, UnreadableProbe
 from .model import CacheDetection, Finding, Outcome, unknown
 
 # Seek-latency discrimination follows the experiment described by cdparanoia.
@@ -19,6 +19,62 @@ MIN_SEEK_SECONDS = 0.006
 class CacheTrial:
     target: int
     direction: CacheDirection
+
+
+def _packet_readable(
+    samples: Samples,
+    targets: tuple[int, ...],
+    region: SectorRead,
+    count: int,
+    *,
+    c2: bool,
+) -> bool:
+    """Require a completed target and clearing packet in two distinct zones."""
+    if not 1 <= count <= min(samples.maximum, region.count // 3):
+        return False
+    successes = 0
+    for target in targets:
+        start = min(target, region.end - count)
+        try:
+            samples.read(start, count)
+            if c2:
+                samples.read(start, count, c2=True)
+        except UnreadableProbe:
+            continue
+        except DeviceError as error:
+            if error.code != DeviceErrorCode.UNSUPPORTED:
+                raise
+            # Some adapters reject a transfer length as an illegal request.
+            return False
+        successes += 1
+        if successes == 2:
+            return True
+    return False
+
+
+def _packet_limit(
+    samples: Samples,
+    targets: tuple[int, ...],
+    region: SectorRead,
+    *,
+    c2: bool,
+    ceiling: int = 64,
+) -> SectorCount:
+    # A transport can advertise a larger limit than its native commands deliver.
+    # Select a demonstrated size; failures at damaged positions are not proof
+    # that every larger request will fail elsewhere on the disc.
+    maximum = min(samples.maximum, region.count // 3, ceiling, 64)
+    good, bad = 0, maximum + 1
+    count = maximum
+    while good + 1 < bad:
+        if _packet_readable(samples, targets, region, count, c2=c2):
+            good = count
+        else:
+            bad = count
+        count = (good + bad) // 2
+    if not good:
+        raise UnreadableProbe("No usable read packet in two disc zones")
+    return SectorCount(good)
 
 
 def _trials(
@@ -104,8 +160,8 @@ def _resident_window_trials(
         for resident in (1, rule.eviction_sectors // 2, rule.eviction_sectors - 1):
             samples.displace(target, 1, reset, direction=trial.direction)
             end = start + resident
-            for position in range(start, end, samples.maximum):
-                samples.read(position, min(samples.maximum, end - position))
+            for position in range(start, end, rule.max_read_sectors):
+                samples.read(position, min(rule.max_read_sectors, end - position))
             acquired = samples.read(target, c2=c2)
             if acquired.seconds < thresholds[trial]:
                 return False
@@ -162,6 +218,13 @@ def detect_cache(
         )
 
     targets = samples.probe_targets(c2=c2)
+    packet = _packet_limit(
+        samples,
+        targets,
+        region,
+        c2=c2,
+        ceiling=minimum.max_read_sectors if minimum else 64,
+    )
     candidates = sorted(
         {min(size, maximum) for size in (16, 64, 256, 1024, 4096, 8192)}
     )
@@ -185,7 +248,7 @@ def detect_cache(
                     method=CacheMethod.DISPLACE,
                     eviction_sectors=SectorCount(extent),
                     read_ahead_sectors=SectorCount(ahead),
-                    max_read_sectors=samples.maximum,
+                    max_read_sectors=packet,
                 )
                 reset = replace(
                     rule, eviction_sectors=SectorCount(min(4 * extent, maximum))
@@ -245,6 +308,19 @@ def detect_cache(
     )
 
 
+def fit_cache_packet(samples: Samples, rule: CacheRule, *, c2: bool) -> CacheRule:
+    """Keep the eviction geometry while fitting a new speed's transfer limit."""
+    region = max(audio_regions(samples.session.layout), key=lambda item: item.count)
+    count = _packet_limit(
+        samples,
+        samples.probe_targets(c2=c2),
+        region,
+        c2=c2,
+        ceiling=rule.max_read_sectors,
+    )
+    return replace(rule, max_read_sectors=count)
+
+
 def validate_cache_rule(
     samples: Samples, rule: CacheRule, *, c2: bool = False
 ) -> int | None:
@@ -254,6 +330,8 @@ def validate_cache_rule(
     if rule.eviction_sectors > maximum:
         return None
     targets = samples.probe_targets(c2=c2)
+    if not _packet_readable(samples, targets, region, rule.max_read_sectors, c2=c2):
+        return None
     reset = replace(
         rule, eviction_sectors=SectorCount(min(2 * rule.eviction_sectors, maximum))
     )

@@ -17,9 +17,10 @@ from openaudiocopy.core.models.disc import DiscLayout
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
 from .audio import decode_audio
-from .cache import CachePlanner, CacheReadTiming, SectorRead
+from .cache import CachePlanner, CacheReadTiming, CacheRetry, SectorRead
 from .capabilities import CacheMethod, CacheRule
 from .interfaces import AudioTransfer, EdgeConnection, HardwareConnection
+from .scsi_sense import DeferredReadError, UnrecoveredReadError
 
 logger = logging.getLogger(__name__)
 
@@ -186,6 +187,7 @@ def displace(
     timings = []
     for read in plan.reads:
         cancel.check()
+        transfer_finished = False
         try:
             began = clock()
             transfer = read_transfer(
@@ -198,6 +200,7 @@ def displace(
                 edge=False,
                 purpose="cache",
             )
+            transfer_finished = True
             elapsed = clock() - began
             check_media(cancel)
             decode_audio(transfer, read.count, c2=False)
@@ -220,7 +223,15 @@ def displace(
                 DeviceErrorCode.READ_FAILED,
                 DeviceErrorCode.TIMEOUT,
             ):
-                cache_planner.failed(read)
+                retry = CacheRetry.SMALLER_PACKET
+                if not transfer_finished:
+                    if error.code == DeviceErrorCode.TIMEOUT or isinstance(
+                        error, UnrecoveredReadError
+                    ):
+                        retry = CacheRetry.DISTANT_WINDOW
+                    elif isinstance(error, DeferredReadError):
+                        retry = CacheRetry.DEFERRED_MEDIUM_ERROR
+                cache_planner.failed(read, retry=retry)
                 raise CachePreparationError(error, read.start, read.count) from error
             # This attempt failed. A later attempt must clear a complete window;
             # no successful prefix of this sequence establishes freshness.

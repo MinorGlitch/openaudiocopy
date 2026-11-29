@@ -135,7 +135,14 @@ def detect(
                 )
             session.check_media(cancel)
         finally:
+            changes_before_restore = len(control.changes)
             restored = control.restore()
+        if not speeds.automatic and len(control.changes) != changes_before_restore:
+            # A cleanup command after the measurements may have changed the
+            # only mode tested, even if it timed out or could not be confirmed.
+            reason = "Speed restoration may have changed the mode used for cache tests"
+            cache = CacheDetection(unknown(reason))
+            c2_cache = CacheDetection(unknown(reason))
         if not restored:
             cache = replace(
                 cache,

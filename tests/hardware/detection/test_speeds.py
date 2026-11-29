@@ -454,3 +454,33 @@ def test_failed_expansion_keeps_only_the_exact_previously_checked_rule(
         assert result.cache.rule.tested_speeds == (None, 1408)
         assert "did not pass" in result.cache.caching.reason
     assert backend.speed_requests[-1] is None
+
+
+@pytest.mark.parametrize("restore_fails", [False, True])
+def test_current_mode_rule_is_withheld_if_cleanup_can_change_the_speed(
+    monkeypatch: pytest.MonkeyPatch, restore_fails: bool
+) -> None:
+    backend = RateBackend()
+    backend.rate = 704
+    original = RateConnection.set_read_speed
+    requests = []
+
+    def set_speed(
+        self: RateConnection, request: int | None, cancel: CancellationToken
+    ) -> None:
+        requests.append(request)
+        if len(requests) == 1:
+            raise DeviceError(DeviceErrorCode.READ_FAILED, "Command outcome unknown")
+        original(self, request, cancel)
+        if restore_fails:
+            raise DeviceError(DeviceErrorCode.TIMEOUT, "No completion response")
+
+    monkeypatch.setattr(RateConnection, "set_read_speed", set_speed)
+    token = CancellationToken()
+    drive = HardwareService(backend).load(backend.info.identifier, token)
+    result = detect(drive, token, clock=backend.clock)
+
+    assert requests == [None, None]
+    assert result.cache.rule is None
+    assert result.c2_cache.rule is None
+    assert not configure(drive, DriveRecord(result)).info.supports_fresh_reads

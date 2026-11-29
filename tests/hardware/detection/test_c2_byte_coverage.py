@@ -24,6 +24,8 @@ def test_reliability_requires_warning_on_the_differing_byte(
     pcm = random.Random(190815).randbytes(4 * 2352)
 
     class Samples:
+        maximum = 4
+
         def independent(
             self,
             target: SectorAddress,

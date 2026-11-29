@@ -1,11 +1,13 @@
 """Unreadable cache-clearing audio must not permanently block a healthy target."""
 
 from pathlib import Path
+from time import monotonic
 
 import pytest
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import (
+    CachePreparationError,
     DeviceError,
     DeviceErrorCode,
     GroupReadSession,
@@ -22,8 +24,11 @@ from openaudiocopy.demo.audio import AlbumPcm
 from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.demo.workspace import open_workspace
 from openaudiocopy.devices.hardware import HardwareService
+from openaudiocopy.devices.hardware.acquisition import displace
+from openaudiocopy.devices.hardware.cache import CachePlanner, CacheRetry, SectorRead
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
+from openaudiocopy.devices.hardware.scsi_sense import command_error
 
 from .cache_fakes import CachedBackend, CachedConnection
 
@@ -141,3 +146,118 @@ def test_virtual_unreadable_displacement_does_not_block_neighboring_audio(
         )
         assert result.fresh and result.acquisition_id == 1
         assert result.pcm == expected
+
+
+@pytest.mark.parametrize(
+    ("failure", "attempts"),
+    [
+        (DeviceError(DeviceErrorCode.TIMEOUT, "Displacement timed out"), 2),
+        (command_error(bytes.fromhex("7000030000000006000000001105")), 2),
+        (command_error(bytes.fromhex("7203110000000000")), 2),
+        (command_error(bytes.fromhex("710003000000000a00000000110500000000")), 4),
+        (command_error(bytes.fromhex("7303110600000000")), 4),
+    ],
+)
+def test_cold_cache_relocates_after_both_local_windows_fail(
+    monkeypatch: pytest.MonkeyPatch,
+    failure: DeviceError,
+    attempts: int,
+) -> None:
+    backend = CachedBackend(capacity=4, read_ahead=2)
+    backend.corrupt_first.add(20)
+    token = CancellationToken()
+    drive = HardwareService(backend).load(backend.info.identifier, token)
+    drive = drive.with_cache_rule(backend.cache_rule())
+    read_audio = CachedConnection.read_audio
+
+    def damaged(
+        connection: CachedConnection,
+        start: SectorAddress,
+        count: SectorCount,
+        cancel: CancellationToken,
+        *,
+        bypass_cache: bool,
+        c2: bool,
+    ) -> AudioTransfer:
+        if start != 20 and start >= 11 and start + count <= 32:
+            raise failure
+        return read_audio(
+            connection, start, count, cancel, bypass_cache=bypass_cache, c2=c2
+        )
+
+    monkeypatch.setattr(CachedConnection, "read_audio", damaged)
+    expected = backend.raw[20 * 2352 : 21 * 2352]
+    with drive.open(drive.layout.media_id) as session:
+        start, count = SectorAddress(20), SectorCount(1)
+        assert session.read(start, count, token).pcm != expected
+        failed = []
+        for _ in range(attempts):
+            with pytest.raises(CachePreparationError) as error:
+                session.read(start, count, token, bypass_cache=True)
+            assert error.value.code == failure.code
+            failed.append(error.value.start)
+        assert min(failed) < start < max(failed)
+        assert backend.physical_reads[start] == 1
+
+        result = session.read(start, count, token, bypass_cache=True)
+
+    assert result.fresh and result.acquisition_id == 1 and result.pcm == expected
+    assert backend.physical_reads[start] == 2
+    eviction = backend.log[1:-1]
+    assert len(eviction) == attempts
+    first = eviction[0][0]
+    size = 4 // attempts
+    assert eviction == [(first + i * size, size) for i in range(attempts)]
+    assert first + 4 <= 11 or first >= 32
+
+
+def test_post_transfer_media_failures_do_not_trigger_distant_window() -> None:
+    backend = CachedBackend(capacity=8, read_ahead=2)
+    token = CancellationToken()
+    drive = HardwareService(backend).load(backend.info.identifier, token)
+    rule = backend.cache_rule()
+    planner = CachePlanner()
+    target = SectorRead(SectorAddress(20), SectorCount(1))
+    connection = CachedConnection(backend)
+
+    def media_failure(cancel: CancellationToken) -> None:
+        cancel.check()
+        raise command_error(bytes.fromhex("710003000000000a00000000110500000000"))
+
+    for _ in range(4):
+        with pytest.raises(CachePreparationError):
+            displace(
+                connection,
+                drive.layout,
+                rule,
+                target,
+                token,
+                media_failure,
+                cache_planner=planner,
+                clock=monotonic,
+            )
+
+    plan = planner.plan(drive.layout, target, rule, backend.info.max_read_sectors)
+    assert [size for _, size in backend.log] == [8, 8, 4, 4]
+    assert plan.window is not None and plan.window.start in (10, 23)
+    assert plan.reads[0].count == 2
+    assert planner.readable_ranges == ()
+
+
+def test_deferred_reads_crossing_new_target_do_not_exhaust_both_windows() -> None:
+    backend = CachedBackend(capacity=8)
+    drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
+    planner = CachePlanner()
+    for start, size in [(18, 8), (9, 8), (18, 4)]:
+        planner.failed(
+            SectorRead(SectorAddress(start), SectorCount(size)),
+            retry=CacheRetry.DEFERRED_MEDIUM_ERROR,
+        )
+
+    plan = planner.plan(
+        drive.layout,
+        SectorRead(SectorAddress(20), SectorCount(1)),
+        backend.cache_rule(),
+        backend.info.max_read_sectors,
+    )
+    assert plan.window is not None and plan.window.start in (12, 21)

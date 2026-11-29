@@ -8,7 +8,7 @@ from .model import Finding, Outcome, unknown
 
 def audio_targets(samples: Samples) -> tuple[int, ...]:
     region = max(audio_regions(samples.session.layout), key=lambda item: item.count)
-    if region.count < 16 or samples.maximum < 4:
+    if region.count < 16:
         return ()
     # Intro silence and end fades are poor alignment anchors. Probe inside the
     # audio region; cache timing deliberately tests its edges separately.
@@ -19,6 +19,10 @@ def detect_stream(samples: Samples, rule: CacheRule | None) -> Finding:
     if rule is None:
         return unknown(
             "Independent acquisitions could not be established for stream detection"
+        )
+    if min(samples.maximum, rule.max_read_sectors) < 4:
+        return unknown(
+            "The measured transfer limit cannot fit the guarded overlap test"
         )
     comparisons = 0
     for target in audio_targets(samples):

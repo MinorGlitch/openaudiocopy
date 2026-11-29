@@ -192,7 +192,7 @@ def test_failed_atomic_save_preserves_previous_record(
 def test_invalid_or_stale_records_cannot_enable_features(mutation: str) -> None:
     data = encode(record_for(CachedBackend()))
     if mutation == "version":
-        data = data.replace(b"version = 1", b"version = 2")
+        data = data.replace(b"version = 2", b"version = 1")
     elif mutation == "extra":
         data += b"\n[extra]\nx = y\n"
     elif mutation == "bound":
