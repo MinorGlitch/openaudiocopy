@@ -5,6 +5,7 @@ import json
 import sqlite3
 from collections import OrderedDict, deque
 from dataclasses import dataclass, replace
+from operator import is_
 from pathlib import Path
 from threading import RLock
 
@@ -40,6 +41,13 @@ class SourceSequence:
     records: frozenset[str]
 
 
+@dataclass(frozen=True, slots=True)
+class SavedAttemptReport:
+    result: JobResult
+    digest: str
+    references: frozenset[str]
+
+
 def _compact_result(result: JobResult | None) -> JobResult | None:
     if result is None or result.saved_audio is None:
         return result
@@ -58,6 +66,8 @@ class ExtractionStore:
             OrderedDict()
         )
         self._source_sequences: deque[SourceSequence] = deque(maxlen=8)
+        self._attempt_reports: dict[int, SavedAttemptReport] = {}
+        self._report_location: tuple[str, Path] | None = None
         self._stored_sources: dict[str, set[str]] = {}
         self._lease = FileLock(path.with_suffix(".lock"))
         try:
@@ -79,6 +89,7 @@ class ExtractionStore:
             except BaseException:
                 self._audio.pop(task.identifier, None)
                 self._assets.clear()
+                self._attempt_reports.clear()
                 self._source_records.clear()
                 self._source_sequences.clear()
                 self._stored_sources.pop(task.identifier, None)
@@ -137,13 +148,7 @@ class ExtractionStore:
                     )
                 }
             used: set[str] = set()
-            record = _CODEC.encode(
-                task,
-                save_asset=self._save_asset,
-                save_records=lambda values: self._save_records(
-                    task.identifier, values, stored, used
-                ),
-            )
+            record = self._encode_checkpoint(task, stored, used)
             self._db.execute(
                 "INSERT OR REPLACE INTO extractions VALUES (?, ?, ?)",
                 (task.identifier, task.status.value, record),
@@ -153,6 +158,75 @@ class ExtractionStore:
                 ((task.identifier, "Source:" + digest) for digest in stored - used),
             )
             self._stored_sources[task.identifier] = used
+
+    def _encode_checkpoint(
+        self, task: ExtractionTask, stored: set[str], used: set[str]
+    ) -> str:
+        # Keep only the immutable earlier reports referenced by this checkpoint.
+        # Relative report paths are encoded against the current working directory.
+        reports: dict[int, SavedAttemptReport] = {}
+        try:
+            location = task.identifier, Path.cwd()
+        except OSError:
+            location = None
+        previous_reports = (
+            self._attempt_reports
+            if location is not None and location == self._report_location
+            else {}
+        )
+
+        def encode_attempt(value: JobResult) -> SavedAttemptReport:
+            nested: set[str] = set()
+            encoded = _CODEC.encode(
+                value,
+                save_asset=self._save_asset,
+                save_records=lambda parts: save_records(parts, nested),
+            ).encode("utf-8")
+            digest = hashlib.sha256(encoded).hexdigest()
+            self._save_source(task.identifier, digest, encoded, stored)
+            nested.add(digest)
+            return SavedAttemptReport(value, digest, frozenset(nested))
+
+        def save_records(
+            values: tuple[object, ...], references: set[str]
+        ) -> str | None:
+            # The final catalog keeps its reports inline and releases temporary
+            # checkpoint rows. Referenced reconstruction evidence is still retained.
+            if (
+                not values
+                or type(values[0]) is not JobResult
+                or task.status is TaskStatus.COMPLETE
+            ):
+                return self._save_records(task.identifier, values, stored, references)
+            if not all(type(value) is JobResult for value in values):
+                return None
+
+            items = []
+            for value in values:
+                assert isinstance(value, JobResult)
+                cached = reports.get(id(value)) or previous_reports.get(id(value))
+                if (
+                    cached is None
+                    or cached.result is not value
+                    or not cached.references <= stored
+                ):
+                    cached = encode_attempt(value)
+                reports[id(value)] = cached
+                references.update(cached.references)
+                items.append({"records": cached.digest})
+
+            digest = self._save_references(task.identifier, items, stored)
+            references.add(digest)
+            return digest
+
+        record = _CODEC.encode(
+            task,
+            save_asset=self._save_asset,
+            save_records=lambda values: save_records(values, used),
+        )
+        self._attempt_reports = reports
+        self._report_location = location
+        return record
 
     def _sync_audio(
         self,
@@ -225,15 +299,22 @@ class ExtractionStore:
         used: set[str],
     ) -> str | None:
         """Write source evidence once; checkpoints retain only its hash references."""
-        if not values or not all(
-            isinstance(item, ReconstructedSpan) for item in values
-        ):
+        if not values or not isinstance(values[0], ReconstructedSpan):
             return None
         for previous in self._source_sequences:
-            if values == previous.values and previous.records <= stored:
+            # A new progress report can wrap the same immutable spans in a new
+            # tuple. Comparing rebuilt but distinct spans recursively can walk
+            # every acquisition in several earlier reports at each checkpoint.
+            same_spans = values is previous.values or (
+                len(values) == len(previous.values)
+                and all(map(is_, values, previous.values, strict=True))
+            )
+            if same_spans and previous.records <= stored:
                 used.update(previous.records)
                 return previous.digest
 
+        if not all(isinstance(item, ReconstructedSpan) for item in values):
+            return None
         references = []
         records = set()
         for item in values:
@@ -253,14 +334,20 @@ class ExtractionStore:
             records.add(digest)
             references.append({"records": digest})
 
-        encoded = json.dumps(references, separators=(",", ":")).encode("utf-8")
-        digest = hashlib.sha256(encoded).hexdigest()
-        self._save_source(identifier, digest, encoded, stored)
+        digest = self._save_references(identifier, references, stored)
         records.add(digest)
         used.update(records)
         self._source_sequences.append(
             SourceSequence(values, digest, frozenset(records))
         )
+        return digest
+
+    def _save_references(
+        self, identifier: str, references: list[dict[str, str]], stored: set[str]
+    ) -> str:
+        encoded = json.dumps(references, separators=(",", ":")).encode("utf-8")
+        digest = hashlib.sha256(encoded).hexdigest()
+        self._save_source(identifier, digest, encoded, stored)
         return digest
 
     def _save_source(
@@ -289,7 +376,10 @@ class ExtractionStore:
 
     def _restore(self, identifier: str, text: str) -> ExtractionTask:
         task = _CODEC.decode(
-            text, ExtractionTask, lambda digest: self._load_asset(identifier, digest)
+            text,
+            ExtractionTask,
+            lambda digest: self._load_asset(identifier, digest),
+            shared_record_type=ReconstructedSpan,
         )
         if task.saved is None:
             return task
@@ -355,8 +445,11 @@ class ExtractionStore:
             self._db.execute("DELETE FROM audio_records WHERE job=?", (identifier,))
             self._audio.pop(identifier, None)
             self._stored_sources.pop(identifier, None)
+            if self._report_location and self._report_location[0] == identifier:
+                self._attempt_reports.clear()
 
     def close(self) -> None:
         with self._lock:
+            self._attempt_reports.clear()
             self._db.close()
             self._lease.close()

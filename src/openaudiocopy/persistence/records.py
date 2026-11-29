@@ -94,7 +94,12 @@ class RecordCodec:
         text: str,
         expected: type[T],
         load_asset: Callable[[str], bytes] | None = None,
+        *,
+        shared_record_type: type | None = None,
     ) -> T:
+        """Share verified references to a caller-specified immutable record type."""
+        shared: dict[str, object] = {}
+
         def visit(item: object) -> object:
             if isinstance(item, list):
                 return tuple(visit(part) for part in item)
@@ -112,10 +117,22 @@ class RecordCodec:
                     raise ValueError("Saved artwork changed")
                 return data
             if set(item) == {"records"} and load_asset is not None:
-                data = load_asset(item["records"])
-                if hashlib.sha256(data).hexdigest() != item["records"]:
+                digest = item["records"]
+                if digest in shared:
+                    return shared[digest]
+                data = load_asset(digest)
+                if hashlib.sha256(data).hexdigest() != digest:
                     raise ValueError("Saved records changed")
-                return visit(json.loads(data))
+                value = visit(json.loads(data))
+                if shared_record_type is not None and (
+                    type(value) is shared_record_type
+                    or (
+                        isinstance(value, tuple)
+                        and all(type(part) is shared_record_type for part in value)
+                    )
+                ):
+                    shared[digest] = value
+                return value
             if set(item) == {"record", "fields"}:
                 cls = self.types[item["record"]]
                 require_record_fields(cls, item["fields"])
