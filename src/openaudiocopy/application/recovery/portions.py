@@ -5,7 +5,11 @@ from dataclasses import dataclass, replace
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.extraction.saved_audio import SavedReadBlock, UnresolvedRead
-from openaudiocopy.core.extraction.secure.alignment import Anchor, align_read
+from openaudiocopy.core.extraction.secure.alignment import (
+    Anchor,
+    align_read,
+    displaced_overlap,
+)
 from openaudiocopy.core.extraction.secure.checks import check_recovery
 from openaudiocopy.core.extraction.secure.confirmed import (
     ConfirmedAudio,
@@ -86,6 +90,16 @@ def candidate_portions(
         prior = saved.previous(source, media_id, cancel)
         if prior is None:
             raise ValueError("Candidate read history disappeared")
+        first = max(source.start, wanted.start)
+        end = min(source.end, wanted.end)
+        accepted[first - wanted.start : end - wanted.start] = bytes(end - first)
+        begin_byte = (first - wanted.start) * 4
+        end_byte = (end - wanted.start) * 4
+        output[begin_byte:end_byte] = pcm[begin_byte:end_byte]
+        if prior.split_pending:
+            # Offline refinement cannot settle a split. Its parent comparison
+            # is finished; leave this interval uncertain until child preflight.
+            continue
         confirmed, result = _check_history(
             saved,
             prior,
@@ -99,12 +113,6 @@ def candidate_portions(
         ordering_conflicts.extend(
             _absolute(source, result.agreement.ordering_conflicts)
         )
-        first = max(source.start, wanted.start)
-        end = min(source.end, wanted.end)
-        accepted[first - wanted.start : end - wanted.start] = bytes(end - first)
-        begin_byte = (first - wanted.start) * 4
-        end_byte = (end - wanted.start) * 4
-        output[begin_byte:end_byte] = pcm[begin_byte:end_byte]
         candidate = result.candidate
         if candidate is not None:
             for word in range((first - wanted.start) * 2, (end - wanted.start) * 2):
@@ -178,6 +186,16 @@ def _check_history(
     preceding = saved.accepted(SectorAddress(start // 588), SectorCount(1), cancel)
     if preceding is not None:
         anchor = Anchor(SampleFramePosition(start), preceding)
+    if (
+        not prior.position_disputed
+        and anchor is not None
+        and any(
+            displaced_overlap(block, anchor, cancel) for block in prior.observations
+        )
+    ):
+        prior = replace(prior, position_disputed=True)
+        saved.failed(prior, cancel)
+    align = align or prior.position_disputed
     candidates = [
         candidate
         for block in prior.observations
@@ -196,8 +214,14 @@ def _check_history(
         cancel,
         align_reads=align,
         inherited_reads=prior.inherited_reads,
+        subdivision_reads=prior.subdivision_reads,
+        rejected_originals=prior.rejected_originals,
+        position_disputed=prior.position_disputed,
         prepare_candidate=prepare_candidate,
     )
+    if result.anchor_conflict and not prior.position_disputed:
+        prior = replace(prior, position_disputed=True)
+        saved.failed(prior, CancellationToken())
     # Checkpoint both histories before changing accepted coverage. Synthesized
     # candidates never enter this update or any saved accepted-audio record.
     conflicts = _absolute(source, result.agreement.conflicting_ranges)

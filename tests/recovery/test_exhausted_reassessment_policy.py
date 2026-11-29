@@ -106,6 +106,9 @@ def test_maximum_exhausted_unresolved_history_never_issues_reads(
             required: int = 6,
             inherited_reads: int = 0,
             prepare_candidate: bool = False,
+            subdivision_reads: tuple[int, ...] = (),
+            position_disputed: bool = False,
+            rejected_originals: int = 0,
         ) -> Reconstruction:
             cancel.cancel()
             return check(
@@ -118,6 +121,9 @@ def test_maximum_exhausted_unresolved_history_never_issues_reads(
                 required=required,
                 inherited_reads=inherited_reads,
                 prepare_candidate=prepare_candidate,
+                subdivision_reads=subdivision_reads,
+                position_disputed=position_disputed,
+                rejected_originals=rejected_originals,
             )
 
         token = CancellationToken()

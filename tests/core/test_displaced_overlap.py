@@ -399,3 +399,139 @@ def test_displacement_survives_a_gap_and_resume_into_constant_audio(
         and pending.position_disputed
         for pending in store.snapshot().attempts
     )
+
+
+@pytest.mark.parametrize("reopen", [False, True])
+def test_dispute_cannot_use_distant_flanks_after_partial_audio_is_withdrawn(
+    tmp_path: Path, reopen: bool
+) -> None:
+    from openaudiocopy.core.extraction.samples import PcmBlock
+    from openaudiocopy.core.extraction.saved_audio import ReadWork, UnresolvedRead
+
+    drive = VirtualDrive(LAYOUT, MemoryPcm(PCM))
+    plan = make_plan(drive.info, LAYOUT, [1], {}, tmp_path)
+    store = SavedAudioStore.create(plan, tmp_path)
+    token = CancellationToken()
+    saved = store.reading(ReadPass.TEST, 1)
+    target = SampleRange(SampleFramePosition(20 * 588), SampleFramePosition(21 * 588))
+    owner = SampleRange(SampleFramePosition(18 * 588), SampleFramePosition(23 * 588))
+    saved.save_work(ReadWork(owner, 16), token)
+    # Both distant flanks match every original. The immediately preceding
+    # sector and the target each lack their final accepted frame.
+    saved.save_confirmed(
+        (
+            PcmBlock(owner.start, PCM[18 * 2352 : 20 * 2352 - 4], observed=True),
+            PcmBlock(target.start, PCM[20 * 2352 : 21 * 2352 - 4], observed=True),
+            PcmBlock(target.end, PCM[21 * 2352 : 22 * 2352], observed=True),
+        ),
+        token,
+    )
+    originals = []
+    for i in range(16):
+        start = SectorAddress(17 + i % 2)
+        data = bytearray(PCM[start * 2352 : 24 * 2352])
+        data[(20 - start) * 2352 : (21 - start) * 2352] = PCM[50 * 2352 : 51 * 2352]
+        originals.append(
+            ReadBlock(
+                LAYOUT.media_id, start, bytes(data), i + 1, True, bytes(len(data) // 4)
+            )
+        )
+    saved.failed(
+        UnresolvedRead(
+            target,
+            16,
+            tuple(originals),
+            (target,),
+            recovering=True,
+            position_disputed=True,
+            check_after_reads=16,
+        ),
+        token,
+    )
+
+    with drive.open(LAYOUT.media_id) as session:
+        reader = SecureReader(session, drive.info, AVAILABLE, SETTINGS, saved=saved)
+        if reopen:
+            reader.check_saved_audio(target, token)
+            codec = RecordCodec(SavedAudio)
+            store = SavedAudioStore.reopen(
+                codec.decode(codec.encode(store.snapshot()), SavedAudio), plan, token
+            )
+            saved = store.reading(ReadPass.TEST, 1)
+            reader = SecureReader(session, drive.info, AVAILABLE, SETTINGS, saved=saved)
+        with pytest.raises(SecureReadError):
+            reader.prepare(target, token, lambda _: None)
+    assert saved.accepted(SectorAddress(20), SectorCount(1), token) is None
+    assert reader.report.attempts == 0
+    assert saved.read_work() == (ReadWork(owner, 16),)
+
+
+def test_large_displaced_packet_uses_guarded_children_within_its_allowance() -> None:
+    drive = VirtualDrive(LAYOUT, MemoryPcm(PCM))
+    sizes: list[int] = []
+
+    class PacketDrive(ShiftedSession):
+        def read(
+            self,
+            start: SectorAddress,
+            count: SectorCount,
+            cancel: CancellationToken,
+            *,
+            bypass_cache: bool = False,
+            c2: bool = False,
+        ) -> ReadBlock:
+            if self.shifted:
+                sizes.append(count)
+            return super().read(start, count, cancel, bypass_cache=bypass_cache, c2=c2)
+
+    with drive.open(LAYOUT.media_id) as session:
+        transport = PacketDrive(session)
+        reader = SecureReader(transport, drive.info, AVAILABLE, SETTINGS)
+        previous = reader.read(SectorAddress(19), SectorCount(1), CancellationToken())
+        assert previous.pcm == PCM[19 * 2352 : 20 * 2352]
+        transport.shifted = True
+        with pytest.raises(SecureReadError):
+            reader.read(SectorAddress(20), SectorCount(62), CancellationToken())
+    assert sizes[:2] == [64, 64]
+    assert sizes[2] < 64
+    assert len(sizes) <= SETTINGS.quality.attempts
+
+
+def test_large_c2_damaged_packets_try_smaller_reads_at_the_last_anchor() -> None:
+    drive = VirtualDrive(LAYOUT, MemoryPcm(PCM))
+    requests: list[tuple[int, int]] = []
+    token = CancellationToken()
+    settings = replace(SETTINGS, quality=RecoveryQuality.HIGH, use_c2=True)
+
+    with drive.open(LAYOUT.media_id) as session:
+
+        class LargePacketDamage:
+            layout = LAYOUT
+
+            def read(
+                self,
+                start: SectorAddress,
+                count: SectorCount,
+                cancel: CancellationToken,
+                *,
+                bypass_cache: bool = False,
+                c2: bool = False,
+            ) -> ReadBlock:
+                block = session.read(start, count, cancel)
+                requests.append((start, count))
+                mask = bytes([15 if count == 64 else 0]) * (count * 588)
+                return replace(block, c2_masks=mask)
+
+        reader = SecureReader(
+            LargePacketDamage(),
+            replace(drive.info, supports_c2=True),
+            AVAILABLE,
+            settings,
+        )
+        reader.read(SectorAddress(19), SectorCount(1), token)
+        del requests[:]
+        audio = reader.read(SectorAddress(20), SectorCount(62), token)
+    assert audio.pcm == PCM[20 * 2352 : 82 * 2352]
+    assert requests[:2] == [(20, 64), (19, 64)]
+    assert requests[2][0] < 20 and requests[2][1] < 64
+    assert len(requests) <= settings.quality.attempts

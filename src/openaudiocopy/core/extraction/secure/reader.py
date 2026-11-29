@@ -41,8 +41,9 @@ from openaudiocopy.core.models.units import (
 
 from ..conflicts import ReadConflicts
 from ..samples import PcmBlock
-from ..saved_audio import SavedReading, UnresolvedRead
+from ..saved_audio import SavedAudio, SavedReading, UnresolvedRead
 from ..sequential import ShortReadError, retryable_read_failure, validate_read
+from ..speed_policy import MIN_TRIAL_READS
 from .agreement import ReadAgreement, assess_reads, compare_reads
 from .alignment import Anchor, Candidate, align_read, displaced_overlap
 from .blocks import BlockHistory, SmallerRead, subdivide
@@ -51,13 +52,14 @@ from .confirmed import ConfirmedAudio, ConflictingAudio, clip_portions, clip_sou
 from .groups import CollectedRead, collect
 from .overlap import OverlapResult, PreviousOverlap, PreviousReadLimit
 from .progress import ReadProgress
-from .reconstruction import Reconstruction, unresolved_anchor
+from .reconstruction import Reconstruction
 from .windows import ReadWindows
 from .work import RecoveryWork
 
 OVERLAP_FRAMES = FRAMES_PER_SECTOR
 MAXIMUM_SHIFT = FRAMES_PER_SECTOR
 MAX_RECORDED_SPANS = 4096
+STALLED_READ_SECONDS = 60.0
 # Recovery explores three translated windows before a contextual request.
 CONTEXT_READ_INTERVAL = 4
 
@@ -74,6 +76,27 @@ class SecureReadError(DeviceError):
 
 class PreviousReadError(SecureReadError):
     """Later reads withdrew acceptance of audio already delivered to the caller."""
+
+
+def _needs_smaller_read(
+    result: Reconstruction, outcome: ReadAgreement, candidates: list[Candidate]
+) -> bool:
+    if result.ordering_required:
+        return True
+    if not outcome.portions or len(candidates) < 2:
+        return False
+
+    # A checked block can have good placement and still contain a local C2
+    # error on successive reads. Try smaller commands for that remaining hole.
+    first, second = candidates[-2].c2, candidates[-1].c2
+    if first is None or second is None:
+        return False
+    for hole in outcome.unresolved:
+        earlier = first[hole.start : hole.end]
+        later = second[hole.start : hole.end]
+        if any(a & b for a, b in zip(earlier, later, strict=True)):
+            return True
+    return False
 
 
 @dataclass(slots=True)
@@ -285,7 +308,9 @@ class SecureReader:
         progress: Callable[[RecoveryProgress], None] | None = None,
         *,
         effort: Callable[[ReadEffort], None] | None = None,
-        observe: Callable[[ReadObservation], None] | None = None,
+        can_reduce_speed: Callable[[], bool] | None = None,
+        start_recovery: Callable[[], None] | None = None,
+        observe: Callable[[ReadObservation], bool | None] | None = None,
         clock: Callable[[], float] = time.monotonic,
         saved: SavedReading | None = None,
         checkpoint: Callable[[RecoveryReport, ReadEffort, float], None] | None = None,
@@ -322,8 +347,12 @@ class SecureReader:
         self._layout = session.layout
         self._available, self._settings, self._progress = available, settings, progress
         self._effort = effort
+        self._start_recovery = start_recovery
+        self._can_reduce_speed = can_reduce_speed
         self._observe, self._clock = observe, clock
         self._statistics = _ReadStatistics()
+        self._consecutive_failures = 0
+        self._failed_seconds = 0.0
         self._saved = saved
         self._work = RecoveryWork(
             saved.read_work() if saved is not None else (),
@@ -343,8 +372,10 @@ class SecureReader:
         self._anchor: Anchor | None = None
         self._position_disputed = False
         self._end: SampleFramePosition | None = None
+        self._resume_limits: dict[SampleRange, int] = {}
         self._attempt_limit = settings.quality.attempts
         self._prepared_source: SampleRange | None = None
+        self._prepared_snapshot: SavedAudio | None = None
         self._count_reuse = True
         self._windows = ReadWindows(
             SectorAddress(available.start // FRAMES_PER_SECTOR),
@@ -383,9 +414,6 @@ class SecureReader:
     ) -> Reconstruction:
         if self._position_disputed:
             anchor = anchor or self._anchor
-            if anchor is None:
-                return unresolved_anchor(wanted)
-            inherited_reads = len(observations)
         result = check_recovery(
             observations,
             candidates,
@@ -394,6 +422,13 @@ class SecureReader:
             cancel,
             align_reads=self._align_reads,
             inherited_reads=inherited_reads,
+            subdivision_reads=self._pending_read.subdivision_reads
+            if self._pending_read
+            else (),
+            position_disputed=self._position_disputed,
+            rejected_originals=self._pending_read.rejected_originals
+            if self._pending_read is not None
+            else 0,
         )
         if result.anchor_conflict:
             self._position_disputed = True
@@ -439,6 +474,7 @@ class SecureReader:
             self._position_disputed
             or pending.position_disputed
             or pending.inherited_reads > 0
+            or pending.rejected_originals > 0
             or pending.rejected_rounds > 0
             or pending.assessed
             or pending.needs_following_context
@@ -473,12 +509,17 @@ class SecureReader:
         candidates: list[Candidate],
         anchor: Anchor | None,
         cancel: CancellationToken,
+        *,
+        count_round: bool = True,
     ) -> tuple[Reconstruction, ReadAgreement]:
         """Apply one completed comparison to either live or restored originals."""
         assert self._pending_read is not None
         clean = self._check_clean(candidates, cancel)
         if clean is not None and clean.pcm is not None:
             return Reconstruction(ordering_required=False, agreement=clean), clean
+
+        if self._start_recovery is not None:
+            self._start_recovery()
 
         if not self._pending_read.recovering:
             # Cache-only failures can exhaust a round without yielding enough
@@ -543,7 +584,7 @@ class SecureReader:
             ),
             check_after_reads=None,
             rejected_rounds=self._pending_read.rejected_rounds
-            + int(outcome.pcm is None),
+            + int(count_round and outcome.pcm is None),
             needs_following_context=result.needs_following_context,
         )
         return result, outcome
@@ -592,13 +633,16 @@ class SecureReader:
         cancel: CancellationToken,
         progress: Callable[[int], None],
         timing: Callable[[SampleRange, float], None] | None = None,
-    ) -> None:
+        *,
+        required_source: SampleRange | None = None,
+    ) -> SampleRange:
         """Collect the track before delivering PCM, revisiting deferred regions.
 
-        The first traversal spends at most one recovery round per region. Later
-        audio can still be captured when a region fails; a second traversal uses
-        each region's remaining quota. Both use ordinary addressed recovery and
-        its saved originals. Candidates never become output or overlap anchors.
+        The first traversal budgets one round per new region. On Resume, a
+        previously partly recovered range can use its owner's next round.
+        Later audio can still be captured before spending the full quota.
+        Both traversals use ordinary addressed recovery and its saved originals.
+        Candidates never become output or overlap anchors.
         """
         if self._saved is None:
             raise ValueError("Track preparation requires saved reading storage")
@@ -610,8 +654,35 @@ class SecureReader:
         ):
             raise ValueError("Preparation requires an available sector range")
 
+        required = required_source if required_source is not None else source
+        if (
+            not (
+                required.frames > 0
+                and source.start <= required.start < source.start + FRAMES_PER_SECTOR
+                and source.end - FRAMES_PER_SECTOR < required.end <= source.end
+            )
+            and required != source
+        ):
+            raise ValueError("Required frames must span the supplied sector range")
+
         self._prepared_source = None
+        self._prepared_snapshot = None
         limit = self._settings.quality.attempts
+        # Resume may repeatedly stop in a distant unreadable region before a
+        # second traversal. Give previously partly recovered holes one further
+        # round on their original owner. Freeze the limits before any reads.
+        saved_work = self._saved.read_work()
+        unvisited_suffix = not any(
+            work.attempts and work.source.start < source.end <= work.source.end
+            for work in saved_work
+        )
+        self._resume_limits = {
+            work.source: min(
+                limit, (work.attempts // RECOVERY_ROUND + 1) * RECOVERY_ROUND
+            )
+            for work in saved_work
+            if unvisited_suffix and RECOVERY_ROUND <= work.attempts < limit
+        }
         try:
             for attempt_limit in dict.fromkeys((min(RECOVERY_ROUND, limit), limit)):
                 self._attempt_limit = attempt_limit
@@ -621,6 +692,16 @@ class SecureReader:
                     self._collect_track(source, cancel, progress, timing)
                     self._count_reuse = False
                     remaining = self._unresolved_saved(source, cancel)
+                    if (
+                        remaining
+                        and required != source
+                        and self._confirmed_edges(source, required, remaining, cancel)
+                    ):
+                        self._statistics.unresolved = ()
+                        self._statistics.pending = ()
+                        self._prepared_source = required
+                        self._prepared_snapshot = self._saved.snapshot()
+                        return required
                     if not remaining:
                         break
                     if self._work.spent == spent and remaining == unresolved:
@@ -633,6 +714,7 @@ class SecureReader:
                 if not remaining:
                     break
         finally:
+            self._resume_limits.clear()
             self._attempt_limit = limit
             self._count_reuse = True
 
@@ -641,6 +723,155 @@ class SecureReader:
         if self._statistics.unresolved:
             raise SecureReadError(self.report)
         self._prepared_source = source
+
+        return source
+
+    def _confirmed_edges(
+        self,
+        source: SampleRange,
+        required: SampleRange,
+        missing: tuple[SampleRange, ...],
+        cancel: CancellationToken,
+    ) -> bool:
+        """Verify that only unrequested edge words are missing from a finished pass."""
+        assert self._saved is not None
+        if any(
+            span.start < required.end and required.start < span.end for span in missing
+        ):
+            return False
+        try:
+            self.check_saved_audio(source, cancel)
+        except PreviousReadError:
+            return False
+        if (
+            self._position_disputed
+            or self._subdivided
+            or any(group.packets for group in self._collected.values())
+            or self._saved.pending_checks(source)
+        ):
+            return False
+
+        missing = self._unresolved_saved(source, cancel)
+        if any(
+            span.start < required.end and required.start < span.end for span in missing
+        ):
+            return False
+        edges = {span.start // FRAMES_PER_SECTOR for span in missing}
+        for address in sorted(edges):
+            first = sector_position(SectorAddress(address))
+            edge = SampleRange(first, SampleFramePosition(first + FRAMES_PER_SECTOR))
+            history = self._saved.previous(edge, self.layout.media_id, cancel)
+            if (
+                history is None
+                or not history.recovering
+                or history.position_disputed
+                or history.needs_following_context
+                or history.split_pending
+                or history.check_after_reads is not None
+                or not history.observations
+                or history.attempts % RECOVERY_ROUND
+                and self._work.remaining(edge, self._settings.quality.attempts)
+            ):
+                return False
+
+            extent = SampleRange(
+                max(first, required.start), min(edge.end, required.end)
+            )
+            before = self._saved.accepted_portions(extent, cancel)
+            if (
+                len(before) != 1
+                or before[0].start != extent.start
+                or before[0].frames != extent.frames
+            ):
+                return False
+
+            # Reuse normal whole-sector adjudication, including durable withdrawal,
+            # sticky displacement, and predecessor checks. A replay spends no new
+            # acquisitions and is not a newly rejected recovery round.
+            try:
+                self.check_saved_audio(edge, cancel, repeat=edge)
+            except PreviousReadError:
+                return False
+            latest = self._saved.previous(edge, self.layout.media_id, cancel)
+            if (
+                self._position_disputed
+                or self._saved.pending_checks(source)
+                or latest is not None
+                and (
+                    latest.position_disputed
+                    or latest.needs_following_context
+                    or any(
+                        span.start < extent.end and extent.start < span.end
+                        for span in latest.unresolved
+                    )
+                )
+                or self._saved.accepted_portions(extent, cancel) != before
+            ):
+                return False
+        return not self._unresolved_saved(required, cancel)
+
+    def prepared_frames(self, source: SampleRange, cancel: CancellationToken) -> bytes:
+        """Deliver exact already-audited source frames without further acquisition."""
+        if (
+            self._saved is None
+            or self._prepared_source is None
+            or not (
+                self._prepared_source.start
+                <= source.start
+                < source.end
+                <= self._prepared_source.end
+            )
+        ):
+            raise ValueError("Frames lie outside the prepared source")
+        self.check_prepared_frames(cancel)
+        parts = self._saved.accepted_portions(source, cancel)
+        if (
+            len(parts) != 1
+            or parts[0].start != source.start
+            or parts[0].frames != source.frames
+        ):
+            raise SecureReadError(self.report)
+        self.check_prepared_frames(cancel)
+        return parts[0].pcm
+
+    def check_prepared_frames(self, cancel: CancellationToken) -> None:
+        cancel.check()
+        if self._session.layout.media_id != self.layout.media_id:
+            raise DeviceError(
+                DeviceErrorCode.MEDIA_CHANGED,
+                "Prepared audio belongs to different media",
+            )
+        if (
+            self._saved is None
+            or self._prepared_snapshot is None
+            or self._saved.snapshot() != self._prepared_snapshot
+        ):
+            raise SecureReadError(self.report)
+
+    def _traversal_limit(
+        self,
+        owner: SampleRange,
+        reading: UnresolvedRead | None,
+        cancel: CancellationToken,
+        *,
+        has_confirmed: bool,
+    ) -> int:
+        limit = self._resume_limits.get(owner, self._attempt_limit)
+        if reading is None or limit <= self._attempt_limit:
+            return self._attempt_limit
+        if has_confirmed:
+            return limit
+
+        # Subdivision can leave a wholly missing child between accepted siblings.
+        # Their coverage qualifies the original region for its next round.
+        if (
+            reading.source != owner
+            and reading.observations
+            and self._saved is not None
+            and self._saved.accepted_ranges(owner, cancel)
+        ):
+            return limit
+        return self._attempt_limit
 
     def _collect_track(
         self,
@@ -654,11 +885,24 @@ class SecureReader:
         position = start
         while position < end:
             cancel.check()
-            count = SectorCount(min(self.delivery_limit, end - position))
-            requested = SampleRange(
-                sector_position(SectorAddress(position)),
-                sector_position(SectorAddress(position + count)),
+            assert self._saved is not None
+            first = sector_position(SectorAddress(position))
+            last = sector_position(
+                SectorAddress(min(position + self.delivery_limit, end))
             )
+            # Finish pending comparisons in disc order. Checking a whole group
+            # up front can assess its later children before an earlier child
+            # supplies or withdraws their accepted overlap.
+            due = self._saved.pending_checks(SampleRange(first, last))
+            if due:
+                next_check = min(due, key=lambda span: span.start)
+                edge = next_check.start if first < next_check.start else next_check.end
+                last = min(last, edge)
+            child = self._subdivided.get(position)
+            if child is not None:
+                last = min(last, child.reading.source.end)
+            requested = SampleRange(first, last)
+            count = SectorCount(requested.frames // FRAMES_PER_SECTOR)
             advance = position + count
             began = self._clock()
             try:
@@ -737,23 +981,48 @@ class SecureReader:
             unresolved.append(SampleRange(cursor, source.end))
         return tuple(unresolved)
 
-    def check_saved_audio(self, wanted: SampleRange, cancel: CancellationToken) -> None:
+    def check_saved_audio(
+        self,
+        wanted: SampleRange,
+        cancel: CancellationToken,
+        *,
+        repeat: SampleRange | None = None,
+    ) -> None:
         """Finish interrupted parent comparisons before reusing any saved child."""
 
         if not self._overlap_loaded:
             if self._saved is not None:
                 previous = self._saved.previous_read(self.layout.media_id, cancel)
                 if previous is not None:
+                    if (
+                        len(previous.observations) > previous.completed_read_count
+                        and self._start_recovery is not None
+                    ):
+                        self._start_recovery()
                     self._previous_overlap = PreviousOverlap(previous)
             self._overlap_loaded = True
         self._audit_previous(cancel)
 
         if self._saved is None:
             return
-        for source in self._saved.pending_checks(wanted):
+        due = self._saved.pending_checks(wanted)
+        checks = due if repeat is None or repeat in due else (*due, repeat)
+        for source in checks:
             cancel.check()
             previous = self._saved.previous(source, self.layout.media_id, cancel)
             if previous is None:
+                continue
+            if previous.recovering and self._start_recovery is not None:
+                self._start_recovery()
+            if previous.split_pending:
+                self._split_read(
+                    BlockHistory(
+                        reading=previous,
+                        seen=frozenset(),
+                        restored=True,
+                        confirmed=self._saved.accepted_portions(source, cancel),
+                    )
+                )
                 continue
             anchor = None
             if source.start - OVERLAP_FRAMES >= self._available.start:
@@ -763,7 +1032,18 @@ class SecureReader:
                 )
                 if preceding is not None:
                     anchor = Anchor(first, preceding)
-            candidates = self._restore_candidates(previous, anchor, cancel)
+            try:
+                candidates = self._restore_candidates(previous, anchor, cancel)
+            finally:
+                if self._position_disputed and not previous.position_disputed:
+                    # Once an original shows displacement, losing the anchor on
+                    # interruption cannot restore its nominal position on Resume.
+                    previous = replace(
+                        previous,
+                        position_disputed=True,
+                        check_after_reads=len(previous.observations),
+                    )
+                    self._save_read_history(previous)
             confirmed = ConfirmedAudio(
                 source, self._saved.accepted_portions(source, cancel)
             )
@@ -771,40 +1051,51 @@ class SecureReader:
             self._block_requested = self._statistics.requested_sectors
             self._block_started = self._clock()
             self._pending_read = previous
+            child_start = source.start // FRAMES_PER_SECTOR
+            child = self._subdivided.get(child_start)
+            smaller = None
             try:
                 result, outcome = self._assess_block(
-                    confirmed, list(previous.observations), candidates, anchor, cancel
+                    confirmed,
+                    list(previous.observations),
+                    candidates,
+                    anchor,
+                    cancel,
+                    count_round=source in due,
                 )
                 if outcome.pcm is not None:
                     recovering = self._pending_read.recovering
                     self._complete_read(outcome.pcm, frozenset(), defer_delivery=True)
                     if recovering:
                         self._statistics.recovered_block(source)
+                elif (
+                    source.frames > FRAMES_PER_SECTOR
+                    and previous.attempts >= RECOVERY_ROUND
+                    and self._work.remaining(source, self._settings.quality.attempts)
+                    and _needs_smaller_read(result, outcome, candidates)
+                ):
+                    smaller = self._checked_split(confirmed, frozenset(), restored=True)
+                elif child is not None:
+                    # The preflight may have withdrawn coverage or cleared a due
+                    # check before this child is reached by the reading cursor.
+                    assert self._pending_read is not None
+                    self._subdivided[child_start] = replace(
+                        child,
+                        reading=replace(
+                            self._pending_read,
+                            position_disputed=self._pending_read.position_disputed
+                            or self._position_disputed,
+                        ),
+                        restored=True,
+                        confirmed=confirmed.portions,
+                    )
             finally:
                 if self._pending_read is not None:
                     self._save_read_history(self._pending_read)
                     self._pending_read = None
 
-            if (
-                outcome.pcm is None
-                and result.ordering_required
-                and source.frames > FRAMES_PER_SECTOR
-                and previous.attempts >= RECOVERY_ROUND
-                and self._work.remaining(source, self._settings.quality.attempts)
-            ):
-                # Finishing a pending check must also preserve its next reading
-                # decision. Delaying subdivision would spend the remaining quota
-                # on commands that the completed check already rejected.
-                current = self._saved.previous(source, self.layout.media_id, cancel)
-                assert current is not None
-                self._split_read(
-                    BlockHistory(
-                        reading=current,
-                        seen=frozenset(),
-                        restored=True,
-                        confirmed=confirmed.portions,
-                    )
-                )
+            if smaller is not None:
+                self._split_read(smaller)
 
     def read(
         self,
@@ -875,7 +1166,28 @@ class SecureReader:
                 try:
                     pcm = self._read_block(position, amount, cancel)
                 except SmallerRead as smaller:
-                    self._split_read(smaller.history)
+                    failed = smaller.history.reading.source
+                    owner = self._work.owner(failed)
+                    defer = False
+                    if (
+                        not smaller.history.reading.observations
+                        and self._attempt_limit < self._settings.quality.attempts
+                    ):
+                        current_limit = self._traversal_limit(
+                            owner.source,
+                            smaller.history.reading,
+                            cancel,
+                            has_confirmed=bool(smaller.history.confirmed),
+                        )
+                        defer = not self._work.remaining(failed, current_limit)
+                    self._split_read(smaller.history, defer=defer)
+                    if defer:
+                        # Empty children cannot establish PCM or displacement.
+                        # When originals exist, check each child before moving
+                        # past the region: a child may reveal a misplaced read.
+                        self._statistics.pending = (failed,)
+                        cancel.check()
+                        raise SecureReadError(self.report) from None
                     continue
             elif reused:
                 if len(pcm) != amount * FRAMES_PER_SECTOR * 4:
@@ -1000,7 +1312,28 @@ class SecureReader:
             amount = SectorCount((first - span.start) // FRAMES_PER_SECTOR)
         return amount
 
-    def _split_read(self, history: BlockHistory) -> None:
+    def _checked_split(
+        self, confirmed: ConfirmedAudio, seen: frozenset[int], *, restored: bool
+    ) -> BlockHistory:
+        # The completed comparison chose smaller commands. Persist that decision
+        # until both children replace the parent, without replaying a rejected
+        # comparison or spending another acquisition after a restart.
+        assert self._pending_read is not None
+        self._pending_read = replace(
+            self._pending_read,
+            check_after_reads=None,
+            split_pending=True,
+            position_disputed=self._pending_read.position_disputed
+            or self._position_disputed,
+        )
+        return BlockHistory(
+            reading=self._pending_read,
+            seen=seen,
+            restored=restored,
+            confirmed=confirmed.portions,
+        )
+
+    def _split_read(self, history: BlockHistory, *, defer: bool = False) -> None:
         children = []
         for child in subdivide(history):
             if child.accepted_pcm is not None:
@@ -1011,10 +1344,16 @@ class SecureReader:
                     ),
                 )
             children.append(child)
-        self._subdivided.update(
-            (child.reading.source.start // FRAMES_PER_SECTOR, child)
-            for child in children
-        )
+        if defer:
+            # prepare() always has durable storage. Release packet buffers while
+            # the cursor visits the rest of the track. The later traversal
+            # reloads the exact records and uses the live identity registry.
+            assert self._saved is not None
+        else:
+            self._subdivided.update(
+                (child.reading.source.start // FRAMES_PER_SECTOR, child)
+                for child in children
+            )
         self._statistics.pending = tuple(
             child.reading.source for child in children if child.accepted_pcm is None
         )
@@ -1046,8 +1385,9 @@ class SecureReader:
             return
         self._save_previous()
 
-        for item in self._subdivided.values():
-            self._save_read_history(item.reading)
+        # Subdivision publishes both children atomically. Preflight and live
+        # checks checkpoint their own changes. Rewriting untouched siblings
+        # here can reinstate an older comparison after a later read fails.
         if self._checkpoint is not None:
             return
 
@@ -1184,6 +1524,7 @@ class SecureReader:
             request: ReadRequest,
             packet: ReadBlock | None,
             error: BaseException | None,
+            seconds: float,
         ) -> bool:
             before_errors = self._statistics.read_errors
             before_nonfresh = self._statistics.nonfresh_reads
@@ -1212,6 +1553,7 @@ class SecureReader:
                 read.nonfresh_reads += self._statistics.nonfresh_reads - before_nonfresh
                 read.c2_marked_frames += self._statistics.c2_marked_frames - before_c2
                 checkpoint(read)
+            self._check_failed_reads(error, seconds, cancel)
             return read.packets[-1] is not None
 
         collect(
@@ -1301,7 +1643,6 @@ class SecureReader:
             None,
             (SampleRange(SampleFramePosition(0), SampleFramePosition(span.frames)),),
         )
-        limit = self._attempt_limit
         started = self._clock()
         before_errors = self._statistics.read_errors - (
             collected.read_errors if collected else 0
@@ -1337,8 +1678,17 @@ class SecureReader:
         if history is None and self._saved is not None:
             portions = self._saved.accepted_portions(span, cancel)
         confirmed = ConfirmedAudio(span, portions)
+        owner = self._work.owner(span)
+        acquisition_limit = self._traversal_limit(
+            owner.source,
+            previous,
+            cancel,
+            has_confirmed=bool(confirmed.portions),
+        )
         first_attempt = 1
         if previous is not None:
+            if previous.recovering and self._start_recovery is not None:
+                self._start_recovery()
             observations.extend(previous.observations)
             if history is not None:
                 seen.update(history.seen)
@@ -1349,12 +1699,11 @@ class SecureReader:
                 windows[index % len(windows)].count
                 for index in range(self._settings.clean_reads)
             )
-        owner = self._work.owner(span)
         # Earlier children have had their turn in this traversal. Divide the
         # remaining allowance among this child and the still-unvisited suffix.
         pending_source = SampleRange(span.start, owner.source.end)
         unresolved = self._unresolved_work(pending_source, confirmed, cancel)
-        allowance = self._work.allowance(span, self._attempt_limit, unresolved)
+        allowance = self._work.allowance(span, acquisition_limit, unresolved)
         replay = max(0, len(collected.packets) - first_attempt + 1) if collected else 0
         limit = first_attempt - 1 + replay + allowance
         self._pending_read = UnresolvedRead(
@@ -1362,11 +1711,20 @@ class SecureReader:
             attempts=first_attempt - 1,
             observations=tuple(observations),
             unresolved=(span,),
+            assessed=previous is not None
+            and previous.assessed
+            and first_attempt > limit,
             check_after_reads=(
                 previous.check_after_reads if previous is not None else None
             ),
             rejected_rounds=previous.rejected_rounds if previous is not None else 0,
+            rejected_originals=previous.rejected_originals
+            if previous is not None
+            else 0,
             inherited_reads=previous.inherited_reads if previous is not None else 0,
+            subdivision_reads=previous.subdivision_reads
+            if previous is not None
+            else (),
             position_disputed=self._position_disputed,
             recovering=recovery,
             cache_read_errors=previous.cache_read_errors if previous is not None else 0,
@@ -1387,6 +1745,7 @@ class SecureReader:
             previous is not None
             and recovery
             and self._pending_read.check_after_reads is None
+            and not previous.assessed
         ):
             # Cancellation may precede the early scheduling decision. Reconsider
             # retained evidence before another command can change its majority.
@@ -1432,6 +1791,9 @@ class SecureReader:
                 candidates,
                 self._anchor,
                 cancel,
+                count_round=pending_check is not None
+                or previous is None
+                or not previous.assessed,
             )
             self._pending_read = replace(
                 self._pending_read,
@@ -1463,19 +1825,18 @@ class SecureReader:
                 self._statistics.pending = ()
                 return outcome.pcm
             if (
-                repaired.ordering_required
+                _needs_smaller_read(repaired, outcome, candidates)
                 and count > 1
                 and first_attempt > RECOVERY_ROUND
                 and self._work.remaining(span, self._settings.quality.attempts)
             ):
+                smaller = self._checked_split(
+                    confirmed, frozenset(seen), restored=restored
+                )
                 raise SmallerRead(
-                    BlockHistory(
-                        reading=self._pending_read,
-                        seen=frozenset(seen),
-                        restored=restored,
-                        progress=history.progress if history is not None else None,
-                        confirmed=confirmed.portions,
-                    ),
+                    replace(smaller, progress=history.progress)
+                    if history is not None
+                    else smaller
                 )
 
         observation: ReadObservation | None = None
@@ -1484,7 +1845,18 @@ class SecureReader:
             self._replaying = collected is not None and attempt <= len(
                 collected.packets
             )
-            commands = recovery_windows if self._position_disputed else windows
+            marked_pair = (
+                len(candidates) >= 2 and candidates[-2].has_c2 and candidates[-1].has_c2
+            )
+            beside_anchor = (
+                self._anchor is not None
+                and self._anchor.start + OVERLAP_FRAMES == span.start
+            )
+            commands = (
+                recovery_windows
+                if self._position_disputed or (beside_anchor and marked_pair)
+                else windows
+            )
             window_index = attempt - 1
             if (
                 recovery
@@ -1504,13 +1876,15 @@ class SecureReader:
                 window_index = attempt // CONTEXT_READ_INTERVAL - 1
             window = commands[window_index % len(commands)]
             if not self._replaying:
-                self._work.charge(span, self._attempt_limit, cancel)
+                self._work.charge(span, acquisition_limit, cancel)
                 if self._previous_overlap is not None:
                     self._previous_overlap.started(window)
                 self._statistics.attempts += 1
                 self._statistics.requested_sectors += window.count
             self._pending_read = replace(self._pending_read, attempts=attempt)
             self._save_checkpoint()
+            error = None
+            seconds = 0.0
             if self._replaying:
                 assert collected is not None
                 block = collected.packets[attempt - 1]
@@ -1521,7 +1895,9 @@ class SecureReader:
             else:
                 errors = self._statistics.read_errors
                 cache_errors = self._statistics.cache_read_errors
-                block = self._acquire(window.start, window.count, seen, cancel)
+                began = self._clock()
+                block, error = self._acquire(window.start, window.count, seen, cancel)
+                seconds = self._clock() - began
                 cache_failed = self._statistics.cache_read_errors > cache_errors
                 acquisition_failed = (
                     self._statistics.read_errors > errors and not cache_failed
@@ -1531,9 +1907,11 @@ class SecureReader:
                     self._pending_read,
                     cache_read_errors=self._pending_read.cache_read_errors + 1,
                 )
+            if not self._replaying:
+                self._check_failed_reads(error, seconds, cancel)
             candidate = None
             disagreement = False
-            ordering_rejected = False
+            smaller_after_check = False
             ordering_check = None
 
             if block is not None:
@@ -1563,6 +1941,8 @@ class SecureReader:
             else:
                 read_problem = not cache_failed
             recovery |= read_problem or disagreement
+            if (recovery or cache_failed) and self._start_recovery is not None:
+                self._start_recovery()
             self._pending_read = replace(self._pending_read, recovering=recovery)
             pending_check = self._pending_read.check_after_reads
             check_due = pending_check is not None and len(observations) >= pending_check
@@ -1626,9 +2006,9 @@ class SecureReader:
                     assessment.comparison_pcm,
                     assessment.minimum_support,
                 )
-                ordering_rejected = (
+                smaller_after_check = (
                     outcome.pcm is None
-                    and repaired.ordering_required
+                    and _needs_smaller_read(repaired, outcome, candidates)
                     and attempt >= RECOVERY_ROUND
                 )
 
@@ -1646,22 +2026,44 @@ class SecureReader:
                     ),
                 )
 
+            # A large accurate-stream command cannot include both guards and
+            # vary both edges. A displaced overlap or two C2-marked target
+            # reads warrant a narrower, guarded trial while the anchor is near.
+            needs_guard = (
+                self._anchor is not None
+                and self._anchor.start + OVERLAP_FRAMES == span.start
+                and len(observations) >= 2
+                and self._windows.needs_smaller_guarded_read(count)
+                and (
+                    self._position_disputed
+                    or (
+                        len(candidates) >= 2
+                        and candidates[-2].has_c2
+                        and candidates[-1].has_c2
+                    )
+                )
+            )
             smaller = None
             if (
                 outcome.pcm is None
-                and (acquisition_failed or ordering_rejected)
+                and (acquisition_failed or smaller_after_check or needs_guard)
                 and count > 1
                 and self._work.remaining(span, self._settings.quality.attempts)
             ):
                 # Keep the smaller-request decision even at the first traversal's
                 # boundary. Children share the exhausted current allowance and
                 # wait for later rounds; they must not repeat the rejected parent.
-                smaller = BlockHistory(
-                    reading=self._pending_read,
-                    seen=frozenset(seen),
-                    restored=restored,
-                    confirmed=confirmed.portions,
-                )
+                if smaller_after_check:
+                    smaller = self._checked_split(
+                        confirmed, frozenset(seen), restored=restored
+                    )
+                else:
+                    smaller = BlockHistory(
+                        reading=self._pending_read,
+                        seen=frozenset(seen),
+                        restored=restored,
+                        confirmed=confirmed.portions,
+                    )
 
             try:
                 if self._progress is not None:
@@ -1677,7 +2079,7 @@ class SecureReader:
                         RecoveryProgress(
                             source=span,
                             attempt=self._work.owner(span).attempts,
-                            limit=self._attempt_limit,
+                            limit=acquisition_limit,
                             total_attempts=self._statistics.attempts,
                             unresolved_frames=sum(s.frames for s in outcome.unresolved),
                             phase=phase,
@@ -1714,9 +2116,10 @@ class SecureReader:
                         or disagreement
                         or (ordering_check is not None and outcome.pcm is None),
                     )
+                    retry_at_speed = False
                     if not self._replaying:
                         self._group_control_reported |= collected is not None
-                        self._observe(observation)
+                        retry_at_speed = self._observe(observation) is True
                     elif outcome.pcm is not None:
                         self._clean_group_observation = observation
                     elif (
@@ -1725,7 +2128,24 @@ class SecureReader:
                         and not self._group_control_reported
                     ):
                         self._group_control_reported = True
-                        self._observe(observation)
+                        retry_at_speed = self._observe(observation) is True
+
+                    if (
+                        smaller is not None
+                        and acquisition_failed
+                        and not smaller_after_check
+                    ):
+                        # An earlier group member may already have reported live
+                        # progress. Its prefetched sibling can still try the
+                        # initial pair without reporting stale samples at a new rate.
+                        initial_pair = (
+                            attempt == 1
+                            and observation.remaining_attempts > MIN_TRIAL_READS
+                            and self._can_reduce_speed is not None
+                            and self._can_reduce_speed()
+                        )
+                        if attempt < limit and (initial_pair or retry_at_speed):
+                            smaller = None
 
             except JobCancelled:
                 if outcome.pcm is not None:
@@ -1779,7 +2199,8 @@ class SecureReader:
             self._pending_read,
             unresolved=self._statistics.unresolved or (span,),
             assessed=(
-                not self._work.remaining(span, self._settings.quality.attempts)
+                (self._pending_read.assessed or first_attempt <= limit)
+                and not self._work.remaining(span, self._settings.quality.attempts)
                 and self._pending_read.recovering
             ),
         )
@@ -1831,6 +2252,7 @@ class SecureReader:
             self._statistics.discard_source(confirmed.source)
             rejected = replace(
                 self._pending_read,
+                rejected_originals=len(self._pending_read.observations),
                 check_after_reads=None,
                 needs_following_context=False,
             )
@@ -2051,13 +2473,35 @@ class SecureReader:
                 self._clock() - self._block_started,
             )
 
+    def _check_failed_reads(
+        self, error: BaseException | None, seconds: float, cancel: CancellationToken
+    ) -> None:
+        # A completed round of slow failures with no intervening target
+        # response cannot supply evidence. Leave the remaining work for Resume.
+        if not isinstance(error, DeviceError) or not retryable_read_failure(error):
+            self._consecutive_failures = 0
+            self._failed_seconds = 0.0
+            return
+        self._consecutive_failures += 1
+        self._failed_seconds += seconds
+        if (
+            self._consecutive_failures >= RECOVERY_ROUND
+            and self._failed_seconds >= STALLED_READ_SECONDS
+        ):
+            cancel.check()
+            raise DeviceError(
+                DeviceErrorCode.STALLED,
+                f"The drive returned no audio in {self._consecutive_failures} "
+                f"failed acquisitions in a row ({self._failed_seconds:.0f} seconds).",
+            )
+
     def _acquire(
         self,
         start: SectorAddress,
         count: SectorCount,
         seen: set[int],
         cancel: CancellationToken,
-    ) -> ReadBlock | None:
+    ) -> tuple[ReadBlock | None, DeviceError | None]:
         try:
             block = self._session.read(
                 start,
@@ -2074,9 +2518,9 @@ class SecureReader:
             self._statistics.read_errors += 1
             if isinstance(error, CachePreparationError):
                 self._statistics.cache_read_errors += 1
-            return None
+            return None, error
 
-        return self._validate_acquisition(block, start, count, seen, cancel)
+        return self._validate_acquisition(block, start, count, seen, cancel), None
 
     def _validate_acquisition(
         self,

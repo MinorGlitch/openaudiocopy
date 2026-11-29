@@ -281,6 +281,7 @@ def test_cancel_at_last_round_can_finish_without_an_extra_read_budget(
     assert previous.phase == JobPhase.FAILED
     token = CancellationToken()
     check = checks_module.reconstruct
+    interrupt_pending = during_check
 
     def reconstruction(
         blocks: list[ReadBlock],
@@ -294,9 +295,11 @@ def test_cancel_at_last_round_can_finish_without_an_extra_read_budget(
         prepare_candidate: bool = False,
         output_conflicts: tuple[SampleRange, ...] = (),
     ) -> Reconstruction:
-        if during_check and len(blocks) == 64 and cancel is token:
+        nonlocal interrupt_pending
+        if interrupt_pending and len(blocks) == 64:
+            interrupt_pending = False
             token.cancel()
-            token.check()
+            cancel.check()
         return check(
             blocks,
             wanted,

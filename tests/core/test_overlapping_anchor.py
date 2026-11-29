@@ -234,3 +234,16 @@ def test_late_anchor_preserves_shifted_original_suffix_coordinates(shift: int) -
             original = by_id[source.acquisition_id]
             first = source.word_offset * 2
             assert original.pcm[first : first + len(expected)] == expected
+
+
+def test_anchor_beyond_request_cannot_order_earlier_inherited_words() -> None:
+    start = SampleFramePosition(WANTED.end + 200)
+    anchor = Anchor(start, PCM[start * 4 : (start + 128) * 4])
+
+    result = assess(originals(0), anchor)
+
+    assert result.agreement.pcm is None
+    assert not result.agreement.confirmed
+    assert result.agreement.unresolved == (
+        SampleRange(SampleFramePosition(0), SampleFramePosition(WANTED.frames)),
+    )

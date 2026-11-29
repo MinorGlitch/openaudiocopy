@@ -31,20 +31,24 @@ def offset_positions(
     """Translate original coordinates while preserving negative mapping markers."""
     cancel.check()
     result = array("i", positions)
-    values = np.frombuffer(result, dtype=np.intc)
-    present = values[values >= 0]
-    if not len(present) or offset == 0:
+    if offset == 0:
         return result
 
-    # array('i') rejects overflowing scalar results. NumPy otherwise wraps them
-    # into negative mapping markers, so validate before writing any coordinates.
-    if (
-        int(present.min()) + offset < _POSITION_LIMITS.min
-        or int(present.max()) + offset > _POSITION_LIMITS.max
-    ):
-        raise OverflowError("Translated word position exceeds the integer bounds")
-    for first in range(0, len(values), 1024):
+    values = np.frombuffer(result, dtype=np.intc)
+    for first in range(0, len(values), 8192):
         cancel.check()
-        chunk = values[first : first + 1024]
-        np.add(chunk, np.int64(offset), out=chunk, where=chunk >= 0, casting="unsafe")
+        chunk = values[first : first + 8192]
+        maximum = int(chunk.max())
+        if maximum < 0:
+            continue
+
+        # Coordinates are nonnegative. Only a shift below INT_MIN needs a
+        # separate lower-bound check amongst the present coordinates.
+        present = chunk >= 0
+        if maximum + offset > _POSITION_LIMITS.max or (
+            offset < _POSITION_LIMITS.min
+            and int(chunk[present].min()) + offset < _POSITION_LIMITS.min
+        ):
+            raise OverflowError("Translated word position exceeds the integer bounds")
+        np.add(chunk, offset, out=chunk, where=present, dtype=np.int64)
     return result

@@ -408,15 +408,23 @@ def prepare_bridges(
         conflicting = False
         attempted: set[int] = set()
         initial_ranking = _rank_bridges(index, reads, maps, offsets, cancel)
+        ranked = initial_ranking
+        holes = np.frombuffer(original.positions, dtype=np.intc) == UNKNOWN
         for _ in range(MAX_BRIDGES):
-            # Reconsider the remaining holes after each actual search. Newly
-            # placed target words only remove work from the ranking; they never
-            # become bridge positions, matching anchors or additional votes.
-            ranked = initial_ranking
+            cancel.check()
+            # Only the target's unknown coordinates affect its new scores.
+            # The bridge originals and their offsets stay frozen.
             if merged is not original:
-                ranking_maps = list(maps)
-                ranking_maps[index] = merged
-                ranked = _rank_bridges(index, reads, ranking_maps, offsets, cancel)
+                remaining = np.frombuffer(merged.positions, dtype=np.intc) == UNKNOWN
+                if not np.array_equal(remaining, holes):
+                    holes = remaining
+                    ranked = []
+                    if holes.any():
+                        ranking_maps = list(maps)
+                        ranking_maps[index] = merged
+                        ranked = _rank_bridges(
+                            index, reads, ranking_maps, offsets, cancel
+                        )
             # A complete first path does not silence the other originally
             # eligible comparisons: they can still expose conflicting positions.
             bridge = next(

@@ -55,7 +55,8 @@ def collect(
     c2: bool,
     started: Callable[[CollectedRead, ReadRequest], None],
     finished: Callable[
-        [CollectedRead, ReadRequest, ReadBlock | None, BaseException | None], bool
+        [CollectedRead, ReadRequest, ReadBlock | None, BaseException | None, float],
+        bool,
     ],
     clock: Callable[[], float] = time.monotonic,
 ) -> None:
@@ -68,17 +69,18 @@ def collect(
             nonlocal active
             cancel.check()
             read, request = reads[index], windows[index]
-            active = read, request, clock()
             read.packets.append(None)
             started(read, request)
+            active = read, request, clock()
 
         def receive(index: int, packet: ReadBlock) -> None:
             nonlocal active
             assert active is not None
             read, request, began = active
             active = None
-            read.seconds += max(0.0, clock() - began)
-            if not finished(read, request, packet, None):
+            seconds = max(0.0, clock() - began)
+            read.seconds += seconds
+            if not finished(read, request, packet, None, seconds):
                 raise _StopGroup
 
         try:
@@ -94,8 +96,9 @@ def collect(
         except BaseException as error:
             if active is not None:
                 read, request, began = active
-                read.seconds += max(0.0, clock() - began)
-                finished(read, request, None, error)
+                seconds = max(0.0, clock() - began)
+                read.seconds += seconds
+                finished(read, request, None, error, seconds)
             if isinstance(error, _StopGroup) or retryable_read_failure(error):
                 return
             raise

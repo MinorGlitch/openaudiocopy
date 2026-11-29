@@ -78,7 +78,7 @@ def rank_alternate_templates(
     )
 
 
-def focus_template(
+def rank_focused_templates(
     candidates: tuple[WordRead, ...],
     reads: tuple[WordRead, ...],
     first_word: int,
@@ -86,17 +86,17 @@ def focus_template(
     total_reads: int,
     required: int,
     cancel: CancellationToken,
-) -> WordRead | None:
-    """Choose a remaining original using values in the still unresolved ranges.
+) -> tuple[WordRead, ...]:
+    """Rank remaining originals using values in the still unresolved ranges.
 
     Nominal values only rank the next mapping attempt. They cannot place samples
     or supply output; the chosen packet still undergoes every reconstruction check.
     """
     cancel.check()
     if not candidates or not missing:
-        return None
+        return ()
     if len(candidates) == 1:
-        return candidates[0]
+        return candidates
 
     scores: Counter[int] = Counter()
     for region in missing:
@@ -121,10 +121,7 @@ def focus_template(
     # Preserve the overall fragment ranking when candidates are equally useful
     # in the remaining holes. A shorter matching island must not displace a
     # better supported packet solely because its acquisition happened earlier.
-    return min(
-        enumerate(candidates),
-        key=lambda item: (-scores[item[1].acquisition_id], item[0]),
-    )[1]
+    return tuple(sorted(candidates, key=lambda read: -scores[read.acquisition_id]))
 
 
 def preserves_and_extends(

@@ -425,10 +425,11 @@ def run_case(
     )
     observations: list[ReadObservation] = []
 
-    def observe(value: ReadObservation) -> None:
+    def observe(value: ReadObservation) -> bool | None:
         observations.append(value)
         if diagnostics_only is None:
-            control.observe(value, token)
+            return control.observe(value, token)
+        return None
 
     reader = SecureReader(
         session,
@@ -443,6 +444,7 @@ def run_case(
             bypass_cache=False,
             use_c2=case.fault in ("c2", "rotating_c2"),
         ),
+        can_reduce_speed=control.can_reduce_speed if diagnostics_only is None else None,
         observe=observe if diagnostics_only is not False else None,
         clock=session.clock,
     )

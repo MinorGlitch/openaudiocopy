@@ -1,5 +1,6 @@
 """Database candidates respect frame-level acceptance and inherited placement."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -102,7 +103,9 @@ def test_new_candidate_confirmation_cannot_override_accepted_audio(
             reader.read(SectorAddress(0), SectorCount(1), cancel)
 
     assert store.snapshot().size == before.size
-    assert store.snapshot().attempts == before.attempts
+    assert store.snapshot().attempts == (
+        replace(before.attempts[0], rejected_originals=6),
+    )
     assert saved.accepted_portions(_range(0, 588), cancel) == ()
     assert secure.report.attempts == 0
 

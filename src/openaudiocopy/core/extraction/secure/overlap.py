@@ -9,6 +9,7 @@ from openaudiocopy.core.extraction.saved_audio import (
     MAX_PREVIOUS_ATTEMPTS,
     PreviousRead,
     UnresolvedRead,
+    subdivision_boundaries,
 )
 from openaudiocopy.core.models.recovery import RECOVERY_AGREEMENTS
 from openaudiocopy.core.models.units import (
@@ -68,6 +69,7 @@ class PreviousOverlap:
                     for index, block in enumerate(reading.observations)
                 ),
                 completed_read_count=len(reading.observations),
+                subdivision_reads=subdivision_boundaries(reading),
             ),
             live_ids,
         )
@@ -186,9 +188,14 @@ class PreviousOverlap:
             cancel,
             align_reads=True,
             inherited_reads=len(previous.observations),
+            subdivision_reads=previous.subdivision_reads,
+            position_disputed=True,
         )
         self.conflicting_ranges = result.agreement.conflicting_ranges
         self.ordering_conflicts = result.agreement.ordering_conflicts
+        if result.anchor_conflict:
+            return OverlapResult.CONFLICTING
+
         # A clean-cycle result must satisfy the ordinary recovery rules once a
         # later placed read disagrees. A tie or insufficient support cannot
         # preserve the old sample merely because no replacement has won yet.

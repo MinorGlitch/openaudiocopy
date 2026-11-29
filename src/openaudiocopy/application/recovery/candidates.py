@@ -108,6 +108,12 @@ class CandidateReader:
                 wanted = SampleRange(
                     SampleFramePosition(cursor), SampleFramePosition(stop)
                 )
+                if self.saved.pending_checks(wanted):
+                    # A restored subdivision may have published new child
+                    # checks. Finish them and select coverage again, since they
+                    # can withdraw the record currently under the cursor.
+                    self.reader.check_saved_audio(wanted, cancel)
+                    continue
                 pcm = self.saved.read_portion(
                     wanted, cancel, candidates=block.status != SavedReadStatus.ACCEPTED
                 )

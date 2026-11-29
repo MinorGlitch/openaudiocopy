@@ -3,7 +3,10 @@
 from dataclasses import dataclass, replace
 
 from openaudiocopy.core.extraction.samples import PcmBlock
-from openaudiocopy.core.extraction.saved_audio import UnresolvedRead
+from openaudiocopy.core.extraction.saved_audio import (
+    UnresolvedRead,
+    subdivision_boundaries,
+)
 from openaudiocopy.core.models.recovery import (
     RECOVERY_CLEAN_READS,
     ReadObservation,
@@ -68,8 +71,10 @@ def subdivide(history: BlockHistory) -> tuple[BlockHistory, BlockHistory]:
             reading=replace(
                 reading,
                 source=left,
+                subdivision_reads=subdivision_boundaries(reading),
                 unresolved=(left,),
                 assessed=False,
+                split_pending=False,
                 check_after_reads=check_after_reads,
                 needs_following_context=False,
                 recovering=True,
@@ -81,8 +86,10 @@ def subdivide(history: BlockHistory) -> tuple[BlockHistory, BlockHistory]:
             reading=replace(
                 reading,
                 source=right,
+                subdivision_reads=subdivision_boundaries(reading),
                 unresolved=(right,),
                 assessed=False,
+                split_pending=False,
                 check_after_reads=check_after_reads,
                 inherited_reads=observed,
                 needs_following_context=False,

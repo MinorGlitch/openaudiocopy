@@ -36,7 +36,11 @@ from .read_positions import (
     reconcile_positions,
 )
 from .start_alignment import SEARCH_WORDS, StartAlignedReads, align_starts, word_read
-from .templates import focus_template, preserves_and_extends, rank_alternate_templates
+from .templates import (
+    preserves_and_extends,
+    rank_alternate_templates,
+    rank_focused_templates,
+)
 from .word_order import order_words
 
 
@@ -433,30 +437,41 @@ def reconstruct(
     remaining = list(templates[1:])
     while remaining:
         cancel.check()
-        template = focus_template(
+        missing = best.result.agreement.unresolved
+        ranked = rank_focused_templates(
             tuple(remaining),
             start_aligned.reads,
             start_aligned.wanted_word,
-            best.result.agreement.unresolved,
+            missing,
             len(blocks),
             required,
             cancel,
         )
-        if template is None:
+        if not ranked:
             break
-        remaining.remove(template)
-        best = _try_template(
-            template,
-            best,
-            blocks,
-            wanted,
-            start_aligned,
-            required,
-            cancel,
-            prepare_candidate=prepare_candidate,
-        )
-        if best.result.agreement.pcm is not None:
-            break
+
+        # The scores use the original reads and the missing ranges. A new
+        # agreement can change that ranking. Scores are keyed by acquisition,
+        # so removing one of several templates with the same ID can also change it.
+        for template in ranked:
+            cancel.check()
+            remaining.remove(template)
+            best = _try_template(
+                template,
+                best,
+                blocks,
+                wanted,
+                start_aligned,
+                required,
+                cancel,
+                prepare_candidate=prepare_candidate,
+            )
+            if best.result.agreement.pcm is not None:
+                return best.result
+            if best.result.agreement.unresolved != missing or any(
+                other.acquisition_id == template.acquisition_id for other in remaining
+            ):
+                break
     return best.result
 
 

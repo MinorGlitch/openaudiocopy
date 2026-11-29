@@ -17,7 +17,7 @@ from openaudiocopy.core.jobs.control import ExtractionControl, TrackReadAborted
 from openaudiocopy.core.jobs.model import JobPhase, PassStatus, TrackStatus
 from openaudiocopy.core.jobs.progress import ExtractionProgress
 from openaudiocopy.core.jobs.runner import ExtractionJob
-from openaudiocopy.core.jobs.scheduling import ReadingSchedule
+from openaudiocopy.core.jobs.scheduling import ReadingSchedule, RecoveryTimeLimit
 from openaudiocopy.core.models.drive_speed import SpeedSettings
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.models.output import OutputMode
@@ -239,6 +239,52 @@ def test_deadline_is_checked_inside_a_device_wait_and_keeps_skip_local() -> None
     assert not token.cancelled
     next_pass = schedule.begin_pass(token, 44100)
     next_pass.wait(0.5)
+    schedule.finish_pass()
+
+
+@pytest.mark.parametrize(("audio_seconds", "budget"), [(2, 120), (60, 300), (300, 900)])
+def test_secure_deadline_counts_active_recovery_once_per_pass(
+    audio_seconds: int, budget: int
+) -> None:
+    token = ClockToken()
+    schedule = ReadingSchedule(
+        ReadPolicy(cooling_interval_seconds=1, cooling_duration_seconds=3),
+        clock=lambda: token.now,
+    )
+    control = schedule.begin_pass(token, 44100 * audio_seconds, secure=True)
+    token.now += 1000
+    control.check()
+    schedule.start_recovery()
+    token.now += budget - 0.5
+    schedule.before_read(control)
+    assert schedule.cooling_seconds == pytest.approx(3)
+    schedule.start_recovery()
+    control.check()
+    token.now += 0.5
+    with pytest.raises(RecoveryTimeLimit):
+        control.check()
+    control.cancel()  # Secure subdivision may do this while unwinding.
+    assert control.cancelled and not token.cancelled
+    schedule.finish_pass()
+    fresh = schedule.begin_pass(token, 44100, secure=True)
+    token.now += 2000
+    fresh.check()
+    schedule.finish_pass()
+
+
+def test_explicit_pass_limit_overrides_automatic_secure_deadline() -> None:
+    token = ClockToken()
+    schedule = ReadingSchedule(
+        ReadPolicy(duration_multiplier=200), clock=lambda: token.now
+    )
+    control = schedule.begin_pass(token, 44100, secure=True)
+    schedule.start_recovery()
+    token.now = 121
+    control.check()
+    token.now = 201
+    with pytest.raises(TrackReadAborted):
+        control.check()
+    assert not token.cancelled
     schedule.finish_pass()
 
 

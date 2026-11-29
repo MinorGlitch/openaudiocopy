@@ -69,6 +69,13 @@ class DriveControl:
     def observes_recovery(self) -> bool:
         return self._policy is not None and self._policy.enabled
 
+    def can_reduce_speed(self) -> bool:
+        return (
+            self.observes_recovery
+            and self.current is not None
+            and any(rate < self.current for rate in self._available_rates)
+        )
+
     @property
     def report(self) -> DriveControlReport:
         return DriveControlReport(
@@ -219,12 +226,13 @@ class DriveControl:
             )
         return self.changes[-1]
 
-    def observe(self, observation: ReadObservation, cancel: CancellationToken) -> None:
+    def observe(self, observation: ReadObservation, cancel: CancellationToken) -> bool:
+        """Return whether a failed command should retry the same range at this speed."""
         if self._policy is None:
-            return
+            return False
         request = self._policy.observe(observation)
         if request is None:
-            return
+            return False
         previous = self.current
         result = self.set_speed(request.requested_kbps, request.reason, cancel)
         confirmed = result.reported_kbps
@@ -251,6 +259,7 @@ class DriveControl:
                     "The previous read speed could not be restored after "
                     "an unconfirmed automatic-speed request.",
                 )
+        return accepted and request.reason == SpeedReason.RECOVERY
 
     def warm_up(
         self,

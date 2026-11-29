@@ -432,7 +432,9 @@ def test_confirmed_child_reuse_keeps_originals_for_later_overlap(
         # combined result, not swallow that refusal at the current cursor.
         with pytest.raises(SecureReadError):
             selected.read(SectorAddress(12), SectorCount(4), CancellationToken())
-        assert fresh.requests == 32
+        # The first completed recovery round already establishes a competing
+        # position for the preceding sector. Invalidate it immediately.
+        assert fresh.requests == 16
         assert (
             saved.accepted(SectorAddress(14), SectorCount(1), CancellationToken())
             is None

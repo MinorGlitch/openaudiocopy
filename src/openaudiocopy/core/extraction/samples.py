@@ -1,6 +1,6 @@
 """Deliver corrected, addressed PCM while retaining missing-sample positions."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from openaudiocopy.core.control import CancellationToken
@@ -72,6 +72,7 @@ def read_samples(
     *,
     correction: SampleFrameOffset = ZERO_CORRECTION,
     missing: MissingSamples = MissingSamples.ERROR,
+    prepared_frames: Callable[[SampleRange, CancellationToken], bytes] | None = None,
 ) -> Iterator[PcmBlock]:
     """Positive correction reads later source frames for the same output position.
 
@@ -110,7 +111,25 @@ def read_samples(
     yield from _silence(requested.start, prefix, block_frames, cancel)
     first, last = max(source.start, available.start), min(source.end, available.end)
 
-    if first < last:
+    if prepared_frames is not None:
+        for position in range(first, last, block_frames):
+            cancel.check()
+            span = SampleRange(
+                SampleFramePosition(position),
+                SampleFramePosition(min(last, position + block_frames)),
+            )
+            pcm = prepared_frames(span, cancel)
+            cancel.check()
+            if session.layout.media_id != media_id:
+                raise DeviceError(
+                    DeviceErrorCode.MEDIA_CHANGED, "Read belongs to different media"
+                )
+            if len(pcm) != span.frames * FRAME_BYTES:
+                raise ValueError("Prepared PCM does not cover the requested frames")
+            yield PcmBlock(
+                SampleFramePosition(position - correction), pcm, observed=True
+            )
+    elif first < last:
         for block in read_sectors(
             session,
             SectorAddress(first // FRAMES_PER_SECTOR),

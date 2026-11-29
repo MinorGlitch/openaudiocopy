@@ -99,8 +99,10 @@ class SavedPreviousRead:
     pcm_offset: int
     pcm_sha256: str
     completed_read_count: int
+    subdivision_reads: tuple[int, ...]
 
     def __post_init__(self) -> None:
+        _validate_subdivisions(self.subdivision_reads, len(self.observations))
         _validate_previous(
             self.source,
             self.attempts,
@@ -129,8 +131,10 @@ class PreviousRead:
     attempts: int
     observations: tuple[ReadBlock, ...]
     completed_read_count: int
+    subdivision_reads: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
+        _validate_subdivisions(self.subdivision_reads, len(self.observations))
         _validate_previous(
             self.source,
             self.attempts,
@@ -181,6 +185,7 @@ class SavedReadAttempt:
     # Their suffixes must be placed before they can vote at the child boundary.
     # Required in saved records: missing placement history cannot default to zero.
     inherited_reads: int
+    subdivision_reads: tuple[int, ...]
     position_disputed: bool
     # An interrupted comparison must not turn a known problem into a clean read.
     recovering: bool
@@ -189,8 +194,11 @@ class SavedReadAttempt:
     rejected_rounds: int = 0
     needs_following_context: bool = False
     cache_read_errors: int = 0
+    rejected_originals: int = 0
+    split_pending: bool = False
 
     def __post_init__(self) -> None:
+        _validate_recovery_decision(self)
         _validate_cache_failures(
             self.attempts, len(self.observations), self.cache_read_errors
         )
@@ -217,11 +225,15 @@ class UnresolvedRead:
     check_after_reads: int | None = None
     rejected_rounds: int = 0
     inherited_reads: int = 0
+    subdivision_reads: tuple[int, ...] = ()
     needs_following_context: bool = False
     position_disputed: bool = False
     cache_read_errors: int = 0
+    rejected_originals: int = 0
+    split_pending: bool = False
 
     def __post_init__(self) -> None:
+        _validate_recovery_decision(self)
         _validate_cache_failures(
             self.attempts, len(self.observations), self.cache_read_errors
         )
@@ -237,12 +249,57 @@ class UnresolvedRead:
             raise ValueError("Invalid inherited read count")
 
 
+def subdivision_boundaries(
+    reading: SavedReadAttempt | UnresolvedRead,
+) -> tuple[int, ...]:
+    """Freeze the acquisition cohorts before handing originals to a child."""
+    counts = {
+        *reading.subdivision_reads,
+        reading.inherited_reads,
+        len(reading.observations),
+    }
+    return tuple(sorted(counts - {0}))
+
+
+def _validate_subdivisions(boundaries: tuple[int, ...], count: int) -> None:
+    previous = 0
+    if type(boundaries) is not tuple:
+        raise ValueError("Invalid subdivision observation boundaries")
+    for boundary in boundaries:
+        if type(boundary) is not int or not previous < boundary <= count:
+            raise ValueError("Invalid subdivision observation boundaries")
+        previous = boundary
+
+
+def _validate_recovery_decision(reading: SavedReadAttempt | UnresolvedRead) -> None:
+    _validate_subdivisions(reading.subdivision_reads, len(reading.observations))
+    if type(reading.rejected_originals) is not int or not (
+        0 <= reading.rejected_originals <= len(reading.observations)
+    ):
+        raise ValueError("Invalid count of originals at a partial contradiction")
+    if type(reading.split_pending) is not bool or (
+        reading.split_pending
+        and (
+            not reading.recovering
+            or not reading.unresolved
+            or reading.check_after_reads is not None
+            or reading.source.start % FRAMES_PER_SECTOR
+            or reading.source.end % FRAMES_PER_SECTOR
+            or reading.source.frames <= FRAMES_PER_SECTOR
+            or not reading.attempts
+        )
+    ):
+        raise ValueError("Invalid pending subdivision")
+
+
 def _validate_cache_failures(attempts: int, observations: int, failures: int) -> None:
     if type(failures) is not int or not 0 <= failures <= attempts - observations:
         raise ValueError("Invalid cache-clearing failure count")
 
 
 class SavedReading(Protocol):
+    def snapshot(self) -> SavedAudio: ...
+
     def read_work(self) -> tuple[ReadWork, ...]: ...
 
     def save_work(self, work: ReadWork, cancel: CancellationToken) -> None: ...

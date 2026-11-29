@@ -367,7 +367,9 @@ def test_failed_added_context_falls_back_without_resetting_the_quota(
         *((2, maximum, words, True) for maximum in (3, 4, 6) for words in (65, -65)),
         (4, 3, 65, True),
         (4, 4, -65, False),
-        (8, 6, 65, False),
+        # Each partly missing sector earns a share of the existing owner budget.
+        # This case completes at the 64th acquisition.
+        (8, 6, 65, True),
         (16, 6, -65, False),
     ],
 )
@@ -434,9 +436,9 @@ def test_context_keeps_small_requests_available_after_ordering_subdivision(
             part.pcm == coordinates.PCM[part.start * 4 : (part.start + part.frames) * 4]
         )
     assert reader.report.attempts <= coordinates.SETTINGS.quality.attempts
-    assert sum(item.work.attempts for item in store.snapshot().work) == len(
-        session.requests
-    )
+    (owner,) = store.snapshot().work
+    assert owner.work.source == wanted
+    assert owner.work.attempts == len(session.requests)
     if maximum_clean == 3:
         assert all(count == 3 for _, count in session.requests[16:])
     assert reader.report.read_errors == 0

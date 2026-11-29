@@ -17,7 +17,12 @@ from core.test_secure_subdivision import (
 from core.test_subdivision_review import GroupedSizeLimit
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
-from openaudiocopy.core.devices import ReadBlock, ReadRequest
+from openaudiocopy.core.devices import (
+    DeviceError,
+    DeviceErrorCode,
+    ReadBlock,
+    ReadRequest,
+)
 from openaudiocopy.core.extraction.saved_audio import (
     ReadWork,
     SavedReadWork,
@@ -171,6 +176,20 @@ def test_overlapping_request_cannot_create_new_owner(other: SampleRange) -> None
     with pytest.raises(ValueError, match="overlap"):
         work.owner(other)
     assert work.spent == 16
+
+
+def test_sparse_holes_share_by_distinct_sectors_that_need_a_command() -> None:
+    owner = span(20, 3)
+    work = RecoveryWork((ReadWork(owner, 16),))
+    child = span(20, 1)
+    holes = (
+        SampleRange(child.start, SampleFramePosition(child.start + 1)),
+        SampleRange(SampleFramePosition(child.end - 1), child.end),
+        span(22, 1),
+    )
+    assert work.allowance(child, 32, holes) == 8
+    assert work.allowance(span(21, 1), 32, holes) == 0
+    assert work.allowance(span(22, 1), 32, holes) == 8
 
 
 def test_shared_exhaustion_overrides_minimum_child_turn() -> None:
@@ -378,19 +397,45 @@ def test_overlapping_persisted_owners_reject_before_reader_creation(
         SavedAudioStore.reopen(snapshot, plan, CancellationToken())
 
 
-def test_slow_acquisitions_do_not_create_an_elapsed_time_cutoff(tmp_path: Path) -> None:
-    _, store = store_for(tmp_path)
+def test_slow_failed_acquisitions_leave_remaining_owner_allowance(
+    tmp_path: Path,
+) -> None:
+    plan, store = store_for(tmp_path)
+    wanted = span(20, 8)
+    settings = replace(SETTINGS, quality=RecoveryQuality.MEDIUM)
+    saved = store.reading(ReadPass.COPY, 1)
     session = SizeLimitedSession(maximum=0)
+
+    def alternate_failure(count: int, _: CancellationToken) -> None:
+        session.error = (
+            DeviceErrorCode.TIMEOUT if count % 2 else DeviceErrorCode.READ_FAILED
+        )
+
+    session.before = alternate_failure
     reader = SecureReader(
         session,
         DRIVE.info,
         AVAILABLE,
-        SETTINGS,
-        saved=store.reading(ReadPass.COPY, 1),
-        clock=lambda: 3_600.0 * len(session.requests),
+        settings,
+        saved=saved,
+        clock=lambda: 6.0 * len(session.requests),
     )
-    prepared(reader, span(20, 8))
-    assert len(session.requests) == 16
+    with pytest.raises(DeviceError) as stalled:
+        reader.prepare(wanted, CancellationToken(), progress=lambda _: None)
+    assert stalled.value.code == DeviceErrorCode.STALLED
+    assert len(session.requests) == reader.report.read_errors == 16
+    assert reader.report.independent_reads == 0
+    assert saved.read_work() == (ReadWork(wanted, 16),)
+
+    reopened = SavedAudioStore.reopen(store.snapshot(), plan, CancellationToken())
+    resumed = reopened.reading(ReadPass.COPY, 1)
+    second = SizeLimitedSession(maximum=0)
+    prepared(
+        SecureReader(second, DRIVE.info, AVAILABLE, settings, saved=resumed), wanted
+    )
+    assert len(second.requests) == settings.quality.attempts - len(session.requests)
+    assert resumed.read_work() == (ReadWork(wanted, settings.quality.attempts),)
+    assert not resumed.accepted_ranges(wanted, CancellationToken())
 
 
 def test_exhausted_region_does_not_prevent_later_clean_capture(tmp_path: Path) -> None:

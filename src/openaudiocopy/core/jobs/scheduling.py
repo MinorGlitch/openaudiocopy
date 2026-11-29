@@ -3,10 +3,14 @@
 import time
 from collections.abc import Callable
 
-from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.models.read_policy import ReadPolicy
 
 from .control import TrackReadAborted
+
+
+class RecoveryTimeLimit(JobCancelled):
+    """Unwind secure checkpoints through the usual cooperative cancellation path."""
 
 
 class ReadingSchedule:
@@ -25,6 +29,8 @@ class ReadingSchedule:
         self._cooled = 0.0
         self._pause_started: float | None = None
         self._pass_cooling = 0.0
+        self._recovery_limit: float | None = None
+        self.recovery_deadline: float | None = None
 
     @property
     def reading(self) -> bool:
@@ -37,13 +43,29 @@ class ReadingSchedule:
             current = self.clock() - self._pause_started
         return self._cooled + current
 
-    def begin_pass(self, cancel: CancellationToken, frames: int) -> CancellationToken:
+    def active_read_clock(self) -> float:
+        """Monotonic reading time excluding deliberate drive rests."""
+        return self.clock() - self.cooling_seconds
+
+    def start_recovery(self) -> None:
+        if self._recovery_limit is not None and self.recovery_deadline is None:
+            self.recovery_deadline = self.active_read_clock() + self._recovery_limit
+
+    def begin_pass(
+        self, cancel: CancellationToken, frames: int, *, secure: bool = False
+    ) -> CancellationToken:
         if self._started is not None:
             raise RuntimeError("A scheduled read pass is already running")
         self._started = self.clock()
         self._pass_cooling = self.cooling_seconds
+        self.recovery_deadline = None
+        self._recovery_limit = None
         if self.policy.duration_multiplier is None:
-            return cancel
+            if not secure:
+                return cancel
+            # Allow short difficult excerpts a complete trial. An unattended
+            # pass on widespread damage must still return a resumable result.
+            self._recovery_limit = max(120.0, min(900.0, 5 * frames / 44100))
         return _PassControl(cancel, self, frames)
 
     def finish_pass(self) -> None:
@@ -90,18 +112,29 @@ class _PassControl(CancellationToken):
         self.schedule = schedule
         self.started = schedule.clock()
         self.cooled_before = schedule.cooling_seconds
+        self._recovery_expired = False
         multiplier = schedule.policy.duration_multiplier
         self.limit = None if multiplier is None else frames / 44100 * multiplier
 
     def cancel(self) -> None:
-        self.parent.cancel()
+        if not self._recovery_expired:
+            self.parent.cancel()
 
     @property
     def cancelled(self) -> bool:
-        return self.parent.cancelled
+        return self.parent.cancelled or self._recovery_expired
 
     def check(self) -> None:
         self.parent.check()
+        deadline = self.schedule.recovery_deadline
+        if deadline is not None and self.schedule.active_read_clock() >= deadline:
+            self._recovery_expired = True
+            raise RecoveryTimeLimit(
+                "Automatic secure recovery reached its time limit. "
+                "Resume the saved job to continue with the remaining reads."
+            )
+        if self.limit is None:
+            return
         elapsed = self.schedule.clock() - self.started
         elapsed -= self.schedule.cooling_seconds - self.cooled_before
         if self.limit is not None and elapsed > self.limit:

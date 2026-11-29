@@ -3,6 +3,7 @@
 import random
 import struct
 from dataclasses import replace
+from unittest.mock import Mock
 
 import pytest
 
@@ -16,9 +17,9 @@ from openaudiocopy.core.extraction.secure.start_alignment import (
     align_starts,
 )
 from openaudiocopy.core.extraction.secure.templates import (
-    focus_template,
     preserves_and_extends,
     rank_alternate_templates,
+    rank_focused_templates,
 )
 from openaudiocopy.core.models.units import (
     SampleFramePosition,
@@ -270,7 +271,7 @@ def test_cancelled_template_search_and_adoption_do_not_return_results() -> None:
     with pytest.raises(JobCancelled):
         preserves_and_extends(_agreement(((4, 10),)), _agreement(()), cancel)
     with pytest.raises(JobCancelled):
-        focus_template((), (), 0, (), 0, 6, cancel)
+        rank_focused_templates((), (), 0, (), 0, 6, cancel)
 
 
 def test_cancellation_during_template_search() -> None:
@@ -364,7 +365,7 @@ def test_focused_template_retains_earlier_confirmed_frames_and_conflicts(
     # Its extra six frames must preserve earlier PCM and conflict evidence.
     expected, reads = _distributed_faults(107)
     with monkeypatch.context() as previous:
-        previous.setattr(reconstruction, "focus_template", lambda *args: None)
+        previous.setattr(reconstruction, "rank_focused_templates", lambda *args: ())
         first = reconstruction.reconstruct(reads, WANTED, None, 6, CancellationToken())
     result = reconstruction.reconstruct(reads, WANTED, None, 6, CancellationToken())
 
@@ -411,7 +412,7 @@ def test_focused_template_adds_original_audio_only_when_still_needed(
     expected, reads = _distributed_faults(seed)
     originals = tuple(reads)
     with monkeypatch.context() as previous:
-        previous.setattr(reconstruction, "focus_template", lambda *args: None)
+        previous.setattr(reconstruction, "rank_focused_templates", lambda *args: ())
         first = reconstruction.reconstruct(reads, WANTED, None, 6, CancellationToken())
     result = reconstruction.reconstruct(reads, WANTED, None, 6, CancellationToken())
 
@@ -439,12 +440,14 @@ def test_tie_break_uses_only_remaining_ranges() -> None:
     )
     missing = (SampleRange(SampleFramePosition(4), SampleFramePosition(5)),)
 
-    selected = focus_template(reads[:2], reads, 0, missing, 16, 6, CancellationToken())
+    selected = rank_focused_templates(
+        reads[:2], reads, 0, missing, 16, 6, CancellationToken()
+    )
 
-    assert selected is reads[1]
+    assert selected == (reads[1], reads[0])
 
 
-def test_each_remaining_original_is_tried_at_most_once(
+def test_remaining_originals_are_ranked_again_only_when_missing_ranges_change(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, blocks = _damaged_reads()
@@ -461,7 +464,8 @@ def test_each_remaining_original_is_tried_at_most_once(
         prepare_candidate: bool = False,
     ) -> reconstruction._Attempt:
         calls.append(aligned.reads[0].acquisition_id)
-        result = _agreement(((len(calls), 20),))
+        first_missing = 1 if len(calls) < 5 else 7
+        result = _agreement(((first_missing, 20),))
         return reconstruction._Attempt(reconstruction.Reconstruction(True, result))
 
     def tied(
@@ -472,10 +476,48 @@ def test_each_remaining_original_is_tried_at_most_once(
 
     monkeypatch.setattr(reconstruction, "_reconstruct_aligned", incomplete)
     monkeypatch.setattr(reconstruction, "rank_alternate_templates", tied)
+    rank = Mock(wraps=rank_focused_templates)
+    monkeypatch.setattr(reconstruction, "rank_focused_templates", rank)
     reconstruction.reconstruct(blocks, WANTED, None, 6, CancellationToken())
 
     assert len(calls) == len(blocks)
     assert len(set(calls)) == len(blocks)
+    assert [call.args[3] for call in rank.call_args_list] == [
+        _agreement(((1, 20),)).unresolved,
+        _agreement(((7, 20),)).unresolved,
+    ]
+
+
+def test_rerank_after_trying_a_template_that_shares_an_acquisition_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, blocks = _damaged_reads()
+    original = WordRead(1, 0, 0, blocks[0].pcm, bytes(len(blocks[0].pcm) // 2))
+    shared = replace(original, acquisition_id=2)
+    partial = replace(shared, flags=bytes([1]) * 16 + shared.flags[16:])
+    separate = replace(original, acquisition_id=3)
+    candidates = (original, shared, partial, separate)
+    missing = _agreement(((0, 20),))
+    baseline = reconstruction._Attempt(reconstruction.Reconstruction(True, missing))
+
+    monkeypatch.setattr(
+        reconstruction, "_reconstruct_aligned", lambda *a, **kw: baseline
+    )
+    monkeypatch.setattr(
+        reconstruction, "rank_alternate_templates", lambda *a: candidates
+    )
+    attempt = Mock(return_value=baseline)
+    monkeypatch.setattr(reconstruction, "_try_template", attempt)
+    reconstruction.reconstruct(blocks, WANTED, None, 6, CancellationToken())
+
+    # Both shared templates contribute to their ID's score until one is tried.
+    # After that the clean separate template outranks the partly flagged sibling.
+    assert [call.args[0] for call in attempt.call_args_list] == [
+        original,
+        shared,
+        separate,
+        partial,
+    ]
 
 
 def test_focus_distinguishes_clean_and_flagged_copies_of_the_same_values() -> None:
@@ -484,9 +526,11 @@ def test_focus_distinguishes_clean_and_flagged_copies_of_the_same_values() -> No
     reads = (flagged, *(WordRead(i, 0, 0, pcm, bytes(32)) for i in range(2, 17)))
     missing = (SampleRange(SampleFramePosition(4), SampleFramePosition(5)),)
 
-    selected = focus_template(reads[:2], reads, 0, missing, 16, 6, CancellationToken())
+    selected = rank_focused_templates(
+        reads[:2], reads, 0, missing, 16, 6, CancellationToken()
+    )
 
-    assert selected is reads[1]
+    assert selected == (reads[1], reads[0])
 
 
 def test_focus_can_schedule_a_clean_minority_when_other_reads_are_flagged() -> None:
@@ -504,9 +548,11 @@ def test_focus_can_schedule_a_clean_minority_when_other_reads_are_flagged() -> N
     )
     missing = (SampleRange(SampleFramePosition(4), SampleFramePosition(5)),)
 
-    selected = focus_template(reads[:2], reads, 0, missing, 16, 6, CancellationToken())
+    selected = rank_focused_templates(
+        reads[:2], reads, 0, missing, 16, 6, CancellationToken()
+    )
 
-    assert selected is reads[1]
+    assert selected == (reads[1], reads[0])
 
 
 def test_later_originals_recover_coordinates_after_two_alternatives_stall(

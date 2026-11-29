@@ -243,7 +243,8 @@ class ExtractionJob:
             keep = (
                 phase == JobPhase.FAILED
                 and failure is not None
-                and failure.code == DeviceErrorCode.UNRESOLVED.value
+                and failure.code
+                in (DeviceErrorCode.UNRESOLVED.value, DeviceErrorCode.STALLED.value)
             )
             if phase == JobPhase.CANCELLED:
                 captured = self._saved_audio.snapshot()
@@ -773,6 +774,9 @@ class ExtractionJob:
                 track.source.number, source, seconds
             ),
             effort=lambda work: measurements.effort(track.source.number, work),
+            can_reduce_speed=self._drive_control.can_reduce_speed
+            if self._drive_control is not None
+            else None,
             recovery_control=self._drive_control.observe
             if self._drive_control is not None and self._drive_control.observes_recovery
             else None,

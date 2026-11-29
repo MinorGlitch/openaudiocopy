@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from core.test_secure_reader import LOW, drive
 
+from openaudiocopy.core.c2 import valid_masks
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import ReadBlock
 from openaudiocopy.core.extraction.saved_audio import (
@@ -98,3 +99,12 @@ def test_invalid_masks_cannot_enter_saved_observations(
             UnresolvedRead(wanted, 1, (block,), (wanted,), recovering=True),
             CancellationToken(),
         )
+
+
+def test_every_frame_mask_value_is_checked_inside_a_clean_packet() -> None:
+    prefix = bytes(range(16)) * 32
+    for value in range(256):
+        masks = prefix + bytes([value]) + prefix
+        assert valid_masks(masks, len(masks)) == (value < 16)
+    assert valid_masks(b"", 0)
+    assert not valid_masks(prefix, len(prefix) + 1)

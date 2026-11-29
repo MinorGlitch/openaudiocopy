@@ -188,6 +188,9 @@ def test_candidate_order_evidence_precedes_publication_even_outside_requested_su
         align_reads: bool,
         inherited_reads: int,
         prepare_candidate: bool,
+        subdivision_reads: tuple[int, ...],
+        rejected_originals: int,
+        position_disputed: bool,
     ) -> Reconstruction:
         result = check(
             observations,
@@ -198,6 +201,9 @@ def test_candidate_order_evidence_precedes_publication_even_outside_requested_su
             align_reads=align_reads,
             inherited_reads=inherited_reads,
             prepare_candidate=prepare_candidate,
+            subdivision_reads=subdivision_reads,
+            rejected_originals=rejected_originals,
+            position_disputed=position_disputed,
         )
         return replace(
             result,

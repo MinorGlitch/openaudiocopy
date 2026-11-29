@@ -23,6 +23,7 @@ from openaudiocopy.core.extraction.saved_audio import (
     SavedReadStatus,
     SavedReadWork,
     UnresolvedRead,
+    subdivision_boundaries,
 )
 from openaudiocopy.core.models.operation import ReadPass
 from openaudiocopy.core.models.units import (
@@ -418,6 +419,9 @@ class SavedTrackAudio:
         self.store, self.kind, self.track = store, kind, track
         self._recent_observations: tuple[SavedObservation, ...] = ()
 
+    def snapshot(self) -> SavedAudio:
+        return self.store.snapshot()
+
     def read_work(self) -> tuple[ReadWork, ...]:
         return tuple(
             record.work
@@ -483,6 +487,7 @@ class SavedTrackAudio:
             attempts=previous.attempts,
             observations=tuple(observations),
             completed_read_count=previous.completed_read_count,
+            subdivision_reads=previous.subdivision_reads,
         )
 
     def _observation_records(
@@ -553,6 +558,7 @@ class SavedTrackAudio:
             pcm_offset=offset,
             pcm_sha256=digest,
             completed_read_count=previous.completed_read_count,
+            subdivision_reads=previous.subdivision_reads,
         )
         if self.store.changed is not None:
             self.store.changed()
@@ -578,6 +584,7 @@ class SavedTrackAudio:
             observations=record.observations,
             unresolved=(previous.source,),
             inherited_reads=len(record.observations),
+            subdivision_reads=record.subdivision_reads,
             position_disputed=position_disputed,
             recovering=True,
             check_after_reads=len(record.observations),
@@ -746,7 +753,12 @@ class SavedTrackAudio:
         key = self.kind, self.track, source
         pending = self.store._attempts.get(key)
         completed = (
-            replace(pending, check_after_reads=None, needs_following_context=False)
+            replace(
+                pending,
+                check_after_reads=None,
+                needs_following_context=False,
+                rejected_originals=len(pending.observations),
+            )
             if pending is not None
             else None
         )
@@ -972,7 +984,10 @@ class SavedTrackAudio:
             check_after_reads=attempt.check_after_reads,
             rejected_rounds=attempt.rejected_rounds,
             inherited_reads=attempt.inherited_reads,
+            subdivision_reads=attempt.subdivision_reads,
             cache_read_errors=attempt.cache_read_errors,
+            rejected_originals=attempt.rejected_originals,
+            split_pending=attempt.split_pending,
             position_disputed=attempt.position_disputed,
             recovering=attempt.recovering,
             needs_following_context=attempt.needs_following_context,
@@ -986,8 +1001,13 @@ class SavedTrackAudio:
             and track == self.track
             and span.start < source.end
             and source.start < span.end
-            and attempt.check_after_reads is not None
-            and len(attempt.observations) >= attempt.check_after_reads
+            and (
+                attempt.split_pending
+                or (
+                    attempt.check_after_reads is not None
+                    and len(attempt.observations) >= attempt.check_after_reads
+                )
+            )
         )
 
     def prepare_range(self, source: SampleRange, cancel: CancellationToken) -> None:
@@ -1063,10 +1083,12 @@ class SavedTrackAudio:
             replacements[child_key] = replace(
                 previous,
                 source=child,
+                split_pending=False,
                 unresolved=(child,) if previous.unresolved else (),
                 assessed=False,
                 check_after_reads=check_after_reads if previous.unresolved else None,
                 needs_following_context=False,
+                subdivision_reads=subdivision_boundaries(previous),
                 inherited_reads=(
                     previous.inherited_reads
                     if child.start == source.start
@@ -1105,7 +1127,10 @@ class SavedTrackAudio:
             check_after_reads=attempt.check_after_reads,
             rejected_rounds=attempt.rejected_rounds,
             inherited_reads=attempt.inherited_reads,
+            subdivision_reads=attempt.subdivision_reads,
             cache_read_errors=attempt.cache_read_errors,
+            rejected_originals=attempt.rejected_originals,
+            split_pending=attempt.split_pending,
             position_disputed=attempt.position_disputed,
             recovering=attempt.recovering,
             needs_following_context=attempt.needs_following_context,

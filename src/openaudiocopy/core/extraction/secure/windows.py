@@ -45,6 +45,10 @@ class ReadWindows:
         end = min(self.available_end, start + count + following)
         return self._vary(first, end)
 
+    def needs_smaller_guarded_read(self, count: SectorCount) -> bool:
+        context = LEADING_CONTEXT_SECTORS + TRAILING_CONTEXT_SECTORS + VARIATION_SECTORS
+        return not self.align and count > 1 and count + context > self.maximum
+
     def for_recovery(
         self, start: SectorAddress, count: SectorCount
     ) -> tuple[ReadRequest, ...]:

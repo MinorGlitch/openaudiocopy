@@ -99,3 +99,45 @@ def test_finished_command_failure_preserves_budget_and_position_checks(
             assert reader.report.read_errors == 1
             assert reader.report.attempts == calls
             assert reader.report.independent_reads == calls - 1
+
+
+def test_slow_timeout_round_preserves_unused_work_for_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = GeneratedPcm()
+    drive = VirtualDrive(LAYOUT, source)
+    plan = make_plan(drive.info, LAYOUT, [1], {}, tmp_path)
+    store = SavedAudioStore.create(plan, tmp_path)
+    saved = store.reading(ReadPass.TEST, 1)
+    settings = SecureSettings(quality=RecoveryQuality.HIGH, align_reads=False)
+    elapsed = 0.0
+    with drive.open(LAYOUT.media_id) as session:
+        original = session.read
+
+        def timeout(*args: object, **kwargs: object) -> ReadBlock:
+            nonlocal elapsed
+            elapsed += 6.0
+            raise DeviceError(DeviceErrorCode.TIMEOUT, "Logical unit timeout")
+
+        monkeypatch.setattr(session, "read", timeout)
+        reader = SecureReader(
+            session, drive.info, AVAILABLE, settings, saved=saved, clock=lambda: elapsed
+        )
+        with pytest.raises(DeviceError) as failed:
+            reader.read(SectorAddress(10), SectorCount(1), CancellationToken())
+        assert failed.value.code == DeviceErrorCode.STALLED
+        assert reader.report.attempts == reader.report.read_errors == 16
+        (owner,) = saved.read_work()
+        assert owner.attempts == 16
+        assert reader.report.independent_reads == 0
+
+        monkeypatch.setattr(session, "read", original)
+        resumed = SecureReader(session, drive.info, AVAILABLE, settings, saved=saved)
+        block = resumed.read(SectorAddress(10), SectorCount(1), CancellationToken())
+        assert block.pcm == source.read(
+            SampleFramePosition(10 * 588), SampleFrameCount(588)
+        )
+        (owner,) = saved.read_work()
+        assert (
+            owner.attempts == 16 + resumed.report.attempts <= settings.quality.attempts
+        )

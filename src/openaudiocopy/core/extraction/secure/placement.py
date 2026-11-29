@@ -3,6 +3,8 @@
 from array import array
 from dataclasses import dataclass, replace
 
+import numpy as np
+
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import ReadBlock
 from openaudiocopy.core.models.units import FRAMES_PER_SECTOR, SampleRange
@@ -183,9 +185,9 @@ def refine_read(
             failed = True
             break
         current = combined
-        for word, position in enumerate(addition.positions):
-            if position != UNKNOWN:
-                searched[word] = 1
+        positions = np.frombuffer(addition.positions, dtype=np.intc)
+        visited = np.frombuffer(searched, dtype=np.uint8)
+        np.bitwise_or(visited, positions != UNKNOWN, out=visited)
 
     if failed:
         return ReadPlacement(

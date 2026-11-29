@@ -1,17 +1,20 @@
 """Check retained audio and the inserted disc before combining separate runs."""
 
+import logging
 import os
 import stat
 from dataclasses import dataclass, replace
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.devices import AudioDrive
+from openaudiocopy.core.devices import AudioDrive, SpeedSession
+from openaudiocopy.core.extraction.drive_control import DriveControl
 from openaudiocopy.core.extraction.saved_audio import (
     SavedAudio,
     SavedReadBlock,
     SavedReadStatus,
 )
 from openaudiocopy.core.extraction.secure.reader import SecureReader, SecureReadError
+from openaudiocopy.core.models.drive_speed import SpeedReason
 from openaudiocopy.core.models.operation import ReadPass
 from openaudiocopy.core.models.units import (
     FRAMES_PER_SECTOR,
@@ -237,6 +240,15 @@ def check_disc(
     with drive.open(current.media_id, cancel=cancel) as session:
         if session.layout.toc_hash != old.toc_hash:
             raise ValueError("The inserted disc changed during resume")
+        # Identity reads own a separate session. A numeric cache-tested rate
+        # must be selected on this session before it can confirm a fresh read.
+        speed = task.plan.settings.speed
+        tested = (
+            session.allowed_read_speeds if isinstance(session, SpeedSession) else None
+        )
+        if speed.requested_kbps is not None and tested and None not in tested:
+            control = DriveControl(session, speed, logging.getLogger(__name__).warning)
+            control.set_speed(speed.requested_kbps, SpeedReason.SELECTED, cancel)
         for start, count, expected in samples:
             if expected == expected[:4] * (len(expected) // 4):
                 continue

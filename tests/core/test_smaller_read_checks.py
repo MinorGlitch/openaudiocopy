@@ -8,9 +8,13 @@ import pytest
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import ReadBlock, ReadSession
-from openaudiocopy.core.extraction.saved_audio import SavedAudio
+from openaudiocopy.core.extraction.saved_audio import (
+    ReadWork,
+    SavedAudio,
+    UnresolvedRead,
+)
 from openaudiocopy.core.extraction.secure import checks
-from openaudiocopy.core.extraction.secure.alignment import Anchor
+from openaudiocopy.core.extraction.secure.alignment import Anchor, Candidate
 from openaudiocopy.core.extraction.secure.reader import SecureReader, SecureReadError
 from openaudiocopy.core.extraction.secure.reconstruction import Reconstruction
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
@@ -299,3 +303,177 @@ def test_immediate_splits_keep_parent_measurements() -> None:
     assert event.nonfresh_reads == reader.report.nonfresh_reads == 2
     assert event.elapsed_seconds == 17
     assert event.independent_reads == 15
+
+
+def test_first_traversal_checks_inherited_positions_before_visiting_later_audio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = make_plan(DRIVE.info, LAYOUT, [1], {}, tmp_path)
+    store = SavedAudioStore.create(plan, tmp_path)
+    saved = store.reading(ReadPass.COPY, 1)
+    wanted = SampleRange(SampleFramePosition(10 * 588), SampleFramePosition(18 * 588))
+    child_checks = []
+    original = SecureReader._check_recovery
+
+    with DRIVE.open(LAYOUT.media_id) as native:
+        session = ShortTransfers(native)
+
+        def record_check(
+            self: SecureReader,
+            observations: list[ReadBlock],
+            candidates: list[Candidate],
+            source: SampleRange,
+            anchor: Anchor | None,
+            cancel: CancellationToken,
+            *,
+            inherited_reads: int,
+        ) -> Reconstruction:
+            if source.start < 14 * 588 and source.frames < 4 * 588:
+                child_checks.append(len(session.requests))
+            return original(
+                self,
+                observations,
+                candidates,
+                source,
+                anchor,
+                cancel,
+                inherited_reads=inherited_reads,
+            )
+
+        monkeypatch.setattr(SecureReader, "_check_recovery", record_check)
+        reader = SecureReader(
+            session,
+            DRIVE.info,
+            AVAILABLE,
+            SETTINGS,
+            saved=saved,
+            block_sectors=SectorCount(4),
+        )
+        with pytest.raises(SecureReadError):
+            reader.prepare(wanted, CancellationToken(), lambda _: None)
+
+    assert child_checks and min(child_checks) == 16
+    assert sum(item.work.attempts for item in store.snapshot().work) == len(
+        session.requests
+    )
+    for part in saved.accepted_portions(wanted, CancellationToken()):
+        assert part.pcm == PCM[part.start * 4 : (part.start + part.frames) * 4]
+
+
+def test_partial_c2_holes_recover_with_smaller_commands(tmp_path: Path) -> None:
+    # The drive reports a few bad frames on long reads. All short reads return
+    # authored audio, but the broad command alone cannot establish those frames.
+    limit = 32
+    layout = DiscLayout(
+        "striped-c2",
+        (DiscTrack(1, SectorAddress(0), SectorAddress(64)),),
+        SectorAddress(64),
+    )
+    pcm = random.Random(390).randbytes(64 * 2352)
+    drive = VirtualDrive(layout, MemoryPcm(pcm))
+    info = replace(drive.info, max_read_sectors=SectorCount(limit), supports_c2=True)
+    settings = replace(SETTINGS, use_c2=True)
+    plan = make_plan(info, layout, [1], {}, tmp_path)
+    store = SavedAudioStore.create(plan, tmp_path)
+    saved = store.reading(ReadPass.TEST, 1)
+    token = CancellationToken()
+    first = 17
+    wanted = SampleRange(
+        SampleFramePosition(first * 588), SampleFramePosition((first + limit - 2) * 588)
+    )
+    requests: list[int] = []
+
+    with drive.open(layout.media_id) as native:
+
+        class StripErrors:
+            layout = drive.layout
+
+            def read(
+                self,
+                start: SectorAddress,
+                count: SectorCount,
+                cancel: CancellationToken,
+                *,
+                bypass_cache: bool = False,
+                c2: bool = False,
+            ) -> ReadBlock:
+                block = native.read(
+                    start, count, cancel, bypass_cache=bypass_cache, c2=c2
+                )
+                requests.append(count)
+                masks = bytearray(count * 588)
+                for sector in range(start, start + count):
+                    if sector >= first and (sector - first + 2) % 11 == 0 and count > 9:
+                        offset = (sector - start) * 588 + 31
+                        masks[offset : offset + 12] = bytes([15]) * 12
+                return replace(block, c2_masks=bytes(masks))
+
+        reader = SecureReader(
+            StripErrors(),
+            info,
+            SampleRange(SampleFramePosition(0), SampleFramePosition(64 * 588)),
+            settings,
+            saved=saved,
+        )
+        reader.read(SectorAddress(first - 1), SectorCount(1), token)
+        requests.clear()
+        reader.prepare(wanted, token, lambda _: None)
+        accepted = saved.accepted_portions(wanted, token)
+
+    assert (
+        b"".join(part.pcm for part in accepted)
+        == pcm[wanted.start * 4 : wanted.end * 4]
+    )
+    assert requests[0] > 9 >= min(requests)
+    assert len(requests) < settings.quality.attempts
+
+
+def test_pending_partial_c2_split_survives_interrupted_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    info = replace(DRIVE.info, supports_c2=True)
+    plan = make_plan(info, LAYOUT, [1], {}, tmp_path)
+    store = SavedAudioStore.create(plan, tmp_path)
+    saved = store.reading(ReadPass.TEST, 1)
+    token = CancellationToken()
+    start = SectorAddress(10)
+    count = SectorCount(8)
+    source = SampleRange(SampleFramePosition(10 * 588), SampleFramePosition(18 * 588))
+    packets = []
+    for index in range(16):
+        sector = SectorAddress(start - index % 3)
+        pcm = PCM[sector * 2352 : (sector + 10) * 2352]
+        masks = bytearray(10 * 588)
+        masks[(14 - sector) * 588 + 17] = 15
+        packets.append(
+            ReadBlock(LAYOUT.media_id, sector, pcm, index + 1, True, bytes(masks))
+        )
+    saved.save_work(ReadWork(source, 16), token)
+    saved.failed(
+        UnresolvedRead(
+            source, 16, tuple(packets), (source,), recovering=True, check_after_reads=16
+        ),
+        token,
+    )
+    settings = replace(SETTINGS, quality=RecoveryQuality.MEDIUM, use_c2=True)
+
+    with DRIVE.open(LAYOUT.media_id) as native:
+        reader = SecureReader(native, info, AVAILABLE, settings, saved=saved)
+        with monkeypatch.context() as patch:
+            patch.setattr(saved, "subdivide", _interrupt_split)
+            with pytest.raises(JobCancelled):
+                reader.check_saved_audio(source, token)
+        assert saved.pending_checks(source) == (source,)
+        assert saved.read_work() == (ReadWork(source, 16),)
+
+        reopened = SavedAudioStore.reopen(store.snapshot(), plan, token)
+        saved = reopened.reading(ReadPass.TEST, 1)
+        reader = SecureReader(native, info, AVAILABLE, settings, saved=saved)
+        reader.check_saved_audio(source, token)
+        assert len(reopened.snapshot().attempts) == 2
+        assert saved.read_work() == (ReadWork(source, 16),)
+        assert saved.accepted(start, count, token) is None
+
+
+def _interrupt_split(*args: object, **kwargs: object) -> None:
+    raise JobCancelled()

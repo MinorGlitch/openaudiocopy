@@ -5,7 +5,11 @@ from dataclasses import replace
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.extraction.saved_audio import ReadWork
-from openaudiocopy.core.models.units import SampleFramePosition, SampleRange
+from openaudiocopy.core.models.units import (
+    FRAMES_PER_SECTOR,
+    SampleFramePosition,
+    SampleRange,
+)
 
 
 class RecoveryWork:
@@ -56,12 +60,27 @@ class RecoveryWork:
     ) -> int:
         """Give a child its share of remaining work, leaving siblings a turn."""
         remaining = self.remaining(source, limit)
-        total = sum(span.frames for span in unresolved)
-        requested = sum(
-            max(0, min(span.end, source.end) - max(span.start, source.start))
-            for span in unresolved
-        )
-        if not remaining or not total or not requested:
+        if not remaining:
+            return 0
+
+        # A single missing frame requires a sector read. Multiple holes in that
+        # sector share the same command, regardless of how many frames are lost.
+        total = requested = 0
+        covered_end: int | None = None
+        child_start = source.start // FRAMES_PER_SECTOR
+        child_end = source.end // FRAMES_PER_SECTOR
+        for span in sorted(unresolved, key=lambda item: item.start):
+            if not span.frames:
+                continue
+            first = span.start // FRAMES_PER_SECTOR
+            end = (span.end + FRAMES_PER_SECTOR - 1) // FRAMES_PER_SECTOR
+            if covered_end is not None:
+                first = max(first, covered_end)
+            if first < end:
+                total += end - first
+                requested += max(0, min(child_end, end) - max(child_start, first))
+                covered_end = end
+        if not requested:
             return 0
         return min(remaining, (remaining * requested + total - 1) // total)
 

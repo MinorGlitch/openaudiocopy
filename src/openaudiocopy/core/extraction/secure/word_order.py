@@ -226,6 +226,11 @@ def order_words(
     """Choose sample ordering first; stop at the first unresolved position."""
     word_count = 0
     origins = [array("i") for _ in reads]
+    if end <= 0:
+        # A later anchor can place the entire request before these mapped words.
+        cancel.check()
+        return word_count, origins
+
     conflicts = (
         *ordering_conflicts,
         *(span for mapping in maps for span in mapping.ordering_conflicts),

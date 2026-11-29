@@ -403,7 +403,7 @@ def test_invalidation_publishes_completed_check_with_removed_audio(
     snapshot = publications[0]
     assert snapshot.size == before.size
     expected = tuple(
-        replace(attempt, check_after_reads=None)
+        replace(attempt, check_after_reads=None, rejected_originals=32)
         if attempt.kind == ReadPass.COPY and attempt.source == source
         else attempt
         for attempt in before.attempts
@@ -415,7 +415,7 @@ def test_invalidation_publishes_completed_check_with_removed_audio(
     assert restored.accepted_portions(source, cancel) == ()
     assert restored.accepted_portions(_range(588, 1176), cancel) == (_part(600, 601),)
     assert restored.previous(source, "disc", cancel) == replace(
-        pending, check_after_reads=None
+        pending, check_after_reads=None, rejected_originals=32
     )
     assert restored.previous(sibling.source, "disc", cancel) == sibling
     assert (

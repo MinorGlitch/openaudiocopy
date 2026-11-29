@@ -52,7 +52,7 @@ from openaudiocopy.core.verification.accuraterip.service import AccurateRipVerif
 from .checksums import checksum_results
 from .control import TrackReadAborted, TrackSkipped
 from .model import PassResult, PassStatus
-from .scheduling import ReadingSchedule
+from .scheduling import ReadingSchedule, RecoveryTimeLimit
 
 
 class DiscardAudio:
@@ -262,7 +262,8 @@ def read_pass(
     source_observer: Callable[[PcmBlock], None] | None = None,
     timing: Callable[[SampleRange, float], None] | None = None,
     effort: Callable[[ReadEffort], None] | None = None,
-    recovery_control: Callable[[ReadObservation, CancellationToken], None]
+    can_reduce_speed: Callable[[], bool] | None = None,
+    recovery_control: Callable[[ReadObservation, CancellationToken], bool | None]
     | None = None,
     saved: SavedReading | None = None,
     checkpoint: Callable[[PassResult, ReadEffort, float], None] | None = None,
@@ -272,20 +273,21 @@ def read_pass(
     if schedule is None:
         schedule = ReadingSchedule(plan.settings.policy)
         session.schedule = schedule
-    cancel = schedule.begin_pass(cancel, plan.read_range(track).frames)
+    secure = plan.settings.read_mode == ReadMode.SECURE
+    cancel = schedule.begin_pass(cancel, plan.read_range(track).frames, secure=secure)
     result = PassResult(kind=kind, status=PassStatus.READING)
     record(result)
-    secure = plan.settings.read_mode == ReadMode.SECURE
     session.force_bypass = not secure and plan.settings.uses_cache_bypass(
         plan.drive, plan.operation
     )
     before_reads, before_nonfresh = session.reads, session.nonfresh_reads
 
-    def observing(update: ReadObservation) -> None:
+    def observing(update: ReadObservation) -> bool | None:
         if schedule.policy.skip_errors and update.alignment_failures:
             raise TrackReadAborted("Read synchronization failed")
         if recovery_control is not None:
-            recovery_control(update, cancel)
+            return recovery_control(update, cancel)
+        return None
 
     reader: ReadSession = session
     boundary = BoundaryReader(session, track.audio.available)
@@ -350,6 +352,9 @@ def read_pass(
                 plan.settings.secure,
                 recovery_progress,
                 effort=effort,
+                can_reduce_speed=can_reduce_speed,
+                clock=schedule.active_read_clock,
+                start_recovery=schedule.start_recovery,
                 observe=observing
                 if recovery_control is not None or schedule.policy.skip_errors
                 else None,
@@ -361,6 +366,7 @@ def read_pass(
             reader = RecordedReader(reader, saved, sequential_checkpoint)
         progress(SampleFrameCount(0))
         prepared = isinstance(reader, SecureReader) and saved is not None
+        prepared_frames = None
         if prepared:
             assert isinstance(reader, SecureReader)
             required = plan.read_range(track)
@@ -394,7 +400,15 @@ def read_pass(
                             seconds,
                         )
 
-                reader.prepare(source, cancel, prepared_progress, prepared_timing)
+                covered = reader.prepare(
+                    source,
+                    cancel,
+                    prepared_progress,
+                    prepared_timing,
+                    required_source=SampleRange(first, last),
+                )
+                if covered != source:
+                    prepared_frames = reader.prepared_frames
 
         measured = MeasuredAudio(target)
         pressings = (
@@ -421,10 +435,14 @@ def read_pass(
             else None,
             pressings=pressings,
             context_session=context_reader,
+            prepared_frames=prepared_frames,
         )
         cancel.check()
         if prepared:
             progress(SampleFrameCount(plan.read_range(track).frames))
+            if prepared_frames is not None:
+                assert isinstance(reader, SecureReader)
+                reader.check_prepared_frames(cancel)
         if audio.output.frames != track.frames:
             raise ShortReadError(
                 "Read did not deliver the planned sample count",
@@ -459,6 +477,9 @@ def read_pass(
     except TrackSkipped:
         result = replace(result, status=PassStatus.SKIPPED)
         raise
+    except RecoveryTimeLimit as error:
+        result = replace(result, status=PassStatus.FAILED)
+        raise DeviceError(DeviceErrorCode.STALLED, str(error)) from error
     except JobCancelled:
         result = replace(result, status=PassStatus.CANCELLED)
         raise
