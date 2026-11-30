@@ -139,13 +139,14 @@ def _nearest_windows(
 
 
 class CachePlanner:
-    """Remember readable areas, never a reusable cache-cleared state.
+    """Choose where to clear the cache, from remembered readable areas.
 
     Only completed, validated clearing sequences contribute readable coverage.
     Adjacent/overlapping coverage merges, so moving reads cannot crowd out an
     older usable window with many nearly identical recent windows. New/extended
     ranges are most recent; the oldest disjoint ranges are dropped at the bound.
-    Every plan must still be fully executed to establish acquisition freshness.
+    Whether a read needs clearing at all is the read history's decision; a plan
+    that is made must be executed in full.
     """
 
     def __init__(self) -> None:
@@ -422,13 +423,15 @@ class CachePlanner:
                         (distant,), target, rule, direction
                     ) and not any(distant.overlaps(failed) for failed in failures):
                         return self._plan_window(distant, packet, False)
+        # A window that ends where the target begins lets the drive read on
+        # into the target without seeking. One after it is the fallback.
         window, packet = min(
             plans,
             key=lambda plan: (
                 -plan[1],
                 plan[0] not in known,
+                plan[0].start > target.start,
                 abs(plan[0].start - target.start),
-                plan[0].start < target.start,
             ),
         )
         estimate = self.estimated_seconds(window)

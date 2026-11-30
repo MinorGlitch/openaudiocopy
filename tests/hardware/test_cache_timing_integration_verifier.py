@@ -1,13 +1,13 @@
-"""Measured cache choices adapt through ordinary individual and grouped sessions."""
+"""Measured cache choices adapt through ordinary sessions."""
 
 from dataclasses import replace
 
 import pytest
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.devices import CachePreparationError, ReadBlock, ReadRequest
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
+from openaudiocopy.devices.hardware.cache import SectorRead
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 from openaudiocopy.devices.hardware.session import HardwareSession
 
@@ -54,10 +54,7 @@ class RegionTimedBackend(CachedBackend):
         return connection
 
 
-@pytest.mark.parametrize("grouped", [False, True])
-def test_measured_cost_changes_location_and_relearns_when_regions_change(
-    grouped: bool,
-) -> None:
+def test_measured_cost_changes_location_and_relearns_when_regions_change() -> None:
     backend = RegionTimedBackend()
     cancel = CancellationToken()
     rule = replace(backend.cache_rule(), eviction_sectors=SectorCount(16))
@@ -72,8 +69,13 @@ def test_measured_cost_changes_location_and_relearns_when_regions_change(
         drive.layout.media_id, cancel, drive.info, rule, backend.clock
     ) as session:
         assert isinstance(session, HardwareSession)
-        session.read(SectorAddress(39), SectorCount(1), cancel, bypass_cache=True)
-        targets = (10, 11) if grouped else (10,)
+        # The session's first clearing window, 40-55, measures fast audio.
+        session.read(SectorAddress(56), SectorCount(1), cancel, bypass_cache=True)
+        assert backend.log == [(40, 8), (48, 8), (56, 1)]
+
+        # An individual read is cleared only when it repeats returned audio,
+        # so the target is first returned by a read that may come from the cache.
+        session.read(SectorAddress(10), SectorCount(1), cancel)
 
         for attempt in range(4):
             if attempt == 2:
@@ -81,40 +83,21 @@ def test_measured_cost_changes_location_and_relearns_when_regions_change(
                 backend.costs[40:56] = [0.2] * 16
             before = backend.seconds
             command = len(backend.log)
-            received: list[ReadBlock] = []
-            if grouped:
-                session.read_group(
-                    tuple(
-                        ReadRequest(SectorAddress(target), SectorCount(1))
-                        for target in targets
-                    ),
-                    cancel,
-                    before_read=lambda _: None,
-                    received=lambda _, block, received=received: received.append(block),
-                    bypass_cache=True,
-                )
-            else:
-                received.append(
-                    session.read(
-                        SectorAddress(10), SectorCount(1), cancel, bypass_cache=True
-                    )
-                )
+            block = session.read(
+                SectorAddress(10), SectorCount(1), cancel, bypass_cache=True
+            )
             elapsed.append(backend.seconds - before)
             windows.append(backend.log[command : command + 2])
-            assert len(backend.log) - command == 2 + len(targets)
-            assert all(
-                block.fresh and block.acquisition_id == attempt + 2
-                for block in received
-            )
-            for target, block in zip(targets, received, strict=True):
-                assert block.pcm == backend.raw[target * 2352 : (target + 1) * 2352]
+            assert len(backend.log) - command == 3
+            assert block.fresh and block.acquisition_id == attempt + 2
+            assert block.pcm == backend.raw[10 * 2352 : 11 * 2352]
 
-    nearby = 12 if grouped else 11
+    # No window fits before sector 10, so the nearest one follows the target.
     assert windows == [
-        [(nearby, 8), (nearby + 8, 8)],
+        [(11, 8), (19, 8)],
         [(40, 8), (48, 8)],
         [(40, 8), (48, 8)],
-        [(nearby, 8), (nearby + 8, 8)],
+        [(11, 8), (19, 8)],
     ]
     assert elapsed[1] < elapsed[0] / 4
     assert elapsed[3] < elapsed[2] / 4
@@ -130,13 +113,46 @@ def test_partial_clearing_does_not_publish_costs_or_freshness() -> None:
         .with_cache_rule(rule)
     )
     backend.fail_at = 2
+    after_failure: list[tuple[object, ...]] = []
+
     with drive._open(
         drive.layout.media_id, cancel, drive.info, rule, backend.clock
     ) as session:
         assert isinstance(session, HardwareSession)
-        with pytest.raises(CachePreparationError):
-            session.read(SectorAddress(10), SectorCount(1), cancel, bypass_cache=True)
-        assert not session._cache_planner.readable_ranges
-        assert session._cache_planner._costs == ()
-        assert session._cache_planner._entry_seconds is None
-    assert backend.physical_reads[10] == 0
+        planner = session._cache_planner
+
+        def record_after_failure() -> None:
+            # The first command after the failed one starts the next window.
+            if len(backend.log) == 3:
+                after_failure.append(
+                    (
+                        planner.readable_ranges,
+                        planner._costs,
+                        planner._entry_seconds,
+                        backend.physical_reads[10],
+                    )
+                )
+
+        backend.after_read = record_after_failure
+        block = session.read(
+            SectorAddress(10), SectorCount(1), cancel, bypass_cache=True
+        )
+
+        # Only the sixteen sectors after the target can clear this cache. The
+        # read of its first half published nothing when the second half failed.
+        assert backend.log[:2] == [(11, 8), (19, 8)]
+        assert after_failure == [((), (), None, 0)]
+
+        # The same acquisition read the window again in four-sector packets of
+        # 0.4 s each. The failed packet's sectors keep their size restriction.
+        assert backend.log[2:] == [(11, 4), (15, 4), (19, 4), (23, 4), (10, 1)]
+        window = SectorRead(SectorAddress(11), SectorCount(16))
+        assert planner.estimated_seconds(window) == pytest.approx(1.6)
+        assert planner._entry_seconds == pytest.approx(0.4)
+        assert planner.readable_ranges == (
+            SectorRead(SectorAddress(11), SectorCount(8)),
+        )
+
+    assert block.fresh and block.acquisition_id == 1
+    assert block.pcm == backend.raw[10 * 2352 : 11 * 2352]
+    assert backend.physical_reads[10] == 1

@@ -17,12 +17,16 @@ from openaudiocopy.core.models.disc import DiscLayout
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
 from .audio import decode_audio
-from .cache import CachePlanner, CacheReadTiming, CacheRetry, SectorRead
+from .cache import CachePlan, CachePlanner, CacheReadTiming, CacheRetry, SectorRead
 from .capabilities import CacheMethod, CacheRule
 from .interfaces import AudioTransfer, EdgeConnection, HardwareConnection
+from .read_history import ReadHistory
 from .scsi_sense import DeferredReadError, UnrecoveredReadError
 
 logger = logging.getLogger(__name__)
+
+# Clearing windows one acquisition may try before the command counts as failed.
+CLEARING_WINDOWS = 3
 
 
 def read_transfer(
@@ -121,32 +125,47 @@ def acquire(
     c2: bool,
     edge: bool = False,
     cache_planner: CachePlanner,
+    history: ReadHistory | None,
     clock: Callable[[], float],
 ) -> AudioTransfer:
+    """Read audio under a cache rule and say whether it is a new read.
+
+    A drive that needs displacement gets a clearing window only when the
+    session's own reading has not already evicted the audio.
+    """
+    target = SectorRead(start, count)
     fresh = rule.method == CacheMethod.UNCACHED
-    if bypass_cache and rule.method == CacheMethod.DISPLACE:
-        displace(
-            connection,
-            layout,
-            rule,
-            SectorRead(start, count),
-            cancel,
-            check_media,
-            allow_edges=edge,
-            cache_planner=cache_planner,
-            clock=clock,
-        )
+    if bypass_cache and history is not None:
+        if history.needs_clearing(target):
+            displace(
+                connection,
+                layout,
+                rule,
+                target,
+                cancel,
+                check_media,
+                allow_edges=edge,
+                cache_planner=cache_planner,
+                history=history,
+                clock=clock,
+            )
         fresh = True
 
     cancel.check()
-    transfer = read_transfer(
-        connection, start, count, cancel, bypass_cache=False, c2=c2, edge=edge
-    )
+    try:
+        transfer = read_transfer(
+            connection, start, count, cancel, bypass_cache=False, c2=c2, edge=edge
+        )
+    except DeviceError:
+        if history is not None:
+            history.interrupted()
+        raise
+    if history is not None:
+        history.completed(target, returned=True)
+
     cancel.check()
     # The owning session checks media and decodes the target once, before it
-    # assigns an acquisition ID. Displacement transfers are validated above.
-    # Completed displacement is relevant only to this acquisition. Never retain
-    # a "cache flushed" flag for later requests or retry after a partial flush.
+    # assigns an acquisition ID.
     return replace(transfer, fresh=fresh)
 
 
@@ -160,15 +179,56 @@ def displace(
     *,
     allow_edges: bool = False,
     cache_planner: CachePlanner,
+    history: ReadHistory,
     clock: Callable[[], float],
 ) -> None:
-    plan = cache_planner.plan(
-        layout,
-        target,
-        rule,
-        connection.info.max_read_sectors,
-        allow_edges=allow_edges,
-    )
+    """Clear the drive cache of the target before it is read.
+
+    A clearing read that fails says nothing about the target. The planner
+    learns from it, and the same acquisition clears another complete window.
+    """
+    for remaining in range(CLEARING_WINDOWS - 1, -1, -1):
+        plan = cache_planner.plan(
+            layout,
+            target,
+            rule,
+            connection.info.max_read_sectors,
+            allow_edges=allow_edges,
+        )
+        try:
+            timings = _clear(
+                connection,
+                plan,
+                target,
+                cancel,
+                check_media,
+                clock,
+                cache_planner=cache_planner,
+                history=history,
+            )
+        except CachePreparationError:
+            if not remaining:
+                raise
+            continue
+
+        cancel.check()
+        if plan.window is not None:
+            cache_planner.completed(plan.window, timings)
+        return
+
+
+def _clear(
+    connection: HardwareConnection,
+    plan: CachePlan,
+    target: SectorRead,
+    cancel: CancellationToken,
+    check_media: Callable[[CancellationToken], None],
+    clock: Callable[[], float],
+    *,
+    cache_planner: CachePlanner,
+    history: ReadHistory,
+) -> tuple[CacheReadTiming, ...]:
+    """Read one planned window completely; a successful prefix clears nothing."""
     if plan.window is not None:
         logger.debug(
             "Cache clearing planned",
@@ -184,6 +244,7 @@ def displace(
                 "estimated_clearing_seconds": plan.estimated_seconds,
             },
         )
+
     timings = []
     for read in plan.reads:
         cancel.check()
@@ -205,7 +266,9 @@ def displace(
             check_media(cancel)
             decode_audio(transfer, read.count, c2=False)
             timings.append(CacheReadTiming(read=read, seconds=elapsed))
+            history.completed(read, returned=False)
         except DeviceError as error:
+            history.interrupted()
             logger.warning(
                 "Cache preparation failed at sector %s (%s sectors): %s",
                 read.start,
@@ -233,10 +296,6 @@ def displace(
                         retry = CacheRetry.DEFERRED_MEDIUM_ERROR
                 cache_planner.failed(read, retry=retry)
                 raise CachePreparationError(error, read.start, read.count) from error
-            # This attempt failed. A later attempt must clear a complete window;
-            # no successful prefix of this sequence establishes freshness.
             raise
 
-    cancel.check()
-    if plan.window is not None:
-        cache_planner.completed(plan.window, tuple(timings))
+    return tuple(timings)

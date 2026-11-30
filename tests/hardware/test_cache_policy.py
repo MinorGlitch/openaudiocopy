@@ -6,7 +6,11 @@ from dataclasses import replace
 import pytest
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
-from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
+from openaudiocopy.core.devices import (
+    CachePreparationError,
+    DeviceError,
+    DeviceErrorCode,
+)
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackKind
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
@@ -19,6 +23,7 @@ from openaudiocopy.devices.hardware.capabilities import (
     CacheMethod,
     CacheRule,
 )
+from openaudiocopy.devices.hardware.session import HardwareSession
 
 from .cache_fakes import CachedBackend
 
@@ -50,7 +55,10 @@ def test_detection_can_require_each_direction_without_changing_runtime_selection
         SectorRead(SectorAddress(35), SectorCount(4)),
         SectorRead(SectorAddress(39), SectorCount(4)),
     )
-    assert CachePlanner().plan(layout, target, rule, SectorCount(4)).reads == after
+    # Left to choose, the planner reads the window before the target, however
+    # near the one after it lies. It reads that one where too little audio
+    # precedes the target.
+    assert CachePlanner().plan(layout, target, rule, SectorCount(4)).reads == before
     assert (
         CachePlanner()
         .plan(
@@ -58,6 +66,11 @@ def test_detection_can_require_each_direction_without_changing_runtime_selection
         )
         .reads
         == before
+    )
+    near_start = SectorRead(SectorAddress(10), SectorCount(1))
+    assert CachePlanner().plan(layout, near_start, rule, SectorCount(4)).reads == (
+        SectorRead(SectorAddress(15), SectorCount(4)),
+        SectorRead(SectorAddress(19), SectorCount(4)),
     )
 
     for edge, direction in ((0, CacheDirection.BEFORE), (71, CacheDirection.AFTER)):
@@ -140,8 +153,8 @@ def test_uncached_votes_require_a_complete_displacement_sequence(ahead: int) -> 
     assert backend.physical_reads[10] == 3
 
 
-@pytest.mark.parametrize("failure", ["short", "read", "cancel", "media"])
-def test_failed_or_interrupted_displacement_cannot_acquire_target(failure: str) -> None:
+@pytest.mark.parametrize("failure", ["cancel", "media"])
+def test_interrupted_displacement_cannot_acquire_target(failure: str) -> None:
     backend = CachedBackend(capacity=12)
     token = CancellationToken()
     drive = (
@@ -149,11 +162,7 @@ def test_failed_or_interrupted_displacement_cannot_acquire_target(failure: str) 
         .load(backend.info.identifier, token)
         .with_cache_rule(backend.cache_rule())
     )
-    if failure == "short":
-        backend.short_at = 1
-    elif failure == "read":
-        backend.fail_at = 1
-    elif failure == "cancel":
+    if failure == "cancel":
         backend.after_read = token.cancel
     else:
         backend.after_read = lambda: setattr(
@@ -166,9 +175,15 @@ def test_failed_or_interrupted_displacement_cannot_acquire_target(failure: str) 
     assert all(connection.closed for connection in backend.connections)
 
 
-def test_retry_starts_a_new_complete_displacement() -> None:
+@pytest.mark.parametrize(
+    "code", [DeviceErrorCode.INVALID_RESPONSE, DeviceErrorCode.UNSUPPORTED]
+)
+def test_other_clearing_errors_end_the_acquisition_without_another_window(
+    code: DeviceErrorCode,
+) -> None:
     backend = CachedBackend(capacity=12)
-    backend.fail_at = 2
+    backend.fail_at = 1
+    backend.fail_code = code
     token = CancellationToken()
     drive = (
         HardwareService(backend)
@@ -176,29 +191,84 @@ def test_retry_starts_a_new_complete_displacement() -> None:
         .with_cache_rule(backend.cache_rule())
     )
     with drive.open(drive.layout.media_id) as session:
-        with pytest.raises(DeviceError):
+        assert isinstance(session, HardwareSession)
+        with pytest.raises(DeviceError) as failure:
             session.read(SectorAddress(10), SectorCount(1), token, bypass_cache=True)
+        remembered = session._cache_planner.failures
+
+    # Only an unreadable or slow clearing read says where not to clear.
+    assert failure.value.code == code
+    assert not isinstance(failure.value, CachePreparationError)
+    assert backend.log == [(11, 8)]
+    assert remembered == ()
+
+
+@pytest.mark.parametrize("failure", ["short", "read"])
+@pytest.mark.parametrize("failed_command", [1, 2])
+def test_failed_clearing_read_is_followed_by_a_complete_window(
+    failure: str, failed_command: int
+) -> None:
+    backend = CachedBackend(capacity=12)
+    if failure == "short":
+        backend.short_at = failed_command
+    else:
+        backend.fail_at = failed_command
+    token = CancellationToken()
+    drive = (
+        HardwareService(backend)
+        .load(backend.info.identifier, token)
+        .with_cache_rule(backend.cache_rule())
+    )
+    with drive.open(drive.layout.media_id) as session:
+        assert isinstance(session, HardwareSession)
         result = session.read(
             SectorAddress(10), SectorCount(1), token, bypass_cache=True
         )
-        assert result.fresh and result.acquisition_id == 1
-    # The new attempt still reads the entire eviction window, rather than
-    # counting the old successful prefix. A failed range needs smaller packets.
-    first_window = backend.log[:2]
-    retry_window = backend.log[2:-1]
-    assert sum(count for _, count in retry_window) == backend.capacity
-    failed_start, failed_count = first_window[-1]
-    assert all(
-        count < failed_count
-        or start + count <= failed_start
-        or start >= failed_start + failed_count
-        for start, count in retry_window
+        remembered = session._cache_planner.failures
+
+    assert result.fresh and result.acquisition_id == 1
+    assert result.pcm == backend.raw[10 * 2352 : 11 * 2352]
+    assert backend.log[-1] == (10, 1)
+
+    # Only the twelve sectors after the target can clear this cache. The same
+    # acquisition reads them all again, rather than counting the successful
+    # prefix, and in packets half the size of the failed one where it failed.
+    failed_start, failed_count = backend.log[failed_command - 1]
+    assert backend.log[:failed_command] == [(11, 8), (19, 4)][:failed_command]
+    failed = SectorRead(SectorAddress(failed_start), SectorCount(failed_count))
+    assert remembered == (failed,)
+    retried = backend.log[failed_command:-1]
+    assert [start for start, _ in retried] == list(range(11, 23, failed_count // 2))
+    assert all(count == failed_count // 2 for _, count in retried)
+
+
+def test_three_failed_clearing_windows_fail_the_acquisition() -> None:
+    backend = CachedBackend(capacity=12)
+    backend.unreadable.add(11)
+    token = CancellationToken()
+    drive = (
+        HardwareService(backend)
+        .load(backend.info.identifier, token)
+        .with_cache_rule(backend.cache_rule())
     )
+    with drive.open(drive.layout.media_id) as session:
+        assert isinstance(session, HardwareSession)
+        with pytest.raises(CachePreparationError) as failure:
+            session.read(SectorAddress(10), SectorCount(1), token, bypass_cache=True)
+        remembered = session._cache_planner.failures
+        readable = session._cache_planner.readable_ranges
+
+    # The only window starts at the unreadable sector. Each attempt halves the
+    # packet; the third failure ends the acquisition before any target read.
+    assert backend.log == [(11, 8), (11, 4), (11, 2)]
+    assert failure.value.code == DeviceErrorCode.READ_FAILED
+    assert (failure.value.start, failure.value.count) == (11, 2)
+    assert [(read.start, read.count) for read in remembered] == backend.log
+    assert readable == ()
+    assert backend.physical_reads[10] == 0
 
 
-@pytest.mark.parametrize(
-    "field", ["device_id", "model", "firmware", "transport", "environment"]
-)
+@pytest.mark.parametrize("field", ["model", "firmware", "transport", "connection"])
 def test_cache_configuration_cannot_follow_a_changed_identity(field: str) -> None:
     backend = CachedBackend()
     drive = (

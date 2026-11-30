@@ -2,16 +2,8 @@
 
 from dataclasses import replace
 
-import pytest
-
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.devices import (
-    CachePreparationError,
-    DeviceError,
-    DeviceErrorCode,
-    ReadBlock,
-    ReadRequest,
-)
+from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.cache import SectorRead
@@ -58,10 +50,7 @@ class ChangingClearingBackend(CachedBackend):
         return connection
 
 
-@pytest.mark.parametrize("grouped", [False, True])
-def test_both_nearby_failures_preserve_older_overlapping_coverage(
-    grouped: bool,
-) -> None:
+def test_both_nearby_failures_preserve_older_overlapping_coverage() -> None:
     backend = ChangingClearingBackend()
     cancel = CancellationToken()
     rule = replace(backend.cache_rule(), eviction_sectors=SectorCount(16))
@@ -70,60 +59,52 @@ def test_both_nearby_failures_preserve_older_overlapping_coverage(
         .load(backend.info.identifier, cancel)
         .with_cache_rule(rule)
     )
+    elapsed = 0.0
+
+    def after_read() -> None:
+        nonlocal elapsed
+        elapsed += 1.0
+
+    # Every command takes one second, so measured cost favours no window.
+    backend.after_read = after_read
+
     with drive.open(drive.layout.media_id) as session:
         assert isinstance(session, HardwareSession)
-        for target in (7, 11, 15, 19, 23):
+        session._clock = lambda: elapsed
+
+        # The first read of the session and the repeat of sector 60 each clear
+        # the cache with the sixteen sectors that end two before the target.
+        for target in (44, 60, 60):
             session.read(
                 SectorAddress(target), SectorCount(1), cancel, bypass_cache=True
             )
         assert session._cache_planner.readable_ranges == (
-            SectorRead(SectorAddress(10), SectorCount(32)),
+            SectorRead(SectorAddress(26), SectorCount(32)),
         )
-        backend.bad_sectors = (38, 53)
-        targets = (48, 49) if grouped else (48,)
-        for target in targets:
-            backend.corrupt_first.add(target)
-            assert (
-                backend.sector(target)
-                != backend.raw[target * 2352 : (target + 1) * 2352]
-            )
-        received: list[ReadBlock] = []
 
-        def read() -> None:
-            if grouped:
-                session.read_group(
-                    tuple(
-                        ReadRequest(SectorAddress(target), SectorCount(1))
-                        for target in targets
-                    ),
-                    cancel,
-                    before_read=lambda _: None,
-                    received=lambda _, block: received.append(block),
-                    bypass_cache=True,
-                )
-            else:
-                received.append(
-                    session.read(
-                        SectorAddress(48), SectorCount(1), cancel, bypass_cache=True
-                    )
-                )
+        backend.bad_sectors = (5, 30)
+        backend.corrupt_first.add(20)
+        # An ordinary read returns the wrong audio and leaves it cached.
+        cached = session.read(SectorAddress(20), SectorCount(1), cancel)
+        assert cached.pcm != backend.raw[20 * 2352 : 21 * 2352]
 
         before = len(backend.log)
-        with pytest.raises(CachePreparationError):
-            read()
-        assert not received
-        with pytest.raises(CachePreparationError):
-            read()
-        assert not received
-        assert session._cache_planner.readable_ranges == (
-            SectorRead(SectorAddress(10), SectorCount(24)),
+        block = session.read(
+            SectorAddress(20), SectorCount(1), cancel, bypass_cache=True
         )
-        before_success = len(backend.log)
-        read()
+        readable = session._cache_planner.readable_ranges
 
-    assert backend.log[before_success : before_success + 2] == [(18, 8), (26, 8)]
-    assert len(backend.log) - before == 5 + len(targets)
-    assert all(block.acquisition_id == 6 and block.fresh for block in received)
-    for target, block in zip(targets, received, strict=True):
-        assert block.pcm == backend.raw[target * 2352 : (target + 1) * 2352]
-        assert backend.physical_reads[target] == 2
+    # The window before the target holds sector 5. The older coverage supplies
+    # sectors 26 to 42 after the target, which hold sector 30; without the
+    # failed packet it still supplies sectors 34 to 50, and those clear the
+    # cache.
+    assert backend.log[before:-1] == [
+        (2, 8),
+        (26, 8),
+        (34, 8),
+        (42, 8),
+    ]
+    assert readable == (SectorRead(SectorAddress(34), SectorCount(24)),)
+    assert block.acquisition_id == 4 and block.fresh
+    assert block.pcm == backend.raw[20 * 2352 : 21 * 2352]
+    assert backend.physical_reads[20] == 2

@@ -1,7 +1,7 @@
 """Deterministic audio device with exclusive sessions and scripted read failures."""
 
 import struct
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -13,9 +13,7 @@ from openaudiocopy.core.devices import (
     DeviceError,
     DeviceErrorCode,
     ReadBlock,
-    ReadRequest,
     ReadSession,
-    validate_read_group,
 )
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, DriveInfo
 from openaudiocopy.core.models.units import (
@@ -31,6 +29,9 @@ from openaudiocopy.core.models.units import (
 )
 
 from .sample_slips import SampleSlip, apply_slips
+
+# A drive whose repeated reads are new needs no sweep.
+NO_SWEEP = SectorCount(0)
 
 
 class PcmSource(Protocol):
@@ -140,6 +141,7 @@ class VirtualDrive:
         caches_audio: bool = False,
         supports_cache_bypass: bool = True,
         supports_c2: bool = True,
+        fresh_sweep_sectors: SectorCount = NO_SWEEP,
     ) -> None:
         if read_latency < 0:
             raise ValueError("This virtual drive requires nonnegative latency")
@@ -155,6 +157,7 @@ class VirtualDrive:
             supports_c2=supports_c2,
             supports_cache_bypass=supports_cache_bypass,
             supports_fresh_reads=True,
+            fresh_sweep_sectors=fresh_sweep_sectors,
         )
 
         self._source = source
@@ -211,35 +214,6 @@ class _VirtualSession:
     @property
     def layout(self) -> DiscLayout:
         return self.drive.layout
-
-    @property
-    def group_read_limit(self) -> int:
-        return 8
-
-    def read_group(
-        self,
-        requests: tuple[ReadRequest, ...],
-        cancel: CancellationToken,
-        *,
-        before_read: Callable[[int], None],
-        received: Callable[[int, ReadBlock], None],
-        bypass_cache: bool = False,
-        c2: bool = False,
-    ) -> None:
-        validate_read_group(requests)
-        # Use the same fault and cache implementation as individual commands.
-        # Group membership never grants freshness to a simulated cached return.
-        for index, request in enumerate(requests):
-            cancel.check()
-            before_read(index)
-            block = self.read(
-                request.start,
-                request.count,
-                cancel,
-                bypass_cache=bypass_cache,
-                c2=c2,
-            )
-            received(index, block)
 
     def read(
         self,

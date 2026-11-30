@@ -30,7 +30,8 @@ def test_slow_success_moves_to_measured_fast_window_without_shrinking(
     planner = CachePlanner()
     rule = CacheRule(CacheMethod.DISPLACE, SectorCount(512))
     remember(planner, origin + 3000, 512, scale)
-    window = span(origin + 1001, 512)
+    # The window that ends at the target is the default; its first packets are slow.
+    window = span(origin + 488, 512)
     planner.completed(
         window,
         tuple(
@@ -51,10 +52,11 @@ def test_slow_success_moves_to_measured_fast_window_without_shrinking(
 
 def test_cost_boundaries_find_fast_subwindow_inside_merged_readable_coverage() -> None:
     planner = CachePlanner()
+    # The half of the default window nearest the target is slow.
     for start in range(1001, 2025, 64):
-        remember(planner, start, 64, 8.0 if start < 1257 else 0.1)
+        remember(planner, start, 64, 8.0 if start >= 1769 else 0.1)
     rule = CacheRule(CacheMethod.DISPLACE, SectorCount(512))
-    plan = planner.plan(large_layout(), span(1000, 1), rule, SectorCount(64))
+    plan = planner.plan(large_layout(), span(2025, 1), rule, SectorCount(64))
     assert plan.window == span(1257, 512)
     assert plan.estimated_seconds == pytest.approx(0.8)
     assert planner.readable_ranges == (span(1001, 1024),)
@@ -65,21 +67,22 @@ def test_unknown_nearest_window_is_measured_before_cost_relocation() -> None:
     remember(planner, 3000, 512, 0.5)
     rule = CacheRule(CacheMethod.DISPLACE, SectorCount(512))
     plan = planner.plan(large_layout(), span(1000, 1), rule, SectorCount(64))
-    assert plan.window == span(1001, 512)
+    assert plan.window == span(488, 512)
     assert plan.estimated_seconds is None
 
 
 def test_small_difference_does_not_pay_for_an_extra_seek() -> None:
     planner = CachePlanner()
     remember(planner, 3000, 512, 0.9)
-    remember(planner, 1001, 512, 1.0)
+    remember(planner, 488, 512, 1.0)
     plan = planner.plan(
         large_layout(),
         span(1000, 1),
         CacheRule(CacheMethod.DISPLACE, SectorCount(512)),
         SectorCount(64),
     )
-    assert plan.window == span(1001, 512)
+    assert plan.window == span(488, 512)
+    assert plan.estimated_seconds == pytest.approx(1.0)
 
 
 @pytest.mark.parametrize("seconds", [0.0, -1.0, math.nan, math.inf])

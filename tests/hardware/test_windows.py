@@ -132,7 +132,8 @@ def test_windows_identity_uses_product_revision_and_actual_descriptor_bounds() -
     identity = reader.identity(CancellationToken())
     assert identity is not None
     assert identity.model == "Fixture Reader" and identity.firmware == "1.0"
-    assert identity.transport == "windows-cdrom-raw-v1:bus-7"
+    assert identity.transport == "windows-cdrom-raw-v1"
+    assert identity.connection == "bus-7"
     data = bytearray(fixture.identity_descriptor)
     data[20:24] = (len(data) + 1).to_bytes(4, "little")
     fixture.identity_descriptor = bytes(data)

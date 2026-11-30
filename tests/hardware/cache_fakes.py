@@ -28,7 +28,7 @@ class CachedBackend(FakeBackend):
             max_read_sectors=SectorCount(8),
         )
         self.identity = HardwareIdentity(
-            self.info.identifier, "Scripted reader", "1", "test-native-v1", "test-os"
+            "Scripted reader", "1", "test-native-v1", "test-bus"
         )
         self.capacity = capacity
         self.read_ahead = read_ahead
@@ -37,7 +37,10 @@ class CachedBackend(FakeBackend):
         self.log: list[tuple[int, int]] = []
         self.corrupt_first: set[int] = set()
         self.fail_at: int | None = None
+        self.fail_code = DeviceErrorCode.READ_FAILED
         self.short_at: int | None = None
+        # Every command that covers one of these sectors fails.
+        self.unreadable: set[int] = set()
         self.raw = b"".join(
             (((0x9E3779B9 * (i + 1)) ^ 0x5A5A5A5A) & 0xFFFFFFFF).to_bytes(4, "little")
             for i in range(72 * 588)
@@ -78,6 +81,15 @@ class CachedBackend(FakeBackend):
         return connection
 
 
+class FifoBackend(CachedBackend):
+    """Reading a resident sector does not change its eviction order."""
+
+    def sector(self, position: int) -> bytes:
+        if position in self.cache:
+            return self.cache[position]
+        return super().sector(position)
+
+
 class CachedConnection(FakeConnection):
     def __init__(self, backend: CachedBackend) -> None:
         super().__init__(backend)
@@ -97,10 +109,9 @@ class CachedConnection(FakeConnection):
             not bypass_cache and not c2
         )  # Native transport has no cache-control command.
         self.source.log.append((start, count))
-        if len(self.source.log) == self.source.fail_at:
-            raise DeviceError(
-                DeviceErrorCode.READ_FAILED, "Scripted displacement failure"
-            )
+        damaged = not self.source.unreadable.isdisjoint(range(start, start + count))
+        if damaged or len(self.source.log) == self.source.fail_at:
+            raise DeviceError(self.source.fail_code, "Scripted displacement failure")
         data = b"".join(
             self.source.sector(position) for position in range(start, start + count)
         )

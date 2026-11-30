@@ -1,12 +1,11 @@
 """Edge audio passes through the existing correction, secure and output pipeline."""
 
-import json
 import wave
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from recovery.jobs import start_job
+from extraction_jobs import saved_manifest, start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceErrorCode
@@ -15,7 +14,11 @@ from openaudiocopy.core.models.audio import MissingSamples
 from openaudiocopy.core.models.edges import DiscEdge, EdgeStatus
 from openaudiocopy.core.models.operation import ExtractionOperation
 from openaudiocopy.core.models.output import OutputMode
-from openaudiocopy.core.models.recovery import ReadMode, SecureSettings
+from openaudiocopy.core.models.recovery import (
+    ReadMode,
+    RecoveryStatus,
+    SecureSettings,
+)
 from openaudiocopy.core.models.units import (
     SampleFrameOffset,
     SampleFramePosition,
@@ -118,7 +121,7 @@ def test_corrected_pcm_and_test_copy_are_exact(
             DiscEdge.LEAD_IN if correction < 0 else DiscEdge.LEAD_OUT
         )
     assert result.directory is not None and result.log_path is not None
-    saved = json.loads((result.directory / plan.manifest_filename).read_text())
+    saved = saved_manifest(result)
     assert saved["result"]["tracks"][0 if correction < 0 else -1]["passes"][0]["edges"]
     assert "Overread into Lead-In and Lead-Out" in read_report(result.log_path)
 
@@ -190,8 +193,13 @@ def test_probe_audio_does_not_establish_secure_agreement(tmp_path: Path) -> None
         assert stream.readframes(stream.getnframes()) == backend.raw[: 4 * 2352]
     # Each pass probes the edge, then acquires it independently. With C2, one
     # unflagged acquisition suffices, so the flagged probe is never the source.
-    assert len(backend.edge_reads) >= 4
-    assert backend.edge_reads[1::2] == [(-1, 3)] * (len(backend.edge_reads) // 2)
+    # Four-sector commands leave two-sector blocks, and the second block's
+    # command repeats sectors -1 and 0 before it.
+    assert backend.edge_reads == [(-1, 1), (-1, 2), (-1, 4)] * 2
+    for read in result.tracks[0].passes:
+        assert read.recovery.status == RecoveryStatus.C2_CLEAN
+        assert read.recovery.read_commands == 3
+        assert read.recovery.c2_marked_frames == 0
 
 
 @pytest.mark.parametrize("correction", [-47, 47])

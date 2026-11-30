@@ -54,7 +54,15 @@ def test_failed_target_after_complete_flush_does_not_consume_freshness_id(
         )
         assert fresh.fresh and fresh.acquisition_id == 1
         assert fresh.pcm == backend.raw[10 * 2352 : 11 * 2352]
-    assert tuple(backend.log[len(first_attempt) :]) == first_attempt
+
+    retry = tuple(backend.log[len(first_attempt) :])
+    if failure == "read":
+        # A command that failed returned no audio. The flush before it still
+        # stands, so the session has returned nothing the cache could hold.
+        assert retry == ((10, 1),)
+    else:
+        # The drive did transfer the target, so the retry is cleared again.
+        assert retry == first_attempt
 
 
 def test_media_change_invalidates_session_even_after_snapshot_restored() -> None:

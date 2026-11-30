@@ -5,13 +5,7 @@ from dataclasses import replace
 import pytest
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.devices import (
-    CachePreparationError,
-    DeviceError,
-    DeviceErrorCode,
-    ReadBlock,
-    ReadRequest,
-)
+from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackKind
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
@@ -64,24 +58,34 @@ def test_moving_targets_do_not_rediscover_surrounding_cache_damage() -> None:
     drive = HardwareService(backend).load(backend.info.identifier, token)
     drive = drive.with_cache_rule(backend.cache_rule())
     with drive.open(drive.layout.media_id) as session:
-        with pytest.raises(CachePreparationError):
-            session.read(SectorAddress(10), SectorCount(1), token, bypass_cache=True)
-        for acquisition, target in enumerate((10, 11, 13, 14), start=1):
-            result = session.read(
-                SectorAddress(target), SectorCount(1), token, bypass_cache=True
-            )
-            assert result.pcm == backend.raw[target * 2352 : (target + 1) * 2352]
-            assert result.fresh and result.acquisition_id == acquisition
+        acquisition = 0
+        for target in (18, 17, 15, 14):
+            # Only the repeat of a target reads audio the session has returned.
+            for _ in range(2):
+                acquisition += 1
+                result = session.read(
+                    SectorAddress(target), SectorCount(1), token, bypass_cache=True
+                )
+                assert result.pcm == backend.raw[target * 2352 : (target + 1) * 2352]
+                assert result.fresh and result.acquisition_id == acquisition
 
+    # Only the first acquisition meets the damage before its target. It and
+    # every repeated read clear the cache with the three sectors after sector
+    # 18, although damage lies on both sides of sectors 15 and 14.
     assert backend.log == [
-        (11, 3),
-        (7, 3),
-        (10, 1),
-        (7, 3),
-        (11, 1),
-        (7, 3),
-        (13, 1),
-        (7, 3),
+        (15, 3),
+        (19, 3),
+        (18, 1),
+        (19, 3),
+        (18, 1),
+        (17, 1),
+        (19, 3),
+        (17, 1),
+        (15, 1),
+        (19, 3),
+        (15, 1),
+        (14, 1),
+        (19, 3),
         (14, 1),
     ]
 
@@ -218,10 +222,7 @@ def test_previous_window_cannot_cross_data_tracks() -> None:
     assert all(read.end <= 1000 or read.start >= 2000 for read in reads)
 
 
-@pytest.mark.parametrize("grouped", [False, True])
-def test_session_rereads_successful_window_for_each_moving_acquisition(
-    grouped: bool,
-) -> None:
+def test_session_rereads_successful_window_for_each_moving_acquisition() -> None:
     backend = CachedBackend(capacity=3)
     backend.fail_at = 1
     token = CancellationToken()
@@ -229,51 +230,37 @@ def test_session_rereads_successful_window_for_each_moving_acquisition(
     drive = drive.with_cache_rule(backend.cache_rule())
     with drive.open(drive.layout.media_id) as session:
         assert isinstance(session, HardwareSession)
-        with pytest.raises(CachePreparationError):
-            session.read(SectorAddress(10), SectorCount(1), token, bypass_cache=True)
         first = session.read(
             SectorAddress(10), SectorCount(1), token, bypass_cache=True
         )
         assert first.acquisition_id == 1
+        # The window before the target failed; the one after it succeeded.
+        assert backend.log == [(7, 3), (11, 3), (10, 1)]
         clearing = backend.log[-2]
-        assert clearing == (7, 3)
 
-        for acquisition, target in enumerate((11, 13), start=2):
+        for acquisition, target in enumerate((9, 7), start=2):
             backend.corrupt_first.add(target)
             expected = backend.raw[target * 2352 : (target + 1) * 2352]
-            assert backend.sector(target) != expected
+            # The session returns the damaged first read from the cache, so a
+            # new read of the target has to be cleared.
+            cached = session.read(SectorAddress(target), SectorCount(1), token)
+            assert cached.pcm != expected and not cached.fresh
             before = len(backend.log)
-            received: list[ReadBlock] = []
-            if grouped:
-                session.read_group(
-                    (
-                        ReadRequest(SectorAddress(target), SectorCount(1)),
-                        ReadRequest(SectorAddress(target + 1), SectorCount(1)),
-                    ),
-                    token,
-                    before_read=lambda _: None,
-                    received=lambda _, block, received=received: received.append(block),
-                    bypass_cache=True,
-                )
-            else:
-                received.append(
-                    session.read(
-                        SectorAddress(target), SectorCount(1), token, bypass_cache=True
-                    )
-                )
+            received = session.read(
+                SectorAddress(target), SectorCount(1), token, bypass_cache=True
+            )
             assert backend.log[before] == clearing
-            assert len(backend.log) - before == 1 + len(received)
-            assert received[0].pcm == expected
+            assert len(backend.log) - before == 2
+            assert received.pcm == expected
             assert backend.physical_reads[target] == 2
-            assert all(block.fresh for block in received)
-            assert len({block.acquisition_id for block in received}) == 1
-            assert received[0].acquisition_id == acquisition
+            assert received.fresh
+            assert received.acquisition_id == acquisition
 
     # A new session has no clearing history to reuse.
     before = len(backend.log)
     with drive.open(drive.layout.media_id) as session:
         session.read(SectorAddress(46), SectorCount(1), token, bypass_cache=True)
-    assert backend.log[before] == (47, 3)
+    assert backend.log[before] == (43, 3)
 
 
 def test_preferred_window_uses_current_native_and_configured_packet_limits() -> None:

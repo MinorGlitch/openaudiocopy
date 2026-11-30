@@ -7,19 +7,15 @@ import pytest
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import (
     AudioDrive,
-    CachePreparationError,
     DeviceError,
     DeviceErrorCode,
-    ReadBlock,
-    ReadRequest,
 )
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.cache import SectorRead
 from openaudiocopy.devices.hardware.session import HardwareSession
 
-from .cache_fakes import CachedBackend, cache_planner
-from .test_grouped_review import FifoBackend
+from .cache_fakes import CachedBackend, FifoBackend, cache_planner
 
 
 def prepare(backend: CachedBackend) -> tuple[AudioDrive, CancellationToken]:
@@ -31,10 +27,12 @@ def prepare(backend: CachedBackend) -> tuple[AudioDrive, CancellationToken]:
 
 
 def establish_window(session: HardwareSession, token: CancellationToken) -> None:
-    with pytest.raises(CachePreparationError):
-        session.read(SectorAddress(20), SectorCount(1), token, bypass_cache=True)
-    block = session.read(SectorAddress(20), SectorCount(1), token, bypass_cache=True)
+    """Fail the window before sector 50 once, so the one after it is remembered."""
+    block = session.read(SectorAddress(50), SectorCount(1), token, bypass_cache=True)
     assert block.fresh and block.acquisition_id == 1
+    assert session._cache_planner.readable_ranges == (
+        SectorRead(SectorAddress(53), SectorCount(16)),
+    )
 
 
 def test_preferred_window_releases_at_failed_region_boundary() -> None:
@@ -57,14 +55,16 @@ def test_preferred_window_releases_at_failed_region_boundary() -> None:
         )
         assert sum(read.count for read in reads) == 16
         starts.append(reads[0].start)
-    assert starts == [2, 52]
+
+    # The window before sector 49 begins where the failed read ends, so the
+    # ordinary choice applies again.
+    assert starts == [2, 31]
 
 
 @pytest.mark.parametrize("fifo", [False, True])
 @pytest.mark.parametrize("resident", [0, 1, 4, 7])
-@pytest.mark.parametrize("grouped", [False, True])
 def test_reused_window_evicts_partly_resident_fifo_and_lru_audio(
-    fifo: bool, resident: int, grouped: bool
+    fifo: bool, resident: int
 ) -> None:
     backend_type = FifoBackend if fifo else CachedBackend
     backend = backend_type(capacity=8, read_ahead=2)
@@ -78,43 +78,29 @@ def test_reused_window_evicts_partly_resident_fifo_and_lru_audio(
 
         for index, target in enumerate((32, 40, 48)):
             acquisition = 2 + index * 2
+            backend.corrupt_first.add(target)
+            expected = backend.raw[target * 2352 : (target + 1) * 2352]
+            # Clearing is owed only to audio the session has returned, so the
+            # damaged first read reaches the caller through the session.
+            returned = session.read(SectorAddress(target), SectorCount(1), token)
+            assert returned.pcm != expected and not returned.fresh
+
+            # The drive holds the start of the clearing window and that copy.
             backend.cache.clear()
             for position in range(window_start, window_start + resident):
                 backend.sector(position)
-            backend.corrupt_first.add(target)
-            expected = backend.raw[target * 2352 : (target + 1) * 2352]
-            assert backend.sector(target) != expected
+            backend.cache[target] = returned.pcm
             initial_physical = backend.physical_reads[target]
             previous_commands = len(backend.log)
-            delivered: list[ReadBlock] = []
-            if grouped:
-                session.read_group(
-                    (
-                        ReadRequest(SectorAddress(target), SectorCount(1)),
-                        ReadRequest(SectorAddress(target + 1), SectorCount(1)),
-                    ),
-                    token,
-                    bypass_cache=True,
-                    before_read=lambda _: None,
-                    received=lambda _, block, delivered=delivered: delivered.append(
-                        block
-                    ),
-                )
-            else:
-                delivered.append(
-                    session.read(
-                        SectorAddress(target),
-                        SectorCount(1),
-                        token,
-                        bypass_cache=True,
-                    )
-                )
+            delivered = session.read(
+                SectorAddress(target), SectorCount(1), token, bypass_cache=True
+            )
             assert backend.log[previous_commands : previous_commands + 2] == clearing
-            assert len(backend.log) - previous_commands == 2 + len(delivered)
-            assert delivered[0].pcm == expected
+            assert len(backend.log) - previous_commands == 3
+            assert delivered.pcm == expected
             assert backend.physical_reads[target] > initial_physical
-            assert all(block.fresh for block in delivered)
-            assert {block.acquisition_id for block in delivered} == {acquisition}
+            assert delivered.fresh
+            assert delivered.acquisition_id == acquisition
 
             # The immediately repeated read must physically acquire target audio
             # again, although the previous clearing window is already cached.
@@ -136,6 +122,10 @@ def test_incomplete_reused_window_never_delivers_audio_or_freshness(
     with drive.open(drive.layout.media_id) as session:
         assert isinstance(session, HardwareSession)
         establish_window(session, token)
+        # A new read of sector 40 is cleared once the session has returned it.
+        session.read(SectorAddress(40), SectorCount(1), token)
+        assert backend.physical_reads[40] == 1
+
         before = len(backend.log)
         failure_at = before + 2
         original_snapshot = backend.snapshot
@@ -157,10 +147,32 @@ def test_incomplete_reused_window_never_delivers_audio_or_freshness(
 
             backend.after_read = interrupt
 
+        if failure in ("read", "short"):
+            # The second packet of the reused window fails. The same
+            # acquisition reads the sixteen sectors after the target whole.
+            block = session.read(
+                SectorAddress(40), SectorCount(1), token, bypass_cache=True
+            )
+            assert backend.log[before:] == [
+                (53, 8),
+                (61, 8),
+                (43, 8),
+                (51, 8),
+                (40, 1),
+            ]
+            # The new window joins the packet that the failed one left.
+            assert session._cache_planner.readable_ranges == (
+                SectorRead(SectorAddress(43), SectorCount(18)),
+            )
+            assert block.fresh and block.acquisition_id == 2
+            assert block.pcm == backend.raw[40 * 2352 : 41 * 2352]
+            assert backend.physical_reads[40] == 2
+            return
+
         with pytest.raises(JobCancelled if failure == "cancel" else DeviceError):
             session.read(SectorAddress(40), SectorCount(1), token, bypass_cache=True)
         assert len(backend.log) == failure_at
-        assert backend.physical_reads[40] == 0
+        assert backend.physical_reads[40] == 1
         backend.fail_at = backend.short_at = None
         backend.after_read = lambda: None
         backend.snapshot = original_snapshot
@@ -185,3 +197,4 @@ def test_incomplete_reused_window_never_delivers_audio_or_freshness(
             assert sum(count for _, count in backend.log[before:-1]) == 16
             assert block.fresh and block.acquisition_id == 2
             assert block.pcm == backend.raw[40 * 2352 : 41 * 2352]
+            assert backend.physical_reads[40] == 2
