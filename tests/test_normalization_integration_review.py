@@ -1,6 +1,5 @@
 """Independent normalization integration checks across repair and saved read results."""
 
-import json
 from functools import partial
 from pathlib import Path
 
@@ -10,9 +9,9 @@ from core.test_catalog_extraction import reference_fade
 from core.test_normalization import reference_normalize
 from core.test_selected_extraction import read_wave
 from encoding.helpers import decode
+from extraction_jobs import saved_manifest, start_job
 from fixtures.ctdb.repair.helpers import ORIGINAL
 from pytestqt.qtbot import QtBot
-from recovery.jobs import start_job
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.core.control import CancellationToken
@@ -76,12 +75,7 @@ def test_normalized_original_extraction_repair_and_manifests(
         ) == expected
         assert output.processing is not None
 
-    manifest = json.loads(
-        (
-            proposal.context.plan.output_directory
-            / proposal.context.plan.manifest_filename
-        ).read_text()
-    )
+    manifest = saved_manifest(proposal.context.plan)
     assert manifest["plan"]["normalization"]["enabled"] is True
     assert manifest["result"]["file_passes"][0]["processing"]["source_peak"] > 0
     assert all(

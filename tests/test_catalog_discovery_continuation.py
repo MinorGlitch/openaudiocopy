@@ -1,4 +1,4 @@
-"""Partial discovery can satisfy an extraction without resolving optional gaps."""
+"""Partial discovery can satisfy an extraction; only a data boundary stops it."""
 
 from dataclasses import replace
 from pathlib import Path
@@ -95,9 +95,17 @@ def test_catalog_continues_when_its_own_layout_requirements_are_met(
         qtbot.waitUntil(lambda: window.active_dialog is not discovery)
         qtbot.wait(30)  # Let the queued continuation run, if eligible.
         updated = controller.audio_drive
-        assert updated is not None and not updated.layout.tracks[0].pregap_known
+        assert updated is not None
+        first = updated.layout.tracks[0]
+        if outcome == "needs-audio-gap":
+            # The open audio gap does not stop the extraction: the track is
+            # treated as having none.
+            assert first.gap_assumed and first.pregap_start == first.start
+            assert "no gap" in window.profiles.notice.text()
+        else:
+            assert not first.pregap_known
 
-        if outcome != "ready":
+        if outcome == "missing-data":
             assert stages == ["discover"]
             assert not controller.engine.busy
             assert "incomplete" in window.profiles.notice.text().lower()

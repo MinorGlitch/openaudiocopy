@@ -1,7 +1,6 @@
 """Literal boundary expectations for gap ownership and sample-offset delivery."""
 
 import hashlib
-import json
 import struct
 import wave
 from collections.abc import Iterator
@@ -9,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from recovery.jobs import start_job
+from extraction_jobs import saved_manifest, start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError
@@ -304,7 +303,7 @@ def test_job_writes_corrected_gap_ranges_and_reports_missing_samples(
     )
     assert result.directory is not None
 
-    manifest = json.loads((result.directory / "job.json").read_text())
+    manifest = saved_manifest(result)
 
     assert manifest["plan"]["settings"]["gap_policy"] == policy.value
     assert manifest["plan"]["settings"]["read_offset_frames"] == offset

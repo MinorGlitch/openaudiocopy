@@ -38,8 +38,8 @@ records read errors and verification results.
   and tray identification, plus output and metadata settings.
 - Secure and burst extraction, drive-offset correction, and separate Test & Copy
   passes.
-- [Resume interrupted extractions](docs/RESUMABLE_EXTRACTION.md) after restarting
-  the app, with retained reads, retry limits and Test/Copy results.
+- [Finish interrupted encoding and publication](docs/RESUMABLE_EXTRACTION.md) after
+  restarting the app, without reading the disc again.
 - AccurateRip verification, CUETools DB verification and repair, and extraction
   logs with track results and read errors.
 - [Verification and reviewed repair of saved WAV/FLAC/ALAC rips](docs/SAVED_RIPS.md),

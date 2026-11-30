@@ -1,8 +1,6 @@
 """Independent PCM expectations, device failures and output file ownership."""
 
 import hashlib
-import json
-import os
 import subprocess
 import sys
 import wave
@@ -10,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from recovery.jobs import start_job
+from extraction_jobs import saved_manifest, start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -30,6 +28,7 @@ from openaudiocopy.core.planning.plan import (
     output_filename,
 )
 from openaudiocopy.devices.virtual import FaultKind, MemoryPcm, ReadFault, VirtualDrive
+from openaudiocopy.outputs import publication
 from openaudiocopy.outputs.wave import OutputIntegrityError, check_wave
 from openaudiocopy.outputs.workspace import JobWorkspace
 
@@ -129,9 +128,9 @@ def test_exact_pcm_and_checksums_are_independent_of_read_block_size(
     assert [e.work_done for e in events] == sorted(e.work_done for e in events)
     assert events[-1].work_done == events[-1].work_total
     assert result.directory is not None
-    assert not (result.directory / ".work").exists()
+    assert not list(result.directory.glob(".work*"))
 
-    manifest = json.loads((result.directory / "job.json").read_text())
+    manifest = saved_manifest(result)
 
     assert manifest["result"]["phase"] == "Completed"
     assert manifest["plan"]["settings"]["read_sectors"] == block_sectors
@@ -202,10 +201,7 @@ def test_cancellation_cleans_current_track_and_retains_completed_output(
     assert sum(e.phase in TERMINAL_PHASES for e in events) == 1
 
     assert result.directory is not None
-    assert (
-        json.loads((result.directory / "job.json").read_text())["result"]["phase"]
-        == "Cancelled"
-    )
+    assert saved_manifest(result)["result"]["phase"] == "Cancelled"
 
 
 def test_cancel_before_start_creates_no_files(tmp_path: Path) -> None:
@@ -217,21 +213,40 @@ def test_cancel_before_start_creates_no_files(tmp_path: Path) -> None:
 
     assert result.phase == JobPhase.CANCELLED
     assert result.directory is None
-    assert not plan.output_directory.exists()
+    assert not [p for p in tmp_path.iterdir() if not p.name.startswith(".")]
 
 
 def test_job_folder_collision_preserves_existing_content(tmp_path: Path) -> None:
     drive = fixture_drive()
     plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
-    directory = tmp_path / f"OpenAudioCopy-{plan.job_id}"
-    directory.mkdir()
-    sentinel = directory / "job.json"
+    # Without a folder template the files go straight into the chosen folder.
+    directory = plan.output_directory
+    assert directory == tmp_path
+    sentinel = directory / plan.output.files[0].filename
     sentinel.write_text("user data")
-    with pytest.raises(FileExistsError):
+    with pytest.raises(FileExistsError, match=sentinel.name):
         start_job(plan, drive, CancellationToken())
 
     assert sentinel.read_text() == "user data"
-    assert list(directory.iterdir()) == [sentinel]
+    assert {path.name for path in directory.iterdir()} - {".oac-extractions"} == {
+        sentinel.name
+    }
+
+
+def test_an_existing_job_folder_keeps_its_other_files(tmp_path: Path) -> None:
+    drive = fixture_drive()
+    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    directory = plan.output_directory
+    assert directory == tmp_path
+    sentinel = directory / "notes.txt"
+    sentinel.write_text("user data")
+
+    result = start_job(plan, drive, CancellationToken())
+
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert result.directory == directory
+    assert sentinel.read_text() == "user data"
+    assert all(output.path.is_file() for output in result.outputs)
 
 
 def test_publish_refuses_existing_file_even_inside_owned_folder(tmp_path: Path) -> None:
@@ -245,9 +260,10 @@ def test_publish_refuses_existing_file_even_inside_owned_folder(tmp_path: Path) 
     target.write_bytes(b"existing")
 
     with pytest.raises(FileExistsError):
-        workspace.publish(staged, target.name)
+        workspace.publish_group(((staged, target.name),), CancellationToken())
 
     assert target.read_bytes() == b"existing"
+    assert staged.read_bytes() == b"new"
 
     workspace.cleanup()
 
@@ -273,7 +289,7 @@ def test_changed_layout_is_rejected_before_output(tmp_path: Path) -> None:
     result = start_job(plan, replacement, CancellationToken())
 
     assert result.failure is not None and result.failure.code == "media_changed"
-    assert not plan.output_directory.exists()
+    assert not [p for p in tmp_path.iterdir() if not p.name.startswith(".")]
 
 
 def test_a_corrupt_source_is_not_mislabeled_as_verified(tmp_path: Path) -> None:
@@ -366,7 +382,7 @@ def test_output_failure_retains_earlier_track_and_records_failure(
 ) -> None:
     drive = fixture_drive()
     plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path)
-    original = os.link
+    original = publication.place
 
     def fail_second(staged: Path, destination: Path) -> None:
         if destination.name.startswith("02"):
@@ -374,7 +390,7 @@ def test_output_failure_retains_earlier_track_and_records_failure(
 
         original(staged, destination)
 
-    monkeypatch.setattr(os, "link", fail_second)
+    monkeypatch.setattr(publication, "place", fail_second)
     result = start_job(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.FAILED
@@ -385,7 +401,7 @@ def test_output_failure_retains_earlier_track_and_records_failure(
     assert not list(plan.output_directory.rglob("*.pcm"))
     assert result.directory is not None
 
-    manifest = json.loads((result.directory / "job.json").read_text())
+    manifest = saved_manifest(result)
 
     assert manifest["result"]["phase"] == "Failed"
 

@@ -26,7 +26,6 @@ from openaudiocopy.core.extraction.sequential import ReadPositionError, ShortRea
 from openaudiocopy.core.extraction.stream import PcmSink
 from openaudiocopy.core.extraction.tray import ExtractionTray
 from openaudiocopy.core.models.drive_speed import DriveControlReport
-from openaudiocopy.core.models.measurements import ReadEffort
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.models.output import AudioFile, OutputMode
 from openaudiocopy.core.models.processing import ProcessingResult
@@ -57,7 +56,6 @@ from openaudiocopy.outputs.cue import write_cue
 from openaudiocopy.outputs.extraction_playlists import publish_wave_playlist
 from openaudiocopy.outputs.pcm import PcmSpool
 from openaudiocopy.outputs.repair_audio import RepairCapture, begin_capture
-from openaudiocopy.outputs.saved_audio import SavedAudioStore, discard_saved_audio
 from openaudiocopy.outputs.wave import OutputIntegrityError
 from openaudiocopy.outputs.workspace import JobWorkspace
 
@@ -80,6 +78,7 @@ from .model import (
 )
 from .outputs import encoded_outputs, output_tracks
 from .progress import ExtractionProgress
+from .read_notices import assumed_gap_notices, skipped_turn_notices
 from .reading import AcquisitionSession, DiscardAudio, read_pass
 from .scheduling import ReadingSchedule
 
@@ -101,15 +100,12 @@ class ExtractionJob:
         ctdb_recovery_loader: RecoveryLoader | None = None,
         encoding_queue: EncodingQueue | None = None,
         preparation_notices: tuple[str, ...] = (),
-        saved_audio: SavedAudioStore | None = None,
-        checkpoint: Callable[[JobResult], None] | None = None,
         read_clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.plan = plan
         self.drive = drive
         self.cancel = cancel
         self._events = events if events is not None else ExtractionProgress(plan)
-        self._checkpoint = checkpoint
         self._reading_schedule = ReadingSchedule(
             plan.settings.policy,
             lambda message: self._events.phase(self._read_phase, message),
@@ -126,10 +122,6 @@ class ExtractionJob:
         self._encoding_queue = encoding_queue
         self._owns_encoding_queue = encoding_queue is None
         self._encoding_batch: EncodingBatch | None = None
-        self._saved_audio = saved_audio
-        self._owns_saved_audio = saved_audio is None
-        if saved_audio is not None and checkpoint is not None:
-            saved_audio.changed = self._save_checkpoint
 
         self._results = [
             TrackResult(number=track.source.number, title=track.title)
@@ -239,35 +231,6 @@ class ExtractionJob:
                         f"Repair audio cleanup failed: {cleanup_error}"
                     )
         self._finished_at = datetime.now(UTC).isoformat()
-        if self._saved_audio is not None and self._owns_saved_audio:
-            keep = (
-                phase == JobPhase.FAILED
-                and failure is not None
-                and failure.code
-                in (DeviceErrorCode.UNRESOLVED.value, DeviceErrorCode.STALLED.value)
-            )
-            if phase == JobPhase.CANCELLED:
-                captured = self._saved_audio.snapshot()
-                keep = bool(captured.blocks or captured.attempts)
-            if keep:
-                try:
-                    self._saved_audio.protect_outputs(
-                        tuple(output.path for output in self._outputs)
-                        + tuple(self._cue_sheets)
-                        + tuple(self._playlists),
-                        CancellationToken(),
-                    )
-                except (OSError, ValueError, JobCancelled) as error:
-                    self._warnings.append(f"Could not retain recovery outputs: {error}")
-                    keep = False
-            if not keep:
-                try:
-                    discard_saved_audio(
-                        self._saved_audio.snapshot(), CancellationToken()
-                    )
-                    self._saved_audio = None
-                except (OSError, ValueError) as error:
-                    self._warnings.append(f"Recovery-audio cleanup failed: {error}")
         try:
             result = self._finalize_result(phase, failure)
         finally:
@@ -311,13 +274,6 @@ class ExtractionJob:
             )
             self.cancel.check()
             self._workspace.create()
-            if (
-                self.plan.settings.read_mode == ReadMode.SECURE
-                and self._saved_audio is None
-            ):
-                self._saved_audio = SavedAudioStore.create(
-                    self.plan, self._workspace.directory
-                )
             self._repair_capture = begin_capture(self.plan, self._workspace.directory)
 
             acquisitions = AcquisitionSession(session, self._reading_schedule)
@@ -745,16 +701,6 @@ class ExtractionJob:
         verifier: AccurateRipVerifier,
         measurements: FileMeasurements,
     ) -> None:
-
-        def checkpoint(read: PassResult, work: ReadEffort, seconds: float) -> None:
-            self._record_pass(read)
-            pending = measurements.pending(track.source.number, work, seconds)
-            for name, value in pending.items():
-                key = name, self._pass
-                self._file_passes[key] = replace(
-                    self._file_passes[key], measurements=value
-                )
-
         read_pass(
             session,
             self.plan,
@@ -774,27 +720,12 @@ class ExtractionJob:
                 track.source.number, source, seconds
             ),
             effort=lambda work: measurements.effort(track.source.number, work),
-            can_reduce_speed=self._drive_control.can_reduce_speed
-            if self._drive_control is not None
-            else None,
-            recovery_control=self._drive_control.observe
+            speed_control=self._drive_control.observe
             if self._drive_control is not None and self._drive_control.observes_recovery
             else None,
-            saved=self._saved_audio.reading(self._pass, track.source.number)
-            if self._saved_audio is not None
-            else None,
-            checkpoint=checkpoint if self._checkpoint is not None else None,
         )
         if self._ctdb_verifier is not None:
             self._ctdb_verifier.finish(self.cancel)
-        self._save_checkpoint()
-
-    def _save_checkpoint(self) -> None:
-        if self._checkpoint is not None:
-            phase = (
-                JobPhase.TESTING if self._pass == ReadPass.TEST else JobPhase.READING
-            )
-            self._checkpoint(self._result(phase, None))
 
     def _observe_verification_audio(
         self, start: int, pcm: bytes, observed: bool
@@ -849,6 +780,11 @@ class ExtractionJob:
             warnings=self.plan.output.warnings
             + self.plan.processing_warnings
             + tuple(self._warnings)
+            + skipped_turn_notices(tuple(self._results), self.plan.layout)
+            + assumed_gap_notices(
+                self.plan.layout,
+                tuple(track.source.number for track in self.plan.tracks),
+            )
             + tuple(
                 f"Track {track.number:02d} Test & Copy: {track.comparison.value}"
                 for track in self._results
@@ -884,7 +820,6 @@ class ExtractionJob:
             encodings=tuple(self._encoding_results),
             ctdb=self._ctdb_verifier.results() if self._ctdb_verifier else (),
             repair_audio=self._repair_audio,
-            saved_audio=self._saved_audio.snapshot() if self._saved_audio else None,
             file_passes=tuple(self._file_passes.values()),
             encoding_tasks=self._encoding_batch.identifiers
             if self._encoding_batch

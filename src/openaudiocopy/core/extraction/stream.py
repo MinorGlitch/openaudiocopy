@@ -48,7 +48,6 @@ def read_track_audio(
     *,
     available: SampleRange | None = None,
     read_limit: SectorCount | None = None,
-    prepared_frames: Callable[[SampleRange, CancellationToken], bytes] | None = None,
     pressings: PressingChecksums | None = None,
     context_session: ReadSession | None = None,
 ) -> ExtractedAudio:
@@ -97,7 +96,6 @@ def read_track_audio(
             # Missing verification-only context is reported as incomplete verification.
             # The output's own missing-sample policy is enforced below.
             missing=MissingSamples.PAD_SILENCE,
-            prepared_frames=prepared_frames,
         ):
             if pressings is not None:
                 pressings.update(block.start, block.pcm, observed=block.observed)

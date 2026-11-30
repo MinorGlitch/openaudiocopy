@@ -1,1 +1,1 @@
-"""Secure acquisition: alignment, independent reads and bounded retries."""
+"""Secure reading: repeated reads, voting and rereading rounds."""

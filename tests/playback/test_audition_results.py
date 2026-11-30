@@ -1,12 +1,14 @@
 """Audition eligibility comes from real extraction, never an edited JobResult."""
 
+import wave
 from pathlib import Path
 
 import pytest
 from core.test_selected_extraction import interval
+from core.test_suspicious_extraction import UnreadableSectorsDrive
+from extraction_jobs import start_job
 from PySide6.QtWidgets import QMessageBox
 from pytestqt.qtbot import QtBot
-from recovery.jobs import start_job
 
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.core.control import CancellationToken
@@ -15,7 +17,12 @@ from openaudiocopy.core.models.audio import GapPolicy
 from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.operation import ExtractionOperation
 from openaudiocopy.core.models.output import OutputMode
-from openaudiocopy.core.models.recovery import ReadMode, RecoveryQuality, SecureSettings
+from openaudiocopy.core.models.recovery import (
+    ReadMode,
+    RecoveryQuality,
+    RecoveryStatus,
+    SecureSettings,
+)
 from openaudiocopy.core.models.verification import VerificationStatus
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.demo.catalog import Scenario
@@ -25,6 +32,7 @@ from openaudiocopy.playback.audition import saved_auditions
 from openaudiocopy.ui.workflows.audition import AuditionDialog
 from openaudiocopy.ui.workflows.engine_extraction import EngineResultsDialog
 
+from .test_playback import region
 from .test_ui import close, window_for
 
 
@@ -35,8 +43,8 @@ def test_reread_regions_from_a_completed_copy_are_playable(
     drive = demonstration_drive(
         read_latency=0,
         faults=(
-            # Four boundary reads of the first sectors precede this payload.
-            ReadFault(5, FaultKind.CORRUPT, corrupt_frames=(3000,), disc_relative=True),
+            # The second ordinary read of the first block differs from the first.
+            ReadFault(2, FaultKind.CORRUPT, corrupt_frames=(3000,), disc_relative=True),
         ),
     )
     plan = make_plan(
@@ -59,8 +67,9 @@ def test_reread_regions_from_a_completed_copy_are_playable(
     )
     result = start_job(plan, drive, CancellationToken())
     assert result.failure is None
-    assert result.tracks[0].recovery.recovered_ranges
-    assert not result.tracks[0].recovery.unresolved_ranges
+    assert result.tracks[0].recovery.status == RecoveryStatus.RECOVERED
+    # A secure block holds at most twenty sectors.
+    assert result.tracks[0].recovery.reread_ranges == (interval(0, 20),)
     (audition,) = saved_auditions(result, plan)
     assert audition.track == 1
     assert audition.path.is_file()
@@ -107,13 +116,13 @@ def test_actual_checksum_mismatch_offers_track_without_invented_positions(
     assert audition.whole.frames == plan.tracks[0].frames
 
 
-def test_unresolved_failed_copy_still_cannot_publish_audio_for_audition(
+def test_unreadable_block_is_published_and_offered_as_suspicious(
     tmp_path: Path,
 ) -> None:
-    drive = demonstration_drive(
-        read_latency=0,
-        faults=tuple(ReadFault(i, FaultKind.READ_ERROR) for i in range(1, 17)),
-    )
+    # No command that covers one of the twenty sectors of the first block
+    # succeeds, whether it reads the block or a single sector.
+    first_block = range(0, 20)
+    drive = UnreadableSectorsDrive(demonstration_drive(read_latency=0), first_block)
     plan = make_plan(
         drive.info,
         drive.layout,
@@ -123,13 +132,20 @@ def test_unresolved_failed_copy_still_cannot_publish_audio_for_audition(
         ExtractionSettings(
             read_mode=ReadMode.SECURE,
             secure=SecureSettings(quality=RecoveryQuality.LOW),
+            use_accuraterip=False,
         ),
     )
     result = start_job(plan, drive, CancellationToken())
-    assert result.failure is not None
-    assert result.tracks[0].recovery.unresolved_ranges
-    assert result.outputs == ()
-    assert saved_auditions(result, plan) == ()
+
+    assert result.failure is None
+    assert result.tracks[0].recovery.suspicious_ranges == (interval(0, 20),)
+    (audition,) = saved_auditions(result, plan)
+    assert audition.path == result.outputs[0].path
+    assert audition.reason == "Suspicious positions"
+    # The dialog plays two seconds around the delivered silence.
+    assert audition.suspicious == (region(0, 20 * 588 + 88200),)
+    with wave.open(str(audition.path)) as stream:
+        assert stream.readframes(20 * 588) == bytes(20 * 2352)
 
 
 def test_virtual_recovery_results_open_the_possible_errors_dialog(

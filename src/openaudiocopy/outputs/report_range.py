@@ -47,7 +47,7 @@ def _range_lines(job: JobResult, passes: tuple[FilePassResult, ...]) -> list[str
                 f"     Suspicious position {position}"
                 for position in suspicious_positions(
                     file,
-                    read.recovery.unresolved_ranges,
+                    read.recovery.suspicious_ranges,
                     job.details.settings.read_offset_frames if job.details else 0,
                 )
             )
@@ -74,14 +74,18 @@ def _range_lines(job: JobResult, passes: tuple[FilePassResult, ...]) -> list[str
             lines.append(f"     {result.kind.value} pass: {result.status.value}")
 
     lines.extend(partial_output_lines(job, file))
+    suspicious = any(
+        read.recovery.suspicious_ranges for track in tracks for read in track.passes
+    )
+    outcome = "finished" if suspicious else "OK"
     if outputs_complete(job, file) and all(
         track.status == TrackStatus.WRITTEN for track in tracks
     ):
-        lines.append("     Copy OK")
+        lines.append(f"     Copy {outcome}")
     elif job.operation == ExtractionOperation.TEST and all(
         p.status == PassStatus.COMPLETE for p in passes
     ):
-        lines.append("     Test OK")
+        lines.append(f"     Test {outcome}")
     else:
         lines.append(
             "     Test aborted"

@@ -11,40 +11,48 @@ from openaudiocopy.library.repository import Library
 from openaudiocopy.persistence.schema import initialize_schema
 
 
+def schema(path: Path) -> list[tuple[str, str, str]]:
+    with sqlite3.connect(path) as db:
+        return db.execute(
+            "SELECT type,name,sql FROM sqlite_master ORDER BY type,name"
+        ).fetchall()
+
+
 @pytest.mark.parametrize(
     ("factory", "table"),
-    [
-        (JobStore, "playlists"),
-        (ExtractionStore, "audio_records"),
-        (Library, "metadata_queries"),
-    ],
+    [(JobStore, "playlists"), (ExtractionStore, "assets")],
 )
-def test_partial_database_is_rejected_without_schema_changes(
-    tmp_path: Path,
-    factory: type[JobStore | ExtractionStore | Library],
-    table: str,
+def test_partial_working_catalog_is_set_aside_unchanged(
+    tmp_path: Path, factory: type[JobStore | ExtractionStore], table: str
 ) -> None:
     path = tmp_path / "state.sqlite3"
-    store = factory(path)
-    if isinstance(store, JobStore | ExtractionStore):
-        store.close()
-
+    factory(path).close()
+    complete = schema(path)
     with sqlite3.connect(path) as db:
         db.execute(f'DROP TABLE "{table}"')
-        before = db.execute(
-            "SELECT type,name,sql FROM sqlite_master ORDER BY type,name"
-        ).fetchall()
+    partial = schema(path)
+
+    reopened = factory(path)
+    reopened.close()
+
+    # The missing table is not installed into the old file. It is kept as it
+    # was, and a new catalog takes its place.
+    assert reopened.set_aside is not None
+    assert schema(reopened.set_aside) == partial
+    assert schema(path) == complete
+
+
+def test_partial_library_is_rejected_without_schema_changes(tmp_path: Path) -> None:
+    path = tmp_path / "state.sqlite3"
+    Library(path)
+    with sqlite3.connect(path) as db:
+        db.execute('DROP TABLE "metadata_queries"')
+    before = schema(path)
 
     with pytest.raises(ValueError):
-        reopened = factory(path)
-        if isinstance(reopened, JobStore | ExtractionStore):
-            reopened.close()
+        Library(path)
 
-    with sqlite3.connect(path) as db:
-        after = db.execute(
-            "SELECT type,name,sql FROM sqlite_master ORDER BY type,name"
-        ).fetchall()
-    assert after == before
+    assert schema(path) == before
 
 
 @pytest.mark.parametrize("table", ["sqliteHistory", "sqliteX"])

@@ -1,13 +1,12 @@
-"""Read strategy, bounded recovery policy and read agreement results."""
+"""Read strategy, secure rereading settings, progress and results."""
 
 from dataclasses import dataclass
 from enum import StrEnum
 
 from .units import SampleRange
 
-RECOVERY_CLEAN_READS = 3
+# Commands in one rereading round.
 RECOVERY_ROUND = 16
-RECOVERY_AGREEMENTS = 6
 
 
 class ReadMode(StrEnum):
@@ -22,14 +21,16 @@ class RecoveryQuality(StrEnum):
     EXTENDED = "extended"
 
     @property
-    def attempts(self) -> int:
-        # Reading budgets are expressed in 16-read rounds.
-        return {self.LOW: 16, self.MEDIUM: 32, self.HIGH: 64, self.EXTENDED: 128}[self]
+    def rounds(self) -> int:
+        """Rereading rounds a block may use before it is delivered as it stands."""
+        return {self.LOW: 1, self.MEDIUM: 3, self.HIGH: 5, self.EXTENDED: 8}[self]
 
 
 @dataclass(frozen=True, slots=True)
 class SecureSettings:
     quality: RecoveryQuality = RecoveryQuality.MEDIUM
+    # The drive lacks accurate stream. Recorded for the log; reads from such a
+    # drive are checked against the preceding audio like any other.
     align_reads: bool = False
     bypass_cache: bool = True
     use_c2: bool = False
@@ -54,130 +55,96 @@ class RecoveryStatus(StrEnum):
     CONSISTENT = "Consistent reads"
     C2_CLEAN = "No C2 errors detected"
     RECOVERED = "Recovered by rereading"
-    UNRESOLVED = "Unresolved"
-    INCOMPLETE = "Incomplete recovery"
+    SUSPICIOUS = "Suspicious positions"
 
 
 @dataclass(frozen=True, slots=True)
-class FragmentSource:
-    """Original acquisition and 16-bit word offset, including channel phase."""
+class DisplacedReads:
+    """Rereads of one block that returned intact audio from another position."""
 
-    acquisition_id: int
-    read_start: int
-    word_offset: int
-
-
-@dataclass(frozen=True, slots=True)
-class ReconstructedSpan:
     source: SampleRange
-    observations: tuple[FragmentSource, ...]
+    # One entry per read: stereo frames from its address to where its audio
+    # lies in the delivered audio. Negative is earlier on the disc.
+    displacements: tuple[int, ...]
 
 
 @dataclass(frozen=True, slots=True)
 class RecoveryReport:
-    """Ranges use source disc frames before fixed sample correction.
+    """Ranges are source disc frames before fixed sample correction.
 
-    Consistency establishes agreement between independent acquisitions, not
-    accuracy against the original recording. AccurateRip compares checksums
-    against an external database.
-    Recovered ranges identify whole reading blocks that needed extra work.
+    Agreement between reads is not accuracy against the original recording.
+    AccurateRip and CTDB compare the result with external databases.
     """
 
     status: RecoveryStatus = RecoveryStatus.NOT_RUN
-    attempts: int = 0
-    independent_reads: int = 0
-    nonfresh_reads: int = 0
+    read_commands: int = 0
     read_errors: int = 0
-    # Subset of read_errors that failed while clearing the cache, before audio.
-    cache_read_errors: int = 0
+    nonfresh_reads: int = 0
     c2_marked_frames: int = 0
-    shifted_reads: int = 0
-    alignment_rejections: int = 0
-    recovered_ranges: tuple[SampleRange, ...] = ()
-    unresolved_ranges: tuple[SampleRange, ...] = ()
-    partial_overlap_reads: int = 0
-    boundary_limited_ranges: tuple[SampleRange, ...] = ()
-    reconstructed_spans: tuple[ReconstructedSpan, ...] = ()
-    reconstructed_frames: int = 0
-    omitted_source_spans: int = 0
-    baseline_sectors: int = 0
-    requested_sectors: int = 0
-    reused_frames: int = 0
-    # Source frames selected despite clean, placed conflicting values.
-    # A compacted history can cover additional frames conservatively.
-    # Historical evidence from completed recovery checks:
-    # later withdrawal, retry or database repair does not erase these checks.
-    conflicting_read_ranges: tuple[SampleRange, ...] = ()
-    conflicting_ranges_compacted: bool = False
-    # Positive competing sample-order evidence does not require a positioned
-    # alternative stereo value. Absolute source frames, before read correction.
-    conflicting_order_ranges: tuple[SampleRange, ...] = ()
-    conflicting_order_ranges_compacted: bool = False
+    # Blocks that needed rereading, whatever the outcome.
+    reread_ranges: tuple[SampleRange, ...] = ()
+    # Frames delivered without a clear majority, or out of step with the
+    # audio before them.
+    suspicious_ranges: tuple[SampleRange, ...] = ()
+    displaced_reads: tuple[DisplacedReads, ...] = ()
 
 
 class RecoveryPhase(StrEnum):
-    CHECKING = "Checking reads"
     REREADING = "Rereading"
     RECOVERED = "Recovered"
+    SUSPICIOUS = "Suspicious"
 
 
 @dataclass(frozen=True, slots=True)
 class RecoveryProgress:
-    """One block's acquisition state, including its ordinary comparison reads.
+    """One block's rereading state after a command or at its end.
 
-    Attempt and limit belong to the original region shared by all its children.
-    Source and unresolved frames describe the child currently being checked.
-    CHECKING never indicates an error. REREADING means extra work is required;
-    RECOVERED clears that active indication once the block has agreement.
+    Attempt counts the block's rereading commands against the most it may use.
+    Open frames have no confirmed value yet.
     """
 
     source: SampleRange
     attempt: int
     limit: int
-    total_attempts: int
-    unresolved_frames: int
+    open_frames: int
     phase: RecoveryPhase
 
 
 @dataclass(frozen=True, slots=True)
 class ReadObservation:
-    """Per-block read statistics for speed control, separate from audio selection.
+    """One block's state after its ordinary reads and after each round.
 
-    Unresolved frames and support describe provisional whole-frame votes.
-    Ordering is None until checked, True when unresolved and False when confirmed.
-    Recent matching reads count consecutive clean, independently acquired sequences
-    whose positions can be established. That count can increase while older
-    conflicting reads still prevent a majority. Neither diagnostic accepts audio;
-    the clean-read confirmation or recovery round makes that decision.
-    PCM disagreement requires a fresh, placed candidate with different audio;
-    command failures alone cannot establish it.
+    A block reread ahead reports its rounds in place of its ordinary reads,
+    and a block read sector by sector reports once more when that is done.
+    A sweep whose ordinary reads keep failing is reported as a whole while
+    it is read. Speed control and the skip-on-error policy act on it; it
+    selects no audio.
     """
 
     source: SampleRange
+    # Commands the block has used, and the most its rounds may use. Reading
+    # it sector by sector can take more. For a sweep: the commands of its
+    # ordinary reads issued so far, and all of them.
     attempt: int
     limit: int
-    elapsed_seconds: float
-    independent_reads: int
-    placed_reads: int
-    minimum_support: int
-    maximum_deficit: int
-    unresolved_frames: int
+    # Rereading rounds completed; none after the ordinary reads.
+    rounds: int
     read_errors: int
-    alignment_failures: int
-    c2_marked_frames: int
-    recovering: bool
-    accepted: bool
-    new_problem: bool = False
-    nonfresh_reads: int = 0
-    rejected_rounds: int = 0
-    recent_matching_reads: int = 0
-    ordering_unresolved: bool | None = None
-    pcm_disagreement: bool = False
-    cache_read_errors: int = 0
+    # Frames without a confirmed value. For a sweep: the frames of blocks
+    # whose commands failed since the sweep began or was last reported.
+    open_frames: int
+    # The block is finished: every frame is confirmed, or its rounds are spent.
+    # A sweep is settled when all its ordinary reads are made.
+    settled: bool
+    # Every read reported here was made at the drive's current speed: none
+    # before the latest speed change.
+    at_current_speed: bool
+    # The ordinary reads of a sweep, reported before any block is delivered.
+    sweep: bool
 
     @property
-    def remaining_attempts(self) -> int:
-        return self.limit - self.attempt
+    def problem(self) -> bool:
+        return self.attempt > 0 and (self.open_frames > 0 or self.read_errors > 0)
 
 
 NO_RECOVERY = RecoveryReport()

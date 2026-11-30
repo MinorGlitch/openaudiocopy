@@ -4,7 +4,6 @@
 #include <array>
 #include <cstdint>
 #include <mutex>
-#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -17,16 +16,6 @@ std::pair<std::uint32_t, std::uint32_t> accuraterip(
     Bytes pcm, std::size_t first, std::size_t count, std::uint64_t weight);
 std::pair<std::uint32_t, std::uint32_t> accuraterip_sums(
     Bytes pcm, std::size_t first, std::size_t count);
-
-std::size_t matching_word_prefix(
-    Bytes left, Bytes right, std::size_t left_word, std::size_t right_word,
-    std::size_t max_words);
-
-std::optional<bool> competing_fragment(
-    Bytes left, Bytes left_flags, Bytes right, Bytes right_flags, std::size_t words);
-
-std::optional<std::vector<std::size_t>> fragment_occurrences(
-    Bytes left, Bytes left_flags, Bytes right, Bytes right_flags, std::size_t words);
 
 std::uint32_t pcm_peak(Bytes pcm);
 // Silent frame count, peak magnitude, first and last nonzero frame. Positions

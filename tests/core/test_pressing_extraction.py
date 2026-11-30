@@ -1,13 +1,12 @@
 """Whole-pipeline pressing checks against independently weighted authored audio."""
 
-import json
 import struct
 import wave
 from pathlib import Path
 
 import pytest
 from core.test_accuraterip_extraction import FRAMES, TOTAL, disc, pcm
-from recovery.jobs import start_job
+from extraction_jobs import saved_manifest, start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -100,10 +99,11 @@ def test_other_pressings_preserve_audio_and_both_passes(
             rendered.extend(audio.readframes(audio.getnframes()))
     assert bytes(rendered) == pcm(0, TOTAL)
     log = result_text(result)
-    assert "All tracks accurately ripped" in log
+    assert "accurately ripped" not in log.lower()
+    assert "All tracks match AccurateRip only at the offset of another pressing" in log
     assert "(AR v1, offset -2939 samples)" in log
     assert "(AR v1, offset +2939 samples)" in log
-    saved = json.loads((plan.output_directory / plan.manifest_filename).read_text())
+    saved = saved_manifest(plan)
     stored = saved["result"]["tracks"][0]["passes"][0]["accuraterip"]
     assert stored["status"] == "Mismatched"
     assert [m["offset_frames"] for m in stored["pressings"]["matches"]] == list(offsets)

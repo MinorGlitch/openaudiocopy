@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from recovery.jobs import start_job
+from extraction_jobs import saved_manifest, start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress
@@ -29,7 +29,6 @@ from openaudiocopy.core.models.units import (
 from openaudiocopy.core.models.verification import VerificationStatus
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.core.verification.accuraterip.service import AccurateRipVerifier
-from openaudiocopy.devices.sample_slips import SampleSlip
 from openaudiocopy.devices.virtual import (
     FaultKind,
     MemoryPcm,
@@ -77,55 +76,6 @@ def disc(correction: int = 0, *, faults: tuple[ReadFault, ...] = ()) -> VirtualD
         MemoryPcm(pcm(-correction, TOTAL - correction)),
         faults=faults,
     )
-
-
-@pytest.mark.parametrize("correction", [-1, 0, 1])
-@pytest.mark.parametrize("gaps", list(GapPolicy))
-def test_reconstructed_fragments_match_fixed_accuraterip_expectations(
-    tmp_path: Path,
-    correction: int,
-    gaps: GapPolicy,
-) -> None:
-    faults = tuple(
-        ReadFault(
-            index + 1,
-            FaultKind.SAMPLE_SLIP,
-            sample_slips=(SampleSlip(100 + index % 8 * 100, remove=1),),
-        )
-        for index in range(16)
-    )
-    drive = disc(correction, faults=faults)
-    response = tmp_path / "response.bin"
-    response.write_bytes(RESPONSE)
-    settings = ExtractionSettings(
-        read_offset_frames=SampleFrameOffset(correction),
-        gap_policy=gaps,
-        missing_samples=MissingSamples.PAD_SILENCE,
-        read_mode=ReadMode.SECURE,
-        secure=SecureSettings(RecoveryQuality.LOW),
-    )
-    plan = make_plan(
-        drive.info,
-        drive.layout,
-        [1, 2, 3],
-        {},
-        tmp_path,
-        settings,
-        accuraterip_file=response,
-    )
-    result = start_job(plan, drive, CancellationToken(), lambda _: None)
-
-    assert result.phase == JobPhase.COMPLETED
-    assert result.tracks[0].recovery.reconstructed_frames > 0
-
-    for track, reference in zip(result.tracks, REFERENCE["checksums"], strict=True):
-        assert track.accuraterip.status == VerificationStatus.VERIFIED
-        assert [
-            (match.version, match.checksum) for match in track.accuraterip.matches
-        ] == [
-            (1, reference["v1"]),
-            (2, reference["v2"]),
-        ]
 
 
 @pytest.mark.parametrize("gaps", list(GapPolicy))
@@ -231,7 +181,7 @@ def test_fixed_correction_and_gap_policy_preserve_verification_verification(
     assert events[-1].work_done == events[-1].work_total == plan.total_work
     assert result.directory is not None
 
-    saved = json.loads((result.directory / "job.json").read_text())
+    saved = saved_manifest(result)
 
     assert (
         saved["result"]["tracks"][0]["passes"][0]["accuraterip"]["status"] == "Verified"

@@ -83,7 +83,7 @@ def test_optional_context_failure_keeps_lifecycle_errors(
         assert result.tracks[0].accuraterip.status == "Verified"
         search = result.tracks[0].accuraterip.pressings
         assert search is not None and not search.complete
-        assert not result.tracks[0].passes[0].recovery.unresolved_ranges
+        assert not result.tracks[0].passes[0].recovery.suspicious_ranges
     elif expected == JobPhase.FAILED:
         assert result.failure is not None and result.failure.code == code
 

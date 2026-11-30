@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from core.test_test_copy import drive_for_test
-from recovery.jobs import start_job
+from extraction_jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import TERMINAL_PHASES, JobPhase

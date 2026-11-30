@@ -1,14 +1,13 @@
 """Signature alignment survives disc damage and feeds per-track CRC reporting."""
 
-import json
 import zlib
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from core.test_ctdb_track_reporting import database, track_checksums, verifier
+from extraction_jobs import saved_manifest, start_job
 from fixtures.ctdb.helpers import drive, pcm
-from recovery.jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -103,9 +102,7 @@ def test_established_offset_verifies_clean_track_in_both_saved_passes(
     text = read_report(result.log_path)
     assert text.count("  1   | (9/9) Accurately ripped") == 2
     assert text.count("  2   | (0/9) No match") == 2
-    saved = json.loads((result.directory / plan.manifest_filename).read_text())[
-        "result"
-    ]["ctdb"]
+    saved = saved_manifest(result)["result"]["ctdb"]
     assert all(
         item["comparison_offsets"][0]["offset_frames"] == offset for item in saved
     )

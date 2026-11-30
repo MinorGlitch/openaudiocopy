@@ -38,9 +38,7 @@ def test_catalog_discovers_offset_context_before_reading(
     outcome: str,
 ) -> None:
     backend = FakeBackend()
-    backend.identity = HardwareIdentity(
-        backend.info.identifier, "Offset fixture", "1", "fake", "test"
-    )
+    backend.identity = HardwareIdentity("Offset fixture", "1", "fake", "test")
     start = 2 if offset < 0 else 0
     backend.snapshot = replace(
         backend.snapshot,
@@ -124,11 +122,17 @@ def test_catalog_discovers_offset_context_before_reading(
         qtbot.waitUntil(lambda: window.active_dialog is not discovery)
         qtbot.wait(20)
 
-        if outcome == "unresolved":
+        # An open data pregap bounds the audio before it and stops the
+        # extraction. An open audio pregap is treated as no gap, so the audio
+        # before the track counts as unavailable.
+        if outcome == "unresolved" and offset > 0:
             assert stages == ["discover"]
             assert not controller.engine.busy and backend.reads == 0
             assert "incomplete" in window.profiles.notice.text().lower()
             return
+        unavailable = outcome in ("unavailable", "unresolved")
+        if outcome == "unresolved":
+            assert "no gap" in window.profiles.notice.text()
 
         assert stages == ["discover", "choose"]
         progress = window.active_dialog
@@ -136,7 +140,7 @@ def test_catalog_discovers_offset_context_before_reading(
         qtbot.waitUntil(lambda: progress.job_result is not None, timeout=15000)
         result = progress.job_result
         assert result is not None
-        if outcome == "unavailable" and not fill:
+        if unavailable and not fill:
             assert result.phase == JobPhase.FAILED and not result.outputs
             return
 
@@ -144,7 +148,7 @@ def test_catalog_discovers_offset_context_before_reading(
         assert len(result.outputs) == 1
         first, end = start * 588 + offset, (start + 3) * 588 + offset
         expected = backend.raw[first * 4 : end * 4]
-        if outcome == "unavailable":
+        if unavailable:
             if offset < 0:
                 expected = bytes(47 * 4) + expected[47 * 4 :]
             else:
@@ -152,7 +156,7 @@ def test_catalog_discovers_offset_context_before_reading(
         path = result.outputs[0].path
         assert (decode(path) if compressed else read_wave(path)) == expected
         missing = sum(span.frames for span in result.tracks[0].missing_ranges)
-        assert missing == (47 if outcome == "unavailable" else 0)
+        assert missing == (47 if unavailable else 0)
     finally:
         window.close()
         qtbot.waitUntil(lambda: not window.isVisible())

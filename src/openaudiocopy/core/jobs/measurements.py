@@ -63,16 +63,3 @@ class FileMeasurements:
 
     def result(self, filename: str) -> ExtractionMeasurements:
         return self._values[filename]
-
-    def pending(
-        self, number: int, work: ReadEffort, seconds: float
-    ) -> dict[str, ExtractionMeasurements]:
-        """Snapshot an in-flight block without counting it twice at completion."""
-        saved = self._values
-        self._values = saved.copy()
-        try:
-            self.effort(number, work)
-            self.reading(number, work.source, seconds)
-            return self._values.copy()
-        finally:
-            self._values = saved

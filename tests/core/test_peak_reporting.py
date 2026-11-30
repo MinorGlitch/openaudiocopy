@@ -5,14 +5,13 @@ from pathlib import Path
 
 import pytest
 from core.test_selected_extraction import indexed_drive
-from recovery.jobs import start_job
+from extraction_jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobResult
 from openaudiocopy.core.models.audio import MissingSamples
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.models.output import OutputMode
-from openaudiocopy.core.models.recovery import RecoveryReport, RecoveryStatus
 from openaudiocopy.core.models.units import (
     SampleFrameOffset,
     SampleFramePosition,
@@ -68,42 +67,6 @@ def test_index_log_warns_only_for_the_file_with_padding(
         assert ("Unavailable audio was replaced with silence" in section) == (
             identity == affected
         )
-
-
-@pytest.mark.parametrize("correction", [-47, 47])
-@pytest.mark.parametrize("relative_frame", [-1, 0])
-def test_peak_coverage_maps_secure_error_positions_through_the_offset(
-    tmp_path: Path, correction: int, relative_frame: int
-) -> None:
-    result = extract_indices(tmp_path, correction)
-    # One frame immediately before/after INDEX 01, in raw drive coordinates.
-    position = 2 * 588 + correction + relative_frame
-    recovery = RecoveryReport(
-        status=RecoveryStatus.UNRESOLVED,
-        unresolved_ranges=(
-            SampleRange(
-                SampleFramePosition(position), SampleFramePosition(position + 1)
-            ),
-        ),
-    )
-    track = result.tracks[0]
-    copy = track.pass_result(ReadPass.COPY)
-    assert copy is not None
-    reported = replace(
-        result,
-        tracks=(
-            replace(
-                track, passes=(replace(copy, missing_ranges=(), recovery=recovery),)
-            ),
-        ),
-    )
-    affected_index = 0 if relative_frame < 0 else 1
-
-    for read in result.file_passes:
-        if read.kind != ReadPass.COPY or read.file.spans[0].track_number != 1:
-            continue
-        text = "\n".join(peak_lines(reported, (read,)))
-        assert (WARNING in text) == (read.file.index_number == affected_index)
 
 
 def test_peak_coverage_uses_the_same_pass_as_the_measurement(tmp_path: Path) -> None:

@@ -14,6 +14,13 @@ class ExtractionRecords:
     disc: DiscRecord
 
     def save(self, result: JobResult) -> None:
-        checksums = tuple(c for t in result.tracks for c in t.checksums)
+        # Later reads are matched against this history, so audio the drive
+        # could not confirm stays out of it.
+        confirmed = [
+            track
+            for track in result.tracks
+            if not any(read.recovery.suspicious_ranges for read in track.passes)
+        ]
+        checksums = tuple(c for track in confirmed for c in track.checksums)
         if checksums:
             Library(self.path).save_checksums(self.disc, checksums)

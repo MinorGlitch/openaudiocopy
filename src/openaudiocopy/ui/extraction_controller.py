@@ -1,6 +1,5 @@
 """Launch extraction views and present every result through one guarded path."""
 
-from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QTimer
@@ -9,7 +8,6 @@ from openaudiocopy.application.extraction_records import ExtractionRecords
 from openaudiocopy.application.extraction_tasks.model import ExtractionTask
 from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.jobs.model import JobResult
-from openaudiocopy.core.models.recovery import RecoveryQuality
 from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.ui.extraction_context import ExtractionContext
@@ -73,35 +71,20 @@ class ExtractionController(QObject):
         self._present(
             task.result,
             task.plan,
-            self._context(task.plan, self.owner.audio_drive, task.records),
+            self._context(task.plan, None, task.records),
             automatic=False,
         )
 
-    def resume(
-        self, task: ExtractionTask, quality: RecoveryQuality | None = None
-    ) -> None:
+    def resume(self, task: ExtractionTask) -> None:
         owner = self.owner
         if owner.workspaces.busy or owner.window.closing:
             return
-        drive = owner.audio_drive
-        if drive is None and task.needs_drive:
-            owner._message(
-                "Resume Extraction", "Insert the disc used for this extraction."
-            )
-            return
-        plan = task.plan
-        if quality is not None:
-            plan = replace(
-                plan,
-                settings=replace(
-                    plan.settings, secure=replace(plan.settings.secure, quality=quality)
-                ),
-            )
+
+        # Only encoding, publication or cleanup remains, so no disc is needed.
         self._launch(
-            plan,
-            self._context(plan, drive, task.records),
+            task.plan,
+            self._context(task.plan, None, task.records),
             resume_id=task.identifier,
-            needs_drive=task.needs_drive,
         )
 
     def _launch(
@@ -110,7 +93,6 @@ class ExtractionController(QObject):
         context: ExtractionContext,
         *,
         resume_id: str | None = None,
-        needs_drive: bool = True,
     ) -> EngineExtractionDialog:
         owner = self.owner
         workspace = owner.workspaces.current
@@ -141,7 +123,8 @@ class ExtractionController(QObject):
 
         dialog.finished.connect(finished)
         owner.window.show_dialog(dialog)
-        if not needs_drive or not owner.playback.handoff(dialog.start):
+        # Playback releases the drive first only when this operation reads a disc.
+        if resume_id is not None or not owner.playback.handoff(dialog.start):
             QTimer.singleShot(0, dialog, dialog.start)
         return dialog
 
@@ -170,13 +153,7 @@ class ExtractionController(QObject):
                 mode=context.mode,
                 playback=owner.playback.service,
                 encoders=context.encoders,
-                drive=context.drive,
-                accuraterip=context.accuraterip,
-                records=context.records,
-                handoff=owner.playback.handoff,
-                tasks=context.tasks,
             )
-            dialog.result_changed.connect(owner._extraction_completed)
             dialog.cleanup_failed.connect(
                 lambda _error: owner.window.show_cleanup_problem(dialog)
             )

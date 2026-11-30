@@ -10,7 +10,6 @@ from PySide6.QtCore import QStandardPaths, Qt, QTimer
 from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
 
-from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress, TrackStatus
 from openaudiocopy.core.models.audio import GapPolicy
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackIndex
@@ -232,11 +231,13 @@ def test_cancel_is_responsive_and_terminal_delivery_is_on_the_ui_thread(
     assert not list(tmp_path.rglob("*.wav"))
     tasks = window.controller.workspaces.current.extractions
     assert tasks is not None
-    pending = tasks.store.pending()
-    assert len(pending) == 1 and pending[0].saved is not None
-    assert list(tmp_path.rglob("*.pcm")) == [pending[0].saved.path]
-    tasks.discard(pending[0].identifier, CancellationToken())
+    (pending,) = tasks.store.pending()
+    assert not pending.can_finish
+    assert pending.working.is_dir()
+    tasks.discard(pending.identifier)
+    assert not pending.working.exists()
     assert not list(tmp_path.rglob("*.pcm"))
+    assert not tasks.store.pending()
 
     dialog.cancel_button.click()
     qtbot.waitUntil(lambda: isinstance(window.active_dialog, EngineResultsDialog))
@@ -466,7 +467,16 @@ def test_secure_preferences_drive_real_recovery_and_frozen_ui_results(
     window.controller.load_drive(
         demonstration_drive(
             read_latency=0.002,
-            faults=(ReadFault(1, FaultKind.CORRUPT, corrupt_frames=(100,)),),
+            # With C2 one unflagged read is accepted, so the wrong frame of
+            # the first read is flagged as a drive would report it.
+            faults=(
+                ReadFault(
+                    1,
+                    FaultKind.CORRUPT,
+                    corrupt_frames=(100,),
+                    c2_masks=((100, 0xF),),
+                ),
+            ),
         )
     )
     window.model.check_all(False)
@@ -554,8 +564,13 @@ def test_secure_retries_remain_cancellable_from_the_ui(
     result = dialog.job_result
 
     assert result is not None and result.phase == JobPhase.CANCELLED
-    assert result.tracks[0].recovery.status == RecoveryStatus.INCOMPLETE
-    assert result.tracks[0].recovery.attempts < 64
+    # High quality allows one ordinary read and eighty rereads of the block.
+    assert 1 < result.tracks[0].recovery.read_commands < 1 + 80
+    assert result.tracks[0].recovery.c2_marked_frames > 0
+    # The interrupted block had no confirmed audio yet and is recorded as such.
+    recovery = result.tracks[0].recovery
+    assert recovery.status == RecoveryStatus.SUSPICIOUS
+    assert recovery.suspicious_ranges == recovery.reread_ranges != ()
     assert not list(tmp_path.rglob("*.wav"))
 
     window.close()

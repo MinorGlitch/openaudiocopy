@@ -1,11 +1,11 @@
-"""Stream batches fit recovery windows without reducing independent confirmation."""
+"""Secure stream batches fit one command and keep corrected audio and padding."""
 
 import struct
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from core.test_secure_alignment_and_windows import TransformSession
+from small_disc import RecordingSession
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import PassResult, PassStatus
@@ -13,7 +13,11 @@ from openaudiocopy.core.jobs.reading import AcquisitionSession, read_pass
 from openaudiocopy.core.models.audio import MissingSamples
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.operation import ReadPass
-from openaudiocopy.core.models.recovery import ReadMode, SecureSettings
+from openaudiocopy.core.models.recovery import (
+    ReadMode,
+    RecoveryStatus,
+    SecureSettings,
+)
 from openaudiocopy.core.models.units import (
     SampleFrameOffset,
     SectorAddress,
@@ -61,7 +65,7 @@ def read_fixture(
     results: list[PassResult] = []
 
     with source.open(LAYOUT.media_id) as session:
-        transport = TransformSession(session, lambda block, call: block)
+        transport = RecordingSession(session)
         read_pass(
             AcquisitionSession(transport),
             plan,
@@ -81,11 +85,14 @@ def read_fixture(
 
 
 @pytest.mark.parametrize(
-    ("requested", "maximum", "align", "commands"),
-    [(64, 64, False, 4), (64, 64, True, 6), (16, 64, False, 16), (64, 16, False, 18)],
+    ("requested", "maximum", "payload"),
+    # A block holds at most twenty sectors, the requested read size, or what
+    # one command carries beside the two repeated sectors.
+    [(64, 64, 20), (16, 64, 16), (64, 16, 14), (20, 21, 19)],
 )
-def test_stream_uses_whole_recovery_payloads(
-    tmp_path: Path, requested: int, maximum: int, align: bool, commands: int
+@pytest.mark.parametrize("align", [False, True])
+def test_stream_batches_leave_room_for_the_preceding_overlap(
+    tmp_path: Path, requested: int, maximum: int, payload: int, align: bool
 ) -> None:
     settings = ExtractionSettings(
         read_sectors=SectorCount(requested),
@@ -95,12 +102,19 @@ def test_stream_uses_whole_recovery_payloads(
     )
     audio, result, requests = read_fixture(tmp_path, settings, maximum=maximum)
 
+    # Track 2 holds sectors 10 to 134. Every block is read twice; each block
+    # after the first also repeats the two sectors delivered before it.
+    expected = []
+    for start in range(10, 134, payload):
+        count = min(payload, 134 - start)
+        lead = 0 if start == 10 else 2
+        expected += [(start - lead, count + lead)] * 2
+
     assert audio == PCM[10 * 2352 : 134 * 2352]
-    assert result.read_commands == result.recovery.independent_reads == commands
+    assert requests == expected
+    assert result.read_commands == result.recovery.read_commands == len(expected)
+    assert result.recovery.status == RecoveryStatus.CONSISTENT
     assert all(count <= maximum for _, count in requests)
-    for index in range(0, len(requests), 2):
-        # Each PCM-only payload requires two independently acquired commands.
-        assert len({start for start, _ in requests[index : index + 2]}) == 2
 
 
 @pytest.mark.parametrize(("track", "offset"), [(1, -47), (2, 47), (3, 47)])

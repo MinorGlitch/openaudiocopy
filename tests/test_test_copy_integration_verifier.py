@@ -1,15 +1,15 @@
 """Independent probes for run history and failure reporting."""
 
-import json
 import sqlite3
 from pathlib import Path
 
 import pytest
+from extraction_jobs import saved_manifest
 from outputs.helpers import image_drive
-from recovery.jobs import start_job
 
 from openaudiocopy.application.extraction import extract
 from openaudiocopy.application.extraction_records import ExtractionRecords
+from openaudiocopy.application.extraction_tasks.service import ExtractionTasks
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress, JobResult, PassStatus
 from openaudiocopy.core.models.checksums import ChecksumPurpose
@@ -176,17 +176,30 @@ def test_encoding_failure_logs_completed_reads_and_failed_output(
         raise OSError("encoder output unavailable")
 
     monkeypatch.setattr(FlacAdapter, "encode", fail)
-    result = start_job(plan, drive, CancellationToken())
+    tasks = ExtractionTasks(tmp_path / "state")
+    try:
+        stopped = tasks.start(plan, drive, CancellationToken(), lambda _: None)
+        assert stopped.phase == JobPhase.FAILED and not stopped.outputs
+        assert stopped.retained_audio
+        assert all(p.is_file() for p in stopped.retained_audio)
+        # The log is written with the outputs, once nothing is left to encode
+        # or the finished files are kept.
+        assert not [p for p in plan.output_directory.iterdir() if p.is_file()]
+
+        result = tasks.keep(plan.job_id, CancellationToken(), lambda _: None)
+    finally:
+        tasks.close()
+
     assert result.phase == JobPhase.FAILED and not result.outputs
     assert len(result.encodings) == 1 and result.encodings[0].status == "Failed"
     assert all(p.status == PassStatus.COMPLETE for p in result.tracks[0].passes)
-    assert result.retained_audio and all(p.is_file() for p in result.retained_audio)
+    assert not result.retained_audio
+    assert not any(p.exists() for p in stopped.retained_audio)
     assert result.log_path
     text = read_report(result.log_path)
     assert "Encoder error" in text and "encoder output unavailable" in text
     assert "Copy aborted" in text
     assert "Copy OK" not in text
-    assert "Retained source audio" in text
     assert result.directory
-    manifest = json.loads((result.directory / "job.json").read_text())
+    manifest = saved_manifest(result)
     assert manifest["result"]["encodings"][0]["status"] == "Failed"

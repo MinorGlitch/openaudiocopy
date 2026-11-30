@@ -4,11 +4,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from openaudiocopy.core.extraction.saved_audio import SavedAudio
 from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.checksums import ChecksumResult
 from openaudiocopy.core.models.codec import CodecValidation
-from openaudiocopy.core.models.database_recovery import DatabaseRecovery
 from openaudiocopy.core.models.disc import DiscLayout, DriveInfo
 from openaudiocopy.core.models.drive_speed import DriveControlReport
 from openaudiocopy.core.models.edges import EdgeObservation
@@ -223,10 +221,6 @@ class JobResult:
     repair_audio: RepairAudio | None = None
     file_passes: tuple[FilePassResult, ...] = ()
     drive_control: DriveControlReport = DriveControlReport()
-    saved_audio: SavedAudio | None = None
-    earlier_attempts: tuple[JobResult, ...] = ()
-    database_recovery: tuple[DatabaseRecovery, ...] = ()
-    before_database_recovery: JobResult | None = None
     playlists: tuple[Path, ...] = ()
 
 

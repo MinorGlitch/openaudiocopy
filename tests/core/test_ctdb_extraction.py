@@ -1,12 +1,11 @@
 """Whole-disc CTDB verification through the actual extraction pipeline."""
 
-import json
 import wave
 from pathlib import Path
 
 import pytest
+from extraction_jobs import saved_manifest, start_job
 from fixtures.ctdb.helpers import drive, pcm, response
-from recovery.jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress
@@ -79,7 +78,7 @@ def test_ctdb_reuses_corrected_verification_audio_across_passes(
             )
             assert wav.readframes(wav.getnframes()) == expected
     assert result.directory and result.log_path
-    manifest = json.loads((result.directory / "job.json").read_text())
+    manifest = saved_manifest(result)
     assert manifest["format"] == "openaudiocopy-extraction"
     assert manifest["version"] == 1
     assert len(manifest["result"]["ctdb"]) == 2
@@ -124,12 +123,14 @@ def test_partial_disc_and_cancelled_pass_do_not_verify(tmp_path: Path) -> None:
     assert result.ctdb[0].status == VerificationStatus.INCOMPLETE
     assert not result.ctdb[0].matches
 
+    separate = tmp_path / "cancelled"
+    separate.mkdir()
     plan = make_plan(
         source.info,
         source.layout,
         [1, 2],
         {},
-        tmp_path,
+        separate,
         ExtractionSettings(use_ctdb=True),
         operation=ExtractionOperation.TEST_COPY,
     )

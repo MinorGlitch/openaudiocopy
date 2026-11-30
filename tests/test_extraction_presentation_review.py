@@ -101,9 +101,8 @@ def test_result_routes_capture_services_before_deferred_presentation(
     qtbot.waitUntil(lambda: presented.called)
     assert presented.call_count == 1
     arguments = presented.call_args.kwargs
-    assert arguments["tasks"] is workspace.extractions
     assert arguments["encoders"] is workspace.encoders
-    assert arguments["tasks"] is not replacement.extractions
+    assert arguments["encoders"] is not replacement.encoders
     assert isinstance(window.active_dialog, EngineResultsDialog)
     assert window.active_dialog.isVisible()
 
@@ -149,7 +148,7 @@ def test_dismissed_launch_cannot_start_when_playback_later_releases(
     started.assert_not_called()
 
 
-def test_no_drive_resume_does_not_wait_for_playback_handoff(
+def test_resume_neither_waits_for_playback_handoff_nor_uses_the_drive(
     qtbot: QtBot,
     extraction_window: MainWindow,
     tmp_path: Path,
@@ -159,8 +158,8 @@ def test_no_drive_resume_does_not_wait_for_playback_handoff(
     owner = window.controller
     plan = _plan(window, tmp_path)
     task = ExtractionTask(plan, tmp_path, 0, 0, status=TaskStatus.HISTORY)
-    monkeypatch.setattr(owner, "audio_drive", None)
-    handoff = Mock(side_effect=AssertionError("No-drive Resume requested playback"))
+    assert owner.audio_drive is not None
+    handoff = Mock(side_effect=AssertionError("Resume requested the drive"))
     monkeypatch.setattr(owner.playback, "handoff", handoff)
     started = Mock()
     monkeypatch.setattr(owner.engine, "start", started)

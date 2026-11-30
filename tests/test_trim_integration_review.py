@@ -11,10 +11,10 @@ from core.test_ctdb_repair import accumulator
 from core.test_selected_extraction import interval, read_wave
 from core.test_silence_trimming import PCM, reference_trim, trim_drive
 from external.test_accuraterip_provider import Transport
+from extraction_jobs import start_job
 from fixtures.ctdb.repair.helpers import ORIGINAL, drive
 from playback.test_playback import player
 from pytestqt.qtbot import QtBot
-from recovery.jobs import start_job
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.application.repair_prepare import assess_repair, prepare_repair

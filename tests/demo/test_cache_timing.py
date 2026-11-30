@@ -46,7 +46,11 @@ def test_virtual_slow_region_relocates_full_clearing_and_keeps_exact_pcm(
     with drive._open(
         drive.layout.media_id, token, drive.info, rule, token.clock
     ) as session:
-        for start in (1000, 380, 380):
+        # The slow region is sectors 390-453, so the window that ends at sector
+        # 456 lies in it. Only a repeat of returned audio is cleared: the second
+        # read returns the target, the third measures the slow window before it
+        # and the fourth moves to the fast window the first read measured.
+        for start in (1000, 456, 456, 456):
             before = token.clock()
             block = session.read(
                 SectorAddress(start), SectorCount(8), token, bypass_cache=True
@@ -69,7 +73,7 @@ def test_virtual_slow_region_relocates_full_clearing_and_keeps_exact_pcm(
         for r in caplog.records
         if getattr(r, "read_event", None) == "cache_plan"
     ]
-    assert [r["start_sector"] for r in plans] == [1008, 388, 1008]
+    assert [r["start_sector"] for r in plans] == [968, 424, 968]
     assert all(r["sector_count"] == 32 and r["clearing_commands"] == 1 for r in plans)
     assert plans[-1]["estimated_clearing_seconds"] is not None
     assert elapsed[-1] < elapsed[-2] / 2

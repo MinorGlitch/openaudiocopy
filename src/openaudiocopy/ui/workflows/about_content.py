@@ -33,8 +33,7 @@ CREDIT_SECTIONS: Sections = (
             "work guided OpenAudioCopy's development.",
             '<a href="https://www.xiph.org/paranoia/">cdparanoia</a> and '
             '<a href="https://github.com/libcdio/libcdio-paranoia">'
-            "libcdio-paranoia</a>: damaged-disc recovery, read alignment, "
-            "missing or repeated samples, and drive caches.",
+            "libcdio-paranoia</a>: drive cache experiments.",
             '<a href="https://github.com/libcdio/libcdio">libcdio</a>: '
             "CD-drive access and drive error handling.",
             '<a href="https://github.com/gchudov/cuetools.net">CUETools '

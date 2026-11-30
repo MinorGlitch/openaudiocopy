@@ -1,4 +1,4 @@
-"""Real recovery events drive the lamps without flagging clean comparison reads."""
+"""Real rereading events drive the lamps; ordinary reads never light them."""
 
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -38,7 +38,7 @@ from openaudiocopy.ui.workflows.error_correction import ErrorCorrectionIndicator
 
 @dataclass(frozen=True)
 class DisplayState:
-    progress: RecoveryProgress
+    progress: RecoveryProgress | None
     lit_cells: int
     text: str
     geometry: tuple[int, ...]
@@ -83,7 +83,7 @@ def run_dialog(
     states: list[DisplayState] = []
 
     def capture(event: JobProgress) -> None:
-        if event.recovery is None:
+        if event.phase not in (JobPhase.TESTING, JobPhase.READING):
             return
 
         current_layout = dialog.layout()
@@ -104,7 +104,11 @@ def run_dialog(
                 ),
             )
         )
-        if cancel and event.recovery.phase == RecoveryPhase.REREADING:
+        if (
+            cancel
+            and event.recovery is not None
+            and event.recovery.phase == RecoveryPhase.REREADING
+        ):
             bridge.cancel()
 
     bridge.progress.connect(capture)
@@ -135,8 +139,7 @@ def test_clean_secure_reads_never_flash_or_move_the_status_layout(
     assert dialog.job_result is not None
     assert dialog.job_result.phase == JobPhase.COMPLETED
     assert dialog.job_result.tracks[0].recovery.status == RecoveryStatus.CONSISTENT
-    assert any(s.progress.attempt == 2 for s in states)
-    assert all(s.progress.phase == RecoveryPhase.CHECKING for s in states)
+    assert states and all(s.progress is None for s in states)
     assert all(s.lit_cells == 0 and s.text == "" for s in states)
     assert len({s.geometry for s in states}) == 1, {s.geometry for s in states}
     assert dialog.error_correction.completed_rows == 0
@@ -150,7 +153,7 @@ def test_burst_does_not_display_recovery(
         qtbot, tmp_path, operation=operation, mode=ReadMode.SEQUENTIAL
     )
 
-    assert states == []
+    assert all(s.progress is None and s.lit_cells == 0 for s in states)
 
 
 @pytest.mark.parametrize("resolved", [True, False])
@@ -164,28 +167,39 @@ def test_fast_recovery_transitions_survive_progress_throttling(
     resolved: bool,
     operation: ExtractionOperation,
 ) -> None:
-    # No 50-ms interval elapses: only semantic transitions/round ends bypass
-    # throttling. Qt still receives real events from the worker thread.
+    # No 50-ms interval elapses: only the first reread and the block's outcome
+    # bypass throttling. Qt still receives real events from the worker thread.
     monkeypatch.setattr(
         "openaudiocopy.core.jobs.progress.time", SimpleNamespace(monotonic=lambda: 0.0)
     )
-    reads = (1,) if resolved else range(1, 65, 2)
+    # High quality allows five rounds after the two ordinary reads. One wrong
+    # ordinary read is settled by the first round; a frame wrong in every other
+    # command splits all five.
+    reads = (1,) if resolved else range(1, 83, 2)
     faults = tuple(ReadFault(i, FaultKind.CORRUPT, corrupt_frames=(7,)) for i in reads)
     dialog, states = run_dialog(qtbot, tmp_path, operation=operation, faults=faults)
 
     assert dialog.job_result is not None
-    expected_phase = JobPhase.COMPLETED if resolved else JobPhase.FAILED
-    assert dialog.job_result.phase == expected_phase
-    active = [s for s in states if s.progress.phase == RecoveryPhase.REREADING]
-    assert active and all(s.lit_cells > 0 and s.text for s in active)
+    assert dialog.job_result.phase == JobPhase.COMPLETED
+    recovery = dialog.job_result.tracks[0].recovery
+    assert recovery.read_commands == (2 + 16 if resolved else 2 + 80)
+
+    reported = [(s, s.progress) for s in states if s.progress is not None]
+    active = [(s, p) for s, p in reported if p.phase == RecoveryPhase.REREADING]
+    assert active and active[0][1].attempt == 1
+    assert all(s.lit_cells == p.attempt for s, p in active)
+    assert all(s.text == f"Read attempt {p.attempt} of 80" for s, p in active)
     assert len({s.geometry for s in states}) == 1, {s.geometry for s in states}
-    if resolved:
-        cleared = [s for s in states if s.progress.phase == RecoveryPhase.RECOVERED]
-        assert cleared and all(s.lit_cells == 0 and s.text == "" for s in cleared)
-        assert dialog.error_correction.completed_rows == 1
-    else:
-        assert active[-1].progress.attempt == active[-1].lit_cells == 64
-        assert dialog.error_correction.completed_rows == 4
+
+    outcome = RecoveryPhase.RECOVERED if resolved else RecoveryPhase.SUSPICIOUS
+    finished = [(s, p) for s, p in reported if p.phase != RecoveryPhase.REREADING]
+    assert finished and all(p.phase == outcome for _, p in finished)
+    assert all(s.lit_cells == 0 and s.text == "" for s, _ in finished)
+    assert finished[0][1].attempt == (16 if resolved else 80)
+    assert dialog.error_correction.completed_rows == (1 if resolved else 5)
+    assert recovery.status == (
+        RecoveryStatus.RECOVERED if resolved else RecoveryStatus.SUSPICIOUS
+    )
 
 
 def test_cancellation_clears_active_recovery_without_moving_layout(
@@ -207,7 +221,12 @@ def test_cancellation_clears_active_recovery_without_moving_layout(
 
 @pytest.mark.parametrize(
     ("quality", "rows"),
-    [(RecoveryQuality.LOW, 1), (RecoveryQuality.MEDIUM, 2), (RecoveryQuality.HIGH, 4)],
+    [
+        (RecoveryQuality.LOW, 1),
+        (RecoveryQuality.MEDIUM, 3),
+        (RecoveryQuality.HIGH, 5),
+        (RecoveryQuality.EXTENDED, 8),
+    ],
 )
 def test_grid_uses_actual_rounds_and_preserves_dim_completed_rounds(
     qtbot: QtBot, quality: RecoveryQuality, rows: int
@@ -220,13 +239,12 @@ def test_grid_uses_actual_rounds_and_preserves_dim_completed_rounds(
     progress = RecoveryProgress(
         source=SampleRange(SampleFramePosition(0), SampleFramePosition(588)),
         attempt=1,
-        limit=quality.attempts,
-        total_attempts=1,
-        unresolved_frames=1,
+        limit=rows * 16,
+        open_frames=1,
         phase=RecoveryPhase.REREADING,
     )
 
-    for attempt in range(1, quality.attempts + 1):
+    for attempt in range(1, rows * 16 + 1):
         indicator.set_recovery(replace(progress, attempt=attempt))
         assert indicator.lit_cells == attempt
         assert indicator.completed_rows == attempt // 16
@@ -235,9 +253,9 @@ def test_grid_uses_actual_rounds_and_preserves_dim_completed_rounds(
     indicator.set_recovery(
         replace(
             progress,
-            attempt=quality.attempts,
+            attempt=rows * 16,
             phase=RecoveryPhase.RECOVERED,
-            unresolved_frames=0,
+            open_frames=0,
         )
     )
     history_color = indicator.grab().toImage().pixelColor(3, 3)

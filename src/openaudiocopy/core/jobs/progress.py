@@ -9,7 +9,6 @@ from openaudiocopy.core.models.operation import ReadPass
 from openaudiocopy.core.models.output import AudioFile
 from openaudiocopy.core.models.recovery import (
     RECOVERY_ROUND,
-    RecoveryPhase,
     RecoveryProgress,
 )
 from openaudiocopy.core.models.units import SampleFrameCount
@@ -77,8 +76,6 @@ class ExtractionProgress:
     ) -> None:
         state = self._reads[track.source.number]
         state.done = done
-        # Accepted coverage can shrink after a later contradiction. Do not turn
-        # progress into a monotonic high-water mark that hides withdrawn audio.
         self._work_done = self._finished_work + self._batch_work + done
         phase = self._read_phase(kind)
         self._emit(
@@ -93,14 +90,8 @@ class ExtractionProgress:
         self, track: PlannedTrack, kind: ReadPass, event: RecoveryProgress
     ) -> None:
         state = self._reads[track.source.number]
-        previous_phase = (
-            state.recovery.phase if state.recovery else RecoveryPhase.CHECKING
-        )
-        transition = event.phase != previous_phase
-        round_finished = (
-            event.phase != RecoveryPhase.CHECKING
-            and event.attempt % RECOVERY_ROUND == 0
-        )
+        transition = state.recovery is None or event.phase != state.recovery.phase
+        round_finished = event.attempt % RECOVERY_ROUND == 0
         state.recovery = event
         self._emit(
             self._read_phase(kind),

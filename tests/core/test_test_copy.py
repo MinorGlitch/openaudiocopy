@@ -1,15 +1,15 @@
 """Independent pass results, interruption, cache handling and output ownership."""
 
 import hashlib
-import json
 import struct
 import wave
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from recovery.jobs import start_job
+from extraction_jobs import saved_manifest, start_job
 
+from openaudiocopy.application.extraction import extraction_service
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.comparison import compare_passes
 from openaudiocopy.core.jobs.model import (
@@ -259,7 +259,7 @@ def test_reader_initialization_failure_terminates_pass_and_log(tmp_path: Path) -
     assert result.tracks[0].passes[0].status == PassStatus.FAILED
     assert result.log_path and "Test pass: Failed" in read_report(result.log_path)
     assert result.directory is not None
-    saved = json.loads((result.directory / "job.json").read_text())
+    saved = saved_manifest(result)
     assert saved["result"]["tracks"][0]["passes"][0]["status"] == "Failed"
 
 
@@ -296,11 +296,11 @@ def test_log_failure_is_visible_and_audio_remains_valid(
 ) -> None:
     drive = drive_for_test()
 
-    def fail(*args: object) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
         raise OSError("log disk failure")
 
     monkeypatch.setattr(
-        "openaudiocopy.application.extraction_tasks.publication.save_report", fail
+        "openaudiocopy.application.extraction_tasks.publication.extend_report", fail
     )
     plan = make_plan(
         drive.info,
@@ -314,5 +314,7 @@ def test_log_failure_is_visible_and_audio_remains_valid(
     assert result.failure is not None and result.failure.code == "publication"
     assert result.phase == JobPhase.FAILED
     assert result.log_path is None and not result.outputs
-    assert result.saved_audio is not None and result.saved_audio.path.exists()
+    with extraction_service(plan) as tasks:
+        pending = tasks.store.load(plan.job_id)
+    assert pending.can_finish and pending.working.is_dir()
     assert not list(plan.output_directory.glob("*.wav"))

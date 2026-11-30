@@ -4,21 +4,29 @@ import wave
 from pathlib import Path
 
 import pytest
-from recovery.jobs import start_job
+from core.test_suspicious_extraction import UnreadableSectorsDrive
+from extraction_jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
+from openaudiocopy.core.models.audio import MissingSamples
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackIndex
 from openaudiocopy.core.models.output import OutputMode
-from openaudiocopy.core.models.recovery import ReadMode, RecoveryQuality, SecureSettings
+from openaudiocopy.core.models.recovery import (
+    ReadMode,
+    RecoveryQuality,
+    RecoveryStatus,
+    SecureSettings,
+)
 from openaudiocopy.core.models.units import (
     SampleFrameOffset,
     SampleFramePosition,
     SampleRange,
     SectorAddress,
+    SectorCount,
 )
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
-from openaudiocopy.devices.virtual import FaultKind, MemoryPcm, ReadFault, VirtualDrive
+from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
 from openaudiocopy.outputs.logfile import read_report
 
 
@@ -60,11 +68,11 @@ def test_range_inside_next_pregap_uses_resolved_toc_ownership(tmp_path: Path) ->
 
 
 @pytest.mark.parametrize("correction", [0, 47])
-def test_failed_index_log_preserves_and_bounds_suspicious_positions(
+def test_index_log_bounds_suspicious_positions_to_their_file(
     tmp_path: Path, correction: int
 ) -> None:
     layout = DiscLayout(
-        media_id="failed-index-gap",
+        media_id="unreadable-index-gap",
         tracks=(
             DiscTrack(
                 number=1,
@@ -75,11 +83,11 @@ def test_failed_index_log_preserves_and_bounds_suspicious_positions(
         ),
         lead_out=SectorAddress(12),
     )
-    drive = VirtualDrive(
-        layout,
-        MemoryPcm(bytes.fromhex("0100ffff") * (12 * 588)),
-        faults=tuple(ReadFault(i, FaultKind.READ_ERROR) for i in range(1, 17)),
-    )
+    pcm = bytes.fromhex("0100ffff") * (12 * 588)
+    # The first block is the three-sector gap. No command that covers one of
+    # its sectors succeeds, whether it reads the block or a single sector.
+    gap = range(0, 3)
+    drive = UnreadableSectorsDrive(VirtualDrive(layout, MemoryPcm(pcm)), gap)
     plan = make_plan(
         drive.info,
         layout,
@@ -87,19 +95,36 @@ def test_failed_index_log_preserves_and_bounds_suspicious_positions(
         {},
         tmp_path,
         ExtractionSettings(
+            read_sectors=SectorCount(3),
             use_accuraterip=False,
             read_offset_frames=SampleFrameOffset(correction),
+            missing_samples=MissingSamples.PAD_SILENCE,
             read_mode=ReadMode.SECURE,
             secure=SecureSettings(quality=RecoveryQuality.LOW),
         ),
         output_mode=OutputMode.INDICES,
     )
     result = start_job(plan, drive, CancellationToken())
-    assert result.phase == JobPhase.FAILED
-    assert result.tracks[0].recovery.unresolved_ranges
+
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert result.tracks[0].recovery.status == RecoveryStatus.SUSPICIOUS
+    assert result.tracks[0].recovery.suspicious_ranges == (
+        SampleRange(SampleFramePosition(0), SampleFramePosition(3 * 588)),
+    )
+    # Every readable frame holds the same value. The correction moves the last
+    # frames of the gap file into the readable block after the gap.
+    gap_file, program_file = (output.path for output in result.outputs)
+    with wave.open(str(gap_file)) as stream:
+        delivered = stream.readframes(stream.getnframes())
+    assert delivered == bytes((3 * 588 - correction) * 4) + pcm[: correction * 4]
+    with wave.open(str(program_file)) as stream:
+        delivered = stream.readframes(stream.getnframes())
+    assert delivered == pcm[: (9 * 588 - correction) * 4] + bytes(correction * 4)
+
     assert result.log_path is not None
     log = read_report(result.log_path)
     gap = log.split("Track  1, Index  0", 1)[1].split("Track  1, Index  1", 1)[0]
     program = log.split("Track  1, Index  1", 1)[1]
-    assert "Suspicious position" in gap
+    assert "     Suspicious position 0:00:00" in gap.splitlines()
     assert "Suspicious position" not in program
+    assert "There were errors" in log

@@ -21,6 +21,7 @@ def index_lines(job: JobResult) -> list[str]:
         number = file.spans[0].track_number
         lines += ["", f"Track {number:2d}, Index {file.index_number:2d}", ""]
         track = next(t for t in job.tracks if t.number == number)
+        suspicious = False
         for previous in passes:
             read = track.pass_result(previous.kind)
             if read is None:
@@ -31,11 +32,12 @@ def index_lines(job: JobResult) -> list[str]:
                 for span in file.spans
             ):
                 lines.append("     Unavailable audio was replaced with silence")
+            positions = suspicious_positions(
+                file, read.recovery.suspicious_ranges, correction
+            )
+            suspicious = suspicious or bool(positions)
             lines.extend(
-                f"     Suspicious position {position}"
-                for position in suspicious_positions(
-                    file, read.recovery.unresolved_ranges, correction
-                )
+                f"     Suspicious position {position}" for position in positions
             )
             if previous.status != PassStatus.COMPLETE:
                 lines.append(
@@ -47,12 +49,13 @@ def index_lines(job: JobResult) -> list[str]:
         if result is not None:
             lines.extend(trim_lines(result))
         lines.extend(partial_output_lines(job, file))
+        outcome = "finished" if suspicious else "OK"
         if result is not None and result.status == PassStatus.COMPLETE:
             if result.kind == ReadPass.COPY and outputs_complete(job, file):
-                lines.append("     Copy OK")
+                lines.append(f"     Copy {outcome}")
                 continue
             if result.kind == ReadPass.TEST:
-                lines.append("     Test OK")
+                lines.append(f"     Test {outcome}")
                 continue
             lines.append("     Output was not published")
         lines.append(

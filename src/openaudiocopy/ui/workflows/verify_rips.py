@@ -426,13 +426,18 @@ def show_verify_rips(controller: WindowController) -> None:
         def demo_create(cancel: CancellationToken) -> RipInput:
             return create_rip(workspace.album, root / "saved-rip-examples", cancel)
 
-    window.show_document_window(
-        VerifyRipsDialog(
-            service,
-            window,
-            offline=workspace is not None
-            or not controller.settings.get("verification/online"),
-            demo_create=demo_create,
-            workspace=root,
-        )
+    dialog = VerifyRipsDialog(
+        service,
+        window,
+        offline=workspace is not None
+        or not controller.settings.get("verification/online"),
+        demo_create=demo_create,
+        workspace=root,
     )
+    if store.jobs.set_aside is not None:
+        dialog.status.setText(
+            "The list saved by another version of OpenAudioCopy cannot be used "
+            f"and was set aside as {store.jobs.set_aside.name}. "
+            "Add the albums again; their audio files are unchanged."
+        )
+    window.show_document_window(dialog)

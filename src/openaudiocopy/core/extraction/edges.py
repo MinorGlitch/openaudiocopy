@@ -1,15 +1,11 @@
 """Probe only needed edge sectors, then use the ordinary reading strategy."""
 
-from collections.abc import Callable
-
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import (
     DeviceError,
     DeviceErrorCode,
     EdgeReadSession,
-    GroupReadSession,
     ReadBlock,
-    ReadRequest,
     ReadSession,
 )
 from openaudiocopy.core.layout.edges import edge_regions
@@ -207,45 +203,3 @@ class BoundaryReader:
         return self.source.read_edge(
             start, count, cancel, bypass_cache=bypass_cache, c2=c2
         )
-
-    @property
-    def group_read_limit(self) -> int:
-        return (
-            self.source.group_read_limit
-            if isinstance(self.source, GroupReadSession)
-            else 1
-        )
-
-    def read_group(
-        self,
-        requests: tuple[ReadRequest, ...],
-        cancel: CancellationToken,
-        *,
-        before_read: Callable[[int], None],
-        received: Callable[[int, ReadBlock], None],
-        bypass_cache: bool = False,
-        c2: bool = False,
-    ) -> None:
-        if isinstance(self.source, GroupReadSession) and all(
-            self.original.start <= sector_position(request.start)
-            and sector_position(SectorAddress(request.start + request.count))
-            <= self.original.end
-            for request in requests
-        ):
-            self.source.read_group(
-                requests,
-                cancel,
-                before_read=before_read,
-                received=received,
-                bypass_cache=bypass_cache,
-                c2=c2,
-            )
-            return
-        # Probed lead-in/out packets retain their existing signed read path.
-        for index, request in enumerate(requests):
-            cancel.check()
-            before_read(index)
-            block = self.read(
-                request.start, request.count, cancel, bypass_cache=bypass_cache, c2=c2
-            )
-            received(index, block)

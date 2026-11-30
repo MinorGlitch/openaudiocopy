@@ -28,9 +28,17 @@ class Audition:
 
 def _reasons(track: TrackResult, copy: PassResult) -> tuple[str, ...]:
     reasons = []
-    if copy.recovery.unresolved_ranges:
-        reasons.append("Unresolved read positions")
-    if copy.recovery.recovered_ranges:
+    suspicious = copy.recovery.suspicious_ranges
+    if suspicious:
+        reasons.append("Suspicious positions")
+    # Reread audio that kept suspicious frames was delivered, not recovered.
+    if any(
+        all(
+            reread.end <= region.start or region.end <= reread.start
+            for region in suspicious
+        )
+        for reread in copy.recovery.reread_ranges
+    ):
         reasons.append("Recovered by rereading")
     if track.comparison == PassComparison.MISMATCH:
         reasons.append("Test and Copy CRCs differ; exact position unknown")
@@ -119,7 +127,7 @@ def saved_auditions(result: JobResult, plan: ExtractionPlan) -> tuple[Audition, 
             regions = _regions(
                 file,
                 track.number,
-                copy.recovery.unresolved_ranges + copy.recovery.recovered_ranges,
+                copy.recovery.suspicious_ranges + copy.recovery.reread_ranges,
                 plan.settings.read_offset_frames,
             )
             mismatch = track.comparison == PassComparison.MISMATCH or (

@@ -1,6 +1,5 @@
 """Catalog geometry and stereo fades compared with independent arithmetic."""
 
-import json
 import math
 import struct
 import zlib
@@ -8,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from core.test_selected_extraction import indexed_drive, interval, read_wave
-from recovery.jobs import start_job
+from extraction_jobs import saved_manifest, start_job
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.jobs.model import JobPhase, PassComparison
@@ -166,7 +165,7 @@ def test_catalog_uses_read_pipeline_and_distinct_source_output_checksums(
     assert "Catalog excerpts" in report and "Source Copy CRC" in report
     assert "Accurately ripped" not in report
     assert "CUETools DB verification" not in report
-    manifest = json.loads((plan.output_directory / plan.manifest_filename).read_text())
+    manifest = saved_manifest(plan)
     assert manifest["plan"]["catalog"]["start_seconds"] == 60
 
 

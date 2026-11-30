@@ -267,12 +267,14 @@ def test_trimming_does_not_change_raw_accuraterip_or_ctdb_results(
 
     for trim in (False, True):
         drive = VirtualDrive(layout, MemoryPcm(source))
+        destination = tmp_path / ("trimmed" if trim else "untrimmed")
+        destination.mkdir()
         plan = make_plan(
             drive.info,
             layout,
             [1, 2],
             {},
-            tmp_path,
+            destination,
             ExtractionSettings(use_ctdb=True),
             operation=ExtractionOperation.TEST_COPY,
             trim_silence=trim,

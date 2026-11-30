@@ -68,24 +68,15 @@ def partial_output_lines(job: JobResult, file: AudioFile) -> list[str]:
 
 
 def incomplete_source(job: JobResult, result: FilePassResult) -> bool:
-    correction = job.details.settings.read_offset_frames if job.details else 0
     for span in result.file.spans:
         track = next((t for t in job.tracks if t.number == span.track_number), None)
         read = track.pass_result(result.kind) if track is not None else None
         if read is None:
             return True
 
-        # Padding uses corrected disc coordinates; secure recovery reports raw
-        # drive coordinates. Check only the interval used to measure this file.
         if any(
             missing.start < span.source.end and span.source.start < missing.end
             for missing in read.missing_ranges
-        ):
-            return True
-        if any(
-            unresolved.start < span.source.end + correction
-            and span.source.start + correction < unresolved.end
-            for unresolved in read.recovery.unresolved_ranges
         ):
             return True
 

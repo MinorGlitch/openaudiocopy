@@ -30,7 +30,7 @@ def has_errors(job: JobResult) -> bool:
     for track in job.tracks:
         if any(p.status != PassStatus.COMPLETE for p in track.passes):
             return True
-        if any(p.recovery.unresolved_ranges for p in track.passes):
+        if any(p.recovery.suspicious_ranges for p in track.passes):
             return True
         if track.comparison == PassComparison.MISMATCH:
             return True

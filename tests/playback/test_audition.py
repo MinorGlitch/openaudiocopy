@@ -53,7 +53,7 @@ def test_audition_maps_corrected_source_into_saved_track_or_image(
     damaged = region(441000 + 47 + 132300, 441000 + 47 + 132301)
     track = result.tracks[1]
     report = RecoveryReport(
-        status=RecoveryStatus.UNRESOLVED, unresolved_ranges=(damaged,)
+        status=RecoveryStatus.SUSPICIOUS, suspicious_ranges=(damaged,)
     )
     track = replace(track, passes=(replace(track.passes[0], recovery=report),))
     result = replace(result, tracks=(result.tracks[0], track))

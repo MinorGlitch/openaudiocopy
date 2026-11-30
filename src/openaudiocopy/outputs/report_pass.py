@@ -56,17 +56,15 @@ def track_lines(job: JobResult, track: TrackResult) -> list[str]:
                 f"     {read.kind.value}: Unavailable audio was replaced with silence; "
                 "source coverage is incomplete"
             )
-        if read.recovery.unresolved_ranges:
-            lines.append(f"     {read.kind.value}: Unresolved reading errors")
-            if file_passes:
-                lines.extend(
-                    f"     Suspicious position {position}"
-                    for position in suspicious_positions(
-                        file_passes[0].file,
-                        read.recovery.unresolved_ranges,
-                        job.details.settings.read_offset_frames if job.details else 0,
-                    )
+        if read.recovery.suspicious_ranges and file_passes:
+            lines.extend(
+                f"     Suspicious position {position}"
+                for position in suspicious_positions(
+                    file_passes[0].file,
+                    read.recovery.suspicious_ranges,
+                    job.details.settings.read_offset_frames if job.details else 0,
                 )
+            )
 
     lines.extend(peak_lines(job, file_passes))
     lines.extend(measurement_lines(job, file_passes))
@@ -129,12 +127,15 @@ def track_lines(job: JobResult, track: TrackResult) -> list[str]:
     files = {result.file.filename: result.file for result in file_passes}
     for file in files.values():
         lines.extend(partial_output_lines(job, file))
+    suspicious = any(item.recovery.suspicious_ranges for item in track.passes)
+    # As in EAC, audio delivered with suspicious positions is finished, not OK.
+    outcome = "finished" if suspicious else "OK"
     if (
         track.status == TrackStatus.WRITTEN
         and track.output_checked
         and all(outputs_complete(job, file) for file in files.values())
     ):
-        lines.append("     Copy OK")
+        lines.append(f"     Copy {outcome}")
     elif (
         job.operation == ExtractionOperation.TEST
         and read is not None
@@ -145,7 +146,7 @@ def track_lines(job: JobResult, track: TrackResult) -> list[str]:
             for p in file_passes
         )
     ):
-        lines.append("     Test OK")
+        lines.append(f"     Test {outcome}")
     else:
         lines.append(
             "     Copy aborted" if job.operation.writes_audio else "     Test aborted"

@@ -18,7 +18,12 @@ from openaudiocopy.core.models.drive_speed import (
     SpeedReason,
     SpeedSettings,
 )
-from openaudiocopy.core.models.recovery import ReadMode, RecoveryPhase, RecoveryQuality
+from openaudiocopy.core.models.recovery import (
+    ReadMode,
+    RecoveryPhase,
+    RecoveryQuality,
+    RecoveryStatus,
+)
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.demo.backend import DemoBackend, DemoConnection
@@ -166,6 +171,8 @@ def test_timed_recovery_keeps_exact_audio_and_emits_visible_retry_progress(
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.tracks[0].recovery.read_errors > 0
+    assert result.tracks[0].recovery.status == RecoveryStatus.RECOVERED
+    assert not result.tracks[0].recovery.suspicious_ranges
     assert any(
         event.recovery is not None and event.recovery.phase == RecoveryPhase.REREADING
         for event in events

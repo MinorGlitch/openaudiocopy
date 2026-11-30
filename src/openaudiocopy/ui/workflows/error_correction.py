@@ -1,8 +1,8 @@
-"""Display the current and completed rounds of recovery reads.
+"""Display the current and completed rounds of rereading.
 
-Each row holds 16 acquisitions; the native budget determines the row count.
-Completed rounds remain dimly marked after active rereading stops. Ordinary
-comparison reads never light the indicator.
+Each row holds one round of 16 commands; the recovery quality determines the
+row count. Completed rounds remain dimly marked after active rereading stops.
+Ordinary comparison reads never light the indicator.
 """
 
 from PySide6.QtCore import QRectF, QSize
@@ -28,7 +28,7 @@ class ErrorCorrectionIndicator(QWidget):
     ) -> None:
         super().__init__(parent)
 
-        self._rows = quality.attempts // self.COLUMNS
+        self._rows = quality.rounds
         self._lit_cells = 0
         self._completed_rows = 0
         self.setFixedSize(self.sizeHint())
@@ -51,7 +51,7 @@ class ErrorCorrectionIndicator(QWidget):
         return self._completed_rows
 
     def set_recovery(self, progress: RecoveryProgress | None) -> None:
-        if progress is not None and progress.phase != RecoveryPhase.CHECKING:
+        if progress is not None:
             self._completed_rows = max(
                 self._completed_rows,
                 min(self._rows, progress.attempt // self.COLUMNS),
@@ -63,13 +63,13 @@ class ErrorCorrectionIndicator(QWidget):
         else:
             self._lit_cells = min(self.COLUMNS * self._rows, progress.attempt)
             description = (
-                f"Read attempt {progress.attempt} of {progress.limit}; "
-                f"{progress.unresolved_frames} sample frames awaiting agreement"
+                f"Reread {progress.attempt} of {progress.limit}; "
+                f"{progress.open_frames} sample frames awaiting agreement"
             )
 
         if self._completed_rows:
             description += (
-                f"; deepest recovery reached {self._completed_rows} complete "
+                f"; deepest rereading reached {self._completed_rows} complete "
                 "16-read rounds"
             )
 

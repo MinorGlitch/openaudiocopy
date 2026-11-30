@@ -76,6 +76,7 @@ class WorkspaceServices(QObject):
                 extractions=extractions,
                 numbering=TrackNumbering(directory / "track-numbering.json"),
             )
+            self._report_set_aside(self._workspaces[directory])
         workspace = self._workspaces[directory]
         self._current = workspace
         if (
@@ -92,6 +93,25 @@ class WorkspaceServices(QObject):
         # Reconcile only after that selection, without starting any drive reads.
         QTimer.singleShot(0, self, self._poll)
         return workspace
+
+    def _report_set_aside(self, workspace: Workspace) -> None:
+        """Say which saved catalogs another version wrote and were replaced."""
+        set_aside = [
+            path
+            for path in (
+                workspace.extractions.store.set_aside,
+                workspace.extractions.publications.set_aside,
+                workspace.encoders.store.set_aside,
+            )
+            if path is not None
+        ]
+        if set_aside:
+            names = ", ".join(path.name for path in set_aside)
+            self.notice.emit(
+                "Saved work from another version of OpenAudioCopy cannot be used "
+                f"and was set aside in {workspace.directory}: {names}. "
+                "Working files it refers to were left where they are."
+            )
 
     def _engine_changed(self) -> None:
         self._poll(force=True)

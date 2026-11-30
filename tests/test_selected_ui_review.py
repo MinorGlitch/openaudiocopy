@@ -112,7 +112,7 @@ def test_index_audition_maps_each_file_and_clips_context(tmp_path: Path) -> None
     result = ExtractionJob(plan, drive, CancellationToken()).run()
     track = result.tracks[0]
     report = RecoveryReport(
-        status=RecoveryStatus.UNRESOLVED, unresolved_ranges=(interval(1, 5),)
+        status=RecoveryStatus.SUSPICIOUS, suspicious_ranges=(interval(1, 5),)
     )
     track = replace(track, passes=(replace(track.passes[0], recovery=report),))
     result = replace(result, tracks=(track,))

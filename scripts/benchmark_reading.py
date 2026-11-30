@@ -1,4 +1,4 @@
-"""Measure sparse-fault recovery and gap statistics against scalar references."""
+"""Measure sparse-fault rereading, and gap statistics against a scalar reference."""
 
 import argparse
 import random
@@ -11,7 +11,7 @@ from pathlib import Path
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.extraction.samples import PcmBlock
-from openaudiocopy.core.extraction.secure import reader as secure
+from openaudiocopy.core.extraction.secure.reader import SecureReader
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.recovery import RecoveryQuality, SecureSettings
 from openaudiocopy.core.models.units import (
@@ -42,10 +42,8 @@ def main() -> None:
     if args.reference:
         # Test-only scalar algorithms never enter an application runtime path.
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-        from agreement_reference import compare_reads
         from silence_reference import SilenceMeter
 
-        secure.compare_reads = compare_reads
         reference_meter = SilenceMeter
 
     pcm = random.Random(611).randbytes(128 * 2352)
@@ -62,16 +60,18 @@ def main() -> None:
             faults=(ReadFault(1, FaultKind.C2_ERROR, c2_masks=((100, 0xF),)),),
         )
         with source.open(layout.media_id) as session:
-            reader = secure.SecureReader(
+            reader = SecureReader(
                 session,
                 source.info,
                 SampleRange(SampleFramePosition(0), SampleFramePosition(128 * 588)),
                 SecureSettings(RecoveryQuality.LOW, use_c2=True),
             )
             block = reader.read(SectorAddress(8), SectorCount(32), CancellationToken())
+            # Two 20-sector blocks: the flagged first read costs one round of
+            # sixteen rereads, the second block is accepted from one read.
             assert block.pcm == pcm[8 * 2352 : 40 * 2352]
-            assert reader.report.attempts == reader.report.independent_reads == 16
-            assert not reader.report.unresolved_ranges
+            assert reader.report.read_commands == 1 + 16 + 1
+            assert not reader.report.suspicious_ranges
 
     frames = 30 * 44100
     chunk = 20 * 588
@@ -94,9 +94,9 @@ def main() -> None:
         assert result.complete and result.silent_frames == 0 and result.peak == 2345
         assert result.first_sound == 0 and result.last_sound == frames - 1
 
-    print("Scalar reference" if args.reference else "Optimized implementation")
+    print("Scalar gap reference" if args.reference else "Optimized implementation")
     for label, operation in (
-        ("Sparse C2 recovery", recover),
+        ("Sparse C2 rereading", recover),
         ("30s gap audio", measure),
     ):
         seconds = timed(operation, args.repetitions)

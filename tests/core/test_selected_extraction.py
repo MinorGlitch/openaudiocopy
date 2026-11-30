@@ -1,15 +1,15 @@
 """Range and index outputs checked against independent, explicitly addressed PCM."""
 
 import hashlib
-import json
 import wave
 import zlib
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from recovery.jobs import start_job
+from extraction_jobs import saved_manifest, start_job
 
+from openaudiocopy.application.extraction import extraction_service
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress, PassStatus, TrackStatus
 from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
@@ -33,7 +33,7 @@ from openaudiocopy.core.models.units import (
 from openaudiocopy.core.models.verification import VerificationStatus
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
-from openaudiocopy.outputs.logfile import read_report
+from openaudiocopy.outputs.logfile import read_report, report_bytes
 from openaudiocopy.outputs.report import result_text
 
 # Distinct sectors and distinct left/right words, including nonzero pregaps.
@@ -169,7 +169,8 @@ def test_range_exact_pcm_crc_and_direct_save_path(
     assert f"Test CRC {zlib.crc32(expected):08X}" in text
     assert f"Copy CRC {zlib.crc32(expected):08X}" in text
     assert "Gap handling" not in text
-    manifest = json.loads((tmp_path / "My selection.json").read_text())
+    assert (tmp_path / "My selection.json").is_file()
+    manifest = saved_manifest(result)
     assert (
         manifest["result"]["file_passes"][0]["digest"]["sha256"]
         == hashlib.sha256(expected).hexdigest()
@@ -222,7 +223,35 @@ def test_partial_range_is_incomplete_without_extra_verification_reads(
     assert read_wave(result.outputs[0].path) == PCM[3 * 2352 : 11 * 2352]
 
 
-@pytest.mark.parametrize("suffix", [".wav", ".log", ".json"])
+def test_an_existing_log_gets_the_new_report_appended(tmp_path: Path) -> None:
+    drive = indexed_drive()
+    earlier = report_bytes("Report of an earlier extraction\n")
+    log = tmp_path / "Range.log"
+    log.write_bytes(earlier)
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [],
+        {},
+        tmp_path,
+        output_mode=OutputMode.RANGE,
+        selection=interval(0, 1),
+    )
+
+    result = start_job(plan, drive, CancellationToken())
+
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert result.log_path == log
+    data = log.read_bytes()
+    assert data.startswith(earlier)
+    text = read_report(log)
+    assert text.startswith("Report of an earlier extraction")
+    assert "-" * 60 in text
+    assert "Range status and errors" in text.split("-" * 60, 1)[1]
+
+
+# A log is appended to; a file that is not a rip manifest is never replaced.
+@pytest.mark.parametrize("suffix", [".wav", ".json"])
 def test_range_refuses_existing_outputs_before_reading(
     tmp_path: Path, suffix: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -274,7 +303,9 @@ def test_range_publication_refuses_manifest_created_during_reading(
     assert not result.outputs
     assert not (tmp_path / "Range.wav").exists()
     assert not (tmp_path / "Range.log").exists()
-    assert result.saved_audio is not None and result.saved_audio.path.exists()
+    with extraction_service(plan) as tasks:
+        pending = tasks.store.load(plan.job_id)
+    assert pending.can_finish and pending.working.is_dir()
 
 
 def test_index_naming_and_unknown_indices_fail_before_extraction(

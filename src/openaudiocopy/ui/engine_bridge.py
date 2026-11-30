@@ -57,16 +57,10 @@ class _JobThread(QThread):
             if self.resume_id is not None:
                 self.result = tasks.resume(
                     self.resume_id,
-                    self.context.drive,
                     self.token,
                     self.progress.emit,
-                    self.context.accuraterip,
-                    self.context.mode,
-                    self.context.ctdb,
                     self.context.records,
-                    quality=self.plan.settings.secure.quality,
                 )
-                self.prepared.emit(tasks.store.load(self.resume_id).plan)
             else:
                 if self.context.drive is None:
                     raise ValueError("Insert a disc before starting extraction")

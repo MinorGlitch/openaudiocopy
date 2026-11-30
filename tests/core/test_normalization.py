@@ -206,9 +206,12 @@ def test_all_arrangements_normalize_per_file_without_rereading(
             map(abs, struct.unpack(f"<{len(raw) // 2}h", raw))
         )
     # Same command count as the existing pipeline with gain disabled.
+    separate = tmp_path / "baseline"
+    separate.mkdir()
     baseline = replace(
         plan,
         job_id="a" * 32,
+        destination=separate,
         range_name="Baseline",
         normalization=NormalizationSettings(),
     )

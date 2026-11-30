@@ -1,4 +1,4 @@
-"""Overlap recovery must keep every new packet in the ordinary current read."""
+"""Damage in the sectors a command repeats sends its block to rereading."""
 
 import random
 from dataclasses import replace
@@ -7,7 +7,11 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import ReadBlock, ReadSession
 from openaudiocopy.core.extraction.secure.reader import SecureReader
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
-from openaudiocopy.core.models.recovery import RecoveryQuality, SecureSettings
+from openaudiocopy.core.models.recovery import (
+    RecoveryQuality,
+    RecoveryStatus,
+    SecureSettings,
+)
 from openaudiocopy.core.models.units import (
     SampleFramePosition,
     SampleRange,
@@ -58,7 +62,7 @@ class TwoBlockFault:
         return block
 
 
-def test_prior_reconfirmation_cannot_hide_new_current_block_disagreement() -> None:
+def test_repeatable_damage_is_reread_when_the_repeated_sector_differs() -> None:
     drive = VirtualDrive(LAYOUT, MemoryPcm(PCM))
     with drive.open(LAYOUT.media_id) as native:
         session = TwoBlockFault(native)
@@ -74,12 +78,13 @@ def test_prior_reconfirmation_cannot_hide_new_current_block_disagreement() -> No
 
     assert previous.pcm == PCM[10 * 2352 : 11 * 2352]
     assert current.pcm == PCM[11 * 2352 : 12 * 2352]
-    # Two first-block reads plus one ordinary 16-read recovery round. The
-    # overlap check cannot add a separate acquisition loop whose originals are
-    # ignored by the currently requested block.
-    assert len(session.originals) == reader.report.attempts == 18
-    assert reader.report.independent_reads == 18
-    assert reader.report.requested_sectors == sum(
-        len(block.pcm) // 2352 for block in session.originals
+    # Sector 10 takes two commands. Both ordinary reads of sector 11 return the
+    # same wrong frame and differ only in repeated sector 10, so one round of
+    # sixteen follows; fifteen of its reads are undamaged.
+    assert [len(block.pcm) // 2352 for block in session.originals] == [1, 1] + [2] * 18
+    assert reader.report.read_commands == 20
+    assert reader.report.status == RecoveryStatus.RECOVERED
+    assert reader.report.reread_ranges == (
+        SampleRange(SampleFramePosition(11 * 588), SampleFramePosition(12 * 588)),
     )
-    assert all(len(block.pcm) == 3 * 2352 for block in session.originals)
+    assert not reader.report.suspicious_ranges

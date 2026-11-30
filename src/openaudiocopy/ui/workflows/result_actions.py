@@ -1,4 +1,4 @@
-"""Optional recovery actions below the ordinary extraction report."""
+"""Optional repair actions below the ordinary extraction report."""
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QToolButton, QVBoxLayout, QWidget
@@ -9,7 +9,7 @@ class ResultActions(QWidget):
         super().__init__(parent)
 
         self.toggle = QToolButton()
-        self.toggle.setText("Recovery options")
+        self.toggle.setText("Repair options")
         self.toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.toggle.setCheckable(True)
         self.toggle.setArrowType(Qt.ArrowType.RightArrow)

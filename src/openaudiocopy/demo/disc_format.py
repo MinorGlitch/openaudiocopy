@@ -53,6 +53,24 @@ def subchannel(layout: DiscLayout, sector: int) -> bytes:
     q.extend(_bcd(v) for v in _msf(relative))
     q.append(0)
     q.extend(_bcd(v) for v in _msf(sector + 150))
+    return _raw(q)
+
+
+def catalog_subchannel(sector: int) -> bytes:
+    """Encode a catalog-number frame, which carries no track, index or address.
+
+    Its last byte continues the frame count of the absolute time, as on a
+    pressed disc.
+    """
+    q = bytearray((0x22,))
+    q.extend(bytes.fromhex("01234567890120"))
+    q.append(0)
+    q.append(_bcd((sector + 150) % 75))
+    return _raw(q)
+
+
+def _raw(q: bytearray) -> bytes:
+    """Append the Q checksum and spread the frame over raw P-W symbols."""
     crc = 0
     for value in q:
         crc ^= value << 8
@@ -60,3 +78,16 @@ def subchannel(layout: DiscLayout, sector: int) -> bytes:
             crc = ((crc << 1) ^ (0x1021 if crc & 0x8000 else 0)) & 0xFFFF
     q.extend((crc ^ 0xFFFF).to_bytes(2, "big"))
     return bytes(((value >> bit) & 1) << 6 for value in q for bit in range(7, -1, -1))
+
+
+def frames_without_position(layout: DiscLayout) -> frozenset[int]:
+    """Sectors that hold catalog frames in the gap-boundary condition.
+
+    One lies on the second track's pregap boundary, which places that index
+    within one sector. Two lie across the fourth track's boundary, which
+    leaves its gap undetermined.
+    """
+    second, fourth = layout.tracks[1], layout.tracks[3]
+    return frozenset(
+        (second.pregap_start, fourth.pregap_start - 1, fourth.pregap_start)
+    )
