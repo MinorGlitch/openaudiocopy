@@ -12,19 +12,18 @@ from openaudiocopy.core.extraction.drive_control import DriveControl
 from openaudiocopy.core.models.drive_speed import SpeedSettings
 
 from ..drive import HardwareDrive
-from .c2 import detect_reliability, detect_support
+from .c2 import detect_support
+from .cache import detect_cache
 from .io import InconclusiveDetection, Samples
 from .model import (
     CacheDetection,
     DetectionProgress,
     DriveDetection,
-    Finding,
     Outcome,
     unknown,
 )
-from .speeds import detect_cache_at_current_speed, prepare_speeds, validate_cache_speeds
+from .speeds import find_selectable_speeds
 from .stream import detect_stream
-from .timing import compare_read_formats
 
 
 def detect(
@@ -36,9 +35,7 @@ def detect(
     restore_speed: int | None = None,
 ) -> DriveDetection:
     cache = CacheDetection(unknown())
-    stream = support = reliable = unknown()
-    c2_cache = CacheDetection(unknown())
-    read_timings = None
+    stream = support = unknown()
     with drive.inspect(cancel, clock=clock) as session:
         samples = Samples(
             session, cancel, drive.info.max_read_sectors, clock=clock, progress=progress
@@ -72,9 +69,20 @@ def detect(
             clock=clock,
         )
         try:
+            # The read tests run in the drive's automatic mode, which the
+            # speed probing returns to.
             samples.begin("Preparing read speed")
-            speeds = prepare_speeds(control, cancel, clock)
-            cache_seconds = 180
+            selectable_speeds = find_selectable_speeds(control, cancel, clock)
+
+            # Reading around each position takes time on a damaged disc. Its
+            # own budget keeps that out of the tests' budgets; a failure here
+            # is reported by the first test that needs the positions.
+            attempt(
+                "Choosing test positions",
+                samples.probe_targets,
+                lambda _: (),
+                seconds=120,
+            )
             support = attempt(
                 "Testing C2 command support",
                 lambda: detect_support(samples),
@@ -82,67 +90,21 @@ def detect(
             )
             cache = attempt(
                 "Detecting audio caching",
-                lambda: detect_cache_at_current_speed(samples, speeds),
+                lambda: detect_cache(
+                    samples, c2_packets=support.outcome == Outcome.YES
+                ),
                 lambda why: CacheDetection(unknown(why)),
-                seconds=cache_seconds,
+                seconds=180,
             )
             stream = attempt(
                 "Comparing read alignment",
                 lambda: detect_stream(samples, cache.rule),
                 unknown,
             )
-            if support.outcome == Outcome.YES:
-                c2_cache = attempt(
-                    "Detecting caching with C2",
-                    lambda: detect_cache_at_current_speed(samples, speeds, c2=True),
-                    lambda why: CacheDetection(unknown(why)),
-                    seconds=cache_seconds,
-                )
-                reliable = attempt(
-                    "Comparing C2 flags with audio",
-                    lambda: detect_reliability(samples, cache.rule, c2_cache.rule),
-                    unknown,
-                )
-            else:
-                reliable = Finding(
-                    Outcome.INCONCLUSIVE, "Working C2 reads are required"
-                )
-            # Numeric speed exploration is optional. It must not precede the
-            # basic PCM/C2 acquisition and reliability measurements.
-            if speeds.rates:
-                samples.begin(
-                    "Testing audio cache at additional speeds",
-                    seconds=180,
-                )
-                cache = validate_cache_speeds(samples, control, speeds, cache)
-                if c2_cache.rule is not None:
-                    samples.begin("Testing C2 cache at additional speeds", seconds=180)
-                    c2_cache = validate_cache_speeds(
-                        samples, control, speeds, c2_cache, c2=True
-                    )
-            if (
-                cache.rule is not None
-                and c2_cache.rule is not None
-                and reliable.outcome != Outcome.NO
-            ):
-                read_timings = attempt(
-                    "Comparing PCM and C2 read costs",
-                    lambda: compare_read_formats(
-                        samples, control, cache.rule, c2_cache.rule
-                    ),
-                    lambda _: None,
-                    seconds=180,
-                )
             session.check_media(cancel)
         finally:
-            changes_before_restore = len(control.changes)
             restored = control.restore()
-        if not speeds.automatic and len(control.changes) != changes_before_restore:
-            # A cleanup command after the measurements may have changed the
-            # only mode tested, even if it timed out or could not be confirmed.
-            reason = "Speed restoration may have changed the mode used for cache tests"
-            cache = CacheDetection(unknown(reason))
-            c2_cache = CacheDetection(unknown(reason))
+
         if not restored:
             cache = replace(
                 cache,
@@ -152,6 +114,7 @@ def detect(
                     + " Configured read speed could not be restored.",
                 ),
             )
+
     cancel.check()
     return DriveDetection(
         identity=drive.identity,
@@ -162,7 +125,5 @@ def detect(
         cache=cache,
         accurate_stream=stream,
         c2_support=support,
-        c2_reliable=reliable,
-        c2_cache=c2_cache,
-        read_timings=read_timings,
+        selectable_speeds=selectable_speeds,
     )

@@ -1,4 +1,4 @@
-"""Independent speed-sensitive PCM fixture behind the hardware session."""
+"""Speed-sensitive PCM behind the hardware session, and scripted observations."""
 
 from collections.abc import Callable
 
@@ -7,8 +7,82 @@ from hardware.fakes import FakeBackend, FakeConnection
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.drive_speed import CD_RATE_KBPS, DriveSpeed
-from openaudiocopy.core.models.units import SectorAddress, SectorCount
+from openaudiocopy.core.models.recovery import RECOVERY_ROUND, ReadObservation
+from openaudiocopy.core.models.units import (
+    FRAMES_PER_SECTOR,
+    SampleFramePosition,
+    SampleRange,
+    SectorAddress,
+    SectorCount,
+)
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
+
+# The observations describe two ordinary reads and High quality's five rounds.
+ORDINARY_READS = 2
+ROUNDS = 5
+READ_LIMIT = ORDINARY_READS + ROUNDS * RECOVERY_ROUND
+
+# A block that is reread, or a sector read on its own, leaves a round after
+# this many reads of it have failed in a row.
+UNREADABLE_READS = 3
+
+
+def sectors(first: int, count: int) -> SampleRange:
+    return SampleRange(
+        SampleFramePosition(first * FRAMES_PER_SECTOR),
+        SampleFramePosition((first + count) * FRAMES_PER_SECTOR),
+    )
+
+
+def clean(first: int, count: int = 20) -> ReadObservation:
+    """The ordinary reads delivered the block."""
+    return ReadObservation(
+        source=sectors(first, count),
+        attempt=ORDINARY_READS,
+        limit=READ_LIMIT,
+        rounds=0,
+        read_errors=0,
+        open_frames=0,
+        settled=True,
+        at_current_speed=True,
+        sweep=False,
+    )
+
+
+def damaged(first: int, count: int = 20) -> ReadObservation:
+    """The ordinary reads disagreed, so the block is about to be reread."""
+    return ReadObservation(
+        source=sectors(first, count),
+        attempt=ORDINARY_READS,
+        limit=READ_LIMIT,
+        rounds=0,
+        read_errors=0,
+        open_frames=count * FRAMES_PER_SECTOR,
+        settled=False,
+        at_current_speed=True,
+        sweep=False,
+    )
+
+
+def reread(
+    first: int,
+    count: int = 20,
+    *,
+    round_number: int,
+    open_frames: int,
+) -> ReadObservation:
+    """One round ended with this many frames unconfirmed."""
+    return ReadObservation(
+        source=sectors(first, count),
+        attempt=ORDINARY_READS + round_number * RECOVERY_ROUND,
+        limit=READ_LIMIT,
+        rounds=round_number,
+        read_errors=0,
+        open_frames=open_frames,
+        settled=open_frames == 0 or round_number == ROUNDS,
+        at_current_speed=True,
+        sweep=False,
+    )
 
 
 class SpeedBackend(FakeBackend):
@@ -19,6 +93,8 @@ class SpeedBackend(FakeBackend):
         self.query_error: DeviceErrorCode | None = None
         self.set_error: DeviceErrorCode | None = None
         self.ignore = False
+        # Commands that include sector 2 return it intact at or below this rate.
+        self.readable_kbps = 8 * CD_RATE_KBPS
         self.sensitive = False
         self.pcm_conflicts = False
         self.conflict_reads = 0
@@ -64,7 +140,7 @@ class SpeedConnection(FakeConnection):
         if (
             self.source.sensitive
             and start <= 2 < start + count
-            and self.source.rate > 8 * CD_RATE_KBPS
+            and self.source.rate > self.source.readable_kbps
         ):
             raise DeviceError(DeviceErrorCode.READ_FAILED, "Read failed at this rate")
         block = super().read_audio(
@@ -73,7 +149,7 @@ class SpeedConnection(FakeConnection):
         if (
             self.source.pcm_conflicts
             and start <= 2 < start + count
-            and self.source.rate > 8 * CD_RATE_KBPS
+            and self.source.rate > self.source.readable_kbps
         ):
             # Each independent read corrupts the same authored stereo frame to
             # a different value. The command and C2 map remain successful/clean.

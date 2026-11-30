@@ -3,12 +3,58 @@
 Hardware detection and settings are bound by the owning dialog.
 """
 
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtWidgets import QComboBox, QPushButton
 
+from openaudiocopy.core.models.drive_speed import CD_RATE_KBPS
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.availability import mark_unimplemented
+from openaudiocopy.ui.drive_speeds import speed_label, speed_multiple
 
 from .page import SettingsPage, enabled_by, indented
+
+# Requests offered until the drive's own rates are known. A drive answers a
+# rate it does not have with the next one at or above it.
+NOMINAL_SPEEDS = tuple(
+    CD_RATE_KBPS * multiple for multiple in (1, 2, 4, 8, 16, 24, 32, 48)
+)
+
+
+def speed_options(
+    selected: int, selectable: tuple[int, ...] | None
+) -> list[tuple[str, int]]:
+    """Automatic, then the drive's rates or the nominal requests, lowest first.
+
+    A saved request stays in the list when the drive does not offer it, so
+    that opening the dialog never changes it.
+    """
+    options = [("Automatic", 0)]
+    offered = NOMINAL_SPEEDS if selectable is None else selectable
+    rates = set(offered)
+    if selected:
+        rates.add(selected)
+
+    for rate in sorted(rates):
+        label = speed_multiple(rate)
+        if selectable is not None:
+            label = speed_label(rate)
+        if rate not in offered:
+            label += ", not offered by this drive"
+        options.append((label, rate))
+
+    return options
+
+
+def show_selectable_speeds(page: SettingsPage, selectable: tuple[int, ...]) -> None:
+    """List the rates the drive's feature detection found it can be set to."""
+    control = page.controls["speed_kbps"]
+    assert isinstance(control, QComboBox)
+    selected = control.currentData()
+
+    control.clear()
+    for label, rate in speed_options(selected, selectable):
+        control.addItem(label, rate)
+    control.setCurrentIndex(control.findData(selected))
+    control.setToolTip("The speeds this drive reported in Detect Read Features.")
 
 
 def extraction_method(settings: Preferences) -> SettingsPage:
@@ -92,12 +138,10 @@ def offset(settings: Preferences) -> SettingsPage:
     page.check("overread", "Overread into Lead-In and Lead-Out")
     page.content.addSpacing(20)
 
+    saved_speed = settings.get("drive/offset/speed_kbps")
+    assert type(saved_speed) is int
     page.row(
-        page.choice(
-            "speed",
-            ("Automatic", "1×", "2×", "4×", "8×", "16×", "24×", "32×", "48×"),
-            "actual",
-        ),
+        page.valued_choice("speed_kbps", speed_options(saved_speed, None)),
         "Speed selection",
     )
     page.check("reduce_speed", "Allow speed reduction during extraction", True)

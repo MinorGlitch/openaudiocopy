@@ -306,7 +306,7 @@ def test_detection_progress_stays_enabled_and_stop_cancels_without_saving(
     wizard.reject()
 
 
-def test_drive_summary_distinguishes_c2_support_from_error_reporting(
+def test_drive_summary_shows_c2_support_and_the_users_choice(
     qtbot: QtBot, preferences: Preferences
 ) -> None:
     from dataclasses import replace
@@ -325,11 +325,12 @@ def test_drive_summary_distinguishes_c2_support_from_error_reporting(
     page.display(replace(drive, features=record_for(CachedBackend())))
 
     assert "C2 support: Yes" in page.results.text()
-    assert "Clean disc" not in page.results.text()
     assert not page.test_details.isVisible()
     page.show_test_details.click()
     assert page.test_details.isVisible()
-    assert "C2 error reporting: Clean disc" in page.test_details.text()
+    # The drive returns C2 pointers; using them stays the user's choice.
+    assert "C2 support: Fixture C2 payload" in page.test_details.text()
+    assert "C2 not used" in page.test_details.text()
 
     page.display(None)
     assert not page.show_test_details.isVisible()

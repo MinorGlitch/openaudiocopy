@@ -30,6 +30,8 @@ class HardwareDrive:
     _native_info: DriveInfo
     identity: HardwareIdentity | None
     _cache_rule: CacheRule | None = None
+    # The read rates feature detection found this drive can be set to.
+    _selectable_speeds: tuple[int, ...] | None = None
     secure_settings: SecureSettings | None = None
     declared_features: SecureSettings | None = None
 
@@ -114,20 +116,30 @@ class HardwareDrive:
         )
 
     def with_read_features(
-        self, rule: CacheRule | None, settings: SecureSettings
+        self,
+        rule: CacheRule | None,
+        settings: SecureSettings,
+        *,
+        selectable_speeds: tuple[int, ...] | None = None,
     ) -> HardwareDrive:
         configured = self.with_cache_rule(rule)
         return replace(
             configured,
             info=replace(configured.info, supports_c2=settings.use_c2),
             secure_settings=settings,
+            _selectable_speeds=selectable_speeds,
         )
 
     def open(
         self, media_id: str, *, cancel: CancellationToken | None = None
     ) -> AbstractContextManager[ReadSession]:
         return self._open(
-            media_id, cancel, self.info, self._cache_rule, time.perf_counter
+            media_id,
+            cancel,
+            self.info,
+            self._cache_rule,
+            time.perf_counter,
+            selectable_speeds=self._selectable_speeds,
         )
 
     def inspect(
@@ -155,6 +167,8 @@ class HardwareDrive:
         info: DriveInfo,
         rule: CacheRule | None,
         clock: Callable[[], float],
+        *,
+        selectable_speeds: tuple[int, ...] | None = None,
     ) -> Generator[HardwareSession]:
         cancel = cancel if cancel is not None else CancellationToken()
         cancel.check()
@@ -209,6 +223,7 @@ class HardwareDrive:
                 rule,
                 clock,
                 eject=eject_owned,
+                selectable_speeds=selectable_speeds,
             )
             session.check_media(cancel)
             yield session

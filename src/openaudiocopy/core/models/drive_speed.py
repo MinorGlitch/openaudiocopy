@@ -85,8 +85,11 @@ class DriveControlReport:
     changes: tuple[SpeedChange, ...] = ()
     spin_up: SpinUpResult | None = None
     evaluations: tuple[SpeedEvaluation, ...] = ()
+    # Rates this session confirmed and may change between while reading.
     available_rates: tuple[int, ...] = ()
     discovery_detail: str = ""
+    # The drive's own rates from feature detection; None when not determined.
+    selectable_rates: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,7 +120,3 @@ class SpeedEvaluation:
     before: ReadObservation
     after: ReadObservation
     effect: ProgressEffect
-
-    @property
-    def elapsed_seconds(self) -> float:
-        return max(0.0, self.after.elapsed_seconds - self.before.elapsed_seconds)

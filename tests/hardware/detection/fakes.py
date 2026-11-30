@@ -1,6 +1,5 @@
 """Deterministic physical reads, cached returns and C2 faults beneath the session."""
 
-from collections import OrderedDict
 from dataclasses import replace
 
 from openaudiocopy.core.control import CancellationToken
@@ -23,8 +22,6 @@ class DetectionBackend(CachedBackend):
         self.command_seconds = 0.0
         self.inner_seek_seconds = 0.012
         self.outer_seek_seconds = 0.012
-        self.separate_c2_cache = False
-        self.c2_cache: OrderedDict[int, bytes] = OrderedDict()
         self.raw = b"".join(
             ((i * 0x9E3779B9) & 0xFFFFFFFF).to_bytes(4, "little")
             for i in range(4096 * 588)
@@ -64,15 +61,9 @@ class DetectionConnection(CachedConnection):
         misses = [
             backend.physical_reads[position] for position in range(start, start + count)
         ]
-        plain_cache = backend.cache
-        if c2 and backend.separate_c2_cache:
-            backend.cache = backend.c2_cache
-        try:
-            plain = super().read_audio(
-                start, count, cancel, bypass_cache=bypass_cache, c2=False
-            )
-        finally:
-            backend.cache = plain_cache
+        plain = super().read_audio(
+            start, count, cancel, bypass_cache=bypass_cache, c2=False
+        )
         fresh = any(
             backend.physical_reads[position] > before
             for position, before in zip(

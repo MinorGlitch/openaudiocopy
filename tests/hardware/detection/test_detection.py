@@ -5,9 +5,18 @@ import pytest
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError
 from openaudiocopy.devices.hardware import HardwareService
-from openaudiocopy.devices.hardware.detection.model import DriveRecord, Outcome
+from openaudiocopy.devices.hardware.detection.model import (
+    DriveOptions,
+    DriveRecord,
+    Outcome,
+)
 from openaudiocopy.devices.hardware.detection.run import detect
-from openaudiocopy.devices.hardware.detection.strategy import configure, select_strategy
+from openaudiocopy.devices.hardware.detection.strategy import (
+    ASSUMED_CACHE_RULE,
+    CacheRuleOrigin,
+    configure,
+    select_strategy,
+)
 
 from .fakes import DetectionBackend
 
@@ -23,31 +32,29 @@ def test_detection_directly_configures_cache_and_alignment(ahead: int) -> None:
     assert result.cache.rule.read_ahead_sectors >= ahead
     assert result.accurate_stream.outcome == Outcome.YES
     assert result.c2_support.outcome == Outcome.YES
-    assert result.c2_reliable.outcome == Outcome.INCONCLUSIVE
     selected = configure(drive, DriveRecord(result))
     assert selected.info.supports_fresh_reads and selected.info.requires_cache_bypass
     assert selected.secure_settings is not None
-    assert not selected.secure_settings.align_reads and selected.secure_settings.use_c2
+    assert not selected.secure_settings.align_reads
+    # Returning C2 pointers does not turn their use on; that is the user's choice.
+    assert not selected.secure_settings.use_c2
+    chosen = configure(drive, DriveRecord(result, DriveOptions(use_c2=True)))
+    assert chosen.secure_settings is not None and chosen.secure_settings.use_c2
     assert all(item.closed for item in backend.connections)
 
 
 @pytest.mark.parametrize("fault", ["reliable", "missed", "clean", "all"])
-def test_c2_reliability_requires_observed_errors_and_independent_comparison(
-    fault: str,
-) -> None:
+def test_c2_error_info_only_says_that_the_drive_returns_pointers(fault: str) -> None:
+    # As in EAC: whatever the pointers say about errors, the finding is Yes.
     backend = DetectionBackend()
     backend.c2_fault = fault
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
+
     result = detect(drive, token, clock=backend.clock)
-    expected = {
-        "reliable": Outcome.YES,
-        "missed": Outcome.NO,
-        "clean": Outcome.INCONCLUSIVE,
-        "all": Outcome.INCONCLUSIVE,
-    }
-    assert result.c2_reliable.outcome == expected[fault]
-    assert select_strategy(DriveRecord(result)).secure.use_c2 == (fault != "missed")
+
+    assert result.c2_support.outcome == Outcome.YES
+    assert not select_strategy(DriveRecord(result)).secure.use_c2
 
 
 def test_slow_cache_is_inconclusive_rather_than_falsely_uncached() -> None:
@@ -58,8 +65,15 @@ def test_slow_cache_is_inconclusive_rather_than_falsely_uncached() -> None:
     result = detect(drive, token, clock=backend.clock)
     assert result.cache.caching.outcome == Outcome.INCONCLUSIVE
     assert result.cache.rule is None
-    assert not configure(drive, DriveRecord(result)).info.supports_fresh_reads
-    assert select_strategy(DriveRecord(result)).secure.align_reads
+
+    # Reading assumes a cache instead of trusting the slow repeats.
+    strategy = select_strategy(DriveRecord(result))
+    assert strategy.cache_rule == ASSUMED_CACHE_RULE
+    assert strategy.cache_rule_origin == CacheRuleOrigin.ASSUMED
+    assert strategy.secure.align_reads and not strategy.secure.use_c2
+    configured = configure(drive, DriveRecord(result))
+    assert configured.info.supports_fresh_reads
+    assert configured.info.requires_cache_bypass
 
 
 def test_c2_rejection_does_not_discard_other_detection_results() -> None:
@@ -87,19 +101,6 @@ def test_shifted_audio_enables_alignment_and_silence_remains_inconclusive() -> N
     backend.cache.clear()
     silent = detect(drive, token, clock=backend.clock)
     assert silent.accurate_stream.outcome == Outcome.INCONCLUSIVE
-
-
-def test_c2_cache_is_not_assumed_to_be_evicted_by_pcm_reads() -> None:
-    backend = DetectionBackend()
-    backend.separate_c2_cache = True
-    backend.c2_fault = "reliable"
-    token = CancellationToken()
-    drive = HardwareService(backend).load(backend.info.identifier, token)
-    result = detect(drive, token, clock=backend.clock)
-    assert result.cache.rule is not None
-    assert result.c2_support.outcome == Outcome.YES
-    assert result.c2_cache.rule is None
-    assert not select_strategy(DriveRecord(result)).secure.use_c2
 
 
 @pytest.mark.parametrize("failure", ["cancel", "media"])

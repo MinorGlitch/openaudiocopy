@@ -12,7 +12,7 @@ from openaudiocopy.core.extraction.drive_control import DriveControl
 from openaudiocopy.core.models.drive_speed import DriveSpeed, SpeedSettings
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
-from openaudiocopy.devices.hardware.detection.speeds import prepare_speeds
+from openaudiocopy.devices.hardware.detection.speeds import find_selectable_speeds
 from openaudiocopy.devices.hardware.macos.backend import MacOSBackend
 from openaudiocopy.devices.hardware.macos.direct import DirectCd
 from openaudiocopy.devices.hardware.macos.ioctl import NativeCd
@@ -184,9 +184,9 @@ def test_detection_prepares_numeric_rates_before_any_audio(
         control = DriveControl(
             session, SpeedSettings(requested_kbps=selected), lambda _: None
         )
-        choices = prepare_speeds(control, token, lambda: 0.0)
-        assert choices.automatic
-        assert choices.rates == (1408, 704, 4224)
+        speeds = find_selectable_speeds(control, token, lambda: 0.0)
+        assert speeds is not None
+        assert speeds.rates == (704, 1408, 4224)
         assert {704, 1408, 4224} <= set(requests)
         assert requests[-1] is None
         assert fixture.acquisitions == 1

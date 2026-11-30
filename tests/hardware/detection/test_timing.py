@@ -32,9 +32,9 @@ def test_slow_usb_cache_hits_and_different_seek_times(outer_seconds: float) -> N
     assert result.cache.caching.outcome == Outcome.YES
     assert result.cache.rule is not None
     assert result.accurate_stream.outcome == Outcome.YES
-    assert result.c2_cache.rule is not None
     configured = configure(drive, DriveRecord(result))
     backend.cache.clear()
+    backend.physical_reads[100] = 0
     backend.corrupt_first.add(100)
     with configured.open(configured.layout.media_id) as session:
         initial = session.read(SectorAddress(100), SectorCount(1), token)
@@ -72,7 +72,7 @@ def test_slow_ambiguous_cache_does_not_consume_other_stages() -> None:
     assert result.cache.rule is None
     assert result.c2_support.outcome == Outcome.YES
     phases = {update.phase for update in updates}
-    assert "Detecting caching with C2" in phases
+    assert "Comparing read alignment" in phases
     assert backend.elapsed < 601
     assert all(left.reads <= right.reads for left, right in pairwise(updates))
     assert any(

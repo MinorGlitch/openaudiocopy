@@ -14,7 +14,6 @@ from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.demo.backend import DemoBackend
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.detection.model import (
-    Choice,
     DetectionProgress,
     DriveDetection,
     DriveOptions,
@@ -103,7 +102,7 @@ def test_virtual_detection_uses_real_algorithm_and_preserves_manual_choices(
     monkeypatch.setattr("openaudiocopy.application.setup.service.detect", run)
     tested = service.detect(item, token, lambda _: None)
     assert tested.features is not None
-    choices = DriveOptions(c2=Choice.OFF)
+    choices = DriveOptions(use_c2=True)
     tested = replace(tested, features=DriveRecord(tested.features.detection, choices))
     again = service.detect(tested, token, lambda _: None)
     assert again.features is not None and again.features.options == choices

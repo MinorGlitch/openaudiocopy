@@ -21,7 +21,10 @@ from openaudiocopy.core.cue.model import SplitMode
 from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.identifiers import cddb_id
 from openaudiocopy.core.jobs.model import JobPhase, JobResult
-from openaudiocopy.core.layout.requirements import unresolved_audio_layout
+from openaudiocopy.core.layout.requirements import (
+    unresolved_audio_layout,
+    without_undetermined_gaps,
+)
 from openaudiocopy.core.layout.settings import GapAccuracy, GapMethod, GapSettings
 from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
 from openaudiocopy.core.models.disc import DiscLayout, TrackKind
@@ -48,7 +51,9 @@ from openaudiocopy.core.planning.requirements import ExtractionLayoutRequirement
 from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.demo.workspace import DemoWorkspace, open_workspace
 from openaudiocopy.devices.hardware import HardwareService
+from openaudiocopy.devices.hardware.detection.model import DriveRecord, Outcome
 from openaudiocopy.devices.hardware.detection.store import CapabilityStore
+from openaudiocopy.devices.hardware.detection.strategy import configure
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.hardware.gap_settings import GapRecord, GapSettingsStore
 from openaudiocopy.devices.names import DriveNames
@@ -223,8 +228,6 @@ class WindowController(QObject):
         def applied() -> None:
             self.refresh_metadata_provider()
             if isinstance(self.audio_drive, HardwareDrive):
-                from openaudiocopy.devices.hardware.detection.strategy import configure
-
                 # Keep the current layout and unsaved album edits intact.
                 record = next(
                     (
@@ -407,6 +410,8 @@ class WindowController(QObject):
                 hardware_features=self.show_drive_features,
                 hardware_offset=self.show_drive_offset,
                 offset_frames=self._hardware_offset_frames(),
+                selectable_speeds=self._selectable_speeds(),
+                prepare_c2_use=self._prepare_c2_use(),
                 gap_settings=gap_settings,
                 prepare_gap_settings=prepare_gaps if identity is not None else None,
                 writer_calibration=calibrate_writer,
@@ -421,6 +426,7 @@ class WindowController(QObject):
                 ),
             )
             dialog.accepted.connect(self.refresh_metadata_provider)
+            dialog.accepted.connect(self._apply_saved_read_features)
             self.window.show_dialog(dialog)
         elif command.startswith("range_"):
             self._copy_range(compressed=command.endswith("_compressed"))
@@ -722,6 +728,49 @@ class WindowController(QObject):
         if record is not None:
             self._apply_library_record(record)
         self.insertion.loaded(known=record is not None)
+
+    def _selectable_speeds(self) -> tuple[int, ...] | None:
+        """The loaded drive's own read rates, once feature detection found them."""
+        record = self._detected_features()
+        if record is None or record.detection.selectable_speeds is None:
+            return None
+
+        return record.detection.selectable_speeds.rates
+
+    def _detected_features(self) -> DriveRecord | None:
+        """The loaded drive's saved detection, when there is a readable one."""
+        if not isinstance(self.audio_drive, HardwareDrive):
+            return None
+        try:
+            return self.drive_capabilities.load(self.audio_drive.identity)
+        except OSError:
+            return None
+
+    def _prepare_c2_use(self) -> Callable[[bool], tuple[Path, bytes]] | None:
+        """Offer the C2 choice once detection found that the drive returns C2."""
+        record = self._detected_features()
+        drive = self.audio_drive
+        if record is None or not isinstance(drive, HardwareDrive):
+            return None
+        declared = drive.declared_features
+        returned = record.detection.c2_support.outcome == Outcome.YES or (
+            declared is not None and declared.use_c2
+        )
+        if not returned:
+            return None
+
+        def prepare(use_c2: bool) -> tuple[Path, bytes]:
+            return self.drive_capabilities.prepare(
+                replace(record, options=replace(record.options, use_c2=use_c2))
+            )
+
+        return prepare
+
+    def _apply_saved_read_features(self) -> None:
+        """Hand a C2 choice saved in Drive Options to the loaded drive."""
+        record = self._detected_features()
+        if record is not None and isinstance(self.audio_drive, HardwareDrive):
+            self.audio_drive = configure(self.audio_drive, record)
 
     def _hardware_offset_frames(self) -> int | None:
         if not isinstance(self.audio_drive, HardwareDrive):
@@ -1061,7 +1110,7 @@ class WindowController(QObject):
                 if read is not None and read.source_peak is not None:
                     tenths = read.source_peak * 1000 // 32767
                     track.peak = f"{tenths // 10}.{tenths % 10} %"
-                    if read.missing_ranges or read.recovery.unresolved_ranges:
+                    if read.missing_ranges:
                         track.peak += " (incomplete)"
                 else:
                     track.peak = ""
@@ -1076,15 +1125,6 @@ class WindowController(QObject):
                 if result.operation == ExtractionOperation.TEST_COPY:
                     track.copy_status = f"{item.status.value} · {item.comparison.value}"
 
-        if result.database_recovery and result.database_recovery[-1].completed:
-            method = result.database_recovery[-1].method
-            recovered = {
-                number for output in result.outputs for number in output.track_numbers
-            }
-            for number in recovered:
-                track = by_number.get(number)
-                if track is not None:
-                    track.copy_status += f" · {method} recovery complete"
         self.window.model.refresh()
 
     def _set_disc(self, disc: Disc) -> None:
@@ -1599,7 +1639,11 @@ class WindowController(QObject):
                         gap_policy=gap_policy,
                         selected_tracks=selected_tracks,
                     )
-                if required and not allow_partial:
+                if (
+                    required
+                    and not allow_partial
+                    and not self._assume_no_gaps(result.layout, required)
+                ):
                     return
 
                 applied_drive = self.audio_drive
@@ -1618,6 +1662,35 @@ class WindowController(QObject):
         dialog.finished.connect(finished)
         self.window.show_dialog(dialog, media_id=drive.layout.media_id)
         QTimer.singleShot(0, dialog.start)
+
+    def _assume_no_gaps(self, layout: DiscLayout, required: tuple[int, ...]) -> bool:
+        """Go on without the gaps detection left open; False when that is unsafe.
+
+        Only a data track's pregap stays a reason to stop: it is where the
+        audio before it ends.
+        """
+        drive = self.audio_drive
+        if not isinstance(drive, HardwareDrive):
+            return False
+
+        assumed = without_undetermined_gaps(layout, required)
+        still_open = {
+            track.number
+            for track in assumed.tracks
+            if track.number in required
+            and not (track.pregap_known and track.indices_complete)
+        }
+        if still_open:
+            return False
+
+        self.audio_drive = drive.with_layout(assumed)
+        self._refresh_gaps(assumed)
+        numbers = ", ".join(f"{number:02d}" for number in required)
+        self.window.profiles.notice.setText(
+            f"Gaps of tracks {numbers} could not be determined; "
+            "they are treated as having no gap"
+        )
+        return True
 
     def _refresh_gaps(self, layout: DiscLayout) -> None:
         by_number = {track.number: track for track in layout.tracks}

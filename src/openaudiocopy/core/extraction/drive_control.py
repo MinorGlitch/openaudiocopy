@@ -64,17 +64,13 @@ class DriveControl:
         self._policy: SpeedPolicy | None = None
         self._available_rates: tuple[int, ...] = ()
         self._discovery_detail = ""
+        self._selectable_rates: tuple[int, ...] | None = None
+        if isinstance(session, SpeedSession):
+            self._selectable_rates = session.selectable_read_speeds
 
     @property
     def observes_recovery(self) -> bool:
         return self._policy is not None and self._policy.enabled
-
-    def can_reduce_speed(self) -> bool:
-        return (
-            self.observes_recovery
-            and self.current is not None
-            and any(rate < self.current for rate in self._available_rates)
-        )
 
     @property
     def report(self) -> DriveControlReport:
@@ -85,6 +81,7 @@ class DriveControl:
             evaluations=tuple(self._policy.evaluations) if self._policy else (),
             available_rates=self._available_rates,
             discovery_detail=self._discovery_detail,
+            selectable_rates=self._selectable_rates,
         )
 
     def prepare(self, cancel: CancellationToken) -> None:
@@ -100,21 +97,15 @@ class DriveControl:
         requested = self.settings.requested_kbps
         self.set_speed(requested, SpeedReason.SELECTED, cancel)
         if self.settings.reduce_speed and self.current is not None:
-            allowed = None
-            if isinstance(self.session, SpeedSession):
-                allowed = self.session.allowed_read_speeds
-            candidates = None
-            if allowed is not None:
-                candidates = tuple(
-                    sorted((rate for rate in allowed if rate is not None), reverse=True)
-                )
             try:
+                # Rates feature detection found are confirmed for this session;
+                # without them every multiple is requested, as detection does.
                 choices = discover_speeds(
                     self.current,
                     self._probe,
                     cancel,
                     clock=self.clock,
-                    candidates=candidates,
+                    candidates=self._selectable_rates,
                 )
                 self._available_rates = choices.rates
                 self._discovery_detail = choices.detail
@@ -127,11 +118,7 @@ class DriveControl:
                     CancellationToken(),
                 )
             if self.current is not None and self._available_rates:
-                automatic = (
-                    requested is None
-                    and selected.command_accepted
-                    and (allowed is None or None in allowed)
-                )
+                automatic = requested is None and selected.command_accepted
                 self._policy = self._policy_factory(
                     self.current, self._available_rates, automatic
                 )
@@ -165,24 +152,7 @@ class DriveControl:
             # Cancellation can arrive after the command has reached the device.
             self._needs_restore = True
             self.current = None
-            effective = rate
-            allowed = self.session.allowed_read_speeds
-            if allowed and rate is not None and rate not in allowed:
-                effective = next(
-                    (
-                        item
-                        for item in sorted(item for item in allowed if item is not None)
-                        if item >= rate
-                    ),
-                    None,
-                )
-                if effective is None:
-                    raise DeviceError(
-                        DeviceErrorCode.OUT_OF_RANGE,
-                        "The requested speed exceeds the cache-tested read speeds. "
-                        "Run Detect Read Features or choose a lower speed.",
-                    )
-            self.session.set_read_speed(effective, cancel)
+            self.session.set_read_speed(rate, cancel)
             status = (
                 ControlStatus.ACCEPTED if rate is None else ControlStatus.UNCONFIRMED
             )
@@ -227,7 +197,11 @@ class DriveControl:
         return self.changes[-1]
 
     def observe(self, observation: ReadObservation, cancel: CancellationToken) -> bool:
-        """Return whether a failed command should retry the same range at this speed."""
+        """Apply the speed the policy wants before the reader's next command.
+
+        Return whether a speed command was issued, even one the drive did
+        not confirm: reads after it may be at another speed.
+        """
         if self._policy is None:
             return False
         request = self._policy.observe(observation)
@@ -259,7 +233,7 @@ class DriveControl:
                     "The previous read speed could not be restored after "
                     "an unconfirmed automatic-speed request.",
                 )
-        return accepted and request.reason == SpeedReason.RECOVERY
+        return True
 
     def warm_up(
         self,

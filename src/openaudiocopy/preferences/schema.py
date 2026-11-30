@@ -82,10 +82,8 @@ FIELDS = MappingProxyType(
         "drive/offset/read_samples": Field(0, minimum=-999999, maximum=999999),
         "drive/offset/combined_samples": Field(0, minimum=-999999, maximum=999999),
         "drive/offset/overread": Field(False),
-        "drive/offset/speed": Field(
-            "actual",
-            choices=("actual", "1x", "2x", "4x", "8x", "16x", "24x", "32x", "48x"),
-        ),
+        # The read rate to request in kB/s; 0 selects the drive's automatic mode.
+        "drive/offset/speed_kbps": Field(0, minimum=0, maximum=65534),
         "drive/offset/reduce_speed": Field(True),
         "drive/offset/accuraterip": Field(True),
         "verification/online": Field(True),

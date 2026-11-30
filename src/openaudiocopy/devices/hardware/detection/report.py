@@ -1,4 +1,4 @@
-"""Readable detection conclusions derived only from measured findings."""
+"""Readable detection conclusions; assumptions stay apart from measurements."""
 
 from dataclasses import asdict
 
@@ -6,30 +6,19 @@ from openaudiocopy.persistence.documents import report_header
 
 from ..capabilities import CacheMethod
 from .model import DriveDetection, DriveRecord, Outcome
-from .strategy import select_strategy
+from .strategy import CacheRuleOrigin, select_strategy
 
 
 def detection_summary(result: DriveDetection) -> dict[str, object]:
+    strategy = select_strategy(DriveRecord(result))
     rule = result.cache.rule
     cache = "unproven"
     if rule is not None:
         cache = "not_required" if rule.method == CacheMethod.UNCACHED else "verified"
+    elif strategy.cache_rule_origin == CacheRuleOrigin.ASSUMED:
+        cache = "assumed"
 
-    strategy = select_strategy(DriveRecord(result))
-    c2_use = strategy.secure.use_c2
-    reason = result.c2_support.reason
-    if result.c2_support.outcome == Outcome.YES:
-        reason = result.c2_reliable.reason
-        if result.c2_cache.rule is None and result.c2_reliable.outcome != Outcome.NO:
-            reason = "C2 cache clearing was not established"
-        if (
-            result.read_timings is not None
-            and result.read_timings.pcm_faster
-            and strategy.notes
-        ):
-            reason = strategy.notes[0]
-
-    summary: dict[str, object] = {
+    return {
         "drive": result.identity.model if result.identity else "Unidentified",
         "cache_clearing": cache,
         "sample_positioning": {
@@ -38,15 +27,14 @@ def detection_summary(result: DriveDetection) -> dict[str, object]:
             Outcome.INCONCLUSIVE: "unproven",
         }[result.accurate_stream.outcome],
         "c2_support": result.c2_support.outcome.value,
-        "c2_auto_use": "enabled" if c2_use else "disabled",
     }
-    if not c2_use or result.c2_reliable.outcome != Outcome.YES:
-        summary["c2_reason"] = reason
-    return summary
 
 
 def detection_document(record: DriveRecord) -> dict[str, object]:
     result = record.detection
+    strategy = select_strategy(record)
+    origin = strategy.cache_rule_origin
+
     return {
         **report_header("drive-detection"),
         "completed_at": result.completed_at,
@@ -55,14 +43,20 @@ def detection_document(record: DriveRecord) -> dict[str, object]:
         "media_fingerprint": result.media_fingerprint,
         "detector_version": result.version,
         "settings": asdict(record.options),
+        # What these results and settings hand to reading. A floored or assumed
+        # cache rule appears here and never among the measurements.
+        "strategy": {
+            "cache_rule": asdict(strategy.cache_rule) if strategy.cache_rule else None,
+            "cache_rule_origin": origin.value if origin else None,
+            "use_c2": strategy.secure.use_c2,
+            "notes": list(strategy.notes),
+        },
         "measurements": {
             "cache": asdict(result.cache),
             "accurate_stream": asdict(result.accurate_stream),
             "c2_support": asdict(result.c2_support),
-            "c2_reliable": asdict(result.c2_reliable),
-            "c2_cache": asdict(result.c2_cache),
-            "read_timings": asdict(result.read_timings)
-            if result.read_timings
+            "selectable_speeds": asdict(result.selectable_speeds)
+            if result.selectable_speeds
             else None,
         },
     }

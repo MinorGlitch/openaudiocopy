@@ -6,13 +6,17 @@ import pytest
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import (
+    CachePreparationError,
     DeviceError,
     DeviceErrorCode,
     ReadBlock,
-    ReadRequest,
 )
 from openaudiocopy.core.extraction.secure.reader import SecureReader
-from openaudiocopy.core.models.recovery import RecoveryQuality, SecureSettings
+from openaudiocopy.core.models.recovery import (
+    RecoveryQuality,
+    RecoveryStatus,
+    SecureSettings,
+)
 from openaudiocopy.core.models.units import (
     SampleFramePosition,
     SampleRange,
@@ -22,12 +26,14 @@ from openaudiocopy.core.models.units import (
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.cache import CachePlanner, SectorRead
 from openaudiocopy.devices.hardware.detection.model import (
-    Choice,
     DriveOptions,
     DriveRecord,
 )
 from openaudiocopy.devices.hardware.detection.run import detect
-from openaudiocopy.devices.hardware.detection.strategy import configure
+from openaudiocopy.devices.hardware.detection.strategy import (
+    MIN_EVICTION_SECTORS,
+    configure,
+)
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 from openaudiocopy.devices.hardware.session import HardwareSession
 
@@ -77,18 +83,10 @@ class PacketConnection(CachedConnection):
         )
 
 
-# Known reader defect: a command the drive rejects for its size is charged to the
-# region's recovery allowance like media damage. With a transfer limit below the
-# advertised one, Low quality spends its 16 attempts finding the limit and then
-# refuses readable audio. Detection now measures the limit; this path bypasses it.
-@pytest.mark.xfail(
-    strict=True,
-    reason="Rejected packet sizes consume the Low recovery allowance",
-)
-@pytest.mark.parametrize("packet", [3, 4, 6, 8])
-def test_secure_subdivision_retries_failed_cache_ranges_with_smaller_packets(
+def read_damaged_sectors(
     packet: int,
-) -> None:
+) -> tuple[PacketLimitedBackend, bytes, SecureReader]:
+    """Read sectors 20 to 28, each wrong on its first physical read, at Low."""
     backend = PacketLimitedBackend(packet)
     backend.corrupt_first.update(range(20, 28))
     cancel = CancellationToken()
@@ -104,18 +102,89 @@ def test_secure_subdivision_retries_failed_cache_ranges_with_smaller_packets(
             session,
             drive.info,
             SampleRange(SampleFramePosition(0), SampleFramePosition(72 * 588)),
-            SecureSettings(
-                align_reads=False,
-                bypass_cache=True,
-                quality=RecoveryQuality.LOW,
-            ),
+            SecureSettings(bypass_cache=True, quality=RecoveryQuality.LOW),
         )
         result = reader.read(SectorAddress(20), SectorCount(8), cancel)
 
-    assert result.pcm == backend.raw[20 * 2352 : 28 * 2352]
+    return backend, result.pcm, reader
+
+
+def test_secure_reading_recovers_while_cache_clearing_finds_its_packet_limit() -> None:
+    backend, pcm, reader = read_damaged_sectors(packet=8)
+
+    # The drive rejects the sixteen-sector clearing packet on each side of the
+    # block, and the first acquisition then clears the cache in eights, so no
+    # command is lost. The first ordinary read is wrong and the second is not,
+    # which costs one round of sixteen.
+    assert pcm == backend.raw[20 * 2352 : 28 * 2352]
+    assert reader.report.status == RecoveryStatus.RECOVERED
+    assert reader.report.read_commands == 2 + 16
+    assert reader.report.read_errors == 0
     assert reader.report.nonfresh_reads == 0
-    assert all(backend.physical_reads[position] >= 3 for position in range(20, 28))
-    assert any(count > packet for _, count in backend.log)
+    assert not reader.report.suspicious_ranges
+    assert all(backend.physical_reads[position] == 18 for position in range(20, 28))
+    assert backend.log[:5] == [(2, 16), (30, 16), (2, 8), (10, 8), (20, 8)]
+    assert [count for _, count in backend.log if count > 8] == [16, 16]
+
+
+@pytest.mark.parametrize(
+    ("packet", "lost_to_clearing"),
+    [
+        # An acquisition gives up after three failed clearing windows, and the
+        # packet halves where one has failed. The first acquisition is lost to
+        # packets of 16, 16 and 8. The second tries 8 and then 4, which a drive
+        # that takes four sectors accepts. One that takes three loses that
+        # acquisition too, to 8, 4 and 4, before clearing reaches two, so the
+        # audio command of neither ordinary read is sent. No drive here has
+        # both ordinary audio commands sent.
+        (3, 2),
+        (4, 1),
+        (6, 1),
+    ],
+)
+def test_audio_commands_above_the_true_packet_limit_fail_before_reading_by_sector(
+    packet: int, lost_to_clearing: int
+) -> None:
+    backend, pcm, reader = read_damaged_sectors(packet)
+
+    block = range(20, 28)
+    ordinary_reads = 2
+    round_reads = 16
+    # A block whose reads keep failing leaves a round after this many of them.
+    unreadable_reads = 3
+
+    # The drive advertises 64 sectors but rejects the eight-sector audio
+    # command every time. The hardware layer does not resize it. An ordinary
+    # read lost to clearing says nothing about that command, so the block is
+    # not read by sector straight away: it is reread, and leaves its only
+    # round after three failed rereads. Every read of it fails, at the
+    # advertised size wherever clearing let the command be sent.
+    assert lost_to_clearing > 0
+    block_commands = ordinary_reads + unreadable_reads
+    over_the_block = [
+        (start, count)
+        for start, count in backend.log
+        if start < block.stop and start + count > block.start and count > 1
+    ]
+    assert over_the_block == [(20, 8)] * (block_commands - lost_to_clearing)
+    assert reader.report.read_errors == block_commands
+
+    # The reader then reads the block sector by sector, which the drive
+    # accepts. Each sector is wrong on its first read and right on its
+    # second, which costs one round, and the eight are reread together.
+    sector_commands = len(block) * (ordinary_reads + round_reads)
+    assert pcm == backend.raw[20 * 2352 : 28 * 2352]
+    assert reader.report.status == RecoveryStatus.RECOVERED
+    assert reader.report.read_commands == block_commands + sector_commands
+    assert reader.report.nonfresh_reads == 0
+    assert reader.report.reread_ranges == (
+        SampleRange(SampleFramePosition(20 * 588), SampleFramePosition(28 * 588)),
+    )
+    assert not reader.report.suspicious_ranges
+    assert all(
+        backend.physical_reads[position] == ordinary_reads + round_reads
+        for position in block
+    )
 
 
 @pytest.mark.parametrize("rule_limit", [3, 8])
@@ -187,7 +256,7 @@ def test_small_target_packets_clear_the_entire_resident_fifo(
 
 
 @pytest.mark.parametrize("packet", [1, 4])
-@pytest.mark.parametrize("target", [1000, 3950])
+@pytest.mark.parametrize("target", [100, 1000, 3950])
 @pytest.mark.parametrize("c2", [False, True])
 def test_smaller_cache_packets_preserve_directional_read_ahead_bounds(
     packet: int, target: int, c2: bool
@@ -196,10 +265,10 @@ def test_smaller_cache_packets_preserve_directional_read_ahead_bounds(
     cancel = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, cancel)
     result = detect(drive, cancel, clock=backend.clock)
-    cache = result.c2_cache if c2 else result.cache
+    cache = result.cache
     assert cache.rule is not None
     assert cache.rule.read_ahead_sectors >= 64
-    options = DriveOptions(c2=Choice.ON if c2 else Choice.OFF)
+    options = DriveOptions(use_c2=c2)
     configured = configure(drive, DriveRecord(result, options))
     backend.cache.clear()
     backend.physical_reads.clear()
@@ -221,67 +290,19 @@ def test_smaller_cache_packets_preserve_directional_read_ahead_bounds(
     assert corrected.fresh and corrected.pcm == expected
     assert backend.physical_reads[target] > before
     assert all(count <= cache.rule.max_read_sectors for _, count in backend.log)
-    assert sum(count for _, count in backend.log[:-1]) == cache.rule.eviction_sectors
-    if target == 3950:
-        assert all(start < target for start, _ in backend.log[:-1])
-    else:
+    # Reading clears with the measured extent, or the floor when that is smaller.
+    cleared = max(cache.rule.eviction_sectors, MIN_EVICTION_SECTORS)
+    assert sum(count for _, count in backend.log[:-1]) == cleared
+    if target == 100:
+        # Too little audio precedes the target for a window and its read-ahead.
         assert all(start > target for start, _ in backend.log[:-1])
+    else:
+        assert all(start < target for start, _ in backend.log[:-1])
 
 
-REQUESTS = (
-    ReadRequest(SectorAddress(20), SectorCount(2)),
-    ReadRequest(SectorAddress(22), SectorCount(4)),
-    ReadRequest(SectorAddress(26), SectorCount(3)),
-)
-
-
-def test_group_cache_packets_use_detected_limit_independently_of_audio_size() -> None:
-    backend = PacketLimitedBackend(64)
-    cancel = CancellationToken()
-    rule = replace(backend.cache_rule(), eviction_sectors=SectorCount(16))
-    drive = (
-        HardwareService(backend)
-        .load(backend.info.identifier, cancel)
-        .with_cache_rule(rule)
-    )
-    delivered: list[ReadBlock] = []
-
-    with drive.open(drive.layout.media_id) as session:
-        assert isinstance(session, HardwareSession)
-        session.read_group(
-            REQUESTS,
-            cancel,
-            bypass_cache=True,
-            before_read=lambda _: None,
-            received=lambda _, block: delivered.append(block),
-        )
-
-    window = (
-        CachePlanner()
-        .plan(
-            drive.layout,
-            SectorRead(SectorAddress(20), SectorCount(9)),
-            rule,
-            SectorCount(16),
-        )
-        .reads
-    )
-    assert backend.log[:1] == [(item.start, item.count) for item in window]
-    assert backend.log[1:] == [(20, 2), (22, 4), (26, 3)]
-    assert len(delivered) == 3
-    assert {block.acquisition_id for block in delivered} == {1}
-    for block in delivered:
-        assert block.fresh
-        assert (
-            block.pcm
-            == backend.raw[block.start * 2352 : block.start * 2352 + len(block.pcm)]
-        )
-
-
-@pytest.mark.parametrize("grouped", [False, True])
 @pytest.mark.parametrize("failure", ["read", "short", "cancel"])
 def test_partial_small_packet_displacement_never_reuses_a_successful_prefix(
-    grouped: bool, failure: str
+    failure: str,
 ) -> None:
     backend = PacketLimitedBackend(4)
     cancel = CancellationToken()
@@ -301,39 +322,28 @@ def test_partial_small_packet_displacement_never_reuses_a_successful_prefix(
         backend.short_at = 2
     else:
         backend.after_read = lambda: cancel.cancel() if len(backend.log) == 2 else None
-    delivered: list[ReadBlock] = []
 
     with drive.open(drive.layout.media_id) as session:
         assert isinstance(session, HardwareSession)
 
-        def read(token: CancellationToken) -> None:
-            if grouped:
-                session.read_group(
-                    REQUESTS,
-                    token,
-                    bypass_cache=True,
-                    before_read=lambda _: None,
-                    received=lambda _, block: delivered.append(block),
-                )
-            else:
-                delivered.append(
-                    session.read(
-                        SectorAddress(20), SectorCount(4), token, bypass_cache=True
-                    )
-                )
+        def read(token: CancellationToken) -> ReadBlock:
+            return session.read(
+                SectorAddress(20), SectorCount(4), token, bypass_cache=True
+            )
 
-        with pytest.raises(JobCancelled if failure == "cancel" else DeviceError):
-            read(cancel)
-        assert backend.log and len(backend.log) == 2
-        assert not delivered
-        failed_start, failed_count = backend.log[-1]
-        backend.fail_at = backend.short_at = None
-        backend.after_read = lambda: None
-        before = len(backend.log)
-        read(CancellationToken())
+        if failure == "cancel":
+            with pytest.raises(JobCancelled):
+                read(cancel)
+            assert len(backend.log) == 2
+            backend.after_read = lambda: None
+            delivered = read(CancellationToken())
+        else:
+            # The second clearing packet fails. The same acquisition then
+            # reads a complete window; the first packet counts for nothing.
+            delivered = read(cancel)
+        failed_start, failed_count = backend.log[1]
 
-    target_count = len(REQUESTS) if grouped else 1
-    cleared = backend.log[before:-target_count]
+    cleared = backend.log[2:-1]
     assert sum(count for _, count in cleared) == 16
     assert all(count <= 4 for _, count in cleared)
     if failure != "cancel":
@@ -343,12 +353,11 @@ def test_partial_small_packet_displacement_never_reuses_a_successful_prefix(
             or start >= failed_start + failed_count
             for start, count in cleared
         )
-    assert {block.acquisition_id for block in delivered} == {1}
-    assert all(block.fresh for block in delivered)
+    assert delivered.acquisition_id == 1
+    assert delivered.fresh
 
 
-@pytest.mark.parametrize("grouped", [False, True])
-def test_cache_transfer_failures_shrink_without_hidden_retries(grouped: bool) -> None:
+def test_cache_transfer_failures_shrink_without_hidden_retries() -> None:
     backend = PacketLimitedBackend(2)
     backend.corrupt_first.add(20)
     expected = backend.raw[20 * 2352 : 21 * 2352]
@@ -360,46 +369,30 @@ def test_cache_transfer_failures_shrink_without_hidden_retries(grouped: bool) ->
         .load(backend.info.identifier, token)
         .with_cache_rule(rule)
     )
-    delivered: list[ReadBlock] = []
-    requests = (
-        ReadRequest(SectorAddress(20), SectorCount(1)),
-        ReadRequest(SectorAddress(21), SectorCount(1)),
-    )
     with drive.open(drive.layout.media_id) as session:
         assert isinstance(session, HardwareSession)
 
-        def read() -> None:
-            if grouped:
-                session.read_group(
-                    requests,
-                    token,
-                    bypass_cache=True,
-                    before_read=lambda _: None,
-                    received=lambda _, block: delivered.append(block),
-                )
-            else:
-                delivered.append(
-                    session.read(
-                        SectorAddress(20), SectorCount(1), token, bypass_cache=True
-                    )
-                )
+        def read() -> ReadBlock:
+            return session.read(
+                SectorAddress(20), SectorCount(1), token, bypass_cache=True
+            )
 
-        for size in (16, 16, 8, 8, 4, 4):
+        # Each acquisition tries three windows, alternating between the two
+        # beside the target and halving the packet where one has failed. The
+        # drive accepts nothing above two sectors, so two acquisitions fail.
+        for sizes in ([16, 16, 8], [8, 4, 4]):
             before = len(backend.log)
-            with pytest.raises(DeviceError) as failed:
+            with pytest.raises(CachePreparationError) as failed:
                 read()
             assert failed.value.code == DeviceErrorCode.READ_FAILED
-            assert len(backend.log) == before + 1
-            assert backend.log[-1][1] == size
-            assert not delivered
+            assert [count for _, count in backend.log[before:]] == sizes
         before = len(backend.log)
-        read()
+        delivered = read()
 
-    target_commands = len(requests) if grouped else 1
-    assert sum(count for _, count in backend.log[before:-target_commands]) == 16
-    assert all(count == 2 for _, count in backend.log[before:-target_commands])
-    assert delivered[0].pcm == expected
-    assert all(block.fresh and block.acquisition_id == 1 for block in delivered)
+    assert sum(count for _, count in backend.log[before:-1]) == 16
+    assert all(count == 2 for _, count in backend.log[before:-1])
+    assert delivered.pcm == expected
+    assert delivered.fresh and delivered.acquisition_id == 1
     assert backend.physical_reads[20] == 2
 
 
@@ -420,10 +413,18 @@ def test_small_audio_requests_keep_efficient_clearing_after_target_failure() -> 
         result = session.read(
             SectorAddress(20), SectorCount(1), token, bypass_cache=True
         )
+        repeated = session.read(
+            SectorAddress(20), SectorCount(1), token, bypass_cache=True
+        )
 
-    assert [count for _, count in backend.log] == [16, 1, 16, 1]
+    # The failed command returned no audio, so the next attempt needs no new
+    # window. The repeat does, and the failure of a one-sector audio command
+    # has not shrunk its packet.
+    assert backend.log == [(2, 16), (20, 1), (20, 1), (2, 16), (20, 1)]
     assert result.fresh and result.acquisition_id == 1
     assert result.pcm == backend.raw[20 * 2352 : 21 * 2352]
+    assert repeated.fresh and repeated.acquisition_id == 2
+    assert repeated.pcm == result.pcm
 
 
 def test_smaller_clearing_revisits_failed_ranges_when_both_nearby_windows_failed() -> (

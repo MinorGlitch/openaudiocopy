@@ -52,7 +52,9 @@ class DriveFeaturesDialog(TaskDialog):
         self.restore_speed = restore_speed
         self.record: DriveRecord | None = None
         self.configured_drive: HardwareDrive | None = None
-        self._choices = DriveOptions()
+        # A source that guarantees its C2 pointers starts with them in use.
+        declared = drive.declared_features
+        self._choices = DriveOptions(use_c2=declared is not None and declared.use_c2)
         self._details: DriveFeatureDetailsDialog | None = None
         self.setWindowTitle("Analyzing")
         self.resize(440, 405)
@@ -96,7 +98,9 @@ class DriveFeaturesDialog(TaskDialog):
         information = QLabel(
             "Accurate Stream helps keep audio reads aligned. Audio caching "
             "requires cache handling for reliable extraction.\n\n"
-            "C2 support alone does not establish reliable error reporting."
+            "C2 Error Info shows that the drive returns C2 error pointers, not "
+            "that they mark every error. Audio is read twice unless you choose "
+            "to use them in Details."
         )
         information.setWordWrap(True)
 

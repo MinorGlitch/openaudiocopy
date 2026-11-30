@@ -20,11 +20,18 @@ from openaudiocopy.devices.hardware.detection.model import (
     unknown,
 )
 from openaudiocopy.devices.hardware.detection.store import (
+    MAX_BYTES,
     CapabilityStore,
     decode,
     encode,
 )
-from openaudiocopy.devices.hardware.detection.strategy import configure, select_strategy
+from openaudiocopy.devices.hardware.detection.strategy import (
+    ASSUMED_CACHE_RULE,
+    MIN_EVICTION_SECTORS,
+    CacheRuleOrigin,
+    configure,
+    select_strategy,
+)
 
 from ..cache_fakes import CachedBackend
 
@@ -32,7 +39,7 @@ from ..cache_fakes import CachedBackend
 def record_for(backend: CachedBackend) -> DriveRecord:
     cache = CacheDetection(
         Finding(Outcome.YES, "Fixture cache", 9),
-        CacheRule(CacheMethod.DISPLACE, SectorCount(16), tested_speeds=()),
+        CacheRule(CacheMethod.DISPLACE, SectorCount(16)),
     )
     return DriveRecord(
         DriveDetection(
@@ -42,8 +49,6 @@ def record_for(backend: CachedBackend) -> DriveRecord:
             cache,
             Finding(Outcome.YES, "Fixture overlap", 18),
             Finding(Outcome.YES, "Fixture C2 payload", 3),
-            unknown("Clean disc"),
-            cache,
         )
     )
 
@@ -55,7 +60,7 @@ def test_native_cfg_roundtrip_keeps_facts_and_assumptions_separate(
     record = replace(
         record_for(backend),
         options=DriveOptions(
-            cache=CacheChoice.UNCACHED, accurate_stream=Choice.OFF, c2=Choice.ON
+            cache=CacheChoice.UNCACHED, accurate_stream=Choice.OFF, use_c2=True
         ),
     )
     store = CapabilityStore(tmp_path)
@@ -70,39 +75,147 @@ def test_native_cfg_roundtrip_keeps_facts_and_assumptions_separate(
         and strategy.cache_rule.method == CacheMethod.UNCACHED
     )
     assert strategy.secure.align_reads and strategy.secure.use_c2
-    assert len(strategy.notes) == 4
+    assert strategy.notes == (
+        "Assumption: this read path does not cache audio",
+        "Assumption: accurate stream is disabled",
+    )
     assert record.detection.cache.caching.outcome == Outcome.YES
 
 
-@pytest.mark.parametrize("choice", list(Choice))
-@pytest.mark.parametrize(
-    ("support", "reliability"),
-    [
-        (Outcome.YES, Outcome.YES),
-        (Outcome.YES, Outcome.NO),
-        (Outcome.YES, Outcome.INCONCLUSIVE),
-        (Outcome.NO, Outcome.INCONCLUSIVE),
-        (Outcome.INCONCLUSIVE, Outcome.INCONCLUSIVE),
-    ],
-)
-def test_c2_choices_require_support_but_not_a_positive_error_experiment(
-    choice: Choice, support: Outcome, reliability: Outcome
+@pytest.mark.parametrize("chosen", [False, True])
+@pytest.mark.parametrize("support", list(Outcome))
+def test_c2_is_used_when_the_user_chose_it_and_the_drive_returns_it(
+    chosen: bool, support: Outcome
 ) -> None:
     record = record_for(CachedBackend())
     record = replace(
         record,
         detection=replace(
-            record.detection,
-            c2_support=Finding(support, "Command test"),
-            c2_reliable=Finding(reliability, "Error comparison"),
+            record.detection, c2_support=Finding(support, "Command test")
         ),
-        options=DriveOptions(c2=choice),
+        options=DriveOptions(use_c2=chosen),
     )
 
-    enabled = support == Outcome.YES and (
-        choice == Choice.ON or choice == Choice.AUTO and reliability != Outcome.NO
+    strategy = select_strategy(record)
+
+    assert strategy.secure.use_c2 == (chosen and support == Outcome.YES)
+    # Reads with and without C2 pointers clear the cache by the same rule.
+    measured = record.detection.cache.rule
+    assert measured is not None
+    assert strategy.cache_rule == replace(
+        measured, eviction_sectors=MIN_EVICTION_SECTORS
     )
-    assert select_strategy(record).secure.use_c2 == enabled
+    not_returned = "C2 is not used: the drive did not return C2 error pointers"
+    assert (not_returned in strategy.notes) == (chosen and support != Outcome.YES)
+
+
+def test_c2_is_off_until_the_user_chooses_it() -> None:
+    assert not DriveOptions().use_c2
+    assert not select_strategy(record_for(CachedBackend())).secure.use_c2
+
+
+def test_adapter_guarantee_stands_in_for_an_untested_c2_command() -> None:
+    record = record_for(CachedBackend())
+    untested = replace(
+        record,
+        detection=replace(record.detection, c2_support=unknown()),
+        options=DriveOptions(use_c2=True),
+    )
+    declared = SecureSettings(align_reads=False, bypass_cache=True, use_c2=True)
+
+    assert not select_strategy(untested).secure.use_c2
+    assert select_strategy(untested, declared=declared).secure.use_c2
+
+
+def measured_rule_record(eviction_sectors: int) -> DriveRecord:
+    record = record_for(CachedBackend())
+    cache = CacheDetection(
+        record.detection.cache.caching,
+        CacheRule(
+            method=CacheMethod.DISPLACE,
+            eviction_sectors=SectorCount(eviction_sectors),
+            read_ahead_sectors=SectorCount(32),
+            max_read_sectors=SectorCount(27),
+        ),
+    )
+    return replace(record, detection=replace(record.detection, cache=cache))
+
+
+@pytest.mark.parametrize("use_c2", [False, True])
+@pytest.mark.parametrize("measured_sectors", [1, 32, 511])
+def test_measured_eviction_below_the_floor_is_raised_for_reading(
+    measured_sectors: int, use_c2: bool
+) -> None:
+    record = measured_rule_record(measured_sectors)
+    record = replace(record, options=DriveOptions(use_c2=use_c2))
+    measured = record.detection.cache.rule
+    assert measured is not None
+
+    strategy = select_strategy(record)
+
+    assert MIN_EVICTION_SECTORS == 512
+    assert strategy.secure.use_c2 == use_c2
+    assert strategy.cache_rule == replace(measured, eviction_sectors=SectorCount(512))
+    assert strategy.cache_rule_origin == CacheRuleOrigin.MEASURED
+    assert strategy.notes == (
+        f"Measured cache clearing of {measured_sectors} sectors "
+        "raised to the 512-sector minimum for reading",
+    )
+    # The saved result keeps what was measured.
+    assert record.detection.cache.rule == measured
+    assert measured.eviction_sectors == measured_sectors
+    assert decode(encode(record)).detection.cache.rule == measured
+
+
+@pytest.mark.parametrize("measured_sectors", [512, 513, 8192])
+def test_measured_eviction_at_or_above_the_floor_is_used_unchanged(
+    measured_sectors: int,
+) -> None:
+    record = measured_rule_record(measured_sectors)
+
+    strategy = select_strategy(record)
+
+    assert strategy.cache_rule == record.detection.cache.rule
+    assert strategy.cache_rule_origin == CacheRuleOrigin.MEASURED
+    assert strategy.notes == ()
+
+
+def test_eviction_floor_reaches_the_configured_drive() -> None:
+    backend = CachedBackend()
+    drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
+    record = record_for(backend)
+    assert record.detection.cache.rule is not None
+    assert record.detection.cache.rule.eviction_sectors == 16
+
+    configured = configure(drive, record)
+
+    # Two eviction extents and three of this drive's 8-sector commands.
+    assert configured.info.fresh_sweep_sectors == 2 * 512 + 3 * 8
+
+
+def test_explicit_displacement_and_measured_uncached_rules_have_no_floor() -> None:
+    record = measured_rule_record(32)
+    explicit = replace(
+        record,
+        options=DriveOptions(
+            cache=CacheChoice.DISPLACE, eviction_sectors=100, read_ahead_sectors=4
+        ),
+    )
+
+    strategy = select_strategy(explicit)
+
+    assert strategy.cache_rule == CacheRule(
+        CacheMethod.DISPLACE, SectorCount(100), SectorCount(4)
+    )
+    assert strategy.cache_rule_origin == CacheRuleOrigin.USER_CHOICE
+
+    uncached = CacheDetection(
+        Finding(Outcome.NO, "Uncached fixture"), CacheRule(CacheMethod.UNCACHED)
+    )
+    record = replace(record, detection=replace(record.detection, cache=uncached))
+    strategy = select_strategy(record)
+    assert strategy.cache_rule == CacheRule(CacheMethod.UNCACHED)
+    assert strategy.notes == ()
 
 
 def test_declared_features_only_fill_inconclusive_auto_settings() -> None:
@@ -118,9 +231,8 @@ def test_declared_features_only_fill_inconclusive_auto_settings() -> None:
             cache=CacheDetection(unknown()),
             accurate_stream=unknown(),
             c2_support=unknown(),
-            c2_reliable=unknown(),
-            c2_cache=CacheDetection(unknown()),
         ),
+        options=DriveOptions(use_c2=True),
     )
 
     assert configure(source, record).secure_settings == declared
@@ -129,7 +241,7 @@ def test_declared_features_only_fill_inconclusive_auto_settings() -> None:
     explicit = replace(
         record,
         options=DriveOptions(
-            cache=CacheChoice.UNCACHED, accurate_stream=Choice.OFF, c2=Choice.OFF
+            cache=CacheChoice.UNCACHED, accurate_stream=Choice.OFF, use_c2=False
         ),
     )
     changed = configure(source, explicit)
@@ -150,12 +262,11 @@ def test_declared_features_only_fill_inconclusive_auto_settings() -> None:
             c2_support=Finding(Outcome.NO, "C2 command rejected"),
         ),
     )
+    # A rejected C2 command is not overruled by the user's choice.
     assert configure(source, conclusive).secure_settings == changed.secure_settings
 
 
-@pytest.mark.parametrize(
-    "field", ["device_id", "model", "firmware", "transport", "environment"]
-)
+@pytest.mark.parametrize("field", ["model", "firmware", "transport", "connection"])
 def test_saved_results_never_follow_a_different_identity(
     tmp_path: Path, field: str
 ) -> None:
@@ -181,7 +292,7 @@ def test_failed_atomic_save_preserves_previous_record(
         "openaudiocopy.devices.hardware.detection.store.os.replace", fail
     )
     with pytest.raises(OSError):
-        store.save(replace(record, options=DriveOptions(c2=Choice.OFF)))
+        store.save(replace(record, options=DriveOptions(use_c2=True)))
     assert store.load(backend.identity) == record
     assert len(list(tmp_path.iterdir())) == 1
 
@@ -192,7 +303,7 @@ def test_failed_atomic_save_preserves_previous_record(
 def test_invalid_or_stale_records_cannot_enable_features(mutation: str) -> None:
     data = encode(record_for(CachedBackend()))
     if mutation == "version":
-        data = data.replace(b"version = 2", b"version = 1")
+        data = data.replace(b"version = 4", b"version = 3")
     elif mutation == "extra":
         data += b"\n[extra]\nx = y\n"
     elif mutation == "bound":
@@ -202,66 +313,95 @@ def test_invalid_or_stale_records_cannot_enable_features(mutation: str) -> None:
     elif mutation == "rule":
         data = data.replace(b"outcome = yes", b"outcome = inconclusive")
     else:
-        data = b" " * 65537
+        data = b" " * (MAX_BYTES + 1)
     with pytest.raises(ValueError):
         decode(data)
 
 
-def test_unknown_and_c2_read_format_results_select_conservative_strategy() -> None:
+def test_unmeasured_cache_selects_a_labelled_assumed_rule() -> None:
     backend = CachedBackend()
     record = record_for(backend)
     inconclusive = CacheDetection(unknown())
-    result = replace(
-        record.detection,
-        cache=inconclusive,
-        accurate_stream=unknown(),
-        c2_reliable=Finding(Outcome.YES, "Observed covered errors"),
-        c2_cache=inconclusive,
-    )
+    result = replace(record.detection, cache=inconclusive, accurate_stream=unknown())
+
     strategy = select_strategy(DriveRecord(result))
-    assert (
-        strategy.cache_rule is None
-        and strategy.secure.align_reads
-        and not strategy.secure.use_c2
+
+    assert strategy.cache_rule == ASSUMED_CACHE_RULE
+    assert strategy.cache_rule == CacheRule(
+        CacheMethod.DISPLACE, SectorCount(512), SectorCount(0)
     )
+    assert strategy.cache_rule_origin == CacheRuleOrigin.ASSUMED
+    assert strategy.secure.align_reads and strategy.secure.bypass_cache
+    assert not strategy.secure.use_c2
+    assert strategy.notes == (
+        "Cache behavior could not be measured; assuming the drive caches "
+        "and clearing with 512 sectors",
+    )
+
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
-    assert not configure(drive, DriveRecord(result)).info.supports_fresh_reads
+    configured = configure(drive, DriveRecord(result))
+    assert configured.info.supports_fresh_reads
+    assert configured.info.requires_cache_bypass
+    # Nothing assumed is written back as a measurement.
+    assert result.cache == inconclusive
+    assert decode(encode(DriveRecord(result))).detection.cache == inconclusive
     with pytest.raises(ValueError):
         configure(drive, replace(record, detection=replace(result, identity=None)))
 
 
-@pytest.mark.parametrize("scope", [(), (None,), (None, 1765, 2823, 4234)])
-def test_saved_cache_rule_preserves_tested_requests(
-    scope: tuple[int | None, ...],
-) -> None:
-    record = record_for(CachedBackend())
-    assert record.detection.cache.rule is not None
-    cache = replace(
-        record.detection.cache,
-        rule=replace(record.detection.cache.rule, tested_speeds=scope),
+def test_observed_caching_without_a_rule_is_not_covered_by_the_assumption() -> None:
+    backend = CachedBackend()
+    record = record_for(backend)
+    uncleared = CacheDetection(
+        Finding(Outcome.YES, "Caching detected, but no tested method worked", 18)
     )
-    record = replace(record, detection=replace(record.detection, cache=cache))
-    assert decode(encode(record)).detection.cache.rule == cache.rule
+    result = replace(record.detection, cache=uncleared)
+
+    strategy = select_strategy(DriveRecord(result))
+
+    assert strategy.cache_rule is None
+    assert strategy.cache_rule_origin is None
+    assert not strategy.secure.use_c2
+    assert (
+        "Secure extraction needs a usable cache result or explicit cache settings"
+        in strategy.notes
+    )
+    drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
+    assert not configure(drive, DriveRecord(result)).info.supports_fresh_reads
 
 
-def test_old_detected_rules_require_new_detection() -> None:
-    data = encode(record_for(CachedBackend())).replace(b"tested_speeds = []\n", b"")
+def test_explicit_cache_choice_replaces_the_assumed_rule() -> None:
+    record = record_for(CachedBackend())
+    result = replace(record.detection, cache=CacheDetection(unknown()))
+    uncached = DriveRecord(result, DriveOptions(cache=CacheChoice.UNCACHED))
+
+    strategy = select_strategy(uncached)
+
+    assert strategy.cache_rule == CacheRule(CacheMethod.UNCACHED)
+    assert strategy.cache_rule_origin == CacheRuleOrigin.USER_CHOICE
+    assert not any("could not be measured" in note for note in strategy.notes)
+
+
+def test_records_without_a_field_require_new_detection() -> None:
+    data = encode(record_for(CachedBackend())).replace(b"use_c2 = False\n", b"")
     with pytest.raises(ValueError, match="fields"):
         decode(data)
 
 
-def test_saved_detection_cannot_claim_unrestricted_speed_coverage() -> None:
-    record = record_for(CachedBackend())
-    assert record.detection.cache.rule is not None
-    cache = replace(
-        record.detection.cache,
-        rule=replace(record.detection.cache.rule, tested_speeds=None),
-    )
-    with pytest.raises(ValueError, match="require tested"):
-        encode(replace(record, detection=replace(record.detection, cache=cache)))
-    data = encode(record).replace(b"tested_speeds = []", b"tested_speeds = null")
-    with pytest.raises(ValueError, match="cache-tested"):
-        decode(data)
+def test_a_c2_choice_is_prepared_for_saving_with_other_settings(
+    tmp_path: Path,
+) -> None:
+    backend = CachedBackend()
+    store = CapabilityStore(tmp_path)
+    record = record_for(backend)
+    chosen = replace(record, options=DriveOptions(use_c2=True))
+
+    path, data = store.prepare(chosen)
+
+    assert backend.identity is not None
+    assert path == store.path(backend.identity)
+    assert decode(data) == chosen
+    assert not path.exists()
 
 
 @pytest.mark.parametrize("obsolete", [False, True])
@@ -273,7 +413,7 @@ def test_invalid_saved_detection_does_not_block_retesting(
     store = CapabilityStore(tmp_path)
     data = encode(record_for(backend))
     if obsolete:
-        data = data.replace(b"tested_speeds = []\n", b"")
+        data = data.replace(b"version = 4", b"version = 3")
     else:
         data = b"not a drive detection record"
     path = store.path(backend.identity)

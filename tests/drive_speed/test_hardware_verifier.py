@@ -1,7 +1,6 @@
 """Independent probes of speed commands, session guards and simulated caches."""
 
 import ctypes
-import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -17,15 +16,16 @@ from openaudiocopy.core.models.drive_speed import (
     SpeedReason,
     SpeedSettings,
 )
+from openaudiocopy.core.models.recovery import RecoveryStatus
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.demo.backend import DemoBackend
 from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.linux.native import SG_IO, SgRequest
 
-from .helpers import SpeedBackend
+from .helpers import UNREADABLE_READS, SpeedBackend, sectors
 from .test_native import LinuxSpeedHarness, WindowsSpeedHarness
-from .test_pipeline import job
+from .test_pipeline import TRACK_BYTES, job, recovery_requests, track_audio
 
 
 class UnsupportedQuery(LinuxSpeedHarness):
@@ -172,21 +172,56 @@ def test_demo_speed_change_does_not_displace_cached_audio() -> None:
         assert physical.fresh and physical.acquisition_id != first.acquisition_id
 
 
-def test_ignored_recovery_request_stops_commands_without_claiming_success(
+def test_ignored_probes_confirm_no_lower_rate_and_reading_still_finishes(
     tmp_path: Path,
 ) -> None:
     backend = SpeedBackend()
     backend.ignore = True
     backend.sensitive = True
+
     result = job(backend, tmp_path, SpeedSettings(reduce_speed=True)).run()
 
-    assert result.phase == JobPhase.FAILED
-    changes = result.drive_control.changes
-    reductions = [c for c in changes if c.reason == SpeedReason.RECOVERY]
-    assert reductions == []
+    assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.drive_control.available_rates == (4224,)
-    assert changes[-1].reason == SpeedReason.RESTORE
+    assert recovery_requests(result) == []
     assert not result.drive_control.evaluations
+    assert result.drive_control.changes[-1].reason == SpeedReason.RESTORE
+    for read in result.tracks[0].passes:
+        assert read.recovery.status == RecoveryStatus.SUSPICIOUS
+    assert track_audio(result, 2) == backend.raw[TRACK_BYTES:]
+
+
+def test_ignored_recovery_request_stops_adaptation_and_reading_still_finishes(
+    tmp_path: Path,
+) -> None:
+    backend = SpeedBackend()
+    backend.sensitive = True
+    # Probing confirms the lower rates. The drive ignores requests from the
+    # first audio read onwards.
+    backend.after_read = lambda: setattr(backend, "ignore", True)
+
+    result = job(backend, tmp_path, SpeedSettings(reduce_speed=True)).run()
+
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert len(result.drive_control.available_rates) > 1
+    ignored, restored = result.drive_control.changes[-2:]
+    assert recovery_requests(result) == [2112]
+    assert ignored.reason == SpeedReason.RECOVERY
+    assert ignored.reported_kbps == 4224
+    assert ignored.status == ControlStatus.UNCHANGED
+    assert restored.reason == SpeedReason.RESTORE
+    assert not result.drive_control.evaluations
+
+    # Both passes read the damaged block at the unchanged rate: one failed
+    # ordinary read, then one command each for sectors 2 and 3. Sector 2
+    # fails again and leaves the single round of Low quality after three
+    # failed rereads. The clean block before them takes one command.
+    for read in result.tracks[0].passes:
+        assert read.recovery.status == RecoveryStatus.SUSPICIOUS
+        assert read.recovery.read_commands == 1 + 1 + 2 + UNREADABLE_READS
+        assert read.recovery.read_errors == 1 + 1 + UNREADABLE_READS
+        assert read.recovery.suspicious_ranges == (sectors(2, 1),)
+    assert track_audio(result, 2) == backend.raw[TRACK_BYTES:]
 
 
 def test_actual_rounded_rates_drive_recovery_and_restoration(tmp_path: Path) -> None:
@@ -201,7 +236,10 @@ def test_actual_rounded_rates_drive_recovery_and_restoration(tmp_path: Path) -> 
     backend.after_speed = quantize
     result = job(backend, tmp_path, SpeedSettings(reduce_speed=True)).run()
 
+    # Among the rates the drive reports, 1408 is the highest at most half of
+    # 4224, and the block reads at it.
     assert result.phase == JobPhase.COMPLETED, result.failure
+    assert recovery_requests(result) == [1408]
     reductions = [
         c for c in result.drive_control.changes if c.reason == SpeedReason.RECOVERY
     ]
@@ -219,5 +257,4 @@ def test_actual_rounded_rates_drive_recovery_and_restoration(tmp_path: Path) -> 
     assert restored.requested_kbps is None
     assert restored.command_accepted
     assert backend.rate == 4224
-    with wave.open(str(result.tracks[0].output), "rb") as stream:
-        assert stream.readframes(stream.getnframes()) == backend.raw[: 4 * 2352]
+    assert track_audio(result, 1) == backend.raw[:TRACK_BYTES]

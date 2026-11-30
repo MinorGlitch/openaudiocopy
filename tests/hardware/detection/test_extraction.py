@@ -1,5 +1,6 @@
 import json
 import wave
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -9,10 +10,16 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.recovery import ReadMode
+from openaudiocopy.core.models.units import SectorCount
 from openaudiocopy.core.models.verification import VerificationStatus
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.devices.hardware import HardwareService
-from openaudiocopy.devices.hardware.detection.model import DriveRecord
+from openaudiocopy.devices.hardware.detection.model import (
+    DriveOptions,
+    DriveRecord,
+    Finding,
+    Outcome,
+)
 from openaudiocopy.devices.hardware.detection.run import detect
 from openaudiocopy.devices.hardware.detection.store import CapabilityStore
 from openaudiocopy.devices.hardware.detection.strategy import configure
@@ -24,15 +31,22 @@ from .fakes import DetectionBackend
 from .test_store_strategy import record_for
 
 
+@pytest.mark.parametrize("use_c2", [False, True])
 def test_detect_save_reload_and_extract_matches_original_accuraterip(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, use_c2: bool
 ) -> None:
+    # The 72-sector fixture album cannot hold the 512-sector window that the
+    # eviction floor requires, so the measured bound is used as it is here.
+    monkeypatch.setattr(
+        "openaudiocopy.devices.hardware.detection.strategy.MIN_EVICTION_SECTORS",
+        SectorCount(1),
+    )
     probe = DetectionBackend()
     token = CancellationToken()
     source = HardwareService(probe).load(probe.info.identifier, token)
     result = detect(source, token, clock=probe.clock)
     store = CapabilityStore(tmp_path / "drives")
-    store.save(DriveRecord(result))
+    store.save(DriveRecord(result, DriveOptions(use_c2=use_c2)))
 
     # Another disc on the same modeled drive uses the saved capability result.
     backend = DetectionBackend()
@@ -51,7 +65,8 @@ def test_detect_save_reload_and_extract_matches_original_accuraterip(
     response = tmp_path / "accuraterip.bin"
     response.write_bytes(bytes.fromhex(reference["response_hex"]))
     assert drive.secure_settings is not None
-    assert drive.secure_settings.use_c2
+    # The saved choice decides whether one unflagged read delivers a block.
+    assert drive.secure_settings.use_c2 == use_c2
     plan = make_plan(
         drive.info,
         drive.layout,
@@ -79,7 +94,9 @@ def test_hardware_strategy_takes_precedence_over_global_profile_flags(
     backend = CachedBackend()
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
-    drive = configure(drive, record_for(backend))
+    record = record_for(backend)
+    record = replace(record, options=DriveOptions(use_c2=True))
+    drive = configure(drive, record)
     settings = Preferences(tmp_path / "current.cfg")
     settings.update(
         {
@@ -102,8 +119,6 @@ def test_hardware_strategy_takes_precedence_over_global_profile_flags(
 def test_secure_command_offers_detection_then_resumes_with_configured_drive(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dataclasses import replace
-
     from openaudiocopy.ui.workflows.drive_features import DriveFeaturesDialog
 
     backend = CachedBackend()
@@ -153,11 +168,49 @@ def test_secure_command_offers_detection_then_resumes_with_configured_drive(
     assert controller.drive_capabilities.load(drive.identity) == measured
 
 
-def test_inconclusive_or_cancelled_setup_never_starts_secure_read(
+def test_uncleared_cache_or_cancelled_setup_never_starts_secure_read(
     qtbot: QtBot, tmp_path: Path
 ) -> None:
-    from dataclasses import replace
+    from openaudiocopy.devices.hardware.detection.model import CacheDetection
+    from openaudiocopy.ui.workflows.drive_features import DriveFeaturesDialog
 
+    backend = CachedBackend()
+    drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
+    settings = Preferences(tmp_path / "current.cfg")
+    settings.update({"drive/extraction/mode": "secure"})
+    window = MainWindow(settings=settings, library_path=tmp_path / "library.sqlite")
+    qtbot.addWidget(window)
+    controller = window.controller
+    controller.load_drive(drive)
+    resumed = []
+    assert not controller.prepare_secure_read(lambda: resumed.append(True))
+    dialog = window.active_dialog
+    assert isinstance(dialog, DriveFeaturesDialog)
+    measured = record_for(backend)
+    uncleared = CacheDetection(
+        Finding(Outcome.YES, "Caching detected, but no tested method worked", 18)
+    )
+    dialog.record = replace(
+        measured,
+        detection=replace(measured.detection, cache=uncleared),
+    )
+    dialog.save()
+    qtbot.wait(10)
+    assert not resumed
+    assert controller.audio_drive is not None
+    assert not controller.audio_drive.info.supports_fresh_reads
+
+    assert not controller.prepare_secure_read(lambda: resumed.append(True))
+    dialog = window.active_dialog
+    assert isinstance(dialog, DriveFeaturesDialog)
+    dialog.reject()
+    qtbot.wait(10)
+    assert not resumed
+
+
+def test_inconclusive_cache_setup_resumes_secure_read_with_the_assumed_rule(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
     from openaudiocopy.devices.hardware.detection.model import CacheDetection, unknown
     from openaudiocopy.ui.workflows.drive_features import DriveFeaturesDialog
 
@@ -174,23 +227,24 @@ def test_inconclusive_or_cancelled_setup_never_starts_secure_read(
     dialog = window.active_dialog
     assert isinstance(dialog, DriveFeaturesDialog)
     measured = record_for(backend)
-    dialog.record = replace(
+    inconclusive = replace(
         measured,
         detection=replace(
             measured.detection,
             cache=CacheDetection(unknown()),
-            c2_cache=CacheDetection(unknown()),
         ),
     )
-    dialog.save()
-    qtbot.wait(10)
-    assert not resumed
-    assert controller.audio_drive is not None
-    assert not controller.audio_drive.info.supports_fresh_reads
+    dialog.record = inconclusive
 
-    assert not controller.prepare_secure_read(lambda: resumed.append(True))
-    dialog = window.active_dialog
-    assert isinstance(dialog, DriveFeaturesDialog)
-    dialog.reject()
-    qtbot.wait(10)
-    assert not resumed
+    details = dialog.show_details()
+    assert details is not None
+    assert "Cache behavior could not be measured" in details.assumptions.text()
+    details.reject()
+    dialog.save()
+    qtbot.waitUntil(lambda: bool(resumed))
+
+    assert controller.audio_drive is not None
+    assert controller.audio_drive.info.supports_fresh_reads
+    assert controller.audio_drive.info.requires_cache_bypass
+    # The saved detection still records that nothing was measured.
+    assert controller.drive_capabilities.load(drive.identity) == inconclusive

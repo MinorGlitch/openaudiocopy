@@ -2,6 +2,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from PySide6.QtWidgets import QLabel
 from pytestqt.qtbot import QtBot
 
 from openaudiocopy.core.control import CancellationToken
@@ -11,6 +12,9 @@ from openaudiocopy.devices.hardware.detection.model import (
     CacheDetection,
     DriveDetection,
     DriveOptions,
+    Finding,
+    Outcome,
+    SelectableSpeeds,
     unknown,
 )
 from openaudiocopy.devices.hardware.detection.store import CapabilityStore
@@ -188,7 +192,6 @@ def test_summary_shows_measured_unknowns_not_adapter_guarantees(
             identity=workspace.drive.identity,
             cache=CacheDetection(unknown("Timing did not distinguish the cache")),
             accurate_stream=unknown("No independent comparisons"),
-            c2_cache=CacheDetection(unknown()),
         ),
     )
     workspace.capabilities.save(measured)
@@ -201,7 +204,8 @@ def test_summary_shows_measured_unknowns_not_adapter_guarantees(
     assert not dialog.busy
     details = dialog.show_details()
     assert details is not None
-    assert "C2 reliability: inconclusive" in details.results.toPlainText()
+    assert "C2 Error Info: yes" in details.results.toPlainText()
+    assert "reliability" not in details.results.toPlainText()
     assert "guaranteed by the source adapter" in details.assumptions.text()
     details.accept()
     dialog.save()
@@ -209,6 +213,63 @@ def test_summary_shows_measured_unknowns_not_adapter_guarantees(
     assert dialog.configured_drive is not None
     assert dialog.configured_drive.secure_settings is not None
     assert not dialog.configured_drive.secure_settings.align_reads
+
+
+def test_details_offer_c2_as_a_choice_and_explain_the_eviction_floor(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    backend = CachedBackend()
+    drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
+    store = CapabilityStore(tmp_path)
+    # The drive returns C2 pointers and the measured cache bound is 16 sectors.
+    store.save(record_for(backend))
+    dialog = DriveFeaturesDialog(drive, store)
+    qtbot.addWidget(dialog)
+    information = "\n".join(label.text() for label in dialog.findChildren(QLabel))
+    assert "Audio is read twice unless you choose to use them" in information
+
+    details = dialog.show_details()
+    assert details is not None
+    assert "Measured cache handling: 16 displacement" in details.results.toPlainText()
+    assert "raised to the 512-sector minimum" in details.assumptions.text()
+    assert details.c2.isEnabled() and not details.c2.isChecked()
+    assert not details.options().use_c2
+
+    details.c2.setChecked(True)
+    assert details.options().use_c2
+    details.accept()
+    dialog.save()
+
+    saved = store.load(drive.identity)
+    assert saved is not None and saved.options.use_c2
+    assert dialog.configured_drive is not None
+    assert dialog.configured_drive.secure_settings is not None
+    assert dialog.configured_drive.secure_settings.use_c2
+
+
+def test_c2_cannot_be_chosen_on_a_drive_that_does_not_return_it(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    backend = CachedBackend()
+    drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
+    store = CapabilityStore(tmp_path)
+    measured = record_for(backend)
+    rejected = Finding(Outcome.NO, "The read path rejected C2 commands")
+    store.save(
+        replace(
+            measured,
+            detection=replace(measured.detection, c2_support=rejected),
+            options=DriveOptions(use_c2=True),
+        )
+    )
+    dialog = DriveFeaturesDialog(drive, store)
+    qtbot.addWidget(dialog)
+
+    details = dialog.show_details()
+
+    assert details is not None
+    assert not details.c2.isEnabled() and not details.c2.isChecked()
+    details.reject()
 
 
 def test_failed_retest_identifies_retained_results(
@@ -249,3 +310,47 @@ def test_cancel_running_detection_never_applies_partial_results(
     qtbot.waitUntil(lambda: not dialog.busy and not dialog.isVisible())
     assert not store.directory.exists()
     assert dialog.configured_drive is None
+
+
+@pytest.mark.parametrize(
+    ("speeds", "expected"),
+    [
+        (
+            SelectableSpeeds(rates=(1765, 2823, 3529, 4234)),
+            "Read speeds: 10× (1765 kB/s), 16× (2823 kB/s), 20× (3529 kB/s), "
+            "24× (4234 kB/s). Slower requests are answered with 10×.",
+        ),
+        (
+            SelectableSpeeds(
+                rates=(176,), detail="Read-speed probing reached its limit"
+            ),
+            "Read speeds: 1× (176 kB/s). Slower requests are answered with 1×. "
+            "The list may be incomplete: Read-speed probing reached its limit.",
+        ),
+        (
+            None,
+            "Read speeds: not determined. "
+            "The drive's speed could not be set or read back.",
+        ),
+    ],
+)
+def test_details_list_the_speeds_the_drive_reported(
+    qtbot: QtBot, tmp_path: Path, speeds: SelectableSpeeds | None, expected: str
+) -> None:
+    backend = CachedBackend()
+    drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
+    store = CapabilityStore(tmp_path)
+    measured = record_for(backend)
+    store.save(
+        replace(
+            measured, detection=replace(measured.detection, selectable_speeds=speeds)
+        )
+    )
+    dialog = DriveFeaturesDialog(drive, store)
+    qtbot.addWidget(dialog)
+
+    details = dialog.show_details()
+
+    assert details is not None
+    assert details.results.toPlainText().endswith(expected)
+    details.reject()

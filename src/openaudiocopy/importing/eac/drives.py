@@ -120,7 +120,7 @@ def _map(
 
     # Speed and command codes require device-specific resolution, not combo indexes.
     if values["speed"] == -1:
-        put("offset/speed", "actual")
+        put("offset/speed_kbps", 0)
     else:
         notes.append(
             ImportNote(

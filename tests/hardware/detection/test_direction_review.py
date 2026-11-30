@@ -9,7 +9,6 @@ from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.detection.model import (
-    Choice,
     DriveOptions,
     DriveRecord,
 )
@@ -102,10 +101,10 @@ def test_inward_probe_targets_do_not_authorize_stale_backward_displacement(
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
     result = detect(drive, token, clock=backend.clock)
-    cache = result.c2_cache if c2 else result.cache
+    cache = result.cache
     assert cache.rule is not None
 
-    options = DriveOptions(c2=Choice.ON if c2 else Choice.OFF)
+    options = DriveOptions(use_c2=c2)
     configured = configure(drive, DriveRecord(result, options))
     backend.cache.clear()
     backend.physical_reads.clear()

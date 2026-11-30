@@ -6,51 +6,32 @@ from pathlib import Path
 import pytest
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.extraction.speed_policy import RecoverySpeedPolicy
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.jobs.runner import ExtractionJob
-from openaudiocopy.core.models.drive_speed import SpeedReason, SpeedSettings
-from openaudiocopy.core.models.recovery import ReadMode, RecoveryQuality, SecureSettings
-from openaudiocopy.core.models.units import SampleFrameCount, SampleFramePosition
+from openaudiocopy.core.models.drive_speed import (
+    ProgressEffect,
+    SpeedReason,
+    SpeedSettings,
+)
+from openaudiocopy.core.models.recovery import (
+    ReadMode,
+    RecoveryQuality,
+    RecoveryStatus,
+    SecureSettings,
+)
+from openaudiocopy.core.models.units import (
+    FRAMES_PER_SECTOR,
+    SampleFrameCount,
+    SampleFramePosition,
+    SampleRange,
+)
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.demo.audio import AlbumPcm
 from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.demo.workspace import open_workspace
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
 
-from .test_adaptive_policy import clean, observation
-
-
-@pytest.mark.parametrize("rates", [(1765,), (1765, 2823)])
-def test_recovery_only_requests_confirmed_rates_below_automatic(
-    rates: tuple[int, ...],
-) -> None:
-    policy = RecoverySpeedPolicy(4234, rates)
-    assert policy.enabled
-    policy.observe(observation(1))
-    first = policy.observe(observation(2))
-    assert first is not None and first.expected_kbps == max(rates)
-    policy.applied(first, first.expected_kbps)
-
-    policy.observe(observation(3))
-    lower = policy.observe(observation(4))
-    if len(rates) > 1:
-        assert lower is not None and lower.expected_kbps == min(rates)
-        policy.applied(lower, lower.expected_kbps)
-    else:
-        assert lower is None
-
-    policy.observe(observation(16, accepted=True, deficit=0, unresolved=0))
-    clean(policy, 1, 100)
-    clean(policy, 101, 100)
-    assert policy.current == max(rates)
-    assert 4234 not in policy.rates
-
-
-def test_no_confirmed_lower_rate_cannot_enable_slowdown() -> None:
-    policy = RecoverySpeedPolicy(1765, (2823,))
-    assert not policy.enabled
-    assert policy.observe(observation(2)) is None
+from .helpers import UNREADABLE_READS
 
 
 @pytest.mark.parametrize("reduce_speed", [False, True])
@@ -65,8 +46,9 @@ def test_virtual_recovery_with_cache_tested_rates_below_automatic(
     )
     secure = SecureSettings(quality=RecoveryQuality.LOW, bypass_cache=False)
     drive = workspace.drive.with_read_features(
-        CacheRule(CacheMethod.UNCACHED, tested_speeds=(None, 704, 1408)),
+        CacheRule(CacheMethod.UNCACHED),
         secure,
+        selectable_speeds=(704, 1408),
     )
     destination = tmp_path / "output"
     destination.mkdir()
@@ -85,26 +67,76 @@ def test_virtual_recovery_with_cache_tested_rates_below_automatic(
         ),
     )
     result = ExtractionJob(plan, drive, CancellationToken()).run()
-    assert workspace.backend.speed_requests[-1] is None
-    assert set(workspace.backend.speed_requests) <= {None, 704, 1408}
-    if not reduce_speed:
-        assert result.phase == JobPhase.FAILED
-        assert result.failure is not None
-        assert result.failure.code == "unresolved_audio"
-        return
 
     assert result.phase == JobPhase.COMPLETED, result.failure
-    assert result.drive_control.available_rates == (704, 1408)
-    assert any(
-        change.reason == SpeedReason.RECOVERY for change in result.drive_control.changes
-    )
-    assert any(
-        change.reason == SpeedReason.ACCELERATION and change.requested_kbps is None
-        for change in result.drive_control.changes
-    )
+    assert workspace.backend.speed_requests[-1] is None
+    assert set(workspace.backend.speed_requests) <= {None, 704, 1408}
     track = workspace.album.layout.tracks[0]
+    first_frame = track.start * FRAMES_PER_SECTOR
     expected = AlbumPcm(workspace.album.layout).read(
-        SampleFramePosition(track.start * 588), SampleFrameCount(track.frames)
+        SampleFramePosition(first_frame), SampleFrameCount(track.frames)
     )
     with wave.open(str(result.tracks[0].output), "rb") as output:
-        assert output.readframes(output.getnframes()) == expected
+        delivered = output.readframes(output.getnframes())
+
+    # The track is read in 20-sector blocks, each by two ordinary commands. The
+    # sector that fails above 8x lies 90 sectors in, in the fifth block.
+    block_sectors = 20
+    block_frames = block_sectors * FRAMES_PER_SECTOR
+    damaged = SampleRange(
+        SampleFramePosition(first_frame + 4 * block_frames),
+        SampleFramePosition(first_frame + 5 * block_frames),
+    )
+    assert track.frames % block_frames == 0
+    ordinary_commands = 2 * (track.frames // block_frames)
+    recovery = result.tracks[0].recovery
+    assert recovery.reread_ranges == (damaged,)
+
+    if not reduce_speed:
+        # No command at the automatic rate returns the sector. Its block fails
+        # both ordinary commands and is read sector by sector. Each of the
+        # twenty takes two ordinary commands, and the sector that fails them
+        # leaves its only round after three failed rereads. It alone is
+        # delivered as silence.
+        unreadable = SampleRange(
+            SampleFramePosition(first_frame + 90 * FRAMES_PER_SECTOR),
+            SampleFramePosition(first_frame + 91 * FRAMES_PER_SECTOR),
+        )
+        assert workspace.backend.speed_requests == [None, None]
+        assert recovery.status == RecoveryStatus.SUSPICIOUS
+        assert recovery.suspicious_ranges == (unreadable,)
+        assert recovery.read_commands == (
+            ordinary_commands + 2 * block_sectors + UNREADABLE_READS
+        )
+        assert recovery.read_errors == 2 + 2 + UNREADABLE_READS
+        begin = 90 * FRAMES_PER_SECTOR * 4
+        end = 91 * FRAMES_PER_SECTOR * 4
+        assert delivered == expected[:begin] + bytes(end - begin) + expected[end:]
+        return
+
+    # The automatic rate of 48x is not a numeric choice. Of the tested rates,
+    # 1408 is the highest at most half of it. The block's sectors are read
+    # there one at a time, twice each, and all of them agree, which is the
+    # progress recorded for the reduction.
+    changes = result.drive_control.changes
+    assert result.drive_control.available_rates == (704, 1408)
+    assert [
+        change.requested_kbps
+        for change in changes
+        if change.reason == SpeedReason.RECOVERY
+    ] == [1408]
+    assert [item.effect for item in result.drive_control.evaluations] == [
+        ProgressEffect.IMPROVED
+    ]
+    assert recovery.status == RecoveryStatus.RECOVERED
+    assert recovery.read_commands == ordinary_commands + 2 * block_sectors
+    assert recovery.read_errors == 2
+    assert not recovery.suspicious_ranges
+
+    # The five clean blocks that follow earn the only higher choice.
+    assert [
+        change.requested_kbps
+        for change in changes
+        if change.reason == SpeedReason.ACCELERATION
+    ] == [None]
+    assert delivered == expected

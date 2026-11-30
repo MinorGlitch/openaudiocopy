@@ -1,7 +1,6 @@
 """The virtual workspace exercises production adapters without internet access."""
 
 import wave
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -14,7 +13,11 @@ from openaudiocopy.application.repair_prepare import assess_repair, prepare_repa
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.models.output import OutputMode
-from openaudiocopy.core.models.recovery import ReadMode, SecureSettings
+from openaudiocopy.core.models.recovery import (
+    ReadMode,
+    RecoveryStatus,
+    SecureSettings,
+)
 from openaudiocopy.core.models.units import SampleFrameCount, SampleFramePosition
 from openaudiocopy.core.models.verification import VerificationStatus
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
@@ -68,22 +71,8 @@ def test_full_album_is_realistic_and_pcm_is_random_access() -> None:
     assert any(whole[800:])
 
 
-@pytest.mark.parametrize(
-    "scenario",
-    [
-        Scenario.CLEAN,
-        Scenario.RECOVERABLE,
-        Scenario.DENSE_ERRORS,
-        Scenario.REPEATED_ERRORS,
-        Scenario.CORRELATED_ERRORS,
-        Scenario.CORRELATED_REPAIR,
-        Scenario.MIXED_CONFLICTS_REPAIR,
-        Scenario.DENSE_CONFLICTS,
-        Scenario.CORRELATED_ORDERING,
-        Scenario.DAMAGED,
-    ],
-)
-def test_extraction_and_repair_use_actual_pcm_and_service_records(
+@pytest.mark.parametrize("scenario", [Scenario.CLEAN, Scenario.DAMAGED])
+def test_image_extraction_and_repair_use_actual_pcm_and_service_records(
     tmp_path: Path,
     scenario: Scenario,
 ) -> None:
@@ -105,103 +94,38 @@ def test_extraction_and_repair_use_actual_pcm_and_service_records(
             use_ctdb=True,
             allow_ctdb_repair=True,
             read_mode=ReadMode.SECURE,
-            secure=SecureSettings(
-                align_reads=False,
-                use_c2=scenario
-                in (
-                    Scenario.CLEAN,
-                    Scenario.RECOVERABLE,
-                    Scenario.REPEATED_ERRORS,
-                    Scenario.DAMAGED,
-                ),
-            ),
+            secure=SecureSettings(align_reads=False, use_c2=True),
         ),
         output_mode=OutputMode.IMAGE,
         create_cue=True,
     )
+
     result = extract(
         plan, drive, token, lambda _: None, ar, FetchMode.OFFLINE, ctdb_provider=ctdb
     )
+
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert len(result.ctdb) == 1
-    if scenario in (
-        Scenario.DAMAGED,
-        Scenario.REPEATED_ERRORS,
-        Scenario.CORRELATED_ERRORS,
-        Scenario.CORRELATED_REPAIR,
-        Scenario.MIXED_CONFLICTS_REPAIR,
-        Scenario.DENSE_CONFLICTS,
-        Scenario.CORRELATED_ORDERING,
-    ):
+    assert all(
+        track.recovery.status == RecoveryStatus.C2_CLEAN for track in result.tracks
+    )
+    if scenario == Scenario.DAMAGED:
+        # One sample is wrong on every read, so only the databases notice it.
+        assert result.tracks[0].accuraterip.status == VerificationStatus.MISMATCH
         assert result.ctdb[0].status == VerificationStatus.MISMATCH
         assert result.repair_audio is not None
         assert result.ctdb[0].localization
-        if scenario not in (
-            Scenario.CORRELATED_REPAIR,
-            Scenario.MIXED_CONFLICTS_REPAIR,
-        ):
-            assert any(track.differences for track in result.ctdb[0].tracks)
+        assert any(track.differences for track in result.ctdb[0].tracks)
+
         assert result.log_path is not None
         original_log = result.log_path.read_bytes()
         report = read_report(result.log_path)
-        if scenario in (
-            Scenario.CORRELATED_ERRORS,
-            Scenario.CORRELATED_REPAIR,
-            Scenario.MIXED_CONFLICTS_REPAIR,
-            Scenario.DENSE_CONFLICTS,
-        ):
-            assert result.tracks[0].recovery.conflicting_read_ranges
-            assert result.tracks[0].accuraterip.status == VerificationStatus.MISMATCH
-            assert "Recovery selected between conflicting drive values" in report
-            assert "Read agreement alone does not establish accuracy" in report
         assert "Track | CTDB Status" in report
-        if scenario in (Scenario.CORRELATED_ORDERING, Scenario.MIXED_CONFLICTS_REPAIR):
-            assert result.tracks[0].recovery.conflicting_order_ranges
-            assert "Drive reads gave conflicting sample-order evidence" in report
-            assert result.tracks[0].accuraterip.status == VerificationStatus.MISMATCH
-        if scenario not in (
-            Scenario.CORRELATED_REPAIR,
-            Scenario.MIXED_CONFLICTS_REPAIR,
-        ):
-            assert "differs in" in report.lower()
+        assert "differs in" in report.lower()
+
         context = prepare_repair(plan, result, ctdb, FetchMode.OFFLINE, token)
-        if scenario == Scenario.DENSE_CONFLICTS:
-            sector = drive.layout.tracks[0].start + 20
-            conflicts = result.tracks[0].recovery.conflicting_read_ranges
-            assert all(
-                any(
-                    span.start <= sector * 588 + word // 2 < span.end
-                    for span in conflicts
-                )
-                for word in range(101, 801, 4)
-            )
-        if scenario == Scenario.CORRELATED_REPAIR:
-            with pytest.raises(ValueError, match="could not be established"):
-                assess_repair(
-                    replace(context, erasures=(), uncertain=()),
-                    1,
-                    ctdb,
-                    FetchMode.OFFLINE,
-                    token,
-                )
-        if scenario == Scenario.MIXED_CONFLICTS_REPAIR:
-            with pytest.raises(ValueError, match="could not be established"):
-                assess_repair(
-                    replace(
-                        context,
-                        erasures=(*context.erasures, *context.uncertain),
-                        uncertain=(),
-                    ),
-                    1,
-                    ctdb,
-                    FetchMode.OFFLINE,
-                    token,
-                )
         proposal = assess_repair(context, 1, ctdb, FetchMode.OFFLINE, token)
-        if scenario in (Scenario.CORRELATED_REPAIR, Scenario.MIXED_CONFLICTS_REPAIR):
-            assert len(proposal.repair.corrections) == 9
-        elif scenario == Scenario.DENSE_CONFLICTS:
-            assert len(proposal.repair.corrections) == 175
+        assert len(proposal.repair.corrections) == 1
         repaired = apply_repair(proposal, token)
         outputs = repaired.outputs
         assert result.log_path.read_bytes().startswith(original_log)
@@ -211,6 +135,7 @@ def test_extraction_and_repair_use_actual_pcm_and_service_records(
             t.accuraterip.status == VerificationStatus.VERIFIED for t in result.tracks
         )
         outputs = result.outputs
+
     assert len(outputs) == 1
     with wave.open(str(outputs[0].path)) as stream:
         frames = stream.getnframes()
@@ -249,9 +174,17 @@ def test_service_failures_and_network_isolation(
         )
 
 
-@pytest.mark.parametrize("scenario", [Scenario.UNREADABLE, Scenario.MEDIA_CHANGE])
+@pytest.mark.parametrize(
+    ("scenario", "read_mode"),
+    [
+        # Burst reading has no rereading; a failed command ends the job.
+        (Scenario.UNREADABLE, ReadMode.SEQUENTIAL),
+        (Scenario.MEDIA_CHANGE, ReadMode.SEQUENTIAL),
+        (Scenario.MEDIA_CHANGE, ReadMode.SECURE),
+    ],
+)
 def test_device_failures_reach_the_extraction_result(
-    tmp_path: Path, scenario: Scenario
+    tmp_path: Path, scenario: Scenario, read_mode: ReadMode
 ) -> None:
     workspace = open_workspace(tmp_path / "workspace", ALBUMS[1], scenario)
     plan = make_plan(
@@ -260,7 +193,7 @@ def test_device_failures_reach_the_extraction_result(
         [1],
         {},
         tmp_path,
-        ExtractionSettings(use_accuraterip=False, use_ctdb=False),
+        ExtractionSettings(read_mode=read_mode, use_accuraterip=False, use_ctdb=False),
     )
     result = extract(
         plan,
@@ -303,8 +236,7 @@ def test_cache_detection_configures_and_persists_the_simulated_drive(
     assert result.cache.rule.eviction_sectors > 16
     assert result.accurate_stream.outcome == Outcome.YES
     assert result.c2_support.outcome == Outcome.YES
-    assert result.c2_reliable.outcome == Outcome.INCONCLUSIVE
-    record = DriveRecord(result, DriveOptions())
+    record = DriveRecord(result, DriveOptions(use_c2=True))
     workspace.capabilities.save(record)
     drive = configure(workspace.drive, record)
     assert drive.secure_settings is not None and drive.secure_settings.bypass_cache

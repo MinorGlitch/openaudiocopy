@@ -143,6 +143,24 @@ class SettingsPage(QWidget):
 
         return control
 
+    def valued_choice(self, key: str, options: Sequence[tuple[str, int]]) -> QComboBox:
+        """A choice that saves each option's number, which the list must hold."""
+        control = QComboBox()
+        for label, value in options:
+            control.addItem(label, value)
+
+        saved = self.settings.get(self._key(key))
+        if type(saved) is not int:
+            raise TypeError(f"Expected integer preference: {key}")
+        index = control.findData(saved)
+        if index < 0:
+            raise ValueError(f"The saved value is not among the choices: {key}")
+
+        control.setCurrentIndex(index)
+        self._register(key, control, control.currentData)
+
+        return control
+
     def number(
         self, key: str, default: int, minimum: int = 0, maximum: int = 9999
     ) -> QSpinBox:

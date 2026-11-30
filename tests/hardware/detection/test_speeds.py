@@ -1,4 +1,4 @@
-"""Drive-cache experiments must not inherit a previous low-speed request."""
+"""Detection finds the drive's speeds and tests its cache once, in automatic mode."""
 
 from collections.abc import Callable
 from dataclasses import replace
@@ -11,9 +11,14 @@ from openaudiocopy.core.extraction.drive_control import DriveControl
 from openaudiocopy.core.models.drive_speed import DriveSpeed, SpeedSettings
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
-from openaudiocopy.devices.hardware.detection.io import InconclusiveDetection
-from openaudiocopy.devices.hardware.detection.model import DriveRecord, Outcome
+from openaudiocopy.devices.hardware.detection.model import (
+    DriveRecord,
+    Outcome,
+    SelectableSpeeds,
+)
+from openaudiocopy.devices.hardware.detection.report import detection_document
 from openaudiocopy.devices.hardware.detection.run import detect
+from openaudiocopy.devices.hardware.detection.store import decode, encode
 from openaudiocopy.devices.hardware.detection.strategy import configure
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 
@@ -29,6 +34,8 @@ class RateBackend(DetectionBackend):
         self.large_cache_at_low_rate = large_cache_at_low_rate
         self.speed_requests: list[int | None] = []
         self.first_audio_rate: int | None = None
+        # The speed request in force at each audio read; None is automatic.
+        self.read_requests: list[int | None] = []
         self.reject_speed = False
         self.report_rate = True
         self.after_speed: Callable[[], None] = lambda: None
@@ -79,15 +86,19 @@ class RateConnection(DetectionConnection):
     ) -> AudioTransfer:
         if self.rates.first_audio_rate is None:
             self.rates.first_audio_rate = self.rates.rate
+        self.rates.read_requests.append(self.rates.speed_requests[-1])
         return super().read_audio(
             start, count, cancel, bypass_cache=bypass_cache, c2=c2
         )
 
 
 @pytest.mark.parametrize("large_cache_at_low_rate", [False, True])
-def test_one_rule_handles_cache_changes_at_every_confirmed_rate(
+def test_the_cache_is_tested_once_and_every_confirmed_speed_reads_fresh(
     large_cache_at_low_rate: bool,
 ) -> None:
+    # This drive's cache holds 80 sectors at one of its rates and 3 at the
+    # others. The test runs in automatic mode only; the 512-sector minimum
+    # used for reading is what covers the larger cache.
     backend = RateBackend(large_cache_at_low_rate=large_cache_at_low_rate)
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
@@ -97,9 +108,8 @@ def test_one_rule_handles_cache_changes_at_every_confirmed_rate(
     assert backend.first_audio_rate == 4224
     assert backend.speed_requests[0] is None
     assert backend.speed_requests[-1] == backend.rate == 1408
+    assert set(backend.read_requests) == {None}
     assert result.cache.rule is not None, result.cache.caching.reason
-    assert result.c2_cache.rule is not None, result.c2_cache.caching.reason
-    assert "704, 1408, 4224" in result.cache.caching.reason
     configured = configure(drive, DriveRecord(result))
 
     with configured.open(drive.layout.media_id, cancel=token) as session:
@@ -117,7 +127,7 @@ def test_one_rule_handles_cache_changes_at_every_confirmed_rate(
             assert fresh.fresh and fresh.pcm == expected
 
 
-def test_unsupported_speed_keeps_only_current_rate_results() -> None:
+def test_unsupported_speed_control_leaves_the_speed_list_unknown() -> None:
     backend = DetectionBackend()
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
@@ -125,88 +135,21 @@ def test_unsupported_speed_keeps_only_current_rate_results() -> None:
     result = detect(drive, token, clock=backend.clock)
 
     assert result.cache.rule is not None
-    assert result.cache.rule.tested_speeds == ()
-    assert "Speed control was unavailable" in result.cache.caching.reason
-    assert "Automatic and" not in result.cache.caching.reason
+    assert result.selectable_speeds is None
+    assert result.accurate_stream.outcome == Outcome.YES
 
 
-def test_failed_automatic_restore_cannot_label_numeric_cache_measurements(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_a_drive_that_does_not_report_its_speed_leaves_the_list_unknown() -> None:
     backend = RateBackend()
-    original = RateConnection.set_read_speed
-    automatic_requests = 0
-
-    def set_speed(
-        self: RateConnection, request: int | None, cancel: CancellationToken
-    ) -> None:
-        nonlocal automatic_requests
-        if request is None:
-            automatic_requests += 1
-            if automatic_requests == 2:
-                raise DeviceError(DeviceErrorCode.UNSUPPORTED, "Restore rejected")
-        original(self, request, cancel)
-
-    monkeypatch.setattr(RateConnection, "set_read_speed", set_speed)
+    backend.report_rate = False
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
 
-    with pytest.raises(InconclusiveDetection, match="restored after probing"):
-        detect(drive, token, clock=backend.clock, restore_speed=1408)
+    result = detect(drive, token, clock=backend.clock)
 
-    assert not backend.log
-    assert backend.rate == 1408
-    assert all(connection.closed for connection in backend.connections)
-
-
-def test_expensive_numeric_maximum_cannot_prevent_testing_recovery_rates(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    backend = RateBackend()
-    original_set_speed = RateConnection.set_read_speed
-    read_requests: list[int | None] = []
-
-    def set_speed(
-        self: RateConnection, request: int | None, cancel: CancellationToken
-    ) -> None:
-        original_set_speed(self, request, cancel)
-        # Same reported rate, different command behavior. Slow cache hits at the
-        # explicit maximum cannot be accepted using the Automatic measurement.
-        backend.slow_cache = request == 4224
-        backend.command_seconds = 3 if request == 4224 else 0
-
-    def record_audio_request() -> None:
-        request = backend.speed_requests[-1]
-        if not read_requests or read_requests[-1] != request:
-            read_requests.append(request)
-
-    monkeypatch.setattr(RateConnection, "set_read_speed", set_speed)
-    backend.after_read = record_audio_request
-    token = CancellationToken()
-    drive = HardwareService(backend).load(backend.info.identifier, token)
-
-    result = detect(drive, token, clock=backend.clock, restore_speed=1408)
-
-    assert result.cache.rule is not None, result.cache.caching.reason
-    assert result.cache.rule.tested_speeds == (None, 704, 1408)
-    assert "did not distinguish cached reads" in result.cache.caching.reason
-    assert [rate for rate in read_requests if rate is not None][:3] == [1408, 704, 4224]
-    assert backend.speed_requests[-1] == backend.rate == 1408
-    # The budget is checked between native commands, including one final 3 s read.
-    assert backend.elapsed < 604
-    assert all(connection.closed for connection in backend.connections)
-
-    configured = configure(drive, DriveRecord(result))
-    with configured.open(configured.layout.media_id, cancel=token) as session:
-        assert isinstance(session, SpeedSession)
-        before = len(backend.speed_requests)
-        with pytest.raises(DeviceError, match="not tested"):
-            session.set_read_speed(4224, token)
-        assert len(backend.speed_requests) == before
-        session.set_read_speed(1408, token)
-        assert session.read(
-            SectorAddress(1000), SectorCount(1), token, bypass_cache=True
-        ).fresh
+    assert result.cache.rule is not None
+    assert result.selectable_speeds is None
+    assert backend.speed_requests == [None, None]
 
 
 def test_cancellation_after_speed_command_restores_configured_request() -> None:
@@ -224,28 +167,8 @@ def test_cancellation_after_speed_command_restores_configured_request() -> None:
     assert all(connection.closed for connection in backend.connections)
 
 
-def test_unfinished_rate_validation_retains_only_previous_tested_speeds() -> None:
+def test_probing_that_runs_out_of_time_says_the_list_is_incomplete() -> None:
     backend = RateBackend()
-    token = CancellationToken()
-    drive = HardwareService(backend).load(backend.info.identifier, token)
-
-    def exhaust_time() -> None:
-        if backend.rate == 704 and backend.log:
-            backend.elapsed += 181
-
-    backend.after_speed = exhaust_time
-    result = detect(drive, token, clock=backend.clock)
-
-    assert result.c2_support.outcome == Outcome.YES
-    assert result.cache.caching.outcome == Outcome.YES
-    assert result.cache.rule is not None
-    assert result.cache.rule.tested_speeds == (None, 1408)
-    assert "budget" in result.cache.caching.reason
-    assert backend.speed_requests[-1] is None and backend.rate == 4224
-
-
-def test_partial_probing_never_authorizes_an_untested_speed() -> None:
-    backend = RateBackend(large_cache_at_low_rate=True)
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
 
@@ -254,32 +177,54 @@ def test_partial_probing_never_authorizes_an_untested_speed() -> None:
 
     backend.after_speed = delayed_command
     result = detect(drive, token, clock=backend.clock)
+
+    # Probing starts at the lowest rates and ran out of time before 4224.
+    assert result.selectable_speeds is not None
+    assert result.selectable_speeds.rates == (704, 1408)
+    assert "limit" in result.selectable_speeds.detail
     assert result.cache.rule is not None, result.cache.caching.reason
-    assert result.cache.rule.tested_speeds == (None, 1408, 4224)
-    configured = configure(drive, DriveRecord(result))
-    backend.after_speed = lambda: None
+
+
+def test_the_drives_selectable_speeds_are_saved_and_reported() -> None:
+    backend = RateBackend()
+    token = CancellationToken()
+    drive = HardwareService(backend).load(backend.info.identifier, token)
+
+    result = detect(drive, token, clock=backend.clock)
+
+    assert result.selectable_speeds == SelectableSpeeds(rates=(704, 1408, 4224))
+    record = DriveRecord(result)
+    assert decode(encode(record)) == record
+    measurements = detection_document(record)["measurements"]
+    assert isinstance(measurements, dict)
+    assert measurements["selectable_speeds"] == {
+        "rates": (704, 1408, 4224),
+        "detail": "",
+    }
+
+
+def test_reading_confirms_and_reports_the_drives_detected_speeds() -> None:
+    backend = RateBackend()
+    token = CancellationToken()
+    drive = HardwareService(backend).load(backend.info.identifier, token)
+    record = DriveRecord(detect(drive, token, clock=backend.clock))
+    configured = configure(drive, record)
+    before = len(backend.speed_requests)
 
     with configured.open(drive.layout.media_id, cancel=token) as session:
-        assert isinstance(session, SpeedSession)
-        before = len(backend.speed_requests)
-        with pytest.raises(DeviceError, match="not tested"):
-            session.set_read_speed(704, token)
-        assert len(backend.speed_requests) == before
-        assert session.read(
-            SectorAddress(100), SectorCount(1), token, bypass_cache=True
-        ).fresh
-        assert backend.speed_requests[-1] is None
-
         control = DriveControl(
             session, SpeedSettings(reduce_speed=True), lambda _: None
         )
         control.prepare(token)
-        assert control.report.available_rates == (1408, 4224)
-        assert set(backend.speed_requests[before:]) <= {None, 1408, 4224}
         assert control.restore()
 
+    # The detected rates are confirmed, not every multiple requested again.
+    assert control.report.selectable_rates == (704, 1408, 4224)
+    assert control.report.available_rates == (704, 1408, 4224)
+    assert set(backend.speed_requests[before:]) == {None, 704, 1408, 4224}
 
-def test_nominal_selection_uses_next_cache_tested_rate_and_restores_it() -> None:
+
+def test_a_nominal_selection_is_answered_by_the_drive_and_restored() -> None:
     backend = RateBackend()
     backend.supported_rates = (1765, 2823, 4234)
     backend.rate = 1765
@@ -296,191 +241,13 @@ def test_nominal_selection_uses_next_cache_tested_rate_and_restores_it() -> None
             lambda _: None,
         )
         control.prepare(token)
-        assert backend.speed_requests[0] == 2823
+        # The request is a minimum: this drive answers 12x with its 16x.
+        assert backend.speed_requests[0] == 2112
         assert control.report.changes[0].requested_kbps == 2112
         assert control.report.changes[0].reported_kbps == 2823
         assert control.report.available_rates == (1765, 2823)
         assert control.restore()
-        assert backend.speed_requests[-1] == 2823
+        assert backend.speed_requests[-1] == 2112
         assert session.read(
             SectorAddress(100), SectorCount(1), token, bypass_cache=True
         ).fresh
-
-
-def test_automatic_without_readback_does_not_authorize_numeric_requests() -> None:
-    backend = RateBackend()
-    backend.report_rate = False
-    token = CancellationToken()
-    drive = HardwareService(backend).load(backend.info.identifier, token)
-    result = detect(drive, token, clock=backend.clock)
-    assert result.cache.rule is not None
-    assert result.cache.rule.tested_speeds == (None,)
-    configured = configure(drive, DriveRecord(result))
-
-    with configured.open(drive.layout.media_id, cancel=token) as session:
-        assert isinstance(session, SpeedSession)
-        with pytest.raises(DeviceError, match="not tested"):
-            session.set_read_speed(1408, token)
-        assert session.read(
-            SectorAddress(100), SectorCount(1), token, bypass_cache=True
-        ).fresh
-        assert backend.speed_requests[-1] is None
-
-
-def test_previously_unsupported_speed_cannot_change_unchanged_mode_rule() -> None:
-    backend = RateBackend()
-    backend.reject_speed = True
-    token = CancellationToken()
-    drive = HardwareService(backend).load(backend.info.identifier, token)
-    result = detect(drive, token, clock=backend.clock)
-    assert result.cache.rule is not None
-    assert result.cache.rule.tested_speeds == ()
-    configured = configure(drive, DriveRecord(result))
-
-    with configured.open(drive.layout.media_id, cancel=token) as session:
-        assert isinstance(session, SpeedSession)
-        control = DriveControl(session, SpeedSettings(), lambda _: None)
-        control.prepare(token)
-        assert session.read(
-            SectorAddress(100), SectorCount(1), token, bypass_cache=True
-        ).fresh
-        backend.reject_speed = False
-        with pytest.raises(DeviceError, match="only the unchanged"):
-            session.set_read_speed(None, token)
-        with pytest.raises(DeviceError, match="must be selected"):
-            session.read(SectorAddress(100), SectorCount(1), token, bypass_cache=True)
-
-
-def test_cancelled_speed_change_is_reselected_before_another_fresh_read() -> None:
-    backend = RateBackend()
-    token = CancellationToken()
-    drive = HardwareService(backend).load(backend.info.identifier, token)
-    result = detect(drive, token, clock=backend.clock)
-    configured = configure(drive, DriveRecord(result))
-
-    with configured.open(drive.layout.media_id, cancel=token) as session:
-        assert isinstance(session, SpeedSession)
-        session.set_read_speed(None, token)
-        backend.after_speed = token.cancel
-        with pytest.raises(JobCancelled):
-            session.set_read_speed(704, token)
-        assert backend.rate == 704
-        backend.after_speed = lambda: None
-        fresh = session.read(
-            SectorAddress(100), SectorCount(1), CancellationToken(), bypass_cache=True
-        )
-        assert fresh.fresh
-        assert backend.speed_requests[-1] is None and backend.rate == 4224
-
-
-def test_gap_analysis_prepares_tested_automatic_without_an_extraction_controller() -> (
-    None
-):
-    from openaudiocopy.core.analysis.gaps import GapStatus, analyze_gaps
-    from openaudiocopy.core.models.disc import TrackIndex
-    from openaudiocopy.core.models.recovery import SecureSettings
-    from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
-
-    from ..fakes import full_toc, msf
-
-    backend = RateBackend()
-    toc = bytearray(full_toc(((1, 100, False),)))
-    toc[34:37] = msf(4096)
-    backend.snapshot = replace(backend.snapshot, toc=bytes(toc))
-    token = CancellationToken()
-    drive = HardwareService(backend).load(backend.info.identifier, token)
-    track = replace(
-        drive.layout.tracks[0],
-        indices=(TrackIndex(0, SectorAddress(98)),),
-        pregap_known=True,
-    )
-    drive = drive.with_layout(replace(drive.layout, tracks=(track,)))
-    drive = drive.with_cache_rule(
-        CacheRule(
-            CacheMethod.DISPLACE,
-            SectorCount(128),
-            SectorCount(32),
-            tested_speeds=(None,),
-        )
-    )
-    with drive.open(drive.layout.media_id, cancel=token) as session:
-        results = analyze_gaps(
-            session, drive.info, token, secure=SecureSettings(bypass_cache=True)
-        )
-
-    assert backend.speed_requests == [None]
-    assert results[0].status == GapStatus.SOUND, results[0].reason
-    assert results[0].measurement is not None
-    assert results[0].measurement.observed_frames == 2 * 588
-
-
-@pytest.mark.parametrize("larger_window_works", [False, True])
-def test_failed_expansion_keeps_only_the_exact_previously_checked_rule(
-    monkeypatch: pytest.MonkeyPatch, larger_window_works: bool
-) -> None:
-    from openaudiocopy.devices.hardware.capabilities import CacheRule
-    from openaudiocopy.devices.hardware.detection import speeds
-    from openaudiocopy.devices.hardware.detection.io import Samples
-
-    backend = RateBackend(large_cache_at_low_rate=True)
-    token = CancellationToken()
-    drive = HardwareService(backend).load(backend.info.identifier, token)
-    validate = speeds.validate_cache_rule
-    checked: list[tuple[int, int]] = []
-
-    def reject_changed_window(
-        samples: Samples, rule: CacheRule, *, c2: bool = False
-    ) -> int | None:
-        checked.append((backend.rate, rule.eviction_sectors))
-        # Moving a displacement window may invalidate its earlier successful
-        # placement. The larger window must earn its own full set of checks.
-        if (
-            backend.speed_requests[-1] is None
-            and rule.eviction_sectors >= 128
-            and (not larger_window_works or rule.eviction_sectors == 128)
-        ):
-            return None
-        return validate(samples, rule, c2=c2)
-
-    monkeypatch.setattr(speeds, "validate_cache_rule", reject_changed_window)
-    result = detect(drive, token, clock=backend.clock)
-    assert result.cache.rule is not None, result.cache.caching.reason
-    if larger_window_works:
-        assert result.cache.rule.eviction_sectors == 256
-        assert result.cache.rule.tested_speeds == (None, 704, 1408, 4224)
-        assert {(704, 256), (1408, 256), (4224, 256)} <= set(checked)
-    else:
-        assert result.cache.rule.eviction_sectors == 32
-        assert result.cache.rule.tested_speeds == (None, 1408)
-        assert "did not pass" in result.cache.caching.reason
-    assert backend.speed_requests[-1] is None
-
-
-@pytest.mark.parametrize("restore_fails", [False, True])
-def test_current_mode_rule_is_withheld_if_cleanup_can_change_the_speed(
-    monkeypatch: pytest.MonkeyPatch, restore_fails: bool
-) -> None:
-    backend = RateBackend()
-    backend.rate = 704
-    original = RateConnection.set_read_speed
-    requests = []
-
-    def set_speed(
-        self: RateConnection, request: int | None, cancel: CancellationToken
-    ) -> None:
-        requests.append(request)
-        if len(requests) == 1:
-            raise DeviceError(DeviceErrorCode.READ_FAILED, "Command outcome unknown")
-        original(self, request, cancel)
-        if restore_fails:
-            raise DeviceError(DeviceErrorCode.TIMEOUT, "No completion response")
-
-    monkeypatch.setattr(RateConnection, "set_read_speed", set_speed)
-    token = CancellationToken()
-    drive = HardwareService(backend).load(backend.info.identifier, token)
-    result = detect(drive, token, clock=backend.clock)
-
-    assert requests == [None, None]
-    assert result.cache.rule is None
-    assert result.c2_cache.rule is None
-    assert not configure(drive, DriveRecord(result)).info.supports_fresh_reads

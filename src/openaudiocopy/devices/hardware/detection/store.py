@@ -17,16 +17,18 @@ from ..capabilities import CacheMethod, CacheRule, HardwareIdentity
 from .model import (
     CacheChoice,
     CacheDetection,
+    CacheTiming,
     Choice,
     DriveDetection,
     DriveOptions,
     DriveRecord,
     Finding,
     Outcome,
-    ReadFormatTimings,
+    SelectableSpeeds,
 )
 
-MAX_BYTES = 65536
+# A full set of cache timings needs about 350 kB; a usual run needs far less.
+MAX_BYTES = 1024 * 1024
 logger = logging.getLogger(__name__)
 
 
@@ -49,33 +51,28 @@ def encode(record: DriveRecord) -> bytes:
         ("cache", result.cache.caching),
         ("accurate_stream", result.accurate_stream),
         ("c2_support", result.c2_support),
-        ("c2_reliable", result.c2_reliable),
-        ("c2_cache", result.c2_cache.caching),
     ):
         parser[name] = {
             "outcome": finding.outcome.value,
             "reason": json.dumps(finding.reason),
             "observations": str(finding.observations),
         }
-    for name, cache in (
-        ("cache.rule", result.cache),
-        ("c2_cache.rule", result.c2_cache),
-    ):
-        if cache.rule is not None:
-            if cache.rule.tested_speeds is None:
-                raise ValueError("Detected cache settings require tested read speeds")
-            parser[name] = {
-                "method": cache.rule.method.value,
-                "eviction_sectors": str(cache.rule.eviction_sectors),
-                "read_ahead_sectors": str(cache.rule.read_ahead_sectors),
-                "max_read_sectors": str(cache.rule.max_read_sectors),
-                "tested_speeds": json.dumps(cache.rule.tested_speeds),
-            }
+    parser["cache.timings"] = {
+        "data": RecordCodec(CacheTiming).encode(result.cache.timings),
+    }
+    rule = result.cache.rule
+    if rule is not None:
+        parser["cache.rule"] = {
+            "method": rule.method.value,
+            "eviction_sectors": str(rule.eviction_sectors),
+            "read_ahead_sectors": str(rule.read_ahead_sectors),
+            "max_read_sectors": str(rule.max_read_sectors),
+        }
     parser["settings"] = {
         key: str(value) for key, value in asdict(record.options).items()
     }
-    parser["read_timings"] = {
-        "data": RecordCodec(ReadFormatTimings).encode(result.read_timings),
+    parser["selectable_speeds"] = {
+        "data": RecordCodec(SelectableSpeeds).encode(result.selectable_speeds),
     }
     text = io.StringIO()
     parser.write(text)
@@ -99,15 +96,14 @@ def decode(data: bytes) -> DriveRecord:
             "cache",
             "accurate_stream",
             "c2_support",
-            "c2_reliable",
-            "c2_cache",
+            "cache.timings",
             "settings",
-            "read_timings",
+            "selectable_speeds",
         }
         if (
             parser.defaults()
             or not required <= set(parser.sections())
-            or set(parser.sections()) - required - {"cache.rule", "c2_cache.rule"}
+            or set(parser.sections()) - required - {"cache.rule"}
         ):
             raise ValueError("Invalid drive settings sections")
 
@@ -123,15 +119,12 @@ def decode(data: bytes) -> DriveRecord:
                 raise ValueError("Expected a text field")
             return result
 
-        identity = section(
-            "identity", ("device_id", "model", "firmware", "transport", "environment")
-        )
+        identity = section("identity", ("model", "firmware", "transport", "connection"))
         key = HardwareIdentity(
-            device_id=text(identity["device_id"]),
             model=text(identity["model"]),
             firmware=text(identity["firmware"]),
             transport=text(identity["transport"]),
-            environment=text(identity["environment"]),
+            connection=text(identity["connection"]),
         )
         header = section("detection", ("version", "completed_at", "media_fingerprint"))
 
@@ -143,47 +136,43 @@ def decode(data: bytes) -> DriveRecord:
                 int(value["observations"]),
             )
 
-        def cache(name: str) -> CacheDetection:
-            rule = None
-            if name + ".rule" in parser:
-                value = section(
-                    name + ".rule",
-                    (
-                        "method",
-                        "eviction_sectors",
-                        "read_ahead_sectors",
-                        "max_read_sectors",
-                        "tested_speeds",
-                    ),
-                )
-                speeds = json.loads(value["tested_speeds"])
-                if not isinstance(speeds, list):
-                    raise ValueError("Expected cache-tested speed requests")
-                rule = CacheRule(
-                    method=CacheMethod(value["method"]),
-                    eviction_sectors=SectorCount(int(value["eviction_sectors"])),
-                    read_ahead_sectors=SectorCount(int(value["read_ahead_sectors"])),
-                    max_read_sectors=SectorCount(int(value["max_read_sectors"])),
-                    tested_speeds=tuple(speeds),
-                )
-            return CacheDetection(finding(name), rule)
-
-        timing_text = section("read_timings", ("data",))["data"]
-        timings = None
-        if timing_text != "null":
-            timings = RecordCodec(ReadFormatTimings).decode(
-                timing_text, ReadFormatTimings
+        rule = None
+        if "cache.rule" in parser:
+            value = section(
+                "cache.rule",
+                (
+                    "method",
+                    "eviction_sectors",
+                    "read_ahead_sectors",
+                    "max_read_sectors",
+                ),
             )
+            rule = CacheRule(
+                method=CacheMethod(value["method"]),
+                eviction_sectors=SectorCount(int(value["eviction_sectors"])),
+                read_ahead_sectors=SectorCount(int(value["read_ahead_sectors"])),
+                max_read_sectors=SectorCount(int(value["max_read_sectors"])),
+            )
+        cache_timings = RecordCodec(CacheTiming).decode(
+            section("cache.timings", ("data",))["data"], tuple
+        )
+        cache = CacheDetection(finding("cache"), rule, timings=cache_timings)
+
+        speed_text = section("selectable_speeds", ("data",))["data"]
+        selectable = None
+        if speed_text != "null":
+            selectable = RecordCodec(SelectableSpeeds).decode(
+                speed_text, SelectableSpeeds
+            )
+
         result = DriveDetection(
             identity=key,
             completed_at=header["completed_at"],
             media_fingerprint=header["media_fingerprint"],
-            cache=cache("cache"),
+            cache=cache,
             accurate_stream=finding("accurate_stream"),
             c2_support=finding("c2_support"),
-            c2_reliable=finding("c2_reliable"),
-            c2_cache=cache("c2_cache"),
-            read_timings=timings,
+            selectable_speeds=selectable,
             version=int(header["version"]),
         )
         settings = section(
@@ -193,7 +182,7 @@ def decode(data: bytes) -> DriveRecord:
                 "eviction_sectors",
                 "read_ahead_sectors",
                 "accurate_stream",
-                "c2",
+                "use_c2",
             ),
         )
         options = DriveOptions(
@@ -201,7 +190,7 @@ def decode(data: bytes) -> DriveRecord:
             eviction_sectors=int(settings["eviction_sectors"]),
             read_ahead_sectors=int(settings["read_ahead_sectors"]),
             accurate_stream=Choice(settings["accurate_stream"]),
-            c2=Choice(settings["c2"]),
+            use_c2={"True": True, "False": False}[settings["use_c2"]],
         )
         return DriveRecord(result, options)
     except (configparser.Error, KeyError, UnicodeError, TypeError) as error:
@@ -240,6 +229,13 @@ class CapabilityStore:
             return None
 
         return record
+
+    def prepare(self, record: DriveRecord) -> tuple[Path, bytes]:
+        """The file that holds this record, for saving it with other settings."""
+        data = encode(record)
+        identity = record.detection.identity
+        assert identity is not None
+        return self.path(identity), data
 
     def save(self, record: DriveRecord) -> None:
         data = encode(record)

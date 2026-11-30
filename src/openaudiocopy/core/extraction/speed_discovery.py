@@ -7,8 +7,9 @@ from dataclasses import dataclass
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.drive_speed import CD_RATE_KBPS, validate_rate
 
-MAX_PROBES = 16
-PROBE_SECONDS = 8.0
+# A 72x drive needs 72 requests and one confirmation for each of its rates.
+MAX_PROBES = 96
+PROBE_SECONDS = 15.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,15 +19,16 @@ class SpeedChoices:
 
 
 def probe_requests(ceiling: int) -> tuple[int, ...]:
-    """Nominal candidates, never claims that these values are supported."""
+    """Every whole multiple of the CD rate up to the ceiling, lowest first.
+
+    A drive answers a rate it does not have with a neighbouring one. Requests
+    one multiple apart therefore reach each of its rates, whichever way it
+    rounds. The lowest come first, so that the rates recovery slows down to
+    are known when a limit ends the probing. These are requests, never claims
+    that the values are supported.
+    """
     validate_rate(ceiling)
-    step = CD_RATE_KBPS if ceiling <= 6 * CD_RATE_KBPS else 2 * CD_RATE_KBPS
-    values = {ceiling, ceiling - step}
-    values.update(ceiling // divisor for divisor in (2, 4, 8))
-    values.update(multiplier * CD_RATE_KBPS for multiplier in (1, 2, 4, 8))
-    return tuple(
-        sorted((rate for rate in values if 1 <= rate <= ceiling), reverse=True)
-    )
+    return (*range(CD_RATE_KBPS, ceiling, CD_RATE_KBPS), ceiling)
 
 
 def discover_speeds(

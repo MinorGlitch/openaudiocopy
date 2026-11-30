@@ -8,7 +8,12 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.layout.edges import edge_regions
 from openaudiocopy.core.layout.subchannel import QPosition, decode_position
-from openaudiocopy.core.models.disc import DriveInfo, TrackIndex, TrackKind
+from openaudiocopy.core.models.disc import (
+    DiscTrack,
+    DriveInfo,
+    TrackIndex,
+    TrackKind,
+)
 from openaudiocopy.core.models.drive_speed import (
     CD_RATE_KBPS,
     DriveSpeed,
@@ -29,12 +34,37 @@ from openaudiocopy.devices.hardware.interfaces import (
     MediaSnapshot,
 )
 
-from .anchor_fault import anchor_window_fault
 from .audio import AlbumPcm
 from .catalog import Album, Scenario
-from .disc_format import full_toc, subchannel
+from .disc_format import (
+    catalog_subchannel,
+    frames_without_position,
+    full_toc,
+    subchannel,
+)
 from .disc_metadata import cd_text, identifier
+from .sector_damage import (
+    LOST_POSITION_FRAMES,
+    NO_C2_POINTERS,
+    SKIPPED_TURN_FRAMES,
+    damaged_sectors,
+    lost_position_sector,
+    read_damaged_sector,
+    scratch_pointers,
+    scratched_sector,
+    skips_turn,
+)
 from .timing import ReadTiming
+
+# Subchannel sectors the simulated drive buffers in the stale-position condition.
+STALE_BUFFER_SECTORS = 400
+
+
+# The rates the virtual drive can be set to. Other scenarios round another
+# way or ignore requests.
+SELECTABLE_KBPS = tuple(
+    CD_RATE_KBPS * multiple for multiple in (1, 2, 4, 6, 8, 12, 16, 24, 32, 40, 48)
+)
 
 
 class DemoBackend:
@@ -80,11 +110,10 @@ class DemoBackend:
             )
         self.scenario = scenario
         self.subchannel_reads: dict[int, int] = {}
+        self.stale_displacement = 0
         self.fast = fast
-        cached = scenario in (Scenario.CACHED, Scenario.SLOW_C2, Scenario.SLOW_REGION)
+        cached = scenario in (Scenario.CACHED, Scenario.SLOW_REGION)
         variant = "cached" if cached else "direct"
-        if scenario == Scenario.SLOW_C2:
-            variant = "slow-c2"
         if scenario.read_correction:
             variant = scenario.name.lower()
         self.info = DriveInfo(
@@ -105,11 +134,10 @@ class DemoBackend:
             use_c2=True,
         )
         self.hardware_identity = HardwareIdentity(
-            device_id=self.info.identifier,
             model="OpenAudioCopy Virtual CD",
             firmware="1",
             transport="simulated",
-            environment="portable virtual drive",
+            connection="virtual",
         )
         self.source = AlbumPcm(
             self.layout,
@@ -129,7 +157,6 @@ class DemoBackend:
         self.tray_open = False
         self.tray_locks = 0
         self.tray_commands: list[str] = []
-        self.recovery_reads: dict[int, int] = {}
         self.tray_error: DeviceErrorCode | None = None
         if scenario == Scenario.TRAY_BUSY:
             self.tray_error = DeviceErrorCode.BUSY
@@ -139,8 +166,13 @@ class DemoBackend:
         self.speed_kbps = 24 * CD_RATE_KBPS
         self.speed_requests: list[int | None] = []
         self.timing = ReadTiming()
-        speed_tracks = self.layout.tracks[:1]
-        if scenario == Scenario.SPEED_RECURRING:
+        self.damaged_sectors = damaged_sectors(scenario, self.layout)
+
+        # Sectors that cannot be read above 8x in the speed scenarios.
+        speed_tracks: tuple[DiscTrack, ...] = ()
+        if scenario in (Scenario.SPEED_RECOVERY, Scenario.SPEED_ROUNDED):
+            speed_tracks = self.layout.tracks[:1]
+        elif scenario == Scenario.SPEED_RECURRING:
             speed_tracks = self.layout.tracks
         self.speed_faults = frozenset(
             track.start + 90
@@ -177,7 +209,6 @@ class DemoBackend:
             raise ValueError("Unknown virtual drive action")
         self.snapshot = replace(self.snapshot, generation=str(uuid4()))
         self.cache.clear()
-        self.recovery_reads.clear()
         self.timing = ReadTiming()
 
     def set_tray(
@@ -213,8 +244,8 @@ class DemoConnection:
         self.backend = backend
         self.info = backend.info
         self.closed = False
+        # How often this connection has read each damaged sector.
         self.attempts: dict[int, int] = {}
-        self.anchor_reads: dict[int, int] = {}
         self.reads = 0
         self._tray_locked = False
 
@@ -277,8 +308,12 @@ class DemoConnection:
                 for rate in (1, 2, 4, 8, 16, 24, 32, 48)
                 if CD_RATE_KBPS * rate <= max(CD_RATE_KBPS, kbps)
             )
-        elif self.backend.scenario != Scenario.SPEED_IGNORED:
-            self.backend.speed_kbps = min(48 * CD_RATE_KBPS, max(CD_RATE_KBPS, kbps))
+        else:
+            # A request is a minimum: the drive takes its next rate at or above.
+            self.backend.speed_kbps = next(
+                (rate for rate in SELECTABLE_KBPS if rate >= kbps),
+                SELECTABLE_KBPS[-1],
+            )
         # Setting speed does not evict the simulated cache.
 
     def read_cd_text(self, cancel: CancellationToken) -> bytes:
@@ -354,11 +389,7 @@ class DemoConnection:
         if self.backend.scenario == Scenario.HTOA_UNREADABLE and start < 0:
             raise DeviceError(DeviceErrorCode.READ_FAILED, "Hidden audio is unreadable")
 
-        cached = self.backend.scenario in (
-            Scenario.CACHED,
-            Scenario.SLOW_C2,
-            Scenario.SLOW_REGION,
-        )
+        cached = self.backend.scenario in (Scenario.CACHED, Scenario.SLOW_REGION)
         hit = (
             cached
             and not bypass_cache
@@ -377,14 +408,6 @@ class DemoConnection:
             cached=fully_cached,
             fast=self.backend.fast,
         )
-        if (
-            c2
-            and self.backend.scenario == Scenario.SLOW_C2
-            and not self.backend.fast
-            and not fully_cached
-        ):
-            # Model a slower command format, independently of PCM or C2 flags.
-            cancel.wait(0.03 + count / (75 * 4))
         if self.backend.scenario == Scenario.SLOW_REGION and not fully_cached:
             slow_start = self.backend.layout.tracks[0].start + 90
             if start < slow_start + 64 and slow_start < start + count:
@@ -392,30 +415,41 @@ class DemoConnection:
                 cancel.wait(0.001 if self.backend.fast else 0.25)
         self.media(cancel)
         source = None
+        skipped_from = None
         if not cached:
-            fault = None
-            if self.backend.scenario == Scenario.WRONG_ANCHOR:
-                fault = anchor_window_fault(
-                    self.anchor_reads, start, self.backend.layout.tracks[0].start
-                )
-            shift = fault.shift_frames if fault is not None else 0
+            shift = 0
+            if (
+                self.backend.scenario == Scenario.LOST_POSITION
+                and start <= lost_position_sector(layout) < start + count
+            ):
+                # The whole transfer is displaced, as after a seek that settled
+                # on the wrong place. Its sectors still agree with each other.
+                shift = LOST_POSITION_FRAMES
             source = self.backend.source.read(
                 SampleFramePosition(
                     start * 588 - self.backend.scenario.read_correction + shift
                 ),
                 SampleFrameCount(count * 588),
             )
-            if fault is not None and fault.corrupt_frames:
-                data = bytearray(source)
-                for frame in fault.corrupt_frames:
-                    offset = (frame - start * 588) * 4
-                    if 0 <= offset < len(data):
-                        data[offset] ^= 1
-                source = bytes(data)
+            if self._skips_turn(start, count):
+                # The pickup lands on the preceding turn at the scratch and
+                # reads on from there.
+                skipped_from = scratched_sector(layout)
+                source = source[: (skipped_from - start) * 2352] + (
+                    self.backend.source.read(
+                        SampleFramePosition(
+                            skipped_from * 588
+                            - self.backend.scenario.read_correction
+                            - SKIPPED_TURN_FRAMES
+                        ),
+                        SampleFrameCount((start + count - skipped_from) * 588),
+                    )
+                )
+
         blocks = []
         for sector in range(start, start + count):
             cancel.check()
-            pointers = bytes(294)
+            pointers = NO_C2_POINTERS
             if cached and not bypass_cache and sector in self.backend.cache:
                 pcm = self.backend.cache[sector]
             else:
@@ -429,12 +463,26 @@ class DemoConnection:
                     if error.code == DeviceErrorCode.READ_FAILED:
                         self.backend.timing.read_error(cancel, fast=self.backend.fast)
                     raise
+                if sector == skipped_from:
+                    pointers = scratch_pointers()
                 if cached:
                     self.backend.cache[sector] = pcm
                     while len(self.backend.cache) > 16:
                         self.backend.cache.popitem(last=False)
             blocks.append(pcm + pointers if c2 else pcm)
         return AudioTransfer(b"".join(blocks), c2_pointers=c2, fresh=not hit)
+
+    def _skips_turn(self, start: SectorAddress, count: SectorCount) -> bool:
+        if self.backend.scenario != Scenario.SKIPPED_TURN:
+            return False
+
+        scratch = scratched_sector(self.backend.layout)
+        if not start <= scratch < start + count:
+            return False
+
+        attempt = self.attempts.get(scratch, 0) + 1
+        self.attempts[scratch] = attempt
+        return skips_turn(attempt)
 
     def _sector(self, sector: int, pcm: bytes | None = None) -> tuple[bytes, bytes]:
         if pcm is None:
@@ -444,146 +492,19 @@ class DemoConnection:
                 ),
                 SampleFrameCount(588),
             )
-        scenario = self.backend.scenario
-        if scenario == Scenario.BIT_RECOVERY:
-            if sector == self.backend.layout.tracks[0].start + 20:
-                attempt = self.attempts.get(sector, 0) + 1
-                self.attempts[sector] = attempt
-                # Every response is wrong at this word, but different bits
-                # are damaged. Only the frozen independent reference can
-                # authorize the synthesized candidate as recovered audio.
-                data = bytearray(pcm)
-                data[400] ^= 1 << ((attempt - 1) % 8)
-                return bytes(data), bytes(294)
-            return pcm, bytes(294)
-        if scenario == Scenario.CORRELATED_ORDERING:
-            if sector == self.backend.layout.tracks[0].start + 20:
-                attempt = self.attempts.get(sector, 0) + 1
-                self.attempts[sector] = attempt
-                if attempt % 3 == 2:
-                    return pcm, bytes(294)
-                # A repeated omission and compensating repetition preserve the
-                # packet length while changing word order inside the sector.
-                data = bytearray(pcm)
-                data[440:536] = data[442:536] + data[534:536]
-                return bytes(data), bytes(294)
-            return pcm, bytes(294)
-        if scenario == Scenario.DENSE_CONFLICTS:
-            if sector == self.backend.layout.tracks[0].start + 20:
-                attempt = self.attempts.get(sector, 0) + 1
-                self.attempts[sector] = attempt
-                if attempt % 3 == 2:
-                    return pcm, bytes(294)
-                data = bytearray(pcm)
-                # Three-word exact islands separate repeated substitutions.
-                # All expected PCM and verification records stay independent.
-                for word in range(101, 801, 4):
-                    data[word * 2] ^= 0x55
-                return bytes(data), bytes(294)
-            return pcm, bytes(294)
-        if scenario in (Scenario.CORRELATED_REPAIR, Scenario.MIXED_CONFLICTS_REPAIR):
-            distance = sector - self.backend.layout.tracks[0].start
-            if scenario == Scenario.MIXED_CONFLICTS_REPAIR and distance in (20, 30):
-                attempt = self.attempts.get(sector, 0) + 1
-                self.attempts[sector] = attempt
-                if attempt % 3 != 2:
-                    return pcm, bytes(294)
-                data = bytearray(pcm)
-                data[200:296] = data[202:296] + data[294:296]
-                return bytes(data), bytes(294)
-            first_error = 100 if scenario == Scenario.MIXED_CONFLICTS_REPAIR else 20
-            if first_error <= distance <= first_error + 80 and distance % 10 == 0:
-                attempt = self.attempts.get(sector, 0) + 1
-                self.attempts[sector] = attempt
-                # Nine errors occupy one CTDB word column. Only two locations
-                # disagree between reads; the remaining seven are unanimous.
-                # Expected service responses remain the frozen clean album.
-                if distance <= first_error + 10 and attempt % 3 == 2:
-                    return pcm, bytes(294)
-                data = bytearray(pcm)
-                data[400] ^= 0x55
-                return bytes(data), bytes(294)
-            return pcm, bytes(294)
-        if scenario == Scenario.DENSE_ERRORS:
-            first = self.backend.layout.tracks[0].start
-            if first + 16 <= sector < first + 48:
-                attempt = self.attempts.get(sector, 0) + 1
-                self.attempts[sector] = attempt
-                # Different acquisitions damage different original words. No
-                # individual packet is intact, but the clean samples agree.
-                data = bytearray(pcm)
-                word = 100 + (attempt % 4) * 3
-                data[word * 2] ^= 0x55
-                return bytes(data), bytes(294)
-            return pcm, bytes(294)
-        if scenario in (
-            Scenario.SPEED_RECOVERY,
-            Scenario.SPEED_RECURRING,
-            Scenario.SPEED_ROUNDED,
-        ):
-            if (
-                sector in self.backend.speed_faults
-                and self.backend.speed_kbps > 8 * CD_RATE_KBPS
-            ):
-                raise DeviceError(
-                    DeviceErrorCode.READ_FAILED, "Virtual read failed at this speed"
-                )
-            return pcm, bytes(294)
 
-        first = self.backend.layout.tracks[0]
-        target = first.start + 90
-        if scenario in (Scenario.GAP_RECOVERABLE, Scenario.GAP_UNREADABLE):
-            target = first.pregap_start + 90
-        if sector != target:
-            return pcm, bytes(294)
-        self.attempts[sector] = self.attempts.get(sector, 0) + 1
-        if scenario in (
-            Scenario.RETRY_REQUIRED,
-            Scenario.REVISIT,
-            Scenario.DATABASE_CONFIRM,
-            Scenario.DATABASE_REPAIR,
-        ):
-            attempt = self.backend.recovery_reads.get(sector, 0) + 1
-            self.backend.recovery_reads[sector] = attempt
-            damaged_reads = 24 if scenario == Scenario.REVISIT else 32
-            changed = scenario == Scenario.DATABASE_REPAIR or (
-                scenario in (Scenario.RETRY_REQUIRED, Scenario.REVISIT)
-                and attempt <= damaged_reads
-                and attempt % 2
+        too_fast = self.backend.speed_kbps > 8 * CD_RATE_KBPS
+        if sector in self.backend.speed_faults and too_fast:
+            raise DeviceError(
+                DeviceErrorCode.READ_FAILED, "Virtual read failed at this speed"
             )
-            data = bytearray(pcm)
-            if changed:
-                data[400] ^= 0x55
-            flags = bytearray(294)
-            if scenario in (Scenario.DATABASE_CONFIRM, Scenario.DATABASE_REPAIR) or (
-                scenario in (Scenario.RETRY_REQUIRED, Scenario.REVISIT)
-                and attempt <= damaged_reads
-            ):
-                flags[400 // 8] = 0x80 >> (400 % 8)
-            return bytes(data), bytes(flags)
-        if scenario in (Scenario.UNREADABLE, Scenario.GAP_UNREADABLE):
-            raise DeviceError(DeviceErrorCode.READ_FAILED, "Unreadable virtual sector")
-        corrupt = (
-            scenario == Scenario.DAMAGED
-            or (
-                scenario in (Scenario.RECOVERABLE, Scenario.GAP_RECOVERABLE)
-                and self.attempts[sector] == 1
-            )
-            or (scenario == Scenario.REPEATED_ERRORS and self.attempts[sector] <= 2)
-            or (
-                scenario == Scenario.CORRELATED_ERRORS
-                and self.attempts[sector] % 3 != 2
-            )
-        )
-        if not corrupt:
-            return pcm, bytes(294)
 
-        data = bytearray(pcm)
-        data[400] ^= 0x55
-        flags = bytearray(294)
-        if scenario in (Scenario.RECOVERABLE, Scenario.GAP_RECOVERABLE):
-            flags[400 // 8] = 0x80 >> (400 % 8)
-        return bytes(data), bytes(flags)
+        if sector not in self.backend.damaged_sectors:
+            return pcm, NO_C2_POINTERS
+
+        attempt = self.attempts.get(sector, 0) + 1
+        self.attempts[sector] = attempt
+        return read_damaged_sector(self.backend.scenario, pcm, attempt)
 
     def read_subchannel(
         self,
@@ -611,16 +532,35 @@ class DemoConnection:
                         changed = bytearray(packet)
                         changed[79] ^= 0x40  # Q absolute-frame bit; CRC unchanged.
                         packet = bytes(changed)
-                    elif (
-                        len(tracks) >= 3
-                        and sector == tracks[-1].pregap_start - 2
-                        and visits == 1
+                    elif len(tracks) >= 3 and self._stale_position(
+                        sector, tracks[-1].pregap_start - 2
                     ):
                         packet = subchannel(self.backend.subchannel_layout, sector - 8)
+                elif (
+                    self.backend.scenario == Scenario.GAP_NO_POSITION
+                    and sector
+                    in frames_without_position(self.backend.subchannel_layout)
+                ):
+                    packet = catalog_subchannel(sector)
                 result.extend(packet)
         except ValueError as error:
             raise DeviceError(DeviceErrorCode.OUT_OF_RANGE, str(error)) from error
         return bytes(result)
+
+    def _stale_position(self, sector: int, stale: int) -> bool:
+        """Report an earlier sector's Q for one sector until the drive reads elsewhere.
+
+        A drive that settled in the wrong place after a seek answers repeats
+        of the request from its buffer. Only reading other sectors, more than
+        the buffer holds, makes it read the place again.
+        """
+        if not self.backend.subchannel_reads.get(stale):
+            return False
+        if sector != stale:
+            if abs(sector - stale) > STALE_BUFFER_SECTORS:
+                self.backend.stale_displacement += 1
+            return False
+        return self.backend.stale_displacement < STALE_BUFFER_SECTORS
 
     def close(self) -> None:
         if self._tray_locked:

@@ -87,7 +87,7 @@ IMPLEMENTED_SETTINGS = frozenset(
         "drive/offset/combined_samples",
         "drive/offset/accuraterip",
         "drive/offset/overread",
-        "drive/offset/speed",
+        "drive/offset/speed_kbps",
         "drive/offset/reduce_speed",
         "drive/read/spin_up",
         "general/show_status",

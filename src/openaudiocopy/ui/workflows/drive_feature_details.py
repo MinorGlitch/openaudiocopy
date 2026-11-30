@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -19,9 +20,11 @@ from openaudiocopy.devices.hardware.detection.model import (
     Choice,
     DriveOptions,
     DriveRecord,
+    Outcome,
 )
 from openaudiocopy.devices.hardware.detection.strategy import select_strategy
 from openaudiocopy.devices.hardware.drive import HardwareDrive
+from openaudiocopy.ui.drive_speeds import speed_label, speed_multiple
 
 
 class DriveFeatureDetailsDialog(QDialog):
@@ -50,7 +53,18 @@ class DriveFeatureDetailsDialog(QDialog):
         self.ahead = QSpinBox()
         self.ahead.setRange(0, 8192)
         self.stream = self._choice()
-        self.c2 = self._choice()
+        # The user's choice, as in EAC. Detection shows only that the drive
+        # returns the pointers, so it is offered where they arrive.
+        self.c2 = QCheckBox("Use C2 error information")
+        c2_returned = record.detection.c2_support.outcome == Outcome.YES or (
+            drive.declared_features is not None and drive.declared_features.use_c2
+        )
+        self.c2.setEnabled(c2_returned)
+        self.c2.setToolTip(
+            "One read without C2 errors delivers a block; without this, two "
+            "matching reads do. Faster, but a drive that misses errors then "
+            "delivers them unnoticed."
+        )
         self.assumptions = QLabel()
         self.assumptions.setWordWrap(True)
         options = record.options
@@ -58,14 +72,14 @@ class DriveFeatureDetailsDialog(QDialog):
         self.eviction.setValue(options.eviction_sectors)
         self.ahead.setValue(options.read_ahead_sectors)
         self.stream.setCurrentIndex(self.stream.findData(options.accurate_stream.value))
-        self.c2.setCurrentIndex(self.c2.findData(options.c2.value))
+        self.c2.setChecked(options.use_c2 and c2_returned)
 
         form = QFormLayout()
         form.addRow("Cache handling", self.cache)
         form.addRow("Displacement sectors", self.eviction)
         form.addRow("Read-ahead margin", self.ahead)
         form.addRow("Accurate Stream", self.stream)
-        form.addRow("Use C2 error information", self.c2)
+        form.addRow(self.c2)
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -82,8 +96,9 @@ class DriveFeatureDetailsDialog(QDialog):
         layout.addWidget(self.assumptions)
         layout.addWidget(self.buttons)
 
-        for control in (self.cache, self.stream, self.c2):
+        for control in (self.cache, self.stream):
             control.currentIndexChanged.connect(self._controls)
+        self.c2.toggled.connect(self._controls)
         self.eviction.valueChanged.connect(self._controls)
         self.ahead.valueChanged.connect(self._controls)
         self.buttons.accepted.connect(self.accept)
@@ -107,7 +122,7 @@ class DriveFeatureDetailsDialog(QDialog):
             eviction_sectors=self.eviction.value(),
             read_ahead_sectors=self.ahead.value(),
             accurate_stream=Choice(self.stream.currentData()),
-            c2=Choice(self.c2.currentData()),
+            use_c2=self.c2.isChecked(),
         )
 
     def _controls(self) -> None:
@@ -127,16 +142,33 @@ class DriveFeatureDetailsDialog(QDialog):
         for label, finding in (
             ("Caching", result.cache.caching),
             ("Accurate Stream", result.accurate_stream),
-            ("C2 command support", result.c2_support),
-            ("C2 reliability", result.c2_reliable),
-            ("C2 caching", result.c2_cache.caching),
+            ("C2 Error Info", result.c2_support),
         ):
             lines.append(f"{label}: {finding.outcome.value}. {finding.reason}")
-        for label, cache in (("PCM", result.cache), ("C2", result.c2_cache)):
-            if cache.rule is not None:
-                lines.append(
-                    f"{label} cache handling: {cache.rule.eviction_sectors} "
-                    f"displacement sectors; {cache.rule.read_ahead_sectors} "
-                    "read-ahead margin."
-                )
+        rule = result.cache.rule
+        if rule is not None:
+            lines.append(
+                f"Measured cache handling: {rule.eviction_sectors} "
+                f"displacement sectors; {rule.read_ahead_sectors} "
+                "read-ahead margin."
+            )
+        lines.append(self._speed_report())
         return "\n\n".join(lines)
+
+    def _speed_report(self) -> str:
+        speeds = self.record.detection.selectable_speeds
+        if speeds is None:
+            return (
+                "Read speeds: not determined. "
+                "The drive's speed could not be set or read back."
+            )
+        if not speeds.rates:
+            return "Read speeds: the drive confirmed none of the requested speeds."
+
+        text = "Read speeds: " + ", ".join(speed_label(rate) for rate in speeds.rates)
+        text += (
+            f". Slower requests are answered with {speed_multiple(speeds.rates[0])}."
+        )
+        if speeds.detail:
+            text += f" The list may be incomplete: {speeds.detail}."
+        return text

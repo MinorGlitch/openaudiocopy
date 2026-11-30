@@ -8,14 +8,13 @@ import pytest
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.extraction.drive_control import DriveControl
-from openaudiocopy.core.extraction.speed_policy import RecoverySpeedPolicy
 from openaudiocopy.core.models.drive_speed import DriveSpeed, SpeedReason, SpeedSettings
+from openaudiocopy.core.models.recovery import SecureSettings
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
 
-from .helpers import SpeedBackend, SpeedConnection
-from .test_adaptive_policy import clean, observation, trouble
+from .helpers import SpeedBackend, SpeedConnection, clean, damaged, reread
 
 
 class AutomaticConnection(SpeedConnection):
@@ -68,8 +67,10 @@ def controlled(
         settings = SpeedSettings(reduce_speed=True)
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
-    drive = drive.with_cache_rule(
-        CacheRule(CacheMethod.UNCACHED, tested_speeds=(None, 1765, 2823))
+    drive = drive.with_read_features(
+        CacheRule(CacheMethod.UNCACHED),
+        SecureSettings(bypass_cache=False),
+        selectable_speeds=(1765, 2823),
     )
     with drive.open(drive.layout.media_id, cancel=token) as session:
         control = DriveControl(session, settings, lambda _: None)
@@ -81,11 +82,9 @@ def controlled(
 
 
 def recovered(control: DriveControl, token: CancellationToken) -> None:
-    control.observe(observation(1), token)
-    control.observe(observation(2), token)
-    control.observe(observation(3), token)
-    control.observe(observation(4), token)
-    control.observe(observation(16, accepted=True, deficit=0, unresolved=0), token)
+    """Sector 0 is confirmed by one round at 1765, the only choice below half."""
+    control.observe(damaged(0, 1), token)
+    control.observe(reread(0, 1, round_number=1, open_frames=0), token)
 
 
 def clean_audio(
@@ -94,18 +93,7 @@ def clean_audio(
     sector: int,
     sectors: int = 200,
 ) -> None:
-    control.observe(
-        observation(
-            3,
-            sector=sector,
-            sectors=sectors,
-            accepted=True,
-            deficit=0,
-            unresolved=0,
-            recovering=False,
-        ),
-        token,
-    )
+    control.observe(clean(sector, sectors), token)
 
 
 def test_hardware_session_accelerates_to_automatic_before_cleanup() -> None:
@@ -195,25 +183,6 @@ def test_failed_return_from_unconfirmed_automatic_stops_reading() -> None:
             backend.set_error = None
             backend.after_speed = lambda: None
     assert backend.requests[-1] is None
-
-
-def test_repeated_trouble_removes_automatic_from_the_recovery_ceiling() -> None:
-    policy = RecoverySpeedPolicy(4234, (1765, 2823), automatic=True)
-    sector = 0
-    for index in range(9):
-        assert policy.current == 4234
-        trouble(policy, sector=sector)
-        policy.observe(
-            observation(16, sector=sector, accepted=True, deficit=0, unresolved=0)
-        )
-        length = policy.clean_required // 588
-        clean(policy, sector + 1, length)
-        sector += length + 1
-        if index < 8:
-            assert policy.current == 4234
-    assert policy.current == policy.ceiling == 2823
-    clean(policy, sector, 1000)
-    assert policy.current == 2823
 
 
 def test_cancelled_automatic_acceleration_restores_the_selected_mode() -> None:

@@ -1,6 +1,5 @@
 """Device interfaces; scheduling and recovery do not belong in adapters."""
 
-from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from enum import StrEnum
@@ -18,14 +17,12 @@ class DeviceErrorCode(StrEnum):
     DISCONNECTED = "drive_disconnected"
     PERMISSION_DENIED = "drive_permission_denied"
     TIMEOUT = "drive_timeout"
-    STALLED = "drive_read_stalled"
     INVALID_RESPONSE = "invalid_device_response"
     CLOSED = "session_closed"
     MEDIA_CHANGED = "media_changed"
     READ_FAILED = "read_failed"
     OUT_OF_RANGE = "out_of_range"
     UNSUPPORTED = "unsupported_read_feature"
-    UNRESOLVED = "unresolved_audio"
 
 
 class DeviceError(Exception):
@@ -59,7 +56,6 @@ class ReadBlock:
     acquisition_id: int | None = None
     fresh: bool = False
     # One nibble per stereo frame: bits 3..0 mark its four normalized PCM bytes.
-    # Whole-frame checks reject any bit; fragment mapping can use a clean word.
     c2_masks: bytes | None = None
 
 
@@ -76,56 +72,6 @@ class ReadSession(Protocol):
         bypass_cache: bool = False,
         c2: bool = False,
     ) -> ReadBlock: ...
-
-
-@dataclass(frozen=True, slots=True)
-class ReadRequest:
-    start: SectorAddress
-    count: SectorCount
-
-
-def validate_read_group(requests: tuple[ReadRequest, ...]) -> None:
-    """A group is a bounded forward sweep, allowing adjacent packet overlap."""
-    if not 1 <= len(requests) <= 8:
-        raise ValueError("A read group requires one to eight packets")
-    previous = None
-    for request in requests:
-        if (
-            type(request.start) is not int
-            or type(request.count) is not int
-            or not 1 <= request.count <= 64
-        ):
-            raise ValueError("Invalid grouped audio request")
-        if previous is not None and not (
-            previous.start < request.start <= previous.start + previous.count
-            and previous.start + previous.count <= request.start + request.count
-        ):
-            raise ValueError("Grouped requests must advance through adjacent audio")
-        previous = request
-
-
-@runtime_checkable
-class GroupReadSession(Protocol):
-    """One bounded acquisition, with checkpoints around every native packet.
-
-    Members may share an acquisition ID. They are never independent observations
-    of their overlapping samples. A failure stops the group before later packets.
-    Callbacks must not issue drive commands while the group owns the session.
-    """
-
-    @property
-    def group_read_limit(self) -> int: ...
-
-    def read_group(
-        self,
-        requests: tuple[ReadRequest, ...],
-        cancel: CancellationToken,
-        *,
-        before_read: Callable[[int], None],
-        received: Callable[[int, ReadBlock], None],
-        bypass_cache: bool = False,
-        c2: bool = False,
-    ) -> None: ...
 
 
 class AudioDrive(Protocol):
@@ -160,8 +106,8 @@ class SpeedSession(Protocol):
     """Read-rate control. None selects the drive's automatic/optimal mode."""
 
     @property
-    def allowed_read_speeds(self) -> tuple[int | None, ...] | None:
-        """None is unrestricted; otherwise requests must fit the reading policy."""
+    def selectable_read_speeds(self) -> tuple[int, ...] | None:
+        """The drive's own rates as found by feature detection; None if unknown."""
         ...
 
     def read_speed(self, cancel: CancellationToken) -> DriveSpeed: ...

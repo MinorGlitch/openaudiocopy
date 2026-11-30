@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 from pytestqt.qtbot import QtBot
 
+from openaudiocopy.core.models.recovery import SecureSettings
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.settings import SettingsDialog
 
@@ -297,3 +298,143 @@ def test_factory_preferences_precede_wizard_and_profile_overrides(
 
     assert profile.values()["drive/extraction/mode"] == "secure"
     assert profile.values()["drive/extraction/audio_cache"] is False
+
+
+def speed_choices(dialog: SettingsDialog) -> list[tuple[str, int]]:
+    speed = dialog.findChild(QComboBox, "speed_kbps")
+    assert speed is not None
+    return [(speed.itemText(i), speed.itemData(i)) for i in range(speed.count())]
+
+
+def test_speed_selection_offers_nominal_requests_until_the_drive_is_detected(
+    qtbot: QtBot, preferences: Preferences
+) -> None:
+    dialog = SettingsDialog("drive", settings=preferences)
+    qtbot.addWidget(dialog)
+
+    assert speed_choices(dialog) == [
+        ("Automatic", 0),
+        ("1×", 176),
+        ("2×", 352),
+        ("4×", 704),
+        ("8×", 1408),
+        ("16×", 2816),
+        ("24×", 4224),
+        ("32×", 5632),
+        ("48×", 8448),
+    ]
+    speed = dialog.findChild(QComboBox, "speed_kbps")
+    assert speed is not None and speed.currentData() == 0
+    speed.setCurrentIndex(speed.findData(704))
+    dialog.accept()
+
+    assert preferences.get("drive/offset/speed_kbps") == 704
+
+
+def test_speed_selection_lists_the_speeds_the_drive_reported(
+    qtbot: QtBot, preferences: Preferences
+) -> None:
+    preferences.update({"drive/offset/speed_kbps": 704})
+
+    dialog = SettingsDialog(
+        "drive", settings=preferences, selectable_speeds=(1765, 2823, 4234)
+    )
+    qtbot.addWidget(dialog)
+
+    # The saved 4x request stays selected and is marked: this drive answers
+    # it with its lowest speed.
+    assert speed_choices(dialog) == [
+        ("Automatic", 0),
+        ("4× (704 kB/s), not offered by this drive", 704),
+        ("10× (1765 kB/s)", 1765),
+        ("16× (2823 kB/s)", 2823),
+        ("24× (4234 kB/s)", 4234),
+    ]
+    speed = dialog.findChild(QComboBox, "speed_kbps")
+    assert speed is not None and speed.currentData() == 704
+    speed.setCurrentIndex(speed.findData(1765))
+    dialog.accept()
+
+    assert preferences.get("drive/offset/speed_kbps") == 1765
+    reopened = SettingsDialog(
+        "drive", settings=preferences, selectable_speeds=(1765, 2823, 4234)
+    )
+    qtbot.addWidget(reopened)
+    assert len(speed_choices(reopened)) == 4
+
+
+def c2_checkbox(dialog: SettingsDialog) -> QCheckBox:
+    control = dialog.pages["Extraction Method"].controls["c2_errors"]
+    assert isinstance(control, QCheckBox)
+    return control
+
+
+def test_c2_use_is_the_users_choice_for_a_drive_that_returns_c2(
+    qtbot: QtBot, preferences: Preferences, tmp_path: Path
+) -> None:
+    preferences.update({"drive/extraction/mode": "secure"})
+    record = tmp_path / "drive.cfg"
+    chosen: list[bool] = []
+
+    def prepare(use_c2: bool) -> tuple[Path, bytes]:
+        chosen.append(use_c2)
+        return record, b"use_c2 = True\n"
+
+    dialog = SettingsDialog(
+        "drive",
+        settings=preferences,
+        hardware_settings=SecureSettings(align_reads=False, bypass_cache=True),
+        prepare_c2_use=prepare,
+    )
+    qtbot.addWidget(dialog)
+    controls = dialog.pages["Extraction Method"].controls
+
+    # Accurate stream and caching show what detection found; C2 is a choice.
+    assert not controls["accurate_stream"].isEnabled()
+    assert not controls["audio_cache"].isEnabled()
+    c2 = c2_checkbox(dialog)
+    assert c2.isEnabled() and not c2.isChecked()
+
+    c2.setChecked(True)
+    dialog.accept()
+
+    assert chosen == [True]
+    assert record.read_bytes() == b"use_c2 = True\n"
+    # The choice belongs to the drive, not to the shared profile.
+    assert preferences.get("drive/extraction/c2_errors") is False
+
+
+def test_an_unchanged_c2_choice_writes_nothing(
+    qtbot: QtBot, preferences: Preferences
+) -> None:
+    def prepare(_use_c2: bool) -> tuple[Path, bytes]:
+        pytest.fail("Nothing was changed")
+
+    dialog = SettingsDialog(
+        "drive",
+        settings=preferences,
+        hardware_settings=SecureSettings(
+            align_reads=False, bypass_cache=True, use_c2=True
+        ),
+        prepare_c2_use=prepare,
+    )
+    qtbot.addWidget(dialog)
+    assert c2_checkbox(dialog).isChecked()
+
+    dialog.accept()
+
+
+def test_c2_cannot_be_chosen_before_the_drive_is_known_to_return_it(
+    qtbot: QtBot, preferences: Preferences
+) -> None:
+    preferences.update({"drive/extraction/mode": "secure"})
+    dialog = SettingsDialog(
+        "drive",
+        settings=preferences,
+        hardware_settings=SecureSettings(align_reads=False, bypass_cache=True),
+    )
+    qtbot.addWidget(dialog)
+
+    c2 = c2_checkbox(dialog)
+    assert not c2.isEnabled() and not c2.isChecked()
+    assert "Detect Read Features" in c2.toolTip()

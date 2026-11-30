@@ -11,8 +11,7 @@ from openaudiocopy.core.extraction.speed_discovery import MAX_PROBES, discover_s
 from openaudiocopy.core.models.drive_speed import DriveSpeed, SpeedReason, SpeedSettings
 from openaudiocopy.devices.hardware import HardwareService
 
-from .helpers import SpeedBackend, SpeedConnection
-from .test_adaptive_policy import observation
+from .helpers import SpeedBackend, SpeedConnection, damaged
 
 
 def test_upward_rounding_learns_reported_rates_before_recovery() -> None:
@@ -27,9 +26,11 @@ def test_upward_rounding_learns_reported_rates_before_recovery() -> None:
 
     assert choices.rates == supported
     assert not choices.detail
+    # Every multiple below the ceiling is asked for once, and each answer the
+    # drive rounded to is confirmed by requesting it directly.
+    assert calls[:3] == [176, 1765, 352]
+    assert len(calls) == len(range(176, 4234, 176)) + len(supported)
     assert len(calls) <= MAX_PROBES
-    assert all(rate in calls for rate in supported)
-    assert 2117 in calls  # Rounded to 2823, then confirmed by requesting 2823.
 
 
 def test_reported_rate_must_be_selectable_itself() -> None:
@@ -65,7 +66,7 @@ def test_probing_stops_at_deadline_with_only_confirmed_choices() -> None:
 
     choices = discover_speeds(4224, change, CancellationToken(), clock=lambda: now)
 
-    assert len(calls) == 3
+    assert len(calls) == 5
     assert choices.rates == tuple(sorted(calls))
     assert choices.detail == "Read-speed probing reached its limit"
 
@@ -157,8 +158,7 @@ def test_changing_automatic_rate_does_not_create_a_fictitious_policy_level() -> 
         assert control.current not in control.report.available_rates
         automatic_rate = control.current
         assert control.observes_recovery
-        control.observe(observation(1), token)
-        control.observe(observation(2), token)
+        control.observe(damaged(0), token)
         recovery = control.report.changes[-1]
         assert recovery.reason == SpeedReason.RECOVERY
         assert recovery.requested_kbps in control.report.available_rates
@@ -181,9 +181,8 @@ def test_cancel_after_recovery_command_restores_selected_numeric_request() -> No
         )
         control.prepare(token)
         backend.after_speed = token.cancel
-        control.observe(observation(1), token)
         with pytest.raises(JobCancelled):
-            control.observe(observation(2), token)
+            control.observe(damaged(0), token)
 
         assert backend.rate < 4224
         assert control.current is None
@@ -278,3 +277,44 @@ def test_one_confirmed_rate_does_not_enable_an_unused_recovery_observer() -> Non
         assert not control.observes_recovery
 
     with_control(backend, prepare)
+
+
+@pytest.mark.parametrize("rounds_up", [True, False], ids=["up", "down"])
+def test_every_rate_is_found_whichever_way_the_drive_rounds(rounds_up: bool) -> None:
+    # 10x and 20x lie between the requests a sparse list of halvings makes.
+    supported = (706, 1411, 1765, 2117, 2823, 3528, 4234)
+
+    def change(request: int, _cancel: CancellationToken) -> int:
+        if rounds_up:
+            return next(rate for rate in supported if rate >= request)
+        return max((rate for rate in supported if rate <= request), default=706)
+
+    choices = discover_speeds(4234, change, CancellationToken())
+
+    assert choices.rates == supported
+    assert not choices.detail
+
+
+def test_a_drive_without_lower_rates_reports_only_its_own() -> None:
+    # A drive whose every request below 10x comes back as 10x, and whose
+    # 20x lies between the requests that halving from 24x would make.
+    supported = (1765, 2823, 3529, 4234)
+    calls: list[int] = []
+
+    def change(request: int, _cancel: CancellationToken) -> int:
+        calls.append(request)
+        return next(rate for rate in supported if rate >= request)
+
+    choices = discover_speeds(4234, change, CancellationToken())
+
+    assert choices.rates == supported
+    assert min(calls) == 176
+
+
+def test_the_lowest_rates_are_known_when_the_command_limit_ends_probing() -> None:
+    ceiling = 200 * 176
+
+    choices = discover_speeds(ceiling, lambda rate, _cancel: rate, CancellationToken())
+
+    assert choices.rates == tuple(range(176, 176 * (MAX_PROBES + 1), 176))
+    assert choices.detail == "Read-speed probing reached its limit"

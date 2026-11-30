@@ -159,11 +159,11 @@ class DrivePage(SetupForm):
             ):
                 lines.append(f"{title}: {finding.outcome.value.capitalize()}")
                 details.append(f"{title}: {finding.reason}")
-            details.append(f"C2 error reporting: {result.c2_reliable.reason}")
+            c2_use = "used" if item.features.options.use_c2 else "not used"
             details.append(
                 f"Reading choices: cache {item.features.options.cache.value}, "
                 f"accurate stream {item.features.options.accurate_stream.value}, "
-                f"C2 {item.features.options.c2.value}"
+                f"C2 {c2_use}"
             )
             self.test_details.setText("\n".join(details))
         lines.append(

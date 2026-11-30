@@ -20,6 +20,7 @@ from openaudiocopy.devices.hardware.detection.model import (
     DriveRecord,
     unknown,
 )
+from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.external.http import HttpxTransport
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.main_window import MainWindow
@@ -34,9 +35,10 @@ def inconclusive_record(workspace: DemoWorkspace) -> DriveRecord:
             cache=CacheDetection(unknown()),
             accurate_stream=unknown(),
             c2_support=unknown(),
-            c2_reliable=unknown(),
-            c2_cache=CacheDetection(unknown()),
         ),
+        # What Detect Read Features stages for this drive: its guaranteed C2
+        # pointers start in use.
+        options=DriveOptions(use_c2=True),
     )
 
 
@@ -116,13 +118,18 @@ def test_known_virtual_read_features_reach_secure_extraction(
             assert read.status == PassStatus.COMPLETE
             assert read.accuraterip.status == VerificationStatus.VERIFIED
             assert read.recovery.read_errors == 0
-            assert read.recovery.alignment_rejections == 0
             assert read.recovery.nonfresh_reads == 0
+            assert not read.recovery.suspicious_ranges
             if scenario in (Scenario.CLEAN, Scenario.CACHED):
                 assert read.recovery.status == RecoveryStatus.C2_CLEAN
+                assert not read.recovery.reread_ranges
 
     if scenario == Scenario.RECOVERABLE:
         assert result.tracks[0].recovery.status == RecoveryStatus.RECOVERED
+        assert all(
+            track.recovery.status == RecoveryStatus.C2_CLEAN
+            for track in result.tracks[1:]
+        )
     assert workspace.capabilities.load(workspace.drive.identity) == saved
     controller.settings.update({"general/show_status": False})
     dialog.accept()
@@ -138,7 +145,7 @@ def test_saved_virtual_settings_override_known_backend_defaults(tmp_path: Path) 
         options=DriveOptions(
             cache=CacheChoice.UNCACHED,
             accurate_stream=Choice.OFF,
-            c2=Choice.OFF,
+            use_c2=False,
         ),
     )
     workspace.capabilities.save(record)
@@ -149,3 +156,33 @@ def test_saved_virtual_settings_override_known_backend_defaults(tmp_path: Path) 
     assert restored.drive.secure_settings.align_reads
     assert not restored.drive.secure_settings.use_c2
     assert restored.capabilities.load(restored.drive.identity) == record
+
+
+def test_c2_choice_from_drive_options_reaches_the_loaded_virtual_drive(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    window = MainWindow(
+        settings=Preferences(tmp_path / "current.cfg"),
+        library_path=tmp_path / "library.sqlite3",
+    )
+    qtbot.addWidget(window)
+    controller = window.controller
+    controller.load_virtual("quick", Scenario.CLEAN)
+    workspace = controller.virtual_workspace
+    assert workspace is not None
+    # Until detection has shown that the drive returns C2, there is no choice.
+    assert controller._prepare_c2_use() is None
+
+    workspace.capabilities.save(inconclusive_record(workspace))
+    prepare = controller._prepare_c2_use()
+    assert prepare is not None
+    path, data = prepare(False)
+    path.write_bytes(data)
+    controller._apply_saved_read_features()
+
+    drive = controller.audio_drive
+    assert isinstance(drive, HardwareDrive)
+    assert drive.secure_settings is not None
+    assert not drive.secure_settings.use_c2
+    saved = workspace.capabilities.load(drive.identity)
+    assert saved is not None and not saved.options.use_c2
