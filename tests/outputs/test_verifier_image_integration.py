@@ -1,14 +1,13 @@
 """Independent image/file integration checks across failure and cancellation."""
 
 import hashlib
-import json
 import struct
 import wave
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from recovery.jobs import start_job
+from extraction_jobs import saved_manifest, start_job
 
 from openaudiocopy.application.cue_export import save_cue
 from openaudiocopy.core.control import CancellationToken, JobCancelled
@@ -81,14 +80,13 @@ def test_later_image_cancel_preserves_only_the_first_complete_pair(
     assert tuple(plan.output_directory.rglob("*.wav")) == (result.outputs[0].path,)
     assert tuple(plan.output_directory.rglob("*.cue")) == result.cue_sheets
     assert not tuple(plan.output_directory.rglob("*.pcm"))
-    assert result.saved_audio is not None
-    assert set(tmp_path.rglob("*.pcm")) == {result.saved_audio.path}
+    assert not list(tmp_path.rglob("*.pcm"))
     assert all(
         path.samefile(result.outputs[0].path) for path in tmp_path.rglob("*.wav")
     )
 
     assert result.directory is not None
-    manifest = json.loads((result.directory / "job.json").read_text())
+    manifest = saved_manifest(result)
     assert len(manifest["result"]["outputs"]) == 1
     assert manifest["result"]["tracks"][1]["output"] is None
     report = result_text(result)
@@ -139,8 +137,7 @@ def test_corrupted_later_image_fails_reread_and_retains_prior_complete_pair(
     assert not result.tracks[1].output_checked
     assert not list(tmp_path.rglob(damaged_name))
     assert not tuple(plan.output_directory.rglob("*.pcm"))
-    assert result.saved_audio is not None
-    assert set(tmp_path.rglob("*.pcm")) == {result.saved_audio.path}
+    assert not list(tmp_path.rglob("*.pcm"))
 
 
 @pytest.mark.parametrize("offset", (-17, 0, 23))

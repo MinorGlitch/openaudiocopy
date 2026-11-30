@@ -323,19 +323,34 @@ class ExtractionPlan:
             sum(track.kind == TrackKind.AUDIO for track in self.layout.tracks),
         )
         parts = folder_parts(self.naming, values)
-        return (
-            self.destination.joinpath(*parts)
-            if parts
-            else self.destination / f"OpenAudioCopy-{self.job_id}"
-        )
+        # Without a folder template the files go straight into the chosen
+        # folder, as EAC writes them.
+        return self.destination.joinpath(*parts)
+
+    @property
+    def report_name(self) -> str:
+        """Name the log and manifest as EAC names its log.
+
+        The name is fixed, not taken from the naming templates: the album's
+        artist and title for tracks, and the audio file's own name for an
+        image or a range.
+        """
+        if self.output_mode == OutputMode.RANGE:
+            return self.range_name
+        if self.output_mode == OutputMode.IMAGE and self.output.files:
+            return Path(self.output.files[0].filename).stem
+
+        artist = self.album.performer.strip() or "Unknown Artist"
+        title = self.album.title.strip() or "Unknown Title"
+        return component(f"{artist} - {title}")
+
+    @property
+    def log_filename(self) -> str:
+        return f"{self.report_name}.log"
 
     @property
     def manifest_filename(self) -> str:
-        return (
-            f"{self.range_name}.json"
-            if self.output_mode == OutputMode.RANGE
-            else "job.json"
-        )
+        return f"{self.report_name}.json"
 
     @property
     def repair_filename(self) -> str:

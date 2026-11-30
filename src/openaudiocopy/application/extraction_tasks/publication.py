@@ -1,17 +1,32 @@
 """Map checked working outputs to the requested folder and prepare final reports."""
 
-import json
+import hashlib
 from dataclasses import replace
 from pathlib import Path
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobResult
-from openaudiocopy.outputs.manifest import manifest_document
-from openaudiocopy.outputs.replacement import Replacement, file_sha256
-from openaudiocopy.outputs.report import result_text, save_report
+from openaudiocopy.outputs.logfile import extend_report
+from openaudiocopy.outputs.manifest import (
+    album_manifest_bytes,
+    album_rips,
+    manifest_document,
+)
+from openaudiocopy.outputs.replacement import Replacement
+from openaudiocopy.outputs.report import result_text
 from openaudiocopy.outputs.workspace import JobWorkspace
 
 from .model import ExtractionTask
+
+
+def _existing(path: Path, cancel: CancellationToken) -> bytes | None:
+    """Read a report file that earlier rips of the folder may have left."""
+    cancel.check()
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise FileExistsError(f"Output already exists: {path}")
+    if not path.exists():
+        return None
+    return path.read_bytes()
 
 
 def prepare_publication(
@@ -65,21 +80,7 @@ def prepare_publication(
         (mapped(item.path), replace(item, path=mapped(item.path)))
         for item in current.encodings
     )
-    complete = current.phase == JobPhase.COMPLETED or any(
-        item.completed for item in current.database_recovery
-    )
-    saved = current.saved_audio
-    if complete:
-        saved = None
-    elif saved is not None:
-        audio_paths = set(outputs) | set(cues) | set(playlists)
-        hashes = {path: expected[path] for path in audio_paths if path in expected}
-        hashes.update(
-            (path, file_sha256(source, cancel))
-            for path, source in files.items()
-            if path in audio_paths
-        )
-        saved = replace(saved, output_hashes=tuple(hashes.items()))
+    complete = current.phase == JobPhase.COMPLETED
     result = replace(
         current,
         directory=target,
@@ -94,27 +95,36 @@ def prepare_publication(
         encoding_tasks=() if complete else current.encoding_tasks,
         retained_audio=() if complete else current.retained_audio,
         repair_audio=repair,
-        saved_audio=saved,
         log_path=JobWorkspace(task.plan).log_path if task.plan.write_report else None,
     )
     commit = task.working / f"publication-{task.attempt}"
     commit.mkdir(exist_ok=True)
+
+    # The album's log and manifest take every rip of the folder, as EAC adds
+    # each report to the log that is already there.
+    manifest_path = target / task.plan.manifest_filename
+    earlier_manifest = _existing(manifest_path, cancel)
+    rips = [
+        rip
+        for rip in album_rips(earlier_manifest)
+        if rip.get("plan", {}).get("job_id") != task.identifier
+    ]
+    rips.append(manifest_document(task.plan, result))
     manifest = commit / "result.json"
-    manifest.write_text(
-        json.dumps(
-            manifest_document(task.plan, result),
-            indent=2,
-            ensure_ascii=False,
-            default=str,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    files[target / task.plan.manifest_filename] = manifest
+    manifest.write_bytes(album_manifest_bytes(rips))
+    files[manifest_path] = manifest
+    if earlier_manifest is not None:
+        expected[manifest_path] = hashlib.sha256(earlier_manifest).hexdigest()
+
     if result.log_path is not None:
+        earlier_log = _existing(result.log_path, cancel)
         log = commit / "result.log"
-        save_report(log, result_text(result), overwrite=True)
+        log.write_bytes(
+            extend_report(earlier_log or b"", result_text(result), separate=True)
+        )
         files[result.log_path] = log
+        if earlier_log is not None:
+            expected[result.log_path] = hashlib.sha256(earlier_log).hexdigest()
 
     replacements = []
     for destination, source in files.items():

@@ -60,14 +60,15 @@ def test_failed_source_removal_rolls_back_tags_names_and_cue(
         naming=NamingSettings(track="%title%"),
         cue_paths=(cue,),
     )
-    unlink = Path.unlink
+    rename = os.rename
 
-    def fail(path: Path, missing_ok: bool = False) -> None:
-        if path == tagged_file:
+    def fail(source: Path, destination: Path) -> None:
+        # Removing the old name moves the file aside until the group is durable.
+        if Path(source) == tagged_file:
             raise PermissionError("Source is busy")
-        unlink(path, missing_ok=missing_ok)
+        rename(source, destination)
 
-    monkeypatch.setattr(Path, "unlink", fail)
+    monkeypatch.setattr(replacement.os, "rename", fail)
     result = apply_changes(plan, token)
     assert result.status == "Failed", result.error
     assert tagged_file.read_bytes() == original[0]
@@ -109,14 +110,14 @@ def test_cancel_during_publication_restores_originals(
         naming=NamingSettings(track="New"),
         cue_paths=(cue,),
     )
-    link = replacement.os.link
+    place = replacement.place
 
     def cancel_after_publish(source: Path, target: Path) -> None:
-        link(source, target)
+        place(source, target)
         if target == plan.files[0].destination:
             token.cancel()
 
-    monkeypatch.setattr(replacement.os, "link", cancel_after_publish)
+    monkeypatch.setattr(replacement, "place", cancel_after_publish)
     result = apply_changes(plan, token)
     assert result.status == "Cancelled"
     assert tagged_file.read_bytes() == original[0]

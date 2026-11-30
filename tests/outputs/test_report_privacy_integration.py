@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 from core.test_selected_extraction import indexed_drive
+from extraction_jobs import saved_manifest, start_job
 from PySide6.QtWidgets import QCheckBox, QDialogButtonBox
 from pytestqt.qtbot import QtBot
-from recovery.jobs import start_job
 from splitting.test_split import fixture
 from test_ctdb_repair_integration import setup_repair
 from test_selected_extraction_ui import make_window
@@ -103,7 +103,7 @@ def test_virtual_extraction_keeps_runtime_paths_but_projects_saved_reports(
         assert str(tmp_path) in report_strings(manifest)
     for sheet in result.cue_sheets:
         assert str(tmp_path) not in sheet.read_text()
-    manifest = json.loads((result.directory / plan.manifest_filename).read_text())
+    manifest = saved_manifest(result)
     assert manifest["plan"]["private_report_paths"] is private
     expected_path = (
         result.outputs[0].path.relative_to(result.directory).as_posix()

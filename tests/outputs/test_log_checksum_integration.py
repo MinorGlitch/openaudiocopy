@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 from core.test_selected_extraction import indexed_drive
+from extraction_jobs import start_job
 from pytestqt.qtbot import QtBot
-from recovery.jobs import start_job
 from test_ctdb_repair_integration import setup_repair
 from test_selected_extraction_ui import make_window
 

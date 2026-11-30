@@ -1,66 +1,37 @@
-"""A foreign restore path must survive rollback refusal and later recovery."""
+"""A backup that is not the original stops a rollback and stays recoverable."""
 
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.encoding.store import JobStore
-from openaudiocopy.outputs.replacement import (
-    Replacement,
-    ReplacementJournal,
-    RollbackError,
-    file_sha256,
-)
+from openaudiocopy.outputs.replacement import ReplacementJournal, RollbackError
 
-from .test_replacement_restart import CHILD
+from .test_replacement_restart import MOVES_PER_FILE, interrupt, registered
 
 
 @pytest.mark.parametrize("operation", ["finish", "discard"])
-@pytest.mark.parametrize("foreign", ["copy", "hardlink", "symlink", "dangling"])
-def test_rollback_refuses_foreign_restore_path_and_remains_recoverable(
+@pytest.mark.parametrize("foreign", ["changed", "symlink", "dangling"])
+def test_rollback_refuses_a_foreign_backup_and_remains_recoverable(
     tmp_path: Path, operation: str, foreign: str
 ) -> None:
-    database = tmp_path / "queue.sqlite3"
-    staging = tmp_path / ".repair-stage"
-    staging.mkdir()
-    items = []
-    for index in range(2):
-        destination = tmp_path / f"track-{index}.flac"
-        destination.write_bytes(f"original {index}".encode())
-        source = staging / destination.name
-        source.write_bytes(f"repaired {index}".encode())
-        items.append(
-            Replacement(
-                source, destination, file_sha256(destination, CancellationToken())
-            )
-        )
+    database, items = registered(tmp_path, 2)
+    interrupt(database, "finish", MOVES_PER_FILE)
+    assert items[0].destination.read_bytes() == b"replacement 0"
 
-    store = JobStore(database)
-    try:
-        ReplacementJournal(store).register("repair", tuple(items), staging)
-    finally:
-        store.close()
-    crashed = subprocess.run([sys.executable, "-c", CHILD, str(database)], timeout=20)
-    assert crashed.returncode == 73
-    assert items[0].destination.read_bytes() == b"repaired 0"
-
-    restore = staging / "rollback" / "0.restore"
-    unrelated = tmp_path / "unrelated.bin"
-    # Identical bytes do not establish ownership of a distinct inode or symlink.
-    unrelated.write_bytes(b"original 0")
-    if foreign == "copy":
-        restore.write_bytes(unrelated.read_bytes())
-    elif foreign == "hardlink":
-        os.link(unrelated, restore)
+    backup = items[0].staged.parent / "rollback" / "0"
+    assert backup.read_bytes() == b"original 0"
+    original = tmp_path / "original-0.kept"
+    backup.rename(original)
+    if foreign == "changed":
+        backup.write_bytes(b"Something else under the backup's name")
     else:
-        if foreign == "dangling":
-            unrelated.unlink()
-        restore.symlink_to(unrelated)
-    restore_identity = restore.lstat()
+        # The right bytes behind a link are still not the journal's own file.
+        target = tmp_path / "elsewhere.bin"
+        if foreign == "symlink":
+            target.write_bytes(b"original 0")
+        backup.symlink_to(target)
 
     original_second = tmp_path / "second-original"
     if operation == "finish":
@@ -77,46 +48,30 @@ def test_rollback_refuses_foreign_restore_path_and_remains_recoverable(
                     journal.finish("repair", CancellationToken())
                 else:
                     journal.discard("repair")
+
+            # Nothing was moved: neither version of the first file is lost.
             assert store.publication("replace:repair") == before
-            assert items[0].destination.read_bytes() == b"repaired 0"
+            assert items[0].destination.read_bytes() == b"replacement 0"
             assert items[1].destination.read_bytes() == (
                 b"Unrelated final output" if operation == "finish" else b"original 1"
             )
-            # Reading the unrelated hardlink below can update this inode's atime.
-            # Ownership and modification fields must still remain unchanged.
-            actual = restore.lstat()
-            for field in (
-                "st_dev",
-                "st_ino",
-                "st_mode",
-                "st_nlink",
-                "st_size",
-                "st_mtime_ns",
-                "st_ctime_ns",
-            ):
-                assert getattr(actual, field) == getattr(restore_identity, field)
-            if foreign == "dangling":
-                assert not unrelated.exists()
-            else:
-                assert unrelated.read_bytes() == b"original 0"
+            assert backup.is_symlink() == (foreign != "changed")
         finally:
             store.close()
 
-    restore.unlink()
+    backup.unlink()
+    original.rename(backup)
     store = JobStore(database)
     try:
         journal = ReplacementJournal(store)
         if operation == "finish":
             with pytest.raises(ValueError, match="changed before replacement"):
                 journal.finish("repair", CancellationToken())
-            assert items[0].destination.read_bytes() == b"original 0"
-            items[1].destination.unlink()
-            original_second.rename(items[1].destination)
-            journal.finish("repair", CancellationToken())
-            expected = (b"repaired 0", b"repaired 1")
+            assert items[1].destination.read_bytes() == b"Unrelated final output"
         else:
             journal.discard("repair")
-            expected = (b"original 0", b"original 1")
-        assert tuple(item.destination.read_bytes() for item in items) == expected
+            assert items[1].destination.read_bytes() == b"original 1"
+        assert items[0].destination.read_bytes() == b"original 0"
+        assert items[0].staged.read_bytes() == b"replacement 0"
     finally:
         store.close()

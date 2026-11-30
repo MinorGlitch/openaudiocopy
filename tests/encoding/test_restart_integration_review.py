@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 from external.test_accuraterip_provider import Transport
+from extraction_jobs import start_job
 from fixtures.ctdb.repair.helpers import RECOVERY, drive, response
-from recovery.jobs import start_job
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.application.repair_prepare import assess_repair, prepare_repair

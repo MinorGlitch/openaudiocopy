@@ -1,7 +1,7 @@
-"""Report projections preserve historical evidence without repeating the plan."""
+"""Report projections preserve pass results without repeating the plan."""
 
 import json
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from pathlib import Path
 
 from core.test_selected_extraction import indexed_drive
@@ -10,12 +10,11 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.operation import ExtractionOperation
-from openaudiocopy.core.models.units import SectorCount
 from openaudiocopy.core.planning.plan import make_plan
 from openaudiocopy.outputs.manifest import manifest_document
 
 
-def test_virtual_test_copy_preserves_history_and_changed_configuration(
+def test_virtual_test_copy_manifest_preserves_pass_results(
     tmp_path: Path,
 ) -> None:
     drive = indexed_drive()
@@ -34,22 +33,7 @@ def test_virtual_test_copy_preserves_history_and_changed_configuration(
     original = asdict(result)
     serialized = json.loads(json.dumps(original, default=str))
 
-    previous_file = replace(result.file_passes[0].file, filename="previous.wav")
-    previous = replace(
-        result,
-        details=replace(
-            result.details,
-            settings=replace(plan.settings, read_sectors=SectorCount(16)),
-            version="previous-build",
-        ),
-        file_passes=(replace(result.file_passes[0], file=previous_file),),
-    )
-    history = replace(
-        result,
-        earlier_attempts=(previous,),
-        before_database_recovery=previous,
-    )
-    document = manifest_document(plan, history)
+    document = manifest_document(plan, result)
     saved = document["result"]
     assert isinstance(saved, dict)
     assert saved["details"]["settings"]["read_sectors"] == plan.settings.read_sectors
@@ -92,10 +76,4 @@ def test_virtual_test_copy_preserves_history_and_changed_configuration(
     assert isinstance(saved_plan, dict)
     assert "_total_work" not in saved_plan
     assert "_read_for_verification" not in saved_plan
-
-    for prior in (saved["earlier_attempts"][0], saved["before_database_recovery"]):
-        changes = prior["details"]
-        assert changes["settings"]["read_sectors"] == 16
-        assert changes["writer_version"] == "previous-build"
-        assert prior["file_passes"][0]["file"]["filename"] == "previous.wav"
     assert asdict(result) == original

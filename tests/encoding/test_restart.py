@@ -64,25 +64,45 @@ def test_resume_after_process_termination(tmp_path: Path, stage: str) -> None:
         reopened.close()
 
 
-def test_recovery_does_not_adopt_unrelated_matching_output(tmp_path: Path) -> None:
+def interrupted_after_placing(tmp_path: Path) -> Path:
     result = subprocess.run(
         [sys.executable, "-m", "tests.encoding.restart_child", str(tmp_path), "linked"],
         timeout=30,
     )
     assert result.returncode == 71
-    output = tmp_path / "output.flac"
-    data = output.read_bytes()
-    replacement = tmp_path / "unrelated.flac"
-    replacement.write_bytes(data)
-    replacement.replace(output)
+    return tmp_path / "output.flac"
+
+
+def test_recovery_does_not_adopt_an_unrelated_output(tmp_path: Path) -> None:
+    output = interrupted_after_placing(tmp_path)
+    output.write_bytes(b"Unrelated file that took the name")
     queue = EncodingQueue(database=tmp_path / "encoding.sqlite3")
     try:
         task = queue.snapshots()[0]
         queue.retry(task.identifier)
         result = queue.wait((task.identifier,), CancellationToken())[0]
         assert result.status == EncodingStatus.FAILED
-        assert output.read_bytes() == data
+        assert output.read_bytes() == b"Unrelated file that took the name"
         assert task.request.source.path.exists()
+    finally:
+        queue.close()
+
+
+def test_recovery_recognises_its_output_by_content(tmp_path: Path) -> None:
+    # A copy made by a backup tool or a filesystem has another inode but the
+    # validated bytes; there is nothing left to publish.
+    output = interrupted_after_placing(tmp_path)
+    data = output.read_bytes()
+    copy = tmp_path / "copy.flac"
+    copy.write_bytes(data)
+    copy.replace(output)
+    queue = EncodingQueue(database=tmp_path / "encoding.sqlite3")
+    try:
+        task = queue.snapshots()[0]
+        queue.retry(task.identifier)
+        result = queue.wait((task.identifier,), CancellationToken())[0]
+        assert result.status == EncodingStatus.COMPLETE, result.error
+        assert output.read_bytes() == data
     finally:
         queue.close()
 

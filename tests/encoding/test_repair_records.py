@@ -13,6 +13,7 @@ from openaudiocopy.core.models.codec import CodecValidation, ValidationKind
 from openaudiocopy.core.pcm.checksums import PcmChecksums
 from openaudiocopy.encoding.repair_records import RepairRecords
 from openaudiocopy.encoding.store import JobStore
+from openaudiocopy.outputs.manifest import album_manifest_bytes, album_rips
 from openaudiocopy.outputs.replacement import (
     Replacement,
     ReplacementJournal,
@@ -36,6 +37,15 @@ ReplacementJournal(store).finish("repair", CancellationToken())
 """
 
 
+JOB = "a" * 32
+# The repaired extraction as its album manifest records it.
+ORIGINAL = {"plan": {"job_id": JOB}, "original_reads": ["unchanged"]}
+
+
+def saved_rips(directory: Path) -> list[dict]:
+    return album_rips((directory / "job.json").read_bytes())
+
+
 def prepare_records(tmp_path: Path) -> tuple[Path, Path, CodecValidation]:
     database = tmp_path / "queue.sqlite3"
     staging = tmp_path / "staging"
@@ -50,16 +60,17 @@ def prepare_records(tmp_path: Path) -> tuple[Path, Path, CodecValidation]:
         encoder_padding=928,
     )
     report = {"outputs": [{"path": "track.mp3", "validation": None}]}
-    manifest = {"original_reads": ["unchanged"], "repair": report}
     items = []
-    for name, content in (("repair.json", report), ("job.json", manifest)):
+    for name in ("repair.json", "job.json"):
         source = staging / name
-        source.write_text(json.dumps(content), encoding="utf-8")
         destination = tmp_path / name
         expected = None
         if name == "job.json":
-            destination.write_text('{"original_reads": ["unchanged"]}')
+            source.write_bytes(album_manifest_bytes([{**ORIGINAL, "repair": report}]))
+            destination.write_bytes(album_manifest_bytes([ORIGINAL]))
             expected = file_sha256(destination, CancellationToken())
+        else:
+            source.write_text(json.dumps(report), encoding="utf-8")
         items.append(Replacement(source, destination, expected))
     store = JobStore(database)
     try:
@@ -71,6 +82,7 @@ def prepare_records(tmp_path: Path) -> tuple[Path, Path, CodecValidation]:
             records=RepairRecords(
                 report=staging / "repair.json",
                 manifest=staging / "job.json",
+                job_id=JOB,
                 output_tasks=("encoded-track",),
             ),
         )
@@ -89,19 +101,14 @@ def test_record_completion_recovers_after_process_exit(
     )
     assert child.returncode == 73
     assert not (tmp_path / "repair.json").exists()
-    assert json.loads((tmp_path / "job.json").read_text()) == {
-        "original_reads": ["unchanged"]
-    }
+    assert saved_rips(tmp_path) == [ORIGINAL]
     store = JobStore(database)
     try:
         journal = ReplacementJournal(store)
         journal.finish("repair", CancellationToken())
         report = json.loads((tmp_path / "repair.json").read_text())
         assert report["outputs"][0]["validation"] == asdict(validation)
-        assert json.loads((tmp_path / "job.json").read_text()) == {
-            "original_reads": ["unchanged"],
-            "repair": report,
-        }
+        assert saved_rips(tmp_path) == [{**ORIGINAL, "repair": report}]
         before = (tmp_path / "job.json").read_bytes()
         journal.finish("repair", CancellationToken())
         assert (tmp_path / "job.json").read_bytes() == before
@@ -125,8 +132,6 @@ def test_incomplete_or_changed_results_cannot_publish_repair(
         with pytest.raises(ValueError, match=message):
             ReplacementJournal(store).finish("repair", CancellationToken())
         assert not (tmp_path / "repair.json").exists()
-        assert json.loads((tmp_path / "job.json").read_text()) == {
-            "original_reads": ["unchanged"]
-        }
+        assert saved_rips(tmp_path) == [ORIGINAL]
     finally:
         store.close()

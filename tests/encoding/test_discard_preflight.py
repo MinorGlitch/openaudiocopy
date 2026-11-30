@@ -1,6 +1,5 @@
 """Refused discard preserves all inputs to a partially published file group."""
 
-import os
 from pathlib import Path
 
 import pytest
@@ -12,6 +11,7 @@ from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.encoding import OutputPreset
 from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.planning.plan import make_plan
+from openaudiocopy.encoding import publication as encoding_publication
 from openaudiocopy.encoding.model import EncodingStatus
 from openaudiocopy.encoding.queue import EncodingQueue
 
@@ -34,15 +34,15 @@ def test_refused_discard_preserves_pending_image_cue_for_resume(
     )
     database = tmp_path / "queue.sqlite3"
     queue = EncodingQueue(database=database)
-    original_link = os.link
+    original_place = encoding_publication.place
 
     def fail_cue(source: Path, destination: Path) -> None:
         if destination.suffix == ".cue":
             raise OSError("Interrupted before CUE publication")
-        original_link(source, destination)
+        original_place(source, destination)
 
     with monkeypatch.context() as patch:
-        patch.setattr(os, "link", fail_cue)
+        patch.setattr(encoding_publication, "place", fail_cue)
         try:
             result = ExtractionJob(
                 plan, optical, CancellationToken(), encoding_queue=queue
@@ -56,9 +56,15 @@ def test_refused_discard_preserves_pending_image_cue_for_resume(
         (task,) = queue.snapshots()
         publication = queue.store.publication(task.identifier)
         assert publication is not None and not publication["complete"]
-        files = {Path(item["source"]) for item in publication["items"]}
+        # The image was moved into place; the CUE still waits where it was staged.
+        staged = {Path(item["source"]) for item in publication["items"]}
+        files = {
+            path if path.exists() else Path(item["destination"])
+            for item in publication["items"]
+            for path in (Path(item["source"]),)
+        }
         pending = {path: path.read_bytes() for path in files}
-        assert any(path.suffix == ".cue" for path in files)
+        assert any(path.suffix == ".cue" for path in files & staged)
         assert task.request.destination.exists()
 
         source = task.request.source.path

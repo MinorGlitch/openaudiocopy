@@ -1,10 +1,10 @@
 """Durable dependencies and ownership beyond an individual codec invocation."""
 
-import json
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from extraction_jobs import saved_manifest
 from outputs.helpers import image_drive
 from pytest import MonkeyPatch
 
@@ -63,7 +63,8 @@ def test_virtual_extraction_resumes_presets_and_late_cue(
     try:
         result = tasks.start(plan, drive, CancellationToken(), lambda _: None)
         assert result.phase == JobPhase.FAILED
-        saved_manifest = (plan.output_directory / plan.manifest_filename).read_bytes()
+        # Nothing is published while encoding is unfinished.
+        assert not [p for p in plan.output_directory.iterdir() if p.is_file()]
         original_passes = tuple(track.passes for track in result.tracks)
         assert result.encoding_tasks and result.retained_audio
     finally:
@@ -71,7 +72,7 @@ def test_virtual_extraction_resumes_presets_and_late_cue(
     failed = False
     tasks = ExtractionTasks(catalog)
     try:
-        completed = tasks.resume(plan.job_id, None, CancellationToken(), lambda _: None)
+        completed = tasks.resume(plan.job_id, CancellationToken(), lambda _: None)
         assert completed.phase == JobPhase.COMPLETED, completed.failure
         assert tuple(track.passes for track in completed.tracks) == original_passes
         assert len(completed.encodings) == 4
@@ -81,9 +82,7 @@ def test_virtual_extraction_resumes_presets_and_late_cue(
         assert len(tuple(plan.output_directory.rglob("*.flac"))) == 4
         assert len(tuple(plan.output_directory.rglob("*.cue"))) == 2
         assert not tuple(plan.output_directory.rglob("*.pcm"))
-        manifest = (plan.output_directory / plan.manifest_filename).read_bytes()
-        assert manifest != saved_manifest
-        assert json.loads(manifest)["result"]["phase"] == JobPhase.COMPLETED
+        assert saved_manifest(plan)["result"]["phase"] == JobPhase.COMPLETED
         assert not completed.encoding_tasks and not completed.retained_audio
         assert not tasks.store.pending()
     finally:

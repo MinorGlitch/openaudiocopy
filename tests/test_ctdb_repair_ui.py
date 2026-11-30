@@ -37,14 +37,14 @@ def test_review_apply_and_saved_log_keep_repair_results(
     assert not panel.isVisible()
     assert dialog.status.text() == "Track status and errors"
     assert dialog.save_button.text() == "Create Log"
-    dialog.recovery_options.toggle.click()
+    dialog.repair_options.toggle.click()
     assert panel.isVisible()
     assert not panel.apply.isEnabled()
     panel.check.click()
-    assert not dialog.recovery_options.toggle.isEnabled()
+    assert not dialog.repair_options.toggle.isEnabled()
     qtbot.waitUntil(lambda: panel.proposal is not None, timeout=15000)
     assert panel.apply.isEnabled()
-    assert dialog.recovery_options.toggle.isEnabled()
+    assert dialog.repair_options.toggle.isEnabled()
     assert proposal.context.source.path.exists()
     panel.apply.click()
     qtbot.waitUntil(lambda: panel.outcome is not None, timeout=15000)

@@ -9,6 +9,7 @@ from unittest.mock import patch
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.encoding import AudioTags, front_cover
 from openaudiocopy.encoding import flac
+from openaudiocopy.encoding import publication as encoding_publication
 from openaudiocopy.encoding.model import EncodingSnapshot, EncodingStatus
 from openaudiocopy.encoding.pcm_files import PcmFiles
 from openaudiocopy.encoding.queue import EncodingQueue
@@ -43,13 +44,13 @@ def main() -> None:
 
         JobStore.save_publication = save
     if stage == "linked":
-        original_link = os.link
+        original_place = encoding_publication.place
 
-        def link(source: Path, destination: Path) -> None:
-            original_link(source, destination)
+        def place(source: Path, destination: Path) -> None:
+            original_place(source, destination)
             os._exit(71)
 
-        patch.object(os, "link", link).start()
+        patch.object(encoding_publication, "place", place).start()
     if stage == "state":
         original_update = JobStore.update
 

@@ -1,13 +1,12 @@
 """Encoding consumes the same corrected PCM and track checksums as WAV output."""
 
-import json
 import wave
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from extraction_jobs import saved_manifest, start_job
 from outputs.helpers import image_drive, parse_cue
-from recovery.jobs import start_job
 
 from openaudiocopy.application.extraction import extraction_service
 from openaudiocopy.core.control import CancellationToken
@@ -147,7 +146,7 @@ def test_multiple_presets_preserve_corrected_pcm_checksums_and_cue(
             assert (cue.parent / filename).is_file()
     assert events[-1].work_done == events[-1].work_total
     assert result.directory is not None
-    manifest = json.loads((result.directory / "job.json").read_text())
+    manifest = saved_manifest(result)
     assert len(manifest["result"]["outputs"]) == len(result.outputs)
 
 
@@ -247,8 +246,7 @@ def test_cancel_during_image_read_removes_unsubmitted_partial_pcm(
     result = start_job(plan, drive, token, stop)
     assert result.phase == JobPhase.CANCELLED
     assert not result.outputs and not result.retained_audio
-    assert result.saved_audio is not None
-    assert list(tmp_path.rglob("*.pcm")) == [result.saved_audio.path]
+    assert not list(tmp_path.rglob("*.pcm"))
 
 
 def test_missing_encoder_fails_before_opening_drive_or_creating_public_outputs(
@@ -273,11 +271,11 @@ def test_missing_encoder_fails_before_opening_drive_or_creating_public_outputs(
     monkeypatch.setattr(drive, "open", no_reads)
     result = start_job(plan, drive, CancellationToken())
     assert result.phase == JobPhase.FAILED and result.directory is None
-    assert not plan.output_directory.exists()
+    assert not [p for p in tmp_path.iterdir() if not p.name.startswith(".")]
     assert not list(tmp_path.rglob("*.wav"))
     assert not list(tmp_path.rglob("*.flac"))
     with extraction_service(plan) as tasks:
         task = tasks.store.load(plan.job_id)
         assert task.result == result
-        tasks.discard(plan.job_id, CancellationToken())
+        tasks.discard(plan.job_id)
     assert not list(tmp_path.rglob("*.pcm"))

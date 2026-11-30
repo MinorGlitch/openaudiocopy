@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from core.test_catalog_extraction import reference_fade
 from core.test_selected_extraction import PCM, indexed_drive, read_wave
+from extraction_jobs import start_job
 from fixtures.ctdb.repair.helpers import ORIGINAL
-from recovery.jobs import start_job
 from test_ctdb_repair_integration import setup_repair
 
 from openaudiocopy.application.repair_apply import apply_repair

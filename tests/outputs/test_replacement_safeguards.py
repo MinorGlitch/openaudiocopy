@@ -115,12 +115,12 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.encoding.store import JobStore
 from openaudiocopy.outputs.replacement import ReplacementJournal
 store = JobStore(Path(sys.argv[1]))
-original = Path.unlink
-def interrupted(path, *args, **kwargs):
-    original(path, *args, **kwargs)
-    if path.name == "first":
+original = os.rename
+def interrupted(source, destination):
+    original(source, destination)
+    if Path(source).name == "first":
         os._exit(73)
-Path.unlink = interrupted
+os.rename = interrupted
 ReplacementJournal(store).finish("removal", CancellationToken())
 """
     result = subprocess.run([sys.executable, "-c", child, str(database)], timeout=20)

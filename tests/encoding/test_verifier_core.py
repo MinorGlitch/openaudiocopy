@@ -181,12 +181,7 @@ def test_image_cue_collision_rolls_back_only_new_audio_then_retry_succeeds(
         encodings=(OutputPreset(),),
         output_mode=OutputMode.IMAGE,
     )
-    cue = (
-        plan.destination
-        / f"OpenAudioCopy-{plan.job_id}"
-        / "flac"
-        / plan.output.cue_sheets[0].filename
-    )
+    cue = plan.output_directory / "flac" / plan.output.cue_sheets[0].filename
     planted = False
 
     def create_existing_cue(event: JobProgress) -> None:

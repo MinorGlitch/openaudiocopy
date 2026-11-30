@@ -90,17 +90,18 @@ from openaudiocopy.application.conversion.model import WAVE_OUTPUT, ConversionOp
 from openaudiocopy.application.conversion.prepare import prepare_conversion
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.encoding import OutputPreset
+from openaudiocopy.encoding import publication as encoding_publication
 from openaudiocopy.encoding.queue import EncodingQueue
 root = Path(sys.argv[1])
 plan = prepare_conversion(
     tuple(root / f"input-{i}.wav" for i in range(3)), root,
     ConversionOptions((OutputPreset(), WAVE_OUTPUT)), CancellationToken(),
 )
-link = os.link
+place = encoding_publication.place
 def interrupted(source, destination):
-    link(source, destination)
+    place(source, destination)
     os._exit(81)
-os.link = interrupted
+encoding_publication.place = interrupted
 queue = EncodingQueue(workers=1, database=root / "queue.sqlite3")
 run_conversion(plan, queue, CancellationToken())
 raise AssertionError("No publication occurred")

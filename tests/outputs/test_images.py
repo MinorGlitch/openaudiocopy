@@ -1,14 +1,13 @@
 """Exact image PCM, unchanged track verification and whole-file publication."""
 
 import hashlib
-import json
 import struct
 import wave
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from recovery.jobs import start_job
+from extraction_jobs import saved_manifest, start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress, TrackStatus
@@ -128,8 +127,8 @@ def test_image_preserves_exact_pcm_cue_positions_and_track_verification(
         event.work_done for event in events
     )
     assert events[-1].work_done == events[-1].work_total
-    assert result.directory is not None and not (result.directory / ".work").exists()
-    manifest = json.loads((result.directory / "job.json").read_text())
+    assert result.directory is not None and not list(result.directory.glob(".work*"))
+    manifest = saved_manifest(result)
     assert manifest["plan"]["output"]["files"][0]["spans"][1]["file_start"] == 13 * 588
 
 
@@ -158,8 +157,7 @@ def test_cancelled_image_never_publishes_partial_audio_or_cue(
     assert all(track.status == TrackStatus.CANCELLED for track in result.tracks)
     assert not result.outputs and not result.cue_sheets
     assert not list(tmp_path.rglob("*.wav")) and not list(tmp_path.rglob("*.cue"))
-    assert result.saved_audio is not None
-    assert list(tmp_path.rglob("*.pcm")) == [result.saved_audio.path]
+    assert not list(tmp_path.rglob("*.pcm"))
 
 
 def test_multiple_sessions_remain_separate_images_without_hole_pcm(
@@ -225,12 +223,14 @@ def test_track_files_still_use_selected_gap_policy(tmp_path: Path) -> None:
         (GapPolicy.NEXT, (13, 15)),
         (GapPolicy.LEAVE_OUT, (10, 13)),
     ]:
+        destination = tmp_path / policy.name
+        destination.mkdir()
         plan = make_plan(
             drive.info,
             drive.layout,
             [1, 2],
             {},
-            tmp_path,
+            destination,
             ExtractionSettings(gap_policy=policy),
             create_cue=True,
         )

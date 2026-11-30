@@ -5,6 +5,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 import pytest
+from extraction_jobs import saved_manifest
 from test_ctdb_repair_integration import setup_repair
 
 from openaudiocopy.application.repair_apply import apply_repair
@@ -17,13 +18,19 @@ from openaudiocopy.encoding.adapter import EncoderIdentity
 from openaudiocopy.encoding.model import EncodingSnapshot, EncodingStatus
 from openaudiocopy.encoding.mp3 import Mp3Adapter
 from openaudiocopy.encoding.queue import EncodingQueue
+from openaudiocopy.outputs.manifest import album_rips
 
 from .test_integration import MP3
 
 
 def check_records(directory: Path, snapshots: tuple[EncodingSnapshot, ...]) -> dict:
     report = json.loads((directory / "repair.json").read_text())
-    manifest = json.loads((directory / "job.json").read_text())
+    (manifest,) = (
+        rip
+        for path in directory.glob("*.json")
+        if path.name != "repair.json"
+        for rip in album_rips(path.read_bytes())
+    )
     assert manifest["repair"] == report
     validations = {
         (item.request.preset.identifier, item.request.track_numbers): item.validation
@@ -50,7 +57,7 @@ def test_repair_returns_and_publishes_completed_validation(
         tmp_path, mode, encodings=(OutputPreset(), MP3), keep_wave=True
     )
     directory = proposal.context.plan.output_directory
-    original = json.loads((directory / "job.json").read_text())
+    original = saved_manifest(proposal.context.plan)
     queue = EncodingQueue(database=tmp_path / "queue.sqlite3", workers=2)
     try:
         outcome = apply_repair(proposal, CancellationToken(), queue=queue)
@@ -60,7 +67,7 @@ def test_repair_returns_and_publishes_completed_validation(
             if output.preset is not None:
                 assert output.validation is not None
                 assert asdict(output.validation) == saved["validation"]
-        after = json.loads((directory / "job.json").read_text())
+        after = saved_manifest(proposal.context.plan)
         after.pop("repair")
         assert after == original
         assert not proposal.context.source.path.exists()

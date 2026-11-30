@@ -4,6 +4,8 @@ import os
 import tempfile
 from pathlib import Path
 
+from .publication import place
+
 BOM = b"\xff\xfe"
 REPORT_SEPARATOR = "\r\n" + "-" * 60 + "\r\n\r\n"
 
@@ -102,7 +104,7 @@ def save_report(
         elif overwrite:
             temporary.replace(path)
         else:
-            os.link(temporary, path)
+            place(temporary, path)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)

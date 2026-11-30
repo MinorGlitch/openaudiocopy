@@ -9,9 +9,10 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.outputs.manifest import album_manifest, album_rip, album_rips
 from openaudiocopy.outputs.replacement import file_sha256
 
-from .pcm_files import file_identity, sync_directory
+from .pcm_files import sync_directory
 from .store import JobStore
 
 
@@ -19,19 +20,22 @@ from .store import JobStore
 class RepairRecords:
     report: Path
     manifest: Path
+    # The extraction among the album manifest's rips that was repaired.
+    job_id: str
     output_tasks: tuple[str | None, ...]
 
     def document(self) -> dict:
-        """Freeze one manifest, including its repair, while encoding is pending."""
-        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        """Freeze the album manifest, with the repair, while encoding is pending."""
+        rips = album_rips(self.manifest.read_bytes())
         report = json.loads(self.report.read_text(encoding="utf-8"))
-        if manifest["repair"] != report:
+        if album_rip(rips, self.job_id).get("repair") != report:
             raise ValueError("Repair report and extraction manifest disagree")
         return {
             "report": str(self.report),
             "manifest": str(self.manifest),
+            "job_id": self.job_id,
             "output_tasks": self.output_tasks,
-            "template": manifest,
+            "template": rips,
         }
 
 
@@ -48,7 +52,7 @@ def _write_record(
     # After a restart, a completed task may still need its validation results saved.
     # Otherwise only the unchanged, registered template may be replaced.
     if actual != expected:
-        if file_identity(path) != item["identity"] or actual != item["sha256"]:
+        if actual != item["sha256"]:
             raise ValueError("Prepared repair record changed before completion")
         temporary: Path | None = None
         try:
@@ -62,7 +66,6 @@ def _write_record(
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
-    item["identity"] = file_identity(path)
     item["sha256"] = expected
 
 
@@ -74,8 +77,8 @@ def complete_repair_records(
     records = document.get("records")
     if records is None:
         return
-    manifest = copy.deepcopy(records["template"])
-    report = manifest["repair"]
+    rips = copy.deepcopy(records["template"])
+    report = album_rip(rips, records["job_id"])["repair"]
     for output, identifier in zip(
         report["outputs"], records["output_tasks"], strict=True
     ):
@@ -88,4 +91,4 @@ def complete_repair_records(
 
     items = {item["source"]: item for item in document["items"]}
     _write_record(items[records["report"]], report, cancel)
-    _write_record(items[records["manifest"]], manifest, cancel)
+    _write_record(items[records["manifest"]], album_manifest(rips), cancel)

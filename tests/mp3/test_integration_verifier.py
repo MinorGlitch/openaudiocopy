@@ -5,10 +5,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from extraction_jobs import start_job
 from outputs.helpers import image_drive
 from playback.test_playback import player, region
 from pytestqt.qtbot import QtBot
-from recovery.jobs import start_job
 from splitting.test_split import read_audio, write_audio
 
 from openaudiocopy.application.conversion.job import run_conversion
@@ -121,8 +121,8 @@ def test_recovered_mp3_result_auditions_exact_decoded_interval(
     drive = demonstration_drive(
         read_latency=0,
         faults=(
-            # Four boundary reads of the first sectors precede this payload.
-            ReadFault(5, FaultKind.CORRUPT, corrupt_frames=(3000,), disc_relative=True),
+            # The second ordinary read of the first block differs from the first.
+            ReadFault(2, FaultKind.CORRUPT, corrupt_frames=(3000,), disc_relative=True),
         ),
     )
     plan = make_plan(

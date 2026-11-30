@@ -16,7 +16,6 @@ from openaudiocopy.core.verification.accuraterip.snapshot import (
     AccurateRipSnapshot,
     LookupStatus,
 )
-from openaudiocopy.core.verification.ctdb.disc import disc_geometry
 from openaudiocopy.core.verification.ctdb.localization import (
     RecoveryLoader,
     RecoveryUnavailable,
@@ -84,7 +83,6 @@ def prepare_verification(
         and plan.ctdb_file is None
     ):
         try:
-            disc = disc_geometry(plan.layout)
             selected = tuple(t.source.number for t in plan.tracks)
             if selected == tuple(
                 t.number for t in plan.layout.tracks if t.kind == TrackKind.AUDIO
@@ -92,7 +90,7 @@ def prepare_verification(
                 events.phase(
                     JobPhase.PREPARING, "Looking up CUETools DB verification data"
                 )
-                ctdb = ctdb_provider.lookup(disc, cancel, mode)
+                ctdb = ctdb_provider.lookup(plan.layout, cancel, mode)
         except JobCancelled, ValueError:
             # The engine records cancellation and unsupported geometry itself.
             pass

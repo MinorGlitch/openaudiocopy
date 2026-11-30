@@ -1,0 +1,91 @@
+"""The log and manifest are named as EAC names its log, not by job."""
+
+from pathlib import Path
+
+import pytest
+from extraction_jobs import start_job
+
+from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.jobs.model import JobPhase
+from openaudiocopy.core.models.naming import NamingSettings
+from openaudiocopy.core.models.output import AlbumMetadata, OutputMode
+from openaudiocopy.core.planning.plan import make_plan
+
+from .helpers import image_drive
+
+
+@pytest.mark.parametrize(
+    ("album", "name"),
+    [
+        (
+            AlbumMetadata(title="Summer Collection", performer="Various"),
+            "Various - Summer Collection",
+        ),
+        (AlbumMetadata(), "Unknown Artist - Unknown Title"),
+        (AlbumMetadata(title="Only A Title"), "Unknown Artist - Only A Title"),
+        (
+            AlbumMetadata(title="AC/DC: Live?", performer="AC/DC"),
+            "AC_DC - AC_DC_ Live_",
+        ),
+    ],
+    ids=["tagged", "untagged", "title-only", "unsafe-characters"],
+)
+def test_tracks_are_logged_under_the_album_artist_and_title(
+    tmp_path: Path, album: AlbumMetadata, name: str
+) -> None:
+    drive = image_drive()
+    # The track template does not change the log's name.
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [1, 2],
+        {},
+        tmp_path,
+        album=album,
+        naming=NamingSettings(track="%tracknr2% - %artist% - %title%"),
+    )
+
+    result = start_job(plan, drive, CancellationToken())
+
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert result.log_path == tmp_path / f"{name}.log"
+    assert (tmp_path / f"{name}.log").is_file()
+    assert (tmp_path / f"{name}.json").is_file()
+
+
+def test_an_image_is_logged_under_its_own_name(tmp_path: Path) -> None:
+    drive = image_drive()
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [1, 2],
+        {},
+        tmp_path,
+        album=AlbumMetadata(title="Album", performer="Artist"),
+        output_mode=OutputMode.IMAGE,
+        naming=NamingSettings(image="Whole Disc"),
+    )
+
+    result = start_job(plan, drive, CancellationToken())
+
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert [output.path.name for output in result.outputs] == ["Whole Disc.wav"]
+    assert result.log_path == tmp_path / "Whole Disc.log"
+    assert (tmp_path / "Whole Disc.json").is_file()
+
+
+def test_no_folder_is_made_when_no_folder_template_is_set(tmp_path: Path) -> None:
+    drive = image_drive()
+    plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path)
+
+    result = start_job(plan, drive, CancellationToken())
+
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert result.directory == tmp_path
+    assert all(output.path.parent == tmp_path for output in result.outputs)
+    # Nothing a rip leaves in the chosen folder carries a job's ID.
+    visible = {
+        path.name for path in tmp_path.iterdir() if not path.name.startswith(".")
+    }
+    assert not [name for name in visible if result.job_id in name]
+    assert not [name for name in visible if name.startswith("OpenAudioCopy")]

@@ -15,6 +15,7 @@ from openaudiocopy.core.models.encoding import (
     OpusSettings,
     OutputPreset,
 )
+from openaudiocopy.encoding import publication as encoding_publication
 from openaudiocopy.encoding.model import EncodingSnapshot, EncodingStatus
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.encoding.store import JobStore
@@ -52,13 +53,13 @@ def main() -> None:
 
         patch.object(JobStore, "save_publication", save).start()
     if stage == "linked":
-        original_link = os.link
+        original_place = encoding_publication.place
 
-        def link(source: Path, destination: Path) -> None:
-            original_link(source, destination)
+        def place(source: Path, destination: Path) -> None:
+            original_place(source, destination)
             os._exit(71)
 
-        patch.object(os, "link", link).start()
+        patch.object(encoding_publication, "place", place).start()
     if stage in ("decoding", "state"):
         original_update = JobStore.update
 

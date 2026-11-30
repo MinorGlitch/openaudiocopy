@@ -1,7 +1,6 @@
 """CUE file positions and observed EAC noncompliant writer behavior."""
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -17,6 +16,7 @@ from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.models.units import SectorAddress
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.devices.virtual import GeneratedPcm, VirtualDrive
+from openaudiocopy.outputs import publication
 from openaudiocopy.outputs.cue import render_cue
 from openaudiocopy.outputs.publication import publish_files
 
@@ -199,13 +199,13 @@ def test_cancel_between_image_and_cue_publication_rolls_back_pair(
         drive.info, drive.layout, [1, 2], {}, tmp_path, output_mode=OutputMode.IMAGE
     )
     token = CancellationToken()
-    original = os.link
+    original = publication.place
 
-    def cancel_after_link(source: Path, destination: Path) -> None:
+    def cancel_after_placing(source: Path, destination: Path) -> None:
         original(source, destination)
         token.cancel()
 
-    monkeypatch.setattr(os, "link", cancel_after_link)
+    monkeypatch.setattr(publication, "place", cancel_after_placing)
     result = ExtractionJob(plan, drive, token).run()
     assert result.phase == JobPhase.CANCELLED
     assert not list(tmp_path.rglob("*.wav")) and not list(tmp_path.rglob("*.cue"))

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from core.test_selected_extraction import indexed_drive
 from core.test_silence_trimming import trim_drive
-from recovery.jobs import start_job
+from extraction_jobs import start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress, PassStatus

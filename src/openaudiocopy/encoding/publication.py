@@ -1,14 +1,14 @@
-"""Journal file publication before effects; recover by identity, not path guesses."""
+"""Journal file publication before effects; recover by content, not path guesses."""
 
-import os
 from contextlib import suppress
 from pathlib import Path
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.outputs.publication import place
 from openaudiocopy.outputs.replacement import file_sha256
 
 from .model import EncodingSnapshot
-from .pcm_files import file_identity, sync_directory, sync_file
+from .pcm_files import sync_directory, sync_file
 from .store import JobStore
 
 
@@ -34,7 +34,6 @@ class Publications:
                     dict(
                         destination=str(path),
                         source=str(path),
-                        identity=file_identity(path),
                         sha256=file_sha256(path, cancel),
                     )
                 ],
@@ -63,7 +62,6 @@ class Publications:
                 dict(
                     source=str(source),
                     destination=str(destination),
-                    identity=file_identity(source),
                     sha256=file_sha256(source, cancel),
                 )
             )
@@ -82,20 +80,22 @@ class Publications:
                     f"Output volume is unavailable: {destination.parent}"
                 )
             if destination.exists() or destination.is_symlink():
-                # Same bytes in a different file do not establish queue ownership.
-                if file_identity(destination) != item["identity"]:
+                # Moving the file there is what removes its staged name. With
+                # that name still present, or other content at the destination,
+                # the file belongs to someone else, whatever its bytes.
+                if (
+                    source.exists()
+                    or destination.is_symlink()
+                    or file_sha256(destination, cancel) != item["sha256"]
+                ):
                     raise FileExistsError(
                         f"Output changed or is owned by another job: {destination}"
                     )
             else:
-                if file_identity(source) != item["identity"]:
-                    raise ValueError("Staged output changed before publication")
                 if file_sha256(source, cancel) != item["sha256"]:
-                    raise ValueError("Staged output checksum changed")
-                os.link(source, destination)
+                    raise ValueError("Staged output changed before publication")
+                place(source, destination)
                 sync_directory(destination.parent)
-            if file_sha256(destination, cancel) != item["sha256"]:
-                raise ValueError("Published output checksum changed")
             paths.append(destination)
         document["complete"] = True
         self.store.save_publication(identifier, document)
@@ -103,19 +103,17 @@ class Publications:
         return tuple(paths)
 
     def cleanup(self, identifier: str) -> None:
+        """Remove the folders the published files were staged in."""
         document = self.store.publication(identifier)
         if not document or not document["complete"]:
             return
         for item in document["items"]:
-            source = Path(item["source"])
-            if source.exists() and file_identity(source) == item["identity"]:
-                source.unlink()
-                sync_directory(source.parent)
-            if source.parent.is_dir() and source.parent.name.startswith(
+            staging = Path(item["source"]).parent
+            if staging.is_dir() and staging.name.startswith(
                 (".encode-", ".cue-", ".companion-")
             ):
                 with suppress(OSError):
-                    source.parent.rmdir()
+                    staging.rmdir()
 
     def validate_task(
         self, snapshot: EncodingSnapshot, cancel: CancellationToken
@@ -142,8 +140,8 @@ class Publications:
                 raise ValueError("No completed publication record")
             for item in items:
                 destination = Path(item["destination"])
-                if file_identity(destination) != item["identity"]:
-                    raise ValueError("File identity, size or modification time changed")
+                if destination.is_symlink():
+                    raise ValueError("File was replaced by a link")
                 if file_sha256(destination, cancel) != item["sha256"]:
                     raise ValueError("File content changed")
         except (OSError, ValueError) as error:

@@ -10,8 +10,9 @@ from outputs.helpers import image_drive
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.models.disc import DiscLayout, DiscSession, DiscTrack, TrackKind
 from openaudiocopy.core.models.units import SectorAddress
+from openaudiocopy.core.verification.ctdb.disc import lookup_toc
 from openaudiocopy.external.cache import ResponseCache
-from openaudiocopy.external.ctdb.metadata import CTDBMetadataProvider, metadata_toc
+from openaudiocopy.external.ctdb.metadata import CTDBMetadataProvider
 from openaudiocopy.external.ctdb.metadata_artwork import CTDBArtworkProvider, cover_url
 from openaudiocopy.external.ctdb.metadata_response import (
     MAX_METADATA_BYTES,
@@ -129,7 +130,7 @@ def test_full_toc_keeps_data_markers_and_candidates_keep_audio_session_bounds() 
             DiscSession(2, 3, 3, SectorAddress(11500)),
         ),
     )
-    assert metadata_toc(layout) == "3:15:-11428:11500"
+    assert lookup_toc(layout) == "3:15:-11428:11500"
     for tracks in (
         '<track name="One"/><track name="Two"/>',
         '<track name="One"/><track name="Two"/><track name="Data"/>',
@@ -150,7 +151,7 @@ def test_leading_data_track_is_not_used_as_audio_metadata() -> None:
         ),
         lead_out=SectorAddress(100),
     )
-    assert metadata_toc(layout) == "-0:30:60:100"
+    assert lookup_toc(layout) == "-0:30:60:100"
     for tracks in (
         '<track name="One"/><track name="Two"/>',
         '<track name="Data"/><track name="One"/><track name="Two"/>',

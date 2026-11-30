@@ -1,16 +1,15 @@
 """Job-owned staging and publication. Existing user output is never overwritten."""
 
-import os
 import shutil
 from pathlib import Path
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.planning.output_paths import output_destinations
 from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.encoding.planning import extraction_encoding
 from openaudiocopy.encoding.playlist import plan_playlist
 
+from .manifest import album_rips
 from .publication import publish_files
 
 
@@ -18,19 +17,13 @@ class JobWorkspace:
     def __init__(self, plan: ExtractionPlan) -> None:
         self.plan = plan
         self.directory = plan.output_directory
-        self.staging = self.directory / (
-            f".work-{plan.job_id}" if plan.output_mode == OutputMode.RANGE else ".work"
-        )
+        # The album folder may hold earlier rips, and another may be running.
+        self.staging = self.directory / f".work-{plan.job_id}"
         self.created = False
 
     @property
     def log_path(self) -> Path:
-        name = (
-            f"{self.plan.range_name}.log"
-            if self.plan.output_mode == OutputMode.RANGE
-            else f"OpenAudioCopy-{self.plan.job_id}.log"
-        )
-        return self.directory / name
+        return self.directory / self.plan.log_filename
 
     def check_available(self) -> None:
         if not self.plan.destination.is_dir():
@@ -40,6 +33,35 @@ class JobWorkspace:
 
         if not self.directory.resolve().is_relative_to(self.plan.destination.resolve()):
             raise ValueError("Album folder resolves outside the output directory")
+        if self.directory.is_symlink() or (
+            self.directory.exists() and not self.directory.is_dir()
+        ):
+            raise FileExistsError(f"Album folder is not a folder: {self.directory}")
+
+        for path in self._planned_files():
+            if path.exists() or path.is_symlink():
+                raise FileExistsError(f"Output already exists: {path}")
+
+        # The log and the manifest take every rip of the folder. What is
+        # already there must be an ordinary file, and the manifest this
+        # application's own.
+        reports = [self.directory / self.plan.manifest_filename]
+        if self.plan.write_report:
+            reports.append(self.log_path)
+        for path in reports:
+            if path.is_symlink() or (path.exists() and not path.is_file()):
+                raise FileExistsError(f"Output already exists: {path}")
+        manifest = reports[0]
+        if manifest.exists():
+            try:
+                album_rips(manifest.read_bytes())
+            except ValueError as error:
+                raise FileExistsError(
+                    f"Output already exists and is not a rip manifest: {manifest}"
+                ) from error
+
+    def _planned_files(self) -> list[Path]:
+        """List what the job will write into its folder, which may already exist."""
         playlists = []
         if self.plan.playlist.enabled and self.plan.operation.writes_audio:
             encoding = extraction_encoding(self.plan)
@@ -49,48 +71,38 @@ class JobWorkspace:
                 plan_playlist(encoding, self.directory, preset)
                 for preset in self.plan.encodings
             )
-        if self.plan.output_mode == OutputMode.RANGE:
-            paths = [self.directory / self.plan.manifest_filename]
-            paths.extend(playlist.destination for playlist in playlists)
-            if self.plan.write_report:
-                paths.append(self.log_path)
-            if self.plan.operation.writes_audio:
-                paths.extend(
-                    path
-                    for file in self.plan.output.files
-                    for path in output_destinations(
-                        self.directory,
-                        file.filename,
-                        self.plan.output_mode,
-                        self.plan.encodings,
-                        keep_wave=self.plan.keep_wave,
-                    )
-                )
-            for path in paths:
-                if path.exists() or path.is_symlink():
-                    raise FileExistsError(f"Output already exists: {path}")
-        elif self.directory.exists() or self.directory.is_symlink():
-            raise FileExistsError(f"Output folder already exists: {self.directory}")
+
+        paths = [playlist.destination for playlist in playlists]
+        if not self.plan.operation.writes_audio:
+            return paths
+
+        paths.extend(
+            path
+            for file in self.plan.output.files
+            for path in output_destinations(
+                self.directory,
+                file.filename,
+                self.plan.output_mode,
+                self.plan.encodings,
+                keep_wave=self.plan.keep_wave,
+            )
+        )
+        if not self.plan.encodings or self.plan.keep_wave:
+            paths.extend(
+                self.directory / cue.filename for cue in self.plan.output.cue_sheets
+            )
+        return paths
 
     def create(self) -> None:
         self.check_available()
-        if self.plan.output_mode != OutputMode.RANGE:
-            self.directory.parent.mkdir(parents=True, exist_ok=True)
-            self.directory.mkdir()
+        self.directory.mkdir(parents=True, exist_ok=True)
         self.staging.mkdir()
         self.created = True
-
-    def publish(self, staged: Path, filename: str) -> Path:
-        target = self.directory / filename
-        # Same-filesystem hard linking publishes the complete file and atomically
-        # refuses collisions. Unsupported filesystems fail instead of overwriting.
-        os.link(staged, target)
-        return target
 
     def publish_group(
         self, files: tuple[tuple[Path, str], ...], cancel: CancellationToken
     ) -> tuple[Path, ...]:
-        """Publish a complete image/CUE pair; roll back only this attempt's links."""
+        """Publish a complete image/CUE pair, or neither file."""
         return publish_files(
             tuple((staged, self.directory / name) for staged, name in files), cancel
         )

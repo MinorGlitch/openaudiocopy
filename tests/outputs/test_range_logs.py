@@ -1,12 +1,11 @@
 """Whole-image read CRCs are distinct from each track's verification results."""
 
-import json
 import struct
 import zlib
 from pathlib import Path
 
 import pytest
-from recovery.jobs import start_job
+from extraction_jobs import saved_manifest, start_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, PassStatus
@@ -75,7 +74,7 @@ def test_range_report_uses_whole_image_crc(
     else:
         assert "Test OK" in text and "Copy OK" not in text and not result.outputs
     assert result.log_path is not None and read_report(result.log_path) == text
-    manifest = json.loads((plan.output_directory / "job.json").read_text())
+    manifest = saved_manifest(plan)
     assert manifest["result"]["file_passes"][0]["digest"]["crc32"] == expected
     assert (
         manifest["result"]["tracks"][0]["passes"][0]["digest"]["crc32"] == track_crcs[0]

@@ -1,6 +1,5 @@
 """Validate, render, then replace one output set with rollback on failure."""
 
-import json
 import shutil
 import tempfile
 from collections.abc import Callable
@@ -14,6 +13,7 @@ from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.encoding.repair_records import RepairRecords
 from openaudiocopy.outputs.log_checksum import append_checksum
 from openaudiocopy.outputs.logfile import decode_report, extend_report, report_bytes
+from openaudiocopy.outputs.manifest import album_manifest_bytes, album_rip, album_rips
 from openaudiocopy.outputs.repair_audio import discard_repair_audio
 from openaudiocopy.outputs.replacement import (
     Replacement,
@@ -118,10 +118,10 @@ def apply_repair(
             staged_log.write_bytes(combined_log)
             replacements.append(Replacement(staged_log, log_path, expected[log_path]))
         manifest = destination / context.plan.manifest_filename
-        data = json.loads(manifest.read_text(encoding="utf-8"))
-        data["repair"] = report
+        rips = album_rips(manifest.read_bytes())
+        album_rip(rips, context.plan.job_id)["repair"] = report
         staged_manifest = staging / "job.json"
-        write_repair_report(staged_manifest, data)
+        staged_manifest.write_bytes(album_manifest_bytes(rips))
         replacements.extend(
             (
                 Replacement(
@@ -145,6 +145,7 @@ def apply_repair(
                 records=RepairRecords(
                     report=staged_report,
                     manifest=staged_manifest,
+                    job_id=context.plan.job_id,
                     output_tasks=tuple(
                         tasks[item.path] if item.preset is not None else None
                         for item in rendered.outputs

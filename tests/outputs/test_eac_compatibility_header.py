@@ -1,15 +1,14 @@
 """Opt-in EAC headers leave measured results and native writer records intact."""
 
-import json
 from dataclasses import replace
 from importlib.metadata import version
 from pathlib import Path
 
 import pytest
 from core.test_selected_extraction import indexed_drive, interval
+from extraction_jobs import saved_manifest, start_job
 from PySide6.QtWidgets import QCheckBox
 from pytestqt.qtbot import QtBot
-from recovery.jobs import start_job
 from test_selected_extraction_ui import make_window
 
 from openaudiocopy.core.control import CancellationToken
@@ -70,7 +69,7 @@ def test_compatibility_changes_only_headers_before_signing(
     assert read_report(result.log_path) == append_checksum(compatible_text)
     assert result_text(result) != append_checksum(native_text)
     assert result.directory is not None
-    manifest = json.loads((result.directory / plan.manifest_filename).read_text())
+    manifest = saved_manifest(result)
     assert manifest["writer"] == {
         "name": "OpenAudioCopy",
         "version": version("openaudiocopy"),

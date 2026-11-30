@@ -1,5 +1,6 @@
 """Durable orchestration around the existing extraction and publication pipeline."""
 
+import logging
 import shutil
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -9,11 +10,8 @@ from threading import Lock
 
 from openaudiocopy.application.disc_codes import prepare_disc_codes
 from openaudiocopy.application.extraction_records import ExtractionRecords
-from openaudiocopy.application.recovery.database import recover_candidate
-from openaudiocopy.application.recovery.results import combine_attempts
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import AudioDrive, DeviceError
-from openaudiocopy.core.extraction.saved_audio import SavedAudio
 from openaudiocopy.core.jobs.model import (
     JobFailure,
     JobPhase,
@@ -24,7 +22,6 @@ from openaudiocopy.core.jobs.model import (
 from openaudiocopy.core.jobs.outputs import encoded_outputs, output_tracks
 from openaudiocopy.core.jobs.progress import ExtractionProgress, ProgressSink
 from openaudiocopy.core.jobs.runner import ExtractionJob
-from openaudiocopy.core.models.recovery import RecoveryQuality
 from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.encoding.model import EncodingStatus
 from openaudiocopy.encoding.queue import EncodingQueue
@@ -33,16 +30,16 @@ from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
 from openaudiocopy.external.ctdb.provider import CTDBProvider
 from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.outputs.replacement import ReplacementJournal
-from openaudiocopy.outputs.saved_audio import SavedAudioStore, plan_key
 from openaudiocopy.outputs.workspace import JobWorkspace
 
 from .history import prepare_history, save_history
-from .model import ExtractionTask, TaskStatus
+from .model import ExtractionTask, TaskStatus, UnreadableExtraction
 from .preparation import prepare_verification
 from .publication import prepare_publication
 from .store import ExtractionStore
-from .validation import check_directory, check_outputs, recover_append, validate_resume
-from .working import open_saved_audio
+from .validation import check_directory, check_outputs
+
+logger = logging.getLogger(__name__)
 
 
 class ExtractionTasks:
@@ -131,178 +128,68 @@ class ExtractionTasks:
     def resume(
         self,
         identifier: str,
-        drive: AudioDrive | None,
         cancel: CancellationToken,
         progress: ProgressSink,
-        provider: AccurateRipProvider | None = None,
-        mode: FetchMode = FetchMode.OFFLINE,
-        ctdb_provider: CTDBProvider | None = None,
         records: ExtractionRecords | None = None,
-        quality: RecoveryQuality | None = None,
     ) -> JobResult:
+        """Finish encoding, publication or cleanup of audio that was fully read.
+
+        A read that stopped early is never continued; that disc is extracted again.
+        """
         with self._claim():
             task = self.store.load(identifier)
-            events = ExtractionProgress(task.plan, progress)
-            if task.status in (
-                TaskStatus.PUBLISHING,
-                TaskStatus.CLEANING,
-                TaskStatus.HISTORY,
-            ):
-                return self._operation(
-                    task, events, lambda: self._finish(task, cancel, records)
-                )
-            if task.status not in (TaskStatus.READING, TaskStatus.PAUSED):
+            if not task.can_finish:
+                if task.status in (TaskStatus.READING, TaskStatus.STOPPED):
+                    raise ValueError(
+                        "This extraction cannot be resumed; extract the disc again"
+                    )
                 raise ValueError("This extraction cannot be resumed")
-            if task.encoding_pending:
+
+            events = ExtractionProgress(task.plan, progress)
+            if task.status == TaskStatus.STOPPED:
                 return self._operation(
                     task, events, lambda: self._resume_encoding(task, cancel, events)
                 )
-            if drive is None:
-                raise ValueError("Insert the disc used for this extraction")
-            task, drive = validate_resume(task, drive, cancel)
-            if task.publication is not None:
-                self._journal.cleanup_completed(task.publication, cancel)
-            self._retire_encoding(task, cancel)
-            for number in range(task.attempt + 1):
-                old_attempt = task.working / f"attempt-{number}"
-                if old_attempt.exists() or old_attempt.is_symlink():
-                    shutil.rmtree(old_attempt)
-            plan = task.plan
-            if quality is not None:
-                if quality.attempts < plan.settings.secure.quality.attempts:
-                    raise ValueError(
-                        "Recovery quality cannot reduce an existing retry budget"
-                    )
-                plan = replace(
-                    plan,
-                    settings=replace(
-                        plan.settings,
-                        secure=replace(plan.settings.secure, quality=quality),
-                    ),
-                )
-            saved = replace(task.saved, plan_key=plan_key(plan)) if task.saved else None
-            task = replace(
-                task,
-                plan=plan,
-                saved=saved,
-                previous=task.current or task.previous or task.result,
-                current=None,
-                publication=None,
-                publication_result=None,
-                attempt=task.attempt + 1,
-                status=TaskStatus.READING,
-                error="",
-            )
-            self.store.save(task)
-            events.plan = task.plan
             return self._operation(
-                task,
-                events,
-                lambda: self._run(
-                    task, drive, cancel, events, provider, mode, ctdb_provider, records
-                ),
+                task, events, lambda: self._finish(task, cancel, records)
             )
 
-    def recover(
+    def keep(
         self,
         identifier: str,
-        drive: AudioDrive,
         cancel: CancellationToken,
         progress: ProgressSink,
-        *,
-        accuraterip: AccurateRipProvider | None,
-        ctdb: CTDBProvider | None,
-        mode: FetchMode,
+        records: ExtractionRecords | None = None,
     ) -> JobResult:
+        """Publish what a stopped extraction finished, and give up the rest.
+
+        The files that were written and checked go to the album folder with
+        the log and manifest of the stopped run. The audio still waiting to
+        be encoded is removed with the working folder.
+        """
         with self._claim():
             task = self.store.load(identifier)
-            if task.status != TaskStatus.PAUSED:
-                raise ValueError(
-                    "Finish the pending extraction before database recovery"
-                )
+            if not task.awaits_encoding:
+                raise ValueError("This extraction has no finished files to keep")
+            check_directory(task)
+            current = task.current
+            assert current is not None
+
             events = ExtractionProgress(task.plan, progress)
-            task, drive = validate_resume(task, drive, cancel)
-            if task.result is None or task.saved is None:
-                raise ValueError("This extraction has no recovery audio")
-            return self._operation(
-                task,
-                events,
-                lambda: self._recover(
-                    task, drive, cancel, events, accuraterip, ctdb, mode
-                ),
-            )
-
-    def _recover(
-        self,
-        task: ExtractionTask,
-        drive: AudioDrive,
-        cancel: CancellationToken,
-        events: ExtractionProgress,
-        accuraterip: AccurateRipProvider | None,
-        ctdb: CTDBProvider | None,
-        mode: FetchMode,
-    ) -> JobResult:
-        assert task.result is not None and task.saved is not None
-        if task.publication is not None:
-            self._journal.cleanup_completed(task.publication, cancel)
-        saved = SavedAudioStore.reopen(task.saved, task.plan, cancel)
-        task = replace(task, attempt=task.attempt + 1)
-        current = task.result
-
-        def checkpoint(result: JobResult) -> None:
-            nonlocal current
-            current = result
-
-        def changed() -> None:
-            nonlocal task
             task = replace(
-                task, current=current, saved=saved.snapshot(), append_limit=None
+                task,
+                current=replace(current, encoding_tasks=(), retained_audio=()),
+                status=TaskStatus.PUBLISHING,
+                publication=f"extraction-{task.identifier}-{task.attempt}",
             )
             self.store.save(task)
 
-        def appending(audio: SavedAudio, limit: int) -> None:
-            nonlocal task
-            task = replace(task, saved=audio, append_limit=limit)
-            self.store.save(task)
+            def publish_and_clean() -> JobResult:
+                result = self._finish(task, cancel, records)
+                self._cleanup(self.store.load(identifier), cancel)
+                return result
 
-        saved.changed, saved.appending = changed, appending
-        assert task.result is not None
-        result = recover_candidate(
-            task.plan,
-            task.result,
-            drive,
-            cancel,
-            lambda message: events.phase(JobPhase.FINALIZING, message),
-            accuraterip=accuraterip,
-            ctdb=ctdb,
-            mode=mode,
-            saved_store=saved,
-            checkpoint=checkpoint,
-            working_directory=task.working,
-        )
-        task = replace(
-            task,
-            current=result,
-            saved=saved.snapshot(),
-            append_limit=None,
-            status=TaskStatus.PUBLISHING,
-            publication=f"extraction-{task.identifier}-{task.attempt}",
-        )
-        self.store.save(task)
-        return self._finish(task, CancellationToken())
-
-    def _retire_encoding(self, task: ExtractionTask, cancel: CancellationToken) -> None:
-        database = task.working / "encodings.sqlite3"
-        if not database.exists():
-            return
-        queue = EncodingQueue(database=database)
-        try:
-            snapshots = queue.snapshots()
-            queue.wait(tuple(item.identifier for item in snapshots), cancel)
-            for batch in tuple(queue.store.batches()):
-                queue.discard_batch(batch.identifier)
-        finally:
-            queue.close()
+            return self._operation(task, events, publish_and_clean)
 
     def _resume_encoding(
         self,
@@ -376,12 +263,16 @@ class ExtractionTasks:
             )
         finally:
             queue.close()
+        task = replace(task, current=result, attempt=task.attempt + 1)
+        if task.awaits_encoding:
+            # Still unfinished: everything stays in the working folder.
+            self.store.save(task)
+            return result
+
         task = replace(
             task,
-            current=result,
-            attempt=task.attempt + 1,
             status=TaskStatus.PUBLISHING,
-            publication=f"extraction-{task.identifier}-{task.attempt + 1}",
+            publication=f"extraction-{task.identifier}-{task.attempt}",
         )
         self.store.save(task)
         return self._finish(task, CancellationToken())
@@ -434,7 +325,6 @@ class ExtractionTasks:
                 log_path=previous.log_path
                 if previous and previous.log_path in published
                 else None,
-                saved_audio=task.saved,
                 tracks=tuple(
                     replace(
                         t,
@@ -485,25 +375,7 @@ class ExtractionTasks:
             attempt = task.working / f"attempt-{task.attempt}"
             attempt.mkdir()
             plan = replace(task.plan, destination=attempt)
-            saved = open_saved_audio(task, plan, cancel)
-            task = replace(task, saved=saved.snapshot())
-            self.store.save(task)
 
-            def checkpoint(result: JobResult) -> None:
-                nonlocal task
-                if task.previous is not None:
-                    result = combine_attempts(task.previous, result)
-                task = replace(
-                    task, current=result, saved=saved.snapshot(), append_limit=None
-                )
-                self.store.save(task)
-
-            def appending(audio: SavedAudio, limit: int) -> None:
-                nonlocal task
-                task = replace(task, saved=audio, append_limit=limit)
-                self.store.save(task)
-
-            saved.appending = appending
             verification = prepare_verification(
                 plan,
                 cancel,
@@ -522,17 +394,27 @@ class ExtractionTasks:
                 ctdb_recovery_loader=verification.recovery,
                 encoding_queue=encoding_queue,
                 preparation_notices=task.notices,
-                saved_audio=saved,
-                checkpoint=checkpoint,
             ).run(preparation_failure=preparation_failure)
-            checkpoint(result)
+
             if result.directory is None:
-                task = replace(task, status=TaskStatus.PAUSED, result=task.current)
+                task = replace(
+                    task,
+                    status=TaskStatus.STOPPED,
+                    current=result,
+                    result=result,
+                )
                 self.store.save(task)
-                assert task.current is not None
-                return task.current
+                return result
+
+            stopped = replace(task, status=TaskStatus.STOPPED, current=result)
+            if stopped.awaits_encoding:
+                # Outputs are published once, when nothing is left to encode.
+                self.store.save(stopped)
+                return result
+
             task = replace(
                 task,
+                current=result,
                 status=TaskStatus.PUBLISHING,
                 publication=f"extraction-{task.identifier}-{task.attempt}",
             )
@@ -580,35 +462,13 @@ class ExtractionTasks:
             (Path(item["destination"]), item["sha256"]) for item in document["items"]
         )
         result = task.publication_result
-        if result.saved_audio is not None:
-            audio_paths = (
-                {item.path for item in result.outputs}
-                | set(result.cue_sheets)
-                | set(result.playlists)
-            )
-            result = replace(
-                result,
-                saved_audio=replace(
-                    result.saved_audio,
-                    output_hashes=tuple(
-                        (path, digest)
-                        for path, digest in published.items()
-                        if path in audio_paths
-                    ),
-                ),
-            )
-        complete = result.phase == JobPhase.COMPLETED or any(
-            recovery.completed for recovery in result.database_recovery
-        )
-        if complete:
-            result = replace(result, saved_audio=None)
+        complete = result.phase == JobPhase.COMPLETED
         task = replace(
             task,
             result=result,
             publication_result=None,
             published=tuple(published.items()),
-            saved=result.saved_audio if not complete else task.saved,
-            status=TaskStatus.CLEANING if complete else TaskStatus.PAUSED,
+            status=TaskStatus.CLEANING if complete else TaskStatus.STOPPED,
         )
         self.store.save(task)
         if complete:
@@ -632,29 +492,54 @@ class ExtractionTasks:
                 status=TaskStatus.HISTORY
                 if task.history_pending
                 else TaskStatus.COMPLETE,
-                saved=None,
                 current=None,
-                previous=None,
             )
         )
 
-    def discard(self, identifier: str, cancel: CancellationToken) -> None:
+    def discard(self, identifier: str) -> None:
         with self._claim():
             task = self.store.load(identifier)
             check_directory(task)
-            recover_append(task, cancel)
-            if task.saved is not None and set(task.saved.path.parent.iterdir()) != {
-                task.saved.path
-            }:
-                raise ValueError("The saved-audio folder contains unrelated files")
             # Refusal must precede deleting anything that Resume could need.
             if task.status == TaskStatus.PUBLISHING:
                 raise ValueError(
-                    "Finish output publication before discarding working audio"
+                    "Finish output publication before discarding working files"
                 )
             self.store.save(replace(task, status=TaskStatus.DISCARDING))
             shutil.rmtree(task.working)
             self.store.remove(identifier)
+
+    def discard_unreadable(self, identifier: str) -> None:
+        """Remove an extraction this version cannot read, with its working files."""
+        with self._claim():
+            entry = next(
+                (
+                    item
+                    for item in self.store.unreadable()
+                    if item.identifier == identifier
+                ),
+                None,
+            )
+            if entry is None:
+                raise ValueError("Saved extraction is unavailable")
+            # The working folder holds what completes or undoes a publication.
+            if self._publication_unfinished(entry):
+                raise ValueError(
+                    "Its output files were being replaced when it was saved, and "
+                    "that could not be finished. The working files are still "
+                    "needed to complete or undo it."
+                )
+
+            if entry.working.exists() or entry.working.is_symlink():
+                check_directory(entry)
+                shutil.rmtree(entry.working)
+            self.store.remove(identifier)
+
+    def _publication_unfinished(self, entry: UnreadableExtraction) -> bool:
+        if entry.publication is None:
+            return False
+        document = self.publications.publication("replace:" + entry.publication)
+        return document is not None and not document["complete"]
 
     def reconcile(self, cancel: CancellationToken) -> None:
         """Finish committed publication/cleanup without starting any drive reads."""
@@ -678,7 +563,25 @@ class ExtractionTasks:
                 except (OSError, ValueError) as error:
                     self.store.save(replace(task, error=str(error)))
 
-    def retained_bytes(self, task: ExtractionTask) -> int:
+            # A replacement of output files that was already registered does
+            # not depend on the task record. Finish it, so that no output set
+            # stays half replaced because its record cannot be read.
+            for entry in self.store.unreadable():
+                cancel.check()
+                if not self._publication_unfinished(entry):
+                    continue
+                assert entry.publication is not None
+                try:
+                    self._journal.finish(entry.publication, cancel)
+                except OSError, ValueError:
+                    logger.warning(
+                        "Could not finish the output replacement of an "
+                        "unreadable saved extraction in %s",
+                        entry.working,
+                        exc_info=True,
+                    )
+
+    def retained_bytes(self, task: ExtractionTask | UnreadableExtraction) -> int:
         if task.status in (TaskStatus.CLEANING, TaskStatus.HISTORY) and not (
             task.working.exists() or task.working.is_symlink()
         ):

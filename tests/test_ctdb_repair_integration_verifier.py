@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 from core.test_selected_extraction import interval
 from external.test_accuraterip_provider import Transport
+from extraction_jobs import start_job
 from fixtures.ctdb.repair.helpers import ORIGINAL, RECOVERY, damage, drive, response
 from pytestqt.qtbot import QtBot
-from recovery.jobs import start_job
 from test_ctdb_repair_integration import setup_repair
 
 from openaudiocopy.application.repair_apply import apply_repair
@@ -43,24 +43,35 @@ def provider_for(root: Path) -> CTDBProvider:
     )
 
 
-@pytest.mark.parametrize("failure_at", [2, 4, 5])
+def replaces_output(source: str | Path, destination: str | Path) -> bool:
+    """Tell a move of the replacement step from one made while rendering."""
+    backup = Path(destination).parent.name == "rollback"
+    restored = Path(source).parent.name == "rollback"
+    published = not any(
+        part.startswith(".repair-stage-") for part in Path(destination).parts
+    )
+    return backup or restored or published
+
+
+# A replaced file takes two moves: its original aside, the new file in.
+@pytest.mark.parametrize("failure_at", [1, 2, 3, 4, 5])
 def test_replacement_failure_rolls_back_audio_cues_and_log(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_at: int
 ) -> None:
     proposal = setup_repair(tmp_path)
     directory = proposal.context.plan.output_directory
     before = {path: path.read_bytes() for path, _hash in proposal.context.file_hashes}
-    original = os.replace
+    original = os.rename
     calls = 0
 
     def failing(source: str | Path, destination: str | Path) -> None:
         nonlocal calls
-        calls += 1
-        if calls == failure_at:
+        calls += replaces_output(source, destination)
+        if calls == failure_at and replaces_output(source, destination):
             raise OSError("simulated replacement failure")
         original(source, destination)
 
-    monkeypatch.setattr(os, "replace", failing)
+    monkeypatch.setattr(os, "rename", failing)
     with pytest.raises(OSError, match="simulated replacement failure"):
         apply_repair(proposal, CancellationToken())
     assert all(path.read_bytes() == data for path, data in before.items())
@@ -74,36 +85,38 @@ def test_cancellation_after_first_replacement_rolls_back(
 ) -> None:
     proposal = setup_repair(tmp_path)
     before = {path: path.read_bytes() for path, _hash in proposal.context.file_hashes}
-    original = os.replace
+    original = os.rename
     cancel = CancellationToken()
 
     def cancelling(source: str | Path, destination: str | Path) -> None:
         original(source, destination)
-        cancel.cancel()
+        if replaces_output(source, destination):
+            cancel.cancel()
 
-    monkeypatch.setattr(os, "replace", cancelling)
+    monkeypatch.setattr(os, "rename", cancelling)
     with pytest.raises(JobCancelled):
         apply_repair(proposal, cancel)
     assert all(path.read_bytes() == data for path, data in before.items())
 
 
-def test_rollback_failure_preserves_original_links(
+def test_rollback_failure_preserves_the_originals(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     proposal = setup_repair(tmp_path)
     first = proposal.context.original.outputs[0].path
     before = first.read_bytes()
-    original = os.replace
+    original = os.rename
     calls = 0
 
     def failing(source: str | Path, destination: str | Path) -> None:
         nonlocal calls
-        calls += 1
+        calls += replaces_output(source, destination)
+        # The first original steps aside; from then on the volume fails.
         if calls > 1:
             raise OSError("simulated failing volume")
         original(source, destination)
 
-    monkeypatch.setattr(os, "replace", failing)
+    monkeypatch.setattr(os, "rename", failing)
     with pytest.raises(RollbackError):
         apply_repair(proposal, CancellationToken())
     roots = tuple(proposal.context.plan.output_directory.glob(".repair-stage-*"))

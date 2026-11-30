@@ -4,13 +4,13 @@ import hashlib
 import os
 import struct
 import tempfile
-from contextlib import suppress
 from pathlib import Path
 from typing import BinaryIO
 
 from openaudiocopy.audiofiles.native_pcm import NativePcmFile
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.pcm import PcmFormat
+from openaudiocopy.outputs.publication import place
 
 MAX_DATA_BYTES = 0xFFFFFFFF - 36
 
@@ -88,10 +88,7 @@ class RecordingFile:
             digest.digest() != self.digest.digest()
         ):
             raise ValueError("The saved recording failed PCM validation")
-        os.link(self.temporary, self.destination)
-        # Publication is complete even if removal of the temporary name fails.
-        with suppress(OSError):
-            self.temporary.unlink()
+        place(self.temporary, self.destination)
         return self.destination
 
     def discard(self) -> None:

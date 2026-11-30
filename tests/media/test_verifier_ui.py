@@ -279,9 +279,6 @@ def test_reconnected_drive_with_new_identifier_preserves_virtual_isolation(
 
         identifier = "virtual:reconnected"
         backend.info = replace(backend.info, identifier=identifier)
-        backend.hardware_identity = replace(
-            backend.hardware_identity, device_id=identifier
-        )
         backend.simulate_media_change("reconnect")
         controller.media.poll()
         qtbot.waitUntil(lambda: controller.audio_drive is not None)

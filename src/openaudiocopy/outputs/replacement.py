@@ -14,6 +14,8 @@ from pathlib import Path
 
 from openaudiocopy.core.control import CancellationToken
 
+from .publication import place
+
 
 def file_sha256(path: Path, cancel: CancellationToken) -> str:
     digest = hashlib.sha256()
@@ -37,8 +39,15 @@ class Removal:
     expected_sha256: str
 
 
+def _differs(path: Path, sha256: str, cancel: CancellationToken) -> bool:
+    """Tell whether an ordinary file with this content is missing at a path."""
+    if path.is_symlink() or not path.is_file():
+        return True
+    return file_sha256(path, cancel) != sha256
+
+
 class RollbackError(OSError):
-    """The caller must retain the staging directory containing original links."""
+    """The caller must retain the staging directory containing the originals."""
 
 
 class PublicationStore(Protocol):
@@ -104,7 +113,6 @@ class ReplacementJournal:
             file_record = self.store.published_file_record(item.staged)
             if file_record is None and item.staged.exists():
                 file_record = dict(
-                    identity=file_identity(item.staged),
                     sha256=file_sha256(item.staged, CancellationToken()),
                 )
             items.append(
@@ -112,7 +120,6 @@ class ReplacementJournal:
                     source=str(item.staged),
                     destination=str(item.destination),
                     expected=item.expected_sha256,
-                    identity=file_record["identity"] if file_record else None,
                     sha256=file_record["sha256"] if file_record else None,
                 )
             )
@@ -121,7 +128,6 @@ class ReplacementJournal:
                 source=None,
                 destination=str(item.path),
                 expected=item.expected_sha256,
-                identity=None,
                 sha256=None,
             )
             for item in removals
@@ -168,99 +174,40 @@ class ReplacementJournal:
                 if item["source"] is not None:
                     source = Path(item["source"])
                     sync_file(source)
-                    if item["identity"] is None:
+                    if item["sha256"] is None:
                         file_record = self.store.published_file_record(source)
                         if file_record is None:
                             raise ValueError(
                                 "Repair output has no completed validation record"
                             )
-                        item["identity"], item["sha256"] = (
-                            file_record["identity"],
-                            file_record["sha256"],
-                        )
-                    if (
-                        file_identity(source) != item["identity"]
-                        or file_sha256(source, cancel) != item["sha256"]
-                    ):
+                        item["sha256"] = file_record["sha256"]
+                    if file_sha256(source, cancel) != item["sha256"]:
                         raise ValueError(
                             "Validated repair output changed before replacement"
                         )
-                backup = rollback / str(index)
+
                 if item["expected"] is None:
                     if destination.exists() or destination.is_symlink():
                         raise FileExistsError(destination)
-                    item["original"] = None
-                else:
-                    if file_sha256(destination, cancel) != item["expected"]:
-                        raise ValueError(
-                            f"Output changed since repair review: {destination.name}"
-                        )
-                    item["original"] = file_identity(destination)
-                    if backup.exists():
-                        if file_identity(backup) != item["original"]:
-                            raise ValueError("Repair rollback file changed")
-                    else:
-                        os.link(destination, backup)
-                item["backup"] = str(backup)
-            sync_directory(rollback)
+                elif file_sha256(destination, cancel) != item["expected"]:
+                    raise ValueError(
+                        f"Output changed since repair review: {destination.name}"
+                    )
+                item["backup"] = str(rollback / str(index))
             document["prepared"] = True
             self.store.save_publication(key, document)
 
         # No encoder executes here. Every replacement was independently validated.
-        # Keep both staged and original links until the commit record is durable.
-        committed = []
+        # Each file is moved, so where a file is tells how far its item got; the
+        # recorded checksums tell whose file it is.
         try:
             for item in document["items"]:
                 cancel.check()
-                destination = Path(item["destination"])
-                actual = (
-                    file_identity(destination)
-                    if destination.exists() or destination.is_symlink()
-                    else None
-                )
-                if actual == item["identity"]:
-                    if (
-                        actual is not None
-                        and file_sha256(destination, cancel) != item["sha256"]
-                    ):
-                        raise ValueError("Repaired output changed during publication")
-                    committed.append(item)
-                    continue
-                if actual != item["original"]:
-                    raise ValueError(
-                        f"Output changed before replacement: {destination.name}"
-                    )
-                if (
-                    actual is not None
-                    and file_sha256(destination, cancel) != item["expected"]
-                ):
-                    raise ValueError(
-                        f"Output changed before replacement: {destination.name}"
-                    )
-                if item["source"] is None:
-                    destination.unlink()
-                else:
-                    source = Path(item["source"])
-                    if (
-                        file_identity(source) != item["identity"]
-                        or file_sha256(source, cancel) != item["sha256"]
-                    ):
-                        raise ValueError("Staged repair output changed")
-                    if actual is None:
-                        os.link(source, destination)
-                    else:
-                        swap = Path(item["backup"]).with_suffix(".new")
-                        if swap.exists():
-                            if file_identity(swap) != item["identity"]:
-                                raise ValueError("Repair replacement link changed")
-                        else:
-                            os.link(source, swap)
-                        os.replace(swap, destination)
-                committed.append(item)
-                sync_directory(destination.parent)
+                self._commit(item, cancel)
+                sync_directory(Path(item["destination"]).parent)
         except BaseException:
             failures = []
-            for item in reversed(committed):
+            for item in reversed(document["items"]):
                 try:
                     self._restore(item)
                 except (OSError, ValueError) as error:
@@ -289,7 +236,7 @@ class ReplacementJournal:
                 if destination.exists() or destination.is_symlink():
                     raise ValueError("Removed output reappeared; cleanup was withheld")
             elif (
-                file_identity(destination) != item["identity"]
+                destination.is_symlink()
                 or file_sha256(destination, cancel) != item["sha256"]
             ):
                 raise ValueError("Repaired output changed; cleanup was withheld")
@@ -317,12 +264,9 @@ class ReplacementJournal:
         assert document is not None
         staging = Path(document["staging"])
         if staging.exists():
-            # Publication is already committed. Backup removal belongs to cleanup,
-            # so a deletion failure cannot turn a successful save into a failure.
-            for item in document["items"]:
-                backup = Path(item["backup"])
-                if backup.exists() and file_identity(backup) == item["original"]:
-                    backup.unlink()
+            # Publication is already committed. Removing the replaced originals
+            # belongs to cleanup, so a deletion failure cannot turn a successful
+            # save into a failure. They lie in the staging folder.
             shutil.rmtree(staging)
             sync_directory(staging.parent)
         if document.get("cleanup_source"):
@@ -363,7 +307,7 @@ class ReplacementJournal:
             return
         if document["prepared"]:
             for item in document["items"]:
-                self._validate_restore(item)
+                self._restoration(item)
 
     def discard(self, batch_id: str) -> None:
         self.validate_discard(batch_id)
@@ -374,44 +318,82 @@ class ReplacementJournal:
             self._restore(item)
 
     @staticmethod
-    def _validate_restore(item: dict) -> bool:
+    def _commit(item: dict, cancel: CancellationToken) -> None:
+        """Bring one item to its published state from wherever it stands."""
         destination = Path(item["destination"])
-        actual = (
-            file_identity(destination)
-            if destination.exists() or destination.is_symlink()
-            else None
-        )
-        if actual == item["original"]:
-            return False
-        if actual != item["identity"]:
-            raise ValueError("Repair output changed; rollback needs attention")
-        if item["original"] is not None:
-            backup = Path(item["backup"])
-            if file_identity(backup) != item["original"]:
+        backup = Path(item["backup"])
+        present = destination.exists() or destination.is_symlink()
+        changed = f"Output changed before replacement: {destination.name}"
+
+        if item["source"] is None:
+            # A removal keeps the file aside until the whole group is durable.
+            if present:
+                if _differs(destination, item["expected"], cancel):
+                    raise ValueError(changed)
+                os.rename(destination, backup)
+            elif _differs(backup, item["expected"], cancel):
+                raise ValueError(changed)
+            return
+
+        source = Path(item["source"])
+        if not source.exists():
+            # Only moving the file to its destination removes the staged name.
+            if _differs(destination, item["sha256"], cancel):
+                raise ValueError("Repaired output changed during publication")
+            return
+        if _differs(source, item["sha256"], cancel):
+            raise ValueError("Staged repair output changed")
+
+        if item["expected"] is None:
+            place(source, destination)
+            return
+
+        # The original steps aside before the new file takes its name. Between
+        # the two moves the name is free; an interrupted job finds the original
+        # in its backup and continues or restores from there.
+        if present:
+            if _differs(destination, item["expected"], cancel):
+                raise ValueError(changed)
+            if backup.exists() or backup.is_symlink():
+                raise ValueError("Repair rollback file changed")
+            os.rename(destination, backup)
+        elif _differs(backup, item["expected"], cancel):
+            raise ValueError(changed)
+        os.rename(source, destination)
+
+    @staticmethod
+    def _restoration(item: dict) -> tuple[tuple[Path, Path], ...]:
+        """List the moves that undo an item, checking that each file is its own."""
+        destination = Path(item["destination"])
+        backup = Path(item["backup"])
+        present = destination.exists() or destination.is_symlink()
+        cancel = CancellationToken()
+        moves = []
+
+        if item["source"] is not None:
+            source = Path(item["source"])
+            if present and not source.exists():
+                if _differs(destination, item["sha256"], cancel):
+                    raise ValueError("Repair output changed; rollback needs attention")
+                # The new file returns to its staged name, so the job can be
+                # finished later.
+                moves.append((destination, source))
+                present = False
+
+        if item["expected"] is not None and not present:
+            if _differs(backup, item["expected"], cancel):
                 raise ValueError(
                     "Original repair output changed; rollback needs attention"
                 )
-            restore = backup.with_suffix(".restore")
-            if (restore.exists() or restore.is_symlink()) and (
-                file_identity(restore) != item["original"]
-            ):
-                raise ValueError("Repair rollback link changed")
-        return True
+            moves.append((backup, destination))
+        return tuple(moves)
 
     def _restore(self, item: dict) -> None:
-        if not self._validate_restore(item):
-            return
-        destination = Path(item["destination"])
-        if item["original"] is None:
-            destination.unlink()
-        else:
-            backup = Path(item["backup"])
-            restore = backup.with_suffix(".restore")
-            # A crash may have left this exact original-file link ready to install.
-            if not restore.exists():
-                os.link(backup, restore)
-            os.replace(restore, destination)
-        sync_directory(destination.parent)
+        moves = self._restoration(item)
+        for source, target in moves:
+            os.rename(source, target)
+        if moves:
+            sync_directory(Path(item["destination"]).parent)
 
     def cleanup_discarded(self, batch_id: str) -> None:
         document = self.store.publication("replace:" + batch_id)

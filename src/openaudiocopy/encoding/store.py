@@ -11,7 +11,11 @@ from threading import RLock
 from openaudiocopy.core.models.codec import CodecValidation
 from openaudiocopy.persistence.locking import FileLock
 from openaudiocopy.persistence.records import RecordCodec
-from openaudiocopy.persistence.schema import initialize_schema
+from openaudiocopy.persistence.schema import (
+    RecordFormat,
+    initialize_schema,
+    open_database,
+)
 
 from .loudness_model import OutputLoudness
 from .model import (
@@ -24,6 +28,11 @@ from .model import (
 from .playlist import PlaylistDependency, PlaylistMember
 
 _RECORDS = RecordCodec(EncodingRequest, CodecValidation, OutputLoudness, OutputLocation)
+# The tables whose rows hold records written by that codec.
+_RECORD_FORMAT = RecordFormat(
+    fingerprint=_RECORDS.fingerprint,
+    tables=("tasks", "attempts", "validations", "loudness", "batches"),
+)
 
 _SCHEMA = """
 CREATE TABLE loudness (
@@ -85,17 +94,19 @@ class JobStore:
     def __init__(self, path: Path | None = None) -> None:
         self._lock = RLock()
         self._lease = FileLock(path.with_suffix(".lock")) if path else None
+        statements = tuple(part.strip() for part in _SCHEMA.split(";") if part.strip())
+        # Where a catalog of another layout or record format went, if one was found.
+        self.set_aside: Path | None = None
         try:
-            self._db = sqlite3.connect(
-                str(path) if path else ":memory:", check_same_thread=False
-            )
-            self._db.row_factory = sqlite3.Row
-            initialize_schema(
-                self._db,
-                tuple(part.strip() for part in _SCHEMA.split(";") if part.strip()),
-            )
             if path:
+                self._db, self.set_aside = open_database(
+                    path, statements, _RECORD_FORMAT
+                )
                 path.chmod(0o600)
+            else:
+                self._db = sqlite3.connect(":memory:", check_same_thread=False)
+                initialize_schema(self._db, statements)
+            self._db.row_factory = sqlite3.Row
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=FULL")
         except BaseException:
@@ -447,10 +458,7 @@ class JobStore:
                 if not document.get("complete"):
                     continue
                 for item in document.get("items", ()):
-                    if (
-                        item.get("destination") == str(destination)
-                        and "identity" in item
-                    ):
+                    if item.get("destination") == str(destination) and "sha256" in item:
                         return item
         return None
 

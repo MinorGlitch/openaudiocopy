@@ -2,6 +2,7 @@
 
 import logging
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -33,10 +34,13 @@ def save_group(files: tuple[tuple[Path, bytes], ...]) -> None:
         for path, data in files:
             staged[path] = _temporary(path, data)
             if path.exists() or path.is_symlink():
+                # Settings files are small; a copy keeps the original on any
+                # filesystem while the new file takes its name.
                 original = _temporary(path, b"")
                 original.unlink()
                 try:
-                    os.link(path, original, follow_symlinks=False)
+                    shutil.copyfile(path, original, follow_symlinks=False)
+                    shutil.copystat(path, original, follow_symlinks=False)
                 except BaseException:
                     original.unlink(missing_ok=True)
                     raise

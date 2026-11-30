@@ -11,8 +11,8 @@ from unittest.mock import patch
 
 import pytest
 from external.test_accuraterip_provider import Transport
+from extraction_jobs import start_job
 from fixtures.ctdb.repair.helpers import RECOVERY, drive, response
-from recovery.jobs import start_job
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.application.repair_model import RepairContext
@@ -82,7 +82,7 @@ def _failed_repair(root: Path) -> tuple[Path, JobResult, RepairContext, str, Pat
         queue.close()
 
 
-@pytest.mark.parametrize("changed", ["wav", "replacement", "manifest", "cue"])
+@pytest.mark.parametrize("changed", ["wav", "manifest", "cue"])
 def test_restart_rejects_changed_prevalidated_repair_files(
     tmp_path: Path, changed: str
 ) -> None:
@@ -100,15 +100,10 @@ def test_restart_rejects_changed_prevalidated_repair_files(
 
     before = selected.stat()
     content = bytearray(selected.read_bytes())
-    if changed == "replacement":
-        replacement = selected.with_suffix(".foreign")
-        replacement.write_bytes(content)
-        replacement.replace(selected)
-    else:
-        content[1044 if changed == "wav" else 0] ^= 1
-        selected.write_bytes(content)
-        # The checksum must catch changed content even with original timestamps.
-        os.utime(selected, ns=(before.st_atime_ns, before.st_mtime_ns))
+    content[1044 if changed == "wav" else 0] ^= 1
+    selected.write_bytes(content)
+    # The checksum must catch changed content even with original timestamps.
+    os.utime(selected, ns=(before.st_atime_ns, before.st_mtime_ns))
 
     queue = EncodingQueue(database=database)
     try:

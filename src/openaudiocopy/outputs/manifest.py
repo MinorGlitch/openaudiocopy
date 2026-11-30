@@ -1,15 +1,21 @@
 """Explicit extraction reports; queue bookkeeping stays in the private database."""
 
 import hashlib
+import json
 from dataclasses import asdict
 from typing import Any
 
+from openaudiocopy.core.analysis.disc_turns import skipped_turns
 from openaudiocopy.core.jobs.model import JobResult, PassResult, RunDetails, TrackResult
 from openaudiocopy.core.models.checksums import ChecksumResult
 from openaudiocopy.core.models.encoding import AudioTags, OutputPreset
 from openaudiocopy.core.models.recovery import NO_RECOVERY
 from openaudiocopy.core.planning.plan import ExtractionPlan
-from openaudiocopy.persistence.documents import report_header
+from openaudiocopy.persistence.documents import (
+    document_header,
+    report_header,
+    require_document,
+)
 
 from .report_paths import ReportPaths
 from .verification import accuraterip_document, ctdb_document
@@ -118,6 +124,10 @@ def _pass_document(reading: PassResult) -> dict[str, Any]:
     }
     if reading.recovery != NO_RECOVERY:
         document["recovery"] = asdict(reading.recovery)
+
+    skipped = skipped_turns(reading.recovery)
+    if skipped:
+        document["skipped_turns"] = [asdict(block) for block in skipped]
     if reading.edges:
         document["edges"] = [asdict(edge) for edge in reading.edges]
     return document
@@ -180,29 +190,8 @@ def _result_document(result: JobResult) -> dict[str, Any]:
             document[name] = values
     if result.encodings:
         document["encodings"] = [asdict(encoding) for encoding in result.encodings]
-    # These are retained source observations, not queue scheduling state.
-    if result.saved_audio is not None:
-        document["saved_audio"] = asdict(result.saved_audio)
     if result.repair_audio is not None:
         document["repair_audio"] = asdict(result.repair_audio)
-    if result.database_recovery:
-        recovery = []
-        for attempt in result.database_recovery:
-            saved: dict[str, Any] = asdict(attempt)
-            saved["accuraterip"] = [
-                {"number": number, "result": accuraterip_document(check)}
-                for number, check in attempt.accuraterip
-            ]
-            recovery.append(saved)
-        document["database_recovery"] = recovery
-    if result.earlier_attempts:
-        document["earlier_attempts"] = [
-            _result_document(attempt) for attempt in result.earlier_attempts
-        ]
-    if result.before_database_recovery is not None:
-        document["before_database_recovery"] = _result_document(
-            result.before_database_recovery
-        )
     return document
 
 
@@ -249,3 +238,42 @@ def manifest_document(
     return ReportPaths(plan.output_directory, plan.private_report_paths).document(
         document
     )
+
+
+def album_rips(data: bytes | None) -> list[dict[str, Any]]:
+    """Read the rips an album folder's manifest holds; none if there is no file.
+
+    The manifest lies beside the log and, like it, takes every rip of the
+    folder: a Copy after a Test, or one more track of the album.
+    """
+    if data is None:
+        return []
+    try:
+        document = json.loads(data.decode("utf-8"))
+        require_document(document, "album", fields={"rips"})
+        rips = document["rips"]
+        if not isinstance(rips, list) or any(not isinstance(rip, dict) for rip in rips):
+            raise ValueError("Album manifest rips must be a list of documents")
+    except (UnicodeError, ValueError) as error:
+        raise ValueError(
+            "The album manifest is not an OpenAudioCopy manifest"
+        ) from error
+    return rips
+
+
+def album_rip(rips: list[dict[str, Any]], job_id: str) -> dict[str, Any]:
+    """Find one extraction among an album's rips."""
+    for rip in rips:
+        plan = rip.get("plan")
+        if isinstance(plan, dict) and plan.get("job_id") == job_id:
+            return rip
+    raise ValueError("The album manifest does not record this extraction")
+
+
+def album_manifest(rips: list[dict[str, Any]]) -> dict[str, Any]:
+    return {**document_header("album"), "rips": rips}
+
+
+def album_manifest_bytes(rips: list[dict[str, Any]]) -> bytes:
+    text = json.dumps(album_manifest(rips), indent=2, ensure_ascii=False, default=str)
+    return (text + "\n").encode("utf-8")
