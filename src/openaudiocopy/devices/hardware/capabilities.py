@@ -1,11 +1,9 @@
 """Device identity and executable cache settings for the hardware read path."""
 
-import platform
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from openaudiocopy.core.models.disc import DriveInfo
-from openaudiocopy.core.models.drive_speed import validate_rate
 from openaudiocopy.core.models.units import SectorCount
 
 MAX_DISPLACEMENT_SECTORS = 8192
@@ -16,23 +14,33 @@ class CacheMethod(StrEnum):
     DISPLACE = "displace"
 
 
+UNKNOWN_CONNECTION = "unknown"
+
+
 @dataclass(frozen=True, slots=True)
 class HardwareIdentity:
-    device_id: str
+    """What measured drive settings are saved under.
+
+    It names the kind of drive and the path its audio takes, not one attached
+    device: the model, its firmware, the versioned read method, and how the
+    drive is connected (a bus, or the USB bridge it sits behind). The same
+    drive keeps its settings after it is plugged in again, moved to another
+    port or the system is updated, and two identical drives share them.
+    """
+
     model: str
     firmware: str
     transport: str
-    environment: str
+    connection: str
 
     def __post_init__(self) -> None:
         if any(
             not isinstance(value, str) or not value.strip()
             for value in (
-                self.device_id,
                 self.model,
                 self.firmware,
                 self.transport,
-                self.environment,
+                self.connection,
             )
         ):
             raise ValueError(
@@ -41,17 +49,16 @@ class HardwareIdentity:
 
 
 def native_identity(
-    device_id: str, model: str, firmware: str, transport: str
+    model: str, firmware: str, transport: str, connection: str
 ) -> HardwareIdentity | None:
     if not firmware.strip():
         return None
 
-    environment = (
-        f"{platform.system()}:{platform.release()}:"
-        f"{platform.version()}:{platform.machine()}"
-    )
     return HardwareIdentity(
-        device_id, model.strip(), firmware.strip(), transport, environment
+        model=model.strip(),
+        firmware=firmware.strip(),
+        transport=transport,
+        connection=connection.strip() or UNKNOWN_CONNECTION,
     )
 
 
@@ -69,19 +76,8 @@ class CacheRule:
     eviction_sectors: SectorCount = SectorCount(0)
     read_ahead_sectors: SectorCount = SectorCount(0)
     max_read_sectors: SectorCount = SectorCount(64)
-    # None is an explicit unrestricted assumption. Empty means the unchanged
-    # mode only; otherwise entries are the tested numeric/automatic requests.
-    tested_speeds: tuple[int | None, ...] | None = None
 
     def __post_init__(self) -> None:
-        if self.tested_speeds is not None:
-            if type(self.tested_speeds) is not tuple or len(self.tested_speeds) > 17:
-                raise ValueError("Invalid cache-tested speed requests")
-            if len(set(self.tested_speeds)) != len(self.tested_speeds):
-                raise ValueError("Duplicate cache-tested speed request")
-            for rate in self.tested_speeds:
-                if rate is not None:
-                    validate_rate(rate)
         if not isinstance(self.method, CacheMethod):
             raise ValueError("Unknown cache method")
         if any(
@@ -111,10 +107,23 @@ def configured_info(info: DriveInfo, rule: CacheRule | None) -> DriveInfo:
         return info
 
     displacement = rule.method == CacheMethod.DISPLACE
+    max_read_sectors = SectorCount(min(info.max_read_sectors, rule.max_read_sectors))
+
+    sweep = SectorCount(0)
+    if displacement:
+        # Between the two reads of any command in a sweep read twice, either
+        # the rest of the first reading or the start of the second must hold
+        # a full eviction extent clear of that command's read-ahead. Commands
+        # overlap their neighbours, hence the allowance in commands.
+        sweep = SectorCount(
+            2 * (rule.eviction_sectors + rule.read_ahead_sectors) + 3 * max_read_sectors
+        )
+
     return replace(
         info,
-        max_read_sectors=SectorCount(min(info.max_read_sectors, rule.max_read_sectors)),
+        max_read_sectors=max_read_sectors,
         supports_fresh_reads=True,
         supports_cache_bypass=displacement,
         requires_cache_bypass=displacement,
+        fresh_sweep_sectors=sweep,
     )

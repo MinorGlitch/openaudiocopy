@@ -267,10 +267,10 @@ class NativeCd:
             return None
         bus = int.from_bytes(descriptor[28:32], "little")
         return native_identity(
-            self._device.identifier,
-            f"{vendor} {product}".strip(),
-            firmware,
-            f"windows-cdrom-raw-v1:bus-{bus}",
+            model=f"{vendor} {product}".strip(),
+            firmware=firmware,
+            transport="windows-cdrom-raw-v1",
+            connection=f"bus-{bus}",
         )
 
     def _load_transfer_limits(self, cancel: CancellationToken) -> None:

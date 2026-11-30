@@ -17,6 +17,34 @@ class LinuxDevice:
     minor: int
     sysfs_path: Path
     firmware: str = ""
+    connection: str = ""
+
+
+def _connection(location: Path) -> str:
+    """Name how a drive is attached, without the port it happens to be on.
+
+    A drive behind a USB bridge is named by the bridge's vendor and product,
+    because the bridge decides transfer limits and which commands pass. Any
+    other drive is named by the bus its SCSI host hangs from.
+    """
+    for ancestor in location.parents:
+        try:
+            subsystem = (ancestor / "subsystem").resolve(strict=True).name
+        except OSError:
+            continue
+        if subsystem in ("block", "scsi"):
+            continue
+        if subsystem != "usb":
+            return subsystem
+
+        try:
+            vendor = (ancestor / "idVendor").read_text().strip()
+            product = (ancestor / "idProduct").read_text().strip()
+        except OSError:
+            # A USB interface; the device that carries the IDs is above it.
+            continue
+        return f"usb:{vendor}:{product}".lower()
+    return ""
 
 
 def discover_devices(
@@ -78,6 +106,7 @@ def discover_devices(
                 minor,
                 location,
                 firmware,
+                _connection(location),
             )
         )
 

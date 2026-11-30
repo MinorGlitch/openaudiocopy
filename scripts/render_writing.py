@@ -169,7 +169,7 @@ def calibration_flow(
 
     def identity(device: str, token: CancellationToken) -> HardwareIdentity:
         token.check()
-        return HardwareIdentity(device, "Virtual writer", "1", "virtual", "render")
+        return HardwareIdentity("Virtual writer", "1", "virtual", "render")
 
     def load_reader(device: str, token: CancellationToken) -> AudioDrive:
         if reader_failure:

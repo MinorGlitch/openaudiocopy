@@ -171,6 +171,17 @@ def registry_data(bsd_name: str = "disk7") -> bytes:
     )
 
 
+def test_registry_reads_how_the_drive_is_connected() -> None:
+    (node,) = plistlib.loads(registry_data())[:1]
+    node["Protocol Characteristics"] = {"Physical Interconnect": " USB "}
+
+    (drive,) = parse_registry(plistlib.dumps([node]))
+
+    assert drive.connection == "USB"
+    # A drive that does not say is still listed.
+    assert parse_registry(registry_data())[0].connection == ""
+
+
 def test_registry_keeps_empty_drives_and_generation_separate_from_path() -> None:
     loaded, empty = parse_registry(registry_data())
     assert loaded == RegistryDrive("macos:90", "Vendor Reader", "disk7", "200")

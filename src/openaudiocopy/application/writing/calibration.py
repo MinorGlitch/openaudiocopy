@@ -89,8 +89,6 @@ def write_test_disc(
     cancel: CancellationToken,
     progress: Progress,
 ) -> BurnedCalibrationDisc:
-    if media.recorder.identifier != test.writer_identity.device_id:
-        raise ValueError("The offset test belongs to a different recorder")
     if options.simulate:
         raise ValueError("An offset test must be written, not simulated")
     check_test_disc(test, cancel)
@@ -126,9 +124,7 @@ def measure_test_disc(
     progress: Callable[[int, int], None] = lambda *_: None,
 ) -> CalibrationMeasurement:
     cancel.check()
-    if drive.info.identifier != reader_identity.device_id or (
-        isinstance(drive, HardwareDrive) and drive.identity != reader_identity
-    ):
+    if isinstance(drive, HardwareDrive) and drive.identity != reader_identity:
         raise ValueError("The calibration reader identity changed")
     if read_correction is not None and (
         type(read_correction) is not int or abs(read_correction) > 999999

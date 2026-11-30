@@ -71,8 +71,12 @@ def measure_offset(
             if progress is not None:
                 progress(f"Calibrating with track {track.number:02d}")
             reader = session
+            secure_reader = None
             if secure is not None and drive.info.supports_fresh_reads:
-                reader = SecureReader(session, drive.info, ranges.available, secure)
+                secure_reader = SecureReader(
+                    session, drive.info, ranges.available, secure
+                )
+                reader = secure_reader
             pcm = b"".join(
                 block.pcm
                 for block in read_samples(
@@ -84,6 +88,9 @@ def measure_offset(
                     cancel,
                 )
             )
+            if secure_reader is not None and secure_reader.report.suspicious_ranges:
+                # Audio the drive could not confirm cannot identify an offset.
+                continue
             track_offsets.append(
                 TrackOffsetCandidates(track.number, candidates(pcm, expected, cancel))
             )

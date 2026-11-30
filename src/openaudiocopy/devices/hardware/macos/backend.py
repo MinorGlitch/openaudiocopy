@@ -134,7 +134,10 @@ class MacOSBackend:
         if drive is None:
             raise DeviceError(DeviceErrorCode.DISCONNECTED, "Drive disconnected")
         return native_identity(
-            drive.identifier, drive.name, drive.firmware, self._transport
+            model=drive.name,
+            firmware=drive.firmware,
+            transport=self._transport,
+            connection=drive.connection,
         )
 
     def connect(self, identifier: str, cancel: CancellationToken) -> MacOSConnection:
@@ -229,10 +232,12 @@ class MacOSConnection:
     def identity(self, cancel: CancellationToken) -> HardwareIdentity | None:
         self._check_generation(cancel)
         return native_identity(
-            self._drive.identifier,
-            self._drive.name,
-            self._drive.firmware,
-            "darwin-scsi-task-v1" if self._direct_opener else "darwin-cd-ioctl-v1",
+            model=self._drive.name,
+            firmware=self._drive.firmware,
+            transport=(
+                "darwin-scsi-task-v1" if self._direct_opener else "darwin-cd-ioctl-v1"
+            ),
+            connection=self._drive.connection,
         )
 
     def _check_generation(self, cancel: CancellationToken) -> None:

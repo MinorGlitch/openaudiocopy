@@ -265,8 +265,7 @@ class CalibrationWindow(RecorderJobWindow):
         assert isinstance(value, BurnedCalibrationDisc)
         self.burned = value
         writer = value.test.writer_identity
-        name = self.recorder_labels.get(writer.device_id, writer.model)
-        self.test_label.setText(f"Test disc written by {name}")
+        self.test_label.setText(f"Test disc written by {writer.model}")
         self.test_label.setToolTip(str(value.test.receipt))
         self.status.setText(
             "\n".join(
@@ -384,9 +383,7 @@ class CalibrationWindow(RecorderJobWindow):
 
         def accept(value: object) -> None:
             assert isinstance(value, WriterOffset)
-            name = self.recorder_labels.get(
-                value.identity.device_id, value.identity.model
-            )
-            self.status.setText(f"Saved {value.frames:+d} samples for {name}.")
+            model = value.identity.model
+            self.status.setText(f"Saved {value.frames:+d} samples for {model}.")
 
         self.run("Saving writer correction…", save, accept)

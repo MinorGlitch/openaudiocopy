@@ -19,6 +19,11 @@ from openaudiocopy.ui.writing.calibration import CalibrationWindow
 from .test_calibration import identity, shifted_drive
 
 
+def device_identity(device: str) -> HardwareIdentity:
+    """Identify the virtual recorder as the fixture writer, others by name."""
+    return identity() if device == "virtual:recorder" else identity(device)
+
+
 def window_for(
     qtbot: QtBot,
     tmp_path: Path,
@@ -32,7 +37,7 @@ def window_for(
     def get_identity(device: str, token: CancellationToken) -> HardwareIdentity:
         token.check()
         threads.append(threading.get_ident())
-        return identity(device)
+        return device_identity(device)
 
     window = CalibrationWindow(
         service,
@@ -150,7 +155,7 @@ def test_restart_receipt_can_be_measured_by_a_read_only_drive(
     reader = Recorder("virtual:reader", "Read-only drive")
     window = CalibrationWindow(
         first.service,
-        lambda device, _: identity(device),
+        lambda device, _: device_identity(device),
         first.offsets,
         lambda _: (reader,),
         lambda *_: shifted_drive(burned, 91),

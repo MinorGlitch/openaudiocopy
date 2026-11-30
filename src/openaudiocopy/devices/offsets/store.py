@@ -14,7 +14,7 @@ from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
 from .model import DiscCalibration, DriveOffset, OffsetOrigin
 
 MAX_BYTES = 32768
-IDENTITY_KEYS = ("device_id", "model", "firmware", "transport", "environment")
+IDENTITY_KEYS = ("model", "firmware", "transport", "connection")
 
 
 def encode(record: DriveOffset) -> bytes:

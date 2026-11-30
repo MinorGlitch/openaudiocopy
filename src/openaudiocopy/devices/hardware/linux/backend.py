@@ -81,6 +81,9 @@ class LinuxBackend:
             )
         cancel.check()
         identity = native_identity(
-            device.identifier, device.name, device.firmware, "linux-sgio-cdda-v1"
+            model=device.name,
+            firmware=device.firmware,
+            transport="linux-sgio-cdda-v1",
+            connection=device.connection,
         )
         return SequentialConnection(_info(device), self._opener(device), identity)

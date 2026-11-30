@@ -33,7 +33,7 @@ from openaudiocopy.devices.offsets.model import (
 from openaudiocopy.devices.offsets.store import OffsetStore, decode, encode
 from openaudiocopy.devices.virtual import VirtualDrive
 
-IDENTITY = HardwareIdentity("drive1", "ACME - CDROM", "1.0", "test", "test-os")
+IDENTITY = HardwareIdentity("ACME - CDROM", "1.0", "test", "test-bus")
 
 
 def scalar(words: tuple[int, ...] | list[int]) -> int:

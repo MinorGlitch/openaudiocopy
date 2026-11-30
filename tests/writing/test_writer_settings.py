@@ -94,18 +94,19 @@ def test_changed_recorder_never_reuses_unbound_profile_correction(
         workspace = controller.virtual_workspace
         assert workspace is not None
         original = workspace.backend.hardware_identity
+        device = workspace.backend.info.identifier
         store = writer_offsets(controller)
         store.save(WriterOffset(identity=original, frames=-113))
         values = SettingsSnapshot({"drive/writer/offset": -113})
         profiles = (
-            (DrivePreset("Old recorder", values, device_id=original.device_id),)
+            (DrivePreset("Old recorder", values, device_id=device),)
             if assigned_profile
             else ()
         )
         # Previously saved profiles remain valid files, but cannot identify firmware.
         controller.settings.replace(Profile("Old", values, drives=profiles))
         context = recording_context(controller)
-        backend = VirtualWriter(tmp_path / "recorder", identifier=original.device_id)
+        backend = VirtualWriter(tmp_path / "recorder", identifier=device)
         service = WritingService(
             backend, tmp_path / "jobs", backend.load, backend.reserve
         )
@@ -124,9 +125,7 @@ def test_changed_recorder_never_reuses_unbound_profile_correction(
         else:
             changed = None
         monkeypatch.setattr(workspace.backend, "hardware_identity", changed)
-        controller.audio_drive = workspace.hardware.load(
-            original.device_id, CancellationToken()
-        )
+        controller.audio_drive = workspace.hardware.load(device, CancellationToken())
         writer.inspect()
         qtbot.waitUntil(lambda: not writer.busy)
         assert writer.write_offset.value() == 0, writer.status.text()

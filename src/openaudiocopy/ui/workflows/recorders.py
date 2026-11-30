@@ -39,6 +39,14 @@ def writer_offsets(controller: WindowController) -> WriterOffsetStore:
     )
 
 
+VIRTUAL_RECORDER = HardwareIdentity(
+    model="Virtual CD recorder",
+    firmware="1",
+    transport="virtual",
+    connection="virtual",
+)
+
+
 def recording_context(controller: WindowController) -> RecordingContext:
     workspace = controller.virtual_workspace
     hardware = workspace.hardware if workspace else controller.hardware
@@ -69,13 +77,7 @@ def recording_context(controller: WindowController) -> RecordingContext:
     ) -> HardwareIdentity | None:
         token.check()
         if workspace is not None and identifier == workspace.writer.recorder.identifier:
-            return HardwareIdentity(
-                device_id=identifier,
-                model="Virtual CD recorder",
-                firmware="1",
-                transport="virtual",
-                environment="virtual",
-            )
+            return VIRTUAL_RECORDER
         return hardware.identity(identifier, token)
 
     def identity(identifier: str, token: CancellationToken) -> HardwareIdentity:
@@ -87,10 +89,7 @@ def recording_context(controller: WindowController) -> RecordingContext:
         return found
 
     def read_correction(drive: HardwareIdentity) -> int | None:
-        if (
-            workspace is not None
-            and drive.device_id == workspace.writer.recorder.identifier
-        ):
+        if workspace is not None and drive == VIRTUAL_RECORDER:
             return workspace.writer.read_correction
         saved = read_offsets.load(drive)
         return saved.frames if saved is not None else None

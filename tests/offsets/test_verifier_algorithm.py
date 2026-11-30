@@ -22,7 +22,7 @@ from openaudiocopy.devices.offsets.model import (
 )
 from openaudiocopy.devices.offsets.store import OffsetStore, encode
 
-IDENTITY = HardwareIdentity("unit-1", "ACME CDROM", "1.2", "test", "test-os")
+IDENTITY = HardwareIdentity("ACME CDROM", "1.2", "test", "test-bus")
 
 
 def observation(identity: int, offset: int = -6) -> CalibrationResult:
@@ -105,7 +105,7 @@ def test_misfiled_record_is_rejected_and_identity_changes_do_not_reuse_offset(
     store = OffsetStore(tmp_path)
     original = DriveOffset(IDENTITY, -6, OffsetOrigin.MANUAL)
     store.save(original)
-    for field in ("device_id", "model", "firmware", "transport", "environment"):
+    for field in ("model", "firmware", "transport", "connection"):
         changed = replace(IDENTITY, **{field: getattr(IDENTITY, field) + "-changed"})
         assert store.load(changed) is None
 

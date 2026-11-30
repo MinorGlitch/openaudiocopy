@@ -18,6 +18,7 @@ class RegistryDrive:
     bsd_name: str | None
     generation: str | None
     firmware: str = ""
+    connection: str = ""
 
 
 def read_registry(cancel: CancellationToken) -> tuple[RegistryDrive, ...]:
@@ -128,6 +129,13 @@ def parse_registry(data: bytes) -> tuple[RegistryDrive, ...]:
             )
             revision = characteristics.get("Product Revision Level", "")
             firmware = revision.strip() if isinstance(revision, str) else ""
+            protocol = root.get("Protocol Characteristics", {})
+            interconnect = (
+                protocol.get("Physical Interconnect", "")
+                if isinstance(protocol, dict)
+                else ""
+            )
+            connection = interconnect.strip() if isinstance(interconnect, str) else ""
             media = _media(root)
             if len(media) > 1:
                 raise ValueError("Multiple whole CD media for one drive")
@@ -154,6 +162,7 @@ def parse_registry(data: bytes) -> tuple[RegistryDrive, ...]:
                     bsd_name,
                     generation,
                     firmware,
+                    connection,
                 )
             )
 

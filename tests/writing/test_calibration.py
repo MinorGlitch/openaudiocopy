@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from hardware.cache_fakes import CachedBackend
 
 from openaudiocopy.application.writing.calibration import (
     BurnedCalibrationDisc,
@@ -35,6 +36,7 @@ from openaudiocopy.core.writing.calibration import (
 from openaudiocopy.core.writing.devices import WriteOptions
 from openaudiocopy.demo.writing import CONDITIONS, VirtualWriter
 from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
+from openaudiocopy.devices.hardware.service import HardwareService
 from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
 from openaudiocopy.devices.writing.offsets import (
     WriterOffset,
@@ -45,8 +47,8 @@ from openaudiocopy.devices.writing.offsets import (
 )
 
 
-def identity(device_id: str = "virtual:recorder") -> HardwareIdentity:
-    return HardwareIdentity(device_id, "Fixture writer", "1", "virtual", "tests")
+def identity(model: str = "Fixture writer") -> HardwareIdentity:
+    return HardwareIdentity(model, "1", "virtual", "tests")
 
 
 @pytest.fixture
@@ -155,7 +157,7 @@ def test_measurement_separates_writer_from_reader_correction(
 ) -> None:
     drive = shifted_drive(burned, write_shift + read_correction)
     measured = measure_test_disc(
-        burned, drive, identity("virtual:reader"), read_correction, CancellationToken()
+        burned, drive, identity("Fixture reader"), read_correction, CancellationToken()
     )
     assert measured.combined_frames == write_shift + read_correction
     assert measured.writer_frames == -write_shift
@@ -170,7 +172,7 @@ def test_unknown_reader_correction_cannot_be_saved_as_writer_correction(
     measured = measure_test_disc(
         burned,
         shifted_drive(burned, 119),
-        identity("virtual:reader"),
+        identity("Fixture reader"),
         None,
         CancellationToken(),
     )
@@ -186,7 +188,7 @@ def test_damaged_test_audio_does_not_establish_calibration(
     measured = measure_test_disc(
         burned,
         shifted_drive(burned, 119, damaged=True),
-        identity("virtual:reader"),
+        identity("Fixture reader"),
         6,
         CancellationToken(),
     )
@@ -203,7 +205,7 @@ def test_cancelled_measurement_does_not_publish_partial_windows(
         measure_test_disc(
             burned,
             shifted_drive(burned, 113),
-            identity("virtual:reader"),
+            identity("Fixture reader"),
             0,
             token,
             lambda *_: token.cancel(),
@@ -282,10 +284,13 @@ def test_receipt_failure_keeps_successful_burn_available_for_measurement(
 def test_identity_changes_and_different_tests_cannot_redirect_calibration(
     burned: BurnedCalibrationDisc,
 ) -> None:
-    reader = identity("virtual:reader")
-    drive = shifted_drive(burned, 113)
+    reader = identity("Fixture reader")
+    backend = CachedBackend()
+    drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
+    assert drive.identity is not None
+    replaced = replace(drive.identity, firmware="2")
     with pytest.raises(ValueError, match="identity changed"):
-        measure_test_disc(burned, drive, identity("other"), 0, CancellationToken())
+        measure_test_disc(burned, drive, replaced, 0, CancellationToken())
     measurement = CalibrationMeasurement(
         test_id="11" * 16,
         writer_identity=burned.test.writer_identity,
@@ -303,7 +308,7 @@ def test_writer_settings_roundtrip_and_firmware_separation(
     measured = measure_test_disc(
         burned,
         shifted_drive(burned, 119),
-        identity("virtual:reader"),
+        identity("Fixture reader"),
         6,
         CancellationToken(),
     )

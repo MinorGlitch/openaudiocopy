@@ -137,18 +137,12 @@ class HardwareService:
         try:
             if isinstance(backend, IdentityBackend):
                 identity = backend.drive_identity(identifier, cancel)
-                if identity is not None and identity.device_id != identifier:
-                    raise DeviceError(
-                        DeviceErrorCode.INVALID_RESPONSE, "Drive identity changed"
-                    )
                 cancel.check()
                 return identity
             connection = backend.connect(identifier, cancel)
             try:
                 identity = connection.identity(cancel)
-                if connection.info.identifier != identifier or (
-                    identity is not None and identity.device_id != identifier
-                ):
+                if connection.info.identifier != identifier:
                     raise DeviceError(
                         DeviceErrorCode.INVALID_RESPONSE, "Drive identity changed"
                     )
@@ -180,14 +174,6 @@ class HardwareService:
             connection = backend.connect(identifier, cancel)
             try:
                 hardware_identity = connection.identity(cancel)
-                if (
-                    hardware_identity is not None
-                    and hardware_identity.device_id != identifier
-                ):
-                    raise DeviceError(
-                        DeviceErrorCode.INVALID_RESPONSE,
-                        "Hardware identity belongs to another device",
-                    )
                 if (
                     current is not None
                     and current._backend is backend
