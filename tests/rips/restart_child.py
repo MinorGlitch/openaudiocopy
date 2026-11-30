@@ -51,14 +51,14 @@ def main() -> None:
     elif stage == "registered":
         patch.object(ReplacementJournal, "finish", lambda *_: os._exit(71)).start()
     elif stage == "first-file":
-        original_replace = os.replace
+        original_rename = os.rename
 
-        def replace(source: Path, destination: Path) -> None:
-            original_replace(source, destination)
+        def rename(source: Path, destination: Path) -> None:
+            original_rename(source, destination)
             if Path(destination).name == "1.wav":
                 os._exit(71)
 
-        patch.object(os, "replace", replace).start()
+        patch.object(os, "rename", rename).start()
     elif stage == "committed":
         original_save = JobStore.save_publication
 

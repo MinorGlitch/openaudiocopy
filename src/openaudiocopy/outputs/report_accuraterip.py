@@ -17,6 +17,7 @@ from openaudiocopy.core.models.verification import (
 )
 
 MAX_REFERENCE_LINES = 8
+PRESSING_MATCH = "Matches another pressing"
 
 
 def verification_lines(verification: VerificationResult) -> list[str]:
@@ -39,8 +40,10 @@ def pressing_lines(verification: VerificationResult) -> list[str]:
     if search is None:
         return []
     matches = tuple(m for m in search.matches if m.confidence > 0)
+    # Not "accurately ripped": the audio agrees with a pressing whose samples
+    # sit at another position than this drive's offset correction puts them.
     lines = [
-        f"     Accurately ripped (confidence {match.confidence})  "
+        f"     {PRESSING_MATCH} (confidence {match.confidence})  "
         f"[{match.checksum:08X}]  (AR v1, offset {match.offset_frames:+d} samples)"
         for match in matches[:MAX_REFERENCE_LINES]
     ]
@@ -120,13 +123,17 @@ def _category(read: PassResult | None, track: TrackResult) -> str:
         return "incomplete"
 
     verification = read.accuraterip
-    if verification.pressing_verified:
+    confirmed = any(match.confidence > 0 for match in verification.matches)
+    complete = verification.coverage_complete is not False
+    if complete and confirmed and verification.status == VerificationStatus.VERIFIED:
         return "verified"
-    if verification.coverage_complete is False:
+    if verification.pressing_verified:
+        # Agreement with a shifted pressing is evidence about the audio, but
+        # the track did not verify where this drive's offset places it.
+        return "pressing"
+    if not complete:
         return "incomplete"
     if verification.status == VerificationStatus.VERIFIED:
-        if any(match.confidence > 0 for match in verification.matches):
-            return "verified"
         return "unconfirmed"
     if verification.status == VerificationStatus.MISMATCH:
         return "mismatch"
@@ -153,7 +160,9 @@ def _summary_track_lines(track: TrackResult, read: PassResult | None) -> list[st
             result.append(prefix + "not present in database")
         elif text == "Track not fully ripped for AccurateRip lookup":
             result.append(prefix + "not ripped completely")
-        elif text.startswith(("Accurately ripped", "Cannot be verified")):
+        elif text.startswith(
+            ("Accurately ripped", PRESSING_MATCH, "Cannot be verified")
+        ):
             result.append(prefix + text[0].lower() + text[1:])
         elif not result:
             result.append(prefix + text)
@@ -197,11 +206,16 @@ def accuraterip_summary(job: JobResult, *, include_tracks: bool = True) -> list[
     scope = "tracks" if whole_disc else "selected tracks"
     if categories["verified"] == len(reads):
         return lines + [f"All {scope} accurately ripped"]
+    if categories["pressing"] == len(reads):
+        return lines + [
+            f"All {scope} match AccurateRip only at the offset of another pressing"
+        ]
     if categories["absent"] == len(reads):
         return lines + [f"None of the {scope} are present in the AccurateRip database"]
 
     labels = (
         ("verified", "accurately ripped"),
+        ("pressing", "matching another pressing at a shifted offset"),
         ("mismatch", "could not be verified as accurate"),
         ("absent", "not present in the AccurateRip database"),
         ("incomplete", "not fully ripped for AccurateRip lookup"),
@@ -215,16 +229,21 @@ def accuraterip_summary(job: JobResult, *, include_tracks: bool = True) -> list[
         for key, label in labels
         if categories[key]
     )
-    lines += [
-        "",
-        "Some tracks could not be verified as accurate"
-        if categories["verified"]
-        else "No tracks could be verified as accurate",
-    ]
+    if categories["verified"] + categories["pressing"] == len(reads):
+        conclusion = (
+            f"All {scope} match AccurateRip, "
+            "some only at the offset of another pressing"
+        )
+    elif categories["verified"]:
+        conclusion = "Some tracks could not be verified as accurate"
+    else:
+        conclusion = "No tracks could be verified as accurate"
+    lines += ["", conclusion]
     if categories["mismatch"] and not any(
         categories[key]
         for key in (
             "verified",
+            "pressing",
             "incomplete",
             "cancelled",
             "unconfirmed",

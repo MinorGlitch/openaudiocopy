@@ -9,10 +9,11 @@ from fixtures.ctdb.helpers import RESPONSE_WITH_METADATA, drive, response
 from openaudiocopy.application.extraction import extract
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.jobs.model import JobPhase
+from openaudiocopy.core.models.disc import DiscLayout, DiscSession, DiscTrack, TrackKind
 from openaudiocopy.core.models.operation import ExtractionOperation
+from openaudiocopy.core.models.units import SectorAddress
 from openaudiocopy.core.models.verification import VerificationStatus
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
-from openaudiocopy.core.verification.ctdb.disc import disc_geometry
 from openaudiocopy.core.verification.lookup import LookupStatus
 from openaudiocopy.external.cache import ResponseCache
 from openaudiocopy.external.ctdb.provider import CTDBProvider
@@ -39,7 +40,7 @@ def test_lookup_states_and_read_only_query(
     provider = CTDBProvider(
         ResourceClient(transport, ResponseCache(tmp_path / "cache.sqlite"))
     )
-    result = provider.lookup(disc_geometry(drive().layout), CancellationToken())
+    result = provider.lookup(drive().layout, CancellationToken())
     assert result.status == status
     url = urlsplit(transport.requests[0].url)
     assert url.scheme == "https" and url.hostname == "db.cue.tools"
@@ -53,6 +54,70 @@ def test_lookup_states_and_read_only_query(
     }
 
 
+def cd_extra() -> DiscLayout:
+    audio = drive().layout
+    return DiscLayout(
+        "cd-extra",
+        (
+            *audio.tracks,
+            DiscTrack(
+                3, SectorAddress(11483), SectorAddress(11600), kind=TrackKind.DATA
+            ),
+        ),
+        SectorAddress(11600),
+        (
+            DiscSession(1, 1, 2, SectorAddress(83)),
+            DiscSession(2, 3, 3, SectorAddress(11600)),
+        ),
+    )
+
+
+def mixed_mode() -> DiscLayout:
+    audio = drive().layout
+    shift = 500
+    return DiscLayout(
+        "mixed-mode",
+        (
+            DiscTrack(1, SectorAddress(0), SectorAddress(shift), kind=TrackKind.DATA),
+            *(
+                DiscTrack(
+                    track.number + 1,
+                    SectorAddress(track.start + shift),
+                    SectorAddress(track.end + shift),
+                )
+                for track in audio.tracks
+            ),
+        ),
+        SectorAddress(audio.lead_out + shift),
+    )
+
+
+@pytest.mark.parametrize(
+    ("layout", "toc"),
+    [
+        (cd_extra(), "0:20:-11483:11600"),
+        (mixed_mode(), "-0:500:520:583"),
+        (drive(1).layout, "3:23:83"),
+    ],
+    ids=["cd-extra", "mixed-mode", "hidden-track"],
+)
+def test_lookup_sends_the_whole_toc_as_cuetools_does(
+    tmp_path: Path, layout: DiscLayout, toc: str
+) -> None:
+    # The database publishes an entry under the TOC it was submitted with.
+    published = response().replace(b'toc="0:20:83"', f'toc="{toc}"'.encode())
+    transport = Transport(Response(200, published))
+    provider = CTDBProvider(
+        ResourceClient(transport, ResponseCache(tmp_path / "cache.sqlite"))
+    )
+
+    result = provider.lookup(layout, CancellationToken())
+
+    (request,) = transport.requests
+    assert parse_qs(urlsplit(request.url).query)["toc"] == [toc]
+    assert result.status == LookupStatus.AVAILABLE, result.detail
+
+
 def test_invalid_refresh_does_not_destroy_offline_snapshot(tmp_path: Path) -> None:
     transport = Transport(Response(200, response()))
     now = [100.0]
@@ -61,20 +126,20 @@ def test_invalid_refresh_does_not_destroy_offline_snapshot(tmp_path: Path) -> No
             transport, ResponseCache(tmp_path / "cache.sqlite"), lambda: now[0]
         )
     )
-    disc = disc_geometry(drive().layout)
-    initial = provider.lookup(disc, CancellationToken())
+    layout = drive().layout
+    initial = provider.lookup(layout, CancellationToken())
     now[0] += 86401
     transport.response = Response(200, b"invalid")
     assert (
-        provider.lookup(disc, CancellationToken(), FetchMode.REFRESH).status
+        provider.lookup(layout, CancellationToken(), FetchMode.REFRESH).status
         == LookupStatus.INVALID
     )
-    cached = provider.lookup(disc, CancellationToken(), FetchMode.OFFLINE)
+    cached = provider.lookup(layout, CancellationToken(), FetchMode.OFFLINE)
     assert cached.database == initial.database and "expired" in cached.detail
     cancel = CancellationToken()
     cancel.cancel()
     with pytest.raises(JobCancelled):
-        provider.lookup(disc, cancel, FetchMode.OFFLINE)
+        provider.lookup(layout, cancel, FetchMode.OFFLINE)
 
 
 def test_application_looks_up_once_and_does_not_require_accuraterip(
@@ -141,7 +206,7 @@ def test_server_metadata_survives_lookup_cache_and_saved_xml(
     mode = FetchMode.ONLINE
     local_file = None
     if source_kind == "cached":
-        lookup = provider.lookup(disc_geometry(source.layout), CancellationToken())
+        lookup = provider.lookup(source.layout, CancellationToken())
         assert lookup.status == LookupStatus.AVAILABLE
         mode = FetchMode.OFFLINE
         transport.response = AssertionError("Offline extraction must use cached XML")

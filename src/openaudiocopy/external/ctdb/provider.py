@@ -3,12 +3,13 @@
 from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.models.disc import DiscLayout
 from openaudiocopy.core.repair.ctdb.records import (
     MAX_RECOVERY_BYTES,
     RecoveryRecord,
     parse_recovery,
 )
-from openaudiocopy.core.verification.ctdb.disc import CTDBDisc
+from openaudiocopy.core.verification.ctdb.disc import disc_geometry, lookup_toc
 from openaudiocopy.core.verification.ctdb.model import CTDBEntry, CTDBSnapshot
 from openaudiocopy.core.verification.ctdb.records import (
     MAX_DATABASE_BYTES,
@@ -75,12 +76,23 @@ class CTDBProvider:
 
     def lookup(
         self,
-        disc: CTDBDisc,
+        layout: DiscLayout,
         cancel: CancellationToken,
         mode: FetchMode = FetchMode.ONLINE,
     ) -> CTDBSnapshot:
+        """Fetch the records of the disc's audio program.
+
+        Raises ValueError for a disc whose audio CTDB cannot verify.
+        """
+        disc = disc_geometry(layout)
         query = urlencode(
-            {"version": 3, "ctdb": 1, "fuzzy": 0, "metadata": "none", "toc": disc.toc}
+            {
+                "version": 3,
+                "ctdb": 1,
+                "fuzzy": 0,
+                "metadata": "none",
+                "toc": lookup_toc(layout),
+            }
         )
         request = Request(
             url=f"{self.base_url}/lookup2.php?{query}",

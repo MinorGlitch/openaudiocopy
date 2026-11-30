@@ -19,7 +19,7 @@ from openaudiocopy.core.models.units import SampleFrameCount, SampleFramePositio
 from openaudiocopy.core.pcm.accuraterip import AccurateRipChecksums
 from openaudiocopy.core.verification.accuraterip.disc import disc_id
 from openaudiocopy.core.verification.ctdb.accumulator import CTDBAccumulator
-from openaudiocopy.core.verification.ctdb.disc import disc_geometry
+from openaudiocopy.core.verification.ctdb.disc import disc_geometry, lookup_toc
 from openaudiocopy.demo.audio import AlbumPcm
 from openaudiocopy.demo.catalog import ALBUMS, ARTIST, TITLES, Album
 from openaudiocopy.external.musicbrainz.disc import disc_id as musicbrainz_id
@@ -51,7 +51,7 @@ def build(album: Album) -> None:
         '<ctdb xmlns="http://db.cuetools.net/ns/mmd-1.0#">'
         f'<entry id="1" confidence="12" crc32="{ctdb.crc(0):08X}" '
         f'npar="16" stride="5880" syndrome="{syndrome}" '
-        f'hasparity="/demo/{album.key}/recovery" toc="{geometry.toc}"/>'
+        f'hasparity="/demo/{album.key}/recovery" toc="{lookup_toc(layout)}"/>'
         "<metadata/></ctdb>"
     ).encode()
     identity = disc_id(layout)
@@ -104,7 +104,13 @@ def build(album: Album) -> None:
         bytes(v1 + v2),
     )
     query = urlencode(
-        {"version": 3, "ctdb": 1, "fuzzy": 0, "metadata": "none", "toc": geometry.toc}
+        {
+            "version": 3,
+            "ctdb": 1,
+            "fuzzy": 0,
+            "metadata": "none",
+            "toc": lookup_toc(layout),
+        }
     )
     response(
         "ctdb-verification-v1",

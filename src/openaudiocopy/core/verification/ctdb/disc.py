@@ -32,10 +32,6 @@ class CTDBDisc:
             raise ValueError("Invalid CTDB audio geometry")
 
     @property
-    def toc(self) -> str:
-        return ":".join(map(str, (*self.offsets, self.sectors)))
-
-    @property
     def identifier(self) -> str:
         values = (*self.offsets[1:], self.sectors)
         text = "".join(f"{value:08X}" for value in values).ljust(800, "0")
@@ -77,6 +73,27 @@ def disc_geometry(layout: DiscLayout) -> CTDBDisc:
     if result.window_end <= STRIDE_FRAMES:
         raise ValueError("Audio program is too short for the CTDB checksum window")
     return result
+
+
+def lookup_toc(layout: DiscLayout) -> str:
+    """Write the disc's whole TOC the way CUETools sends it to the database.
+
+    Every track is named by its absolute start, a data track is marked with
+    '-', and the last value is the disc's lead-out. The audio-only geometry is
+    not enough: entries are published under this form, so a CD-Extra,
+    mixed-mode or hidden-track disc is only described correctly with its
+    data tracks and its first track's real start.
+    """
+    if not any(track.kind == TrackKind.AUDIO for track in layout.tracks):
+        raise ValueError("CTDB lookup requires audio tracks")
+    if any(track.start < 0 for track in layout.tracks):
+        raise ValueError("CTDB lookup requires nonnegative track starts")
+
+    positions = [
+        ("-" if track.kind == TrackKind.DATA else "") + str(track.start)
+        for track in layout.tracks
+    ]
+    return ":".join((*positions, str(layout.lead_out)))
 
 
 def response_geometry(toc: str) -> CTDBDisc:

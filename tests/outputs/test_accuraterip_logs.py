@@ -20,6 +20,8 @@ from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.models.output import AlbumMetadata, OutputMode
 from openaudiocopy.core.models.units import SectorAddress
 from openaudiocopy.core.models.verification import (
+    PressingMatch,
+    PressingSearch,
     VerificationChecksum,
     VerificationMatch,
     VerificationReference,
@@ -162,6 +164,78 @@ def test_two_confirmed_versions_count_as_one_verified_track(
     assert accuraterip_summary(partial, include_tracks=False) == [
         "",
         "All selected tracks accurately ripped",
+    ]
+
+
+def at_another_pressing(
+    result: VerificationResult, offset: int = 47
+) -> VerificationResult:
+    """Add a confirmed match at a shifted offset to a track's result."""
+    search = PressingSearch(
+        radius=2939,
+        checked_offsets=5878,
+        matches=(PressingMatch(offset_frames=offset, checksum=0xABCD, confidence=7),),
+    )
+    return replace(result, pressings=search)
+
+
+def test_a_match_at_another_pressing_is_not_counted_as_accurately_ripped() -> None:
+    verified = match(((9, 0x1234, 0),))
+    shifted = at_another_pressing(match(((9, 0x9999, 0),)))
+    assert shifted.status == VerificationStatus.MISMATCH
+
+    assert verification_lines(shifted) == [
+        "     Matches another pressing (confidence 7)  [0000ABCD]  "
+        "(AR v1, offset +47 samples)"
+    ]
+    assert accuraterip_summary(job((shifted, shifted)), include_tracks=False) == [
+        "",
+        "All tracks match AccurateRip only at the offset of another pressing",
+    ]
+    assert accuraterip_summary(job((verified, shifted))) == [
+        "",
+        "AccurateRip summary",
+        "",
+        "Track  1  accurately ripped (confidence 9)  [00001234]  (AR v1)",
+        "Track  2  matches another pressing (confidence 7)  [0000ABCD]  "
+        "(AR v1, offset +47 samples)",
+        "",
+        " 1 track(s) accurately ripped",
+        " 1 track(s) matching another pressing at a shifted offset",
+        "",
+        "All tracks match AccurateRip, some only at the offset of another pressing",
+    ]
+
+
+def test_a_shifted_match_beside_a_mismatch_does_not_suggest_an_unknown_pressing() -> (
+    None
+):
+    shifted = at_another_pressing(match(((9, 0x9999, 0),)))
+    mismatched = match(((9, 0x9999, 0),))
+
+    text = accuraterip_summary(job((shifted, mismatched)), include_tracks=False)
+
+    assert text == [
+        "",
+        " 1 track(s) matching another pressing at a shifted offset",
+        " 1 track(s) could not be verified as accurate",
+        "",
+        "No tracks could be verified as accurate",
+    ]
+
+
+def test_a_track_verified_at_the_drive_offset_stays_accurately_ripped() -> None:
+    # The same audio is often in the database for several pressings.
+    both = at_another_pressing(match(((9, 0x1234, 0),)))
+
+    assert accuraterip_summary(job((both,)), include_tracks=False) == [
+        "",
+        "All tracks accurately ripped",
+    ]
+    assert verification_lines(both) == [
+        "     Accurately ripped (confidence 9)  [00001234]  (AR v1)",
+        "     Matches another pressing (confidence 7)  [0000ABCD]  "
+        "(AR v1, offset +47 samples)",
     ]
 
 

@@ -1,6 +1,7 @@
 """Independent saved-rip workflow checks at failure and UI boundaries."""
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -44,15 +45,15 @@ def test_cancellation_after_first_replacement_rolls_back_and_resumes(
 ) -> None:
     service, identifier, proposal = reviewed(tmp_path)
     token = CancellationToken()
-    original_replace = os.replace
+    original_rename = os.rename
 
-    def replace(source: Path, destination: Path) -> None:
-        original_replace(source, destination)
-        if Path(destination).name == "1.wav" and Path(source).suffix == ".new":
+    def rename(source: Path, destination: Path) -> None:
+        original_rename(source, destination)
+        if Path(destination).name == "1.wav":
             token.cancel()
 
     with monkeypatch.context() as patch:
-        patch.setattr(replacement.os, "replace", replace)
+        patch.setattr(replacement.os, "rename", rename)
         with pytest.raises(JobCancelled):
             service.apply(identifier, proposal, FetchMode.OFFLINE, token)
 
@@ -251,15 +252,15 @@ def test_backup_cleanup_failure_does_not_describe_published_audio_as_prepared(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     service, identifier, proposal = reviewed(tmp_path)
-    unlink = Path.unlink
+    remove_tree = shutil.rmtree
 
-    def denied(path: Path, missing_ok: bool = False) -> None:
-        if path.parent.name == "rollback" and path.name == "0":
+    def denied(path: Path, ignore_errors: bool = False) -> None:
+        if (Path(path) / "rollback" / "0").exists():
             raise PermissionError("Injected rollback-backup cleanup failure")
-        unlink(path, missing_ok=missing_ok)
+        remove_tree(path, ignore_errors=ignore_errors)
 
     with monkeypatch.context() as patch:
-        patch.setattr(Path, "unlink", denied)
+        patch.setattr(replacement.shutil, "rmtree", denied)
         service.apply(identifier, proposal, FetchMode.OFFLINE, CancellationToken())
 
     assert read(tmp_path / "1.wav") + read(tmp_path / "2.wav") == ORIGINAL

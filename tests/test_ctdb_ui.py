@@ -83,8 +83,10 @@ def test_local_response_precedes_network_and_disabled_ctdb_does_not_read_it(
     dialog.accept()
 
     controller.settings.update({"verification/ctdb": False})
-    plan = replace(original(tmp_path), ctdb_file=tmp_path / "does-not-exist.xml")
-    dialog = controller.start_extraction(tmp_path)
+    second = tmp_path / "second"
+    second.mkdir()
+    plan = replace(original(second), ctdb_file=tmp_path / "does-not-exist.xml")
+    dialog = controller.start_extraction(second)
     dialog.start()
     qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=15000)
     assert dialog.job_result and dialog.job_result.phase == JobPhase.COMPLETED

@@ -141,7 +141,7 @@ def verify_rip(
     except ValueError as error:
         result = CTDBResult(VerificationStatus.UNAVAILABLE, str(error))
     else:
-        ctdb_snapshot = ctdb_snapshot or ctdb.lookup(disc, cancel, mode)
+        ctdb_snapshot = ctdb_snapshot or ctdb.lookup(plan.layout, cancel, mode)
         if ctdb_snapshot.disc != disc:
             raise ValueError("CTDB snapshot belongs to another album")
         audio = CTDBAccumulator(disc)

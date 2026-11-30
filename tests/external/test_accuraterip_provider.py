@@ -151,7 +151,7 @@ def test_drive_names_conflicts_and_lookup_source_locations(tmp_path: Path) -> No
         find_offset(parse_offsets(offset_bytes(-6) + offset_bytes(48)), "ACME CDROM")
     with pytest.raises(ValueError):
         parse_offsets(offset_bytes(-6)[:-1])
-    identity = HardwareIdentity("drive", "ACME CDROM", "1.0", "test", "test")
+    identity = HardwareIdentity("ACME CDROM", "1.0", "test", "test")
     transport = Transport(Response(200, offset_bytes(-6)))
     service = provider(tmp_path, transport)
     record = lookup_offset(

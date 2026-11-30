@@ -3,7 +3,8 @@
 from urllib.parse import urlencode
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.models.disc import DiscLayout, TrackKind
+from openaudiocopy.core.models.disc import DiscLayout
+from openaudiocopy.core.verification.ctdb.disc import lookup_toc
 from openaudiocopy.metadata.models import LookupResult
 
 from ..http import Request
@@ -12,19 +13,6 @@ from .metadata_response import MAX_METADATA_BYTES, parse_candidates
 from .provider import BASE_URL
 
 SEARCH_MODES = ("default", "fast", "extensive")
-
-
-def metadata_toc(layout: DiscLayout) -> str:
-    """CUETools' full TOC convention uses absolute LBAs and marks data with '-'."""
-    if not any(track.kind == TrackKind.AUDIO for track in layout.tracks):
-        raise ValueError("Metadata lookup requires audio tracks")
-    if any(track.start < 0 for track in layout.tracks):
-        raise ValueError("CTDB metadata requires nonnegative track starts")
-    positions = [
-        ("-" if track.kind == TrackKind.DATA else "") + str(track.start)
-        for track in layout.tracks
-    ]
-    return ":".join((*positions, str(layout.lead_out)))
 
 
 class CTDBMetadataProvider:
@@ -50,7 +38,7 @@ class CTDBMetadataProvider:
                 "ctdb": 0,
                 "fuzzy": 0,
                 "metadata": self.search,
-                "toc": metadata_toc(layout),
+                "toc": lookup_toc(layout),
             }
         )
         resource = self.resources.get(

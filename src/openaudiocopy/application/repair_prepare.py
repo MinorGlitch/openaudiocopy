@@ -3,9 +3,9 @@
 from pathlib import Path
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.extraction.conflicts import ReadConflicts
 from openaudiocopy.core.jobs.model import JobPhase, JobResult
 from openaudiocopy.core.models.operation import ReadPass
+from openaudiocopy.core.models.ranges import MergedRanges
 from openaudiocopy.core.models.units import (
     SampleFrameOffset,
     SampleFramePosition,
@@ -46,7 +46,7 @@ def prepare_repair(
         with plan.ctdb_file.open("rb") as stream:
             database = parse_database(stream.read(MAX_DATABASE_BYTES + 1), disc)
     else:
-        snapshot = provider.lookup(disc, cancel, mode)
+        snapshot = provider.lookup(plan.layout, cancel, mode)
         if snapshot.database is None:
             raise ValueError(snapshot.detail)
         database = snapshot.database
@@ -79,36 +79,20 @@ def prepare_repair(
     if result.log_path is not None:
         paths += (result.log_path,)
     hashes = tuple((path, file_sha256(path, cancel)) for path in dict.fromkeys(paths))
-    conflicts = ReadConflicts()
-    precise = ReadConflicts()
+    suspicious = MergedRanges()
     correction = SampleFrameOffset(-plan.settings.read_offset_frames)
     requested = {track.source.number: plan.read_range(track) for track in plan.tracks}
     for track in result.tracks:
         copied = track.pass_result(ReadPass.COPY)
         if copied is None:
             continue
-        reports = [copied.recovery]
-        reports.extend(
-            read.recovery
-            for attempt in result.database_recovery
-            for read in attempt.reads
-            if read.track == track.number
-        )
         wanted = requested[track.number]
-        for report in reports:
-            for ranges, positioned in (
-                (report.conflicting_read_ranges, True),
-                (report.conflicting_order_ranges, False),
-            ):
-                for raw in ranges:
-                    corrected = raw.shifted(correction)
-                    first = max(corrected.start, wanted.start, extent.start)
-                    last = min(corrected.end, wanted.end, extent.end)
-                    if first < last:
-                        interval = (SampleRange(first, last),)
-                        conflicts.include(interval)
-                        if positioned:
-                            precise.include(interval)
+        for raw in copied.recovery.suspicious_ranges:
+            corrected = raw.shifted(correction)
+            first = max(corrected.start, wanted.start, extent.start)
+            last = min(corrected.end, wanted.end, extent.end)
+            if first < last:
+                suspicious.include((SampleRange(first, last),))
     return RepairContext(
         plan=plan,
         original=result,
@@ -116,8 +100,8 @@ def prepare_repair(
         audio=audio,
         database=database,
         file_hashes=hashes,
-        erasures=tuple(precise.ranges),
-        uncertain=tuple(conflicts.ranges),
+        erasures=tuple(suspicious.ranges),
+        uncertain=tuple(suspicious.ranges),
     )
 
 

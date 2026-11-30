@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from core.test_selected_extraction import interval
 from external.test_accuraterip_provider import Transport
+from extraction_jobs import start_job
 from fixtures.ctdb.helpers import drive, pcm, response
-from recovery.jobs import start_job
 
 from openaudiocopy.application.extraction import extract
 from openaudiocopy.core.control import CancellationToken

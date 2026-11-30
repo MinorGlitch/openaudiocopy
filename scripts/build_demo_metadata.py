@@ -14,11 +14,11 @@ from xml.etree import ElementTree as ET
 
 from openaudiocopy.core.identifiers import cddb_id
 from openaudiocopy.core.models.disc import TrackKind
+from openaudiocopy.core.verification.ctdb.disc import lookup_toc
 from openaudiocopy.core.verification.ctdb.records import NAMESPACE as CTDB_NS
 from openaudiocopy.demo.catalog import ALBUMS, Album
 from openaudiocopy.external.accuraterip.metadata import METADATA_URL
 from openaudiocopy.external.accuraterip.metadata_parser import metadata_disc_id
-from openaudiocopy.external.ctdb.metadata import metadata_toc
 from openaudiocopy.external.gd3.parser import disc_toc
 from openaudiocopy.external.gd3.soap import ENDPOINT as GD3_URL
 from openaudiocopy.external.gd3.soap import NAMESPACE as GD3_NS
@@ -266,7 +266,7 @@ def build(album: Album, album_index: int) -> None:
             "ctdb": 0,
             "fuzzy": 0,
             "metadata": search,
-            "toc": metadata_toc(layout),
+            "toc": lookup_toc(layout),
         }
         response(
             "ctdb-metadata-v1",
