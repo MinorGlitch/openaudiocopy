@@ -221,7 +221,7 @@ def test_second_settings_replace_failure_restores_disk_and_memory(
     preferences.reset()
     assert preferences.path is not None
     before = preferences.path.read_bytes()
-    identity = HardwareIdentity("drive", "model", "firmware", "transport", "test")
+    identity = HardwareIdentity("model", "firmware", "transport", "test")
     store = GapSettingsStore(tmp_path / "gaps")
     previous = GapRecord(GapSettings(GapMethod.B))
     if existing_gap_file:
@@ -277,7 +277,7 @@ def test_successful_settings_apply_updates_both_files_without_revisions(
 
     preferences = Preferences(tmp_path / "current.cfg")
     preferences.reset()
-    identity = HardwareIdentity("drive", "model", "firmware", "transport", "test")
+    identity = HardwareIdentity("model", "firmware", "transport", "test")
     store = GapSettingsStore(tmp_path / "gaps")
     previous = GapRecord(GapSettings(GapMethod.B))
     store.save(identity, previous)

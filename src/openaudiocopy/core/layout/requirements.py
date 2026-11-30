@@ -1,5 +1,7 @@
 """Identify the unresolved boundaries needed for audio output and CUE sheets."""
 
+from dataclasses import replace
+
 from openaudiocopy.core.models.audio import GapPolicy
 from openaudiocopy.core.models.disc import DiscLayout, TrackKind
 
@@ -40,3 +42,30 @@ def unresolved_audio_layout(
                 unresolved.add(following.number)
 
     return tuple(sorted(unresolved))
+
+
+def without_undetermined_gaps(
+    layout: DiscLayout, track_numbers: tuple[int, ...]
+) -> DiscLayout:
+    """Treat audio tracks whose gaps detection left open as having none.
+
+    Output is never withheld because a gap could not be read. Such a track
+    keeps the indices that were found, gets no INDEX 00 when its pregap is
+    unknown, and is marked so that reports can say nothing was measured. A
+    data track is left open: its pregap is where the audio before it ends,
+    and assuming none would read data as audio.
+    """
+    tracks = []
+    for track in layout.tracks:
+        open_boundaries = not (track.pregap_known and track.indices_complete)
+        if (
+            track.number in track_numbers
+            and track.kind == TrackKind.AUDIO
+            and open_boundaries
+        ):
+            track = replace(
+                track, pregap_known=True, indices_complete=True, gap_assumed=True
+            )
+        tracks.append(track)
+
+    return replace(layout, tracks=tuple(tracks))

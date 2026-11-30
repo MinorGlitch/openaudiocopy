@@ -98,7 +98,9 @@ def test_first_gap_analysis_and_separate_extraction(
     assert gap.extent is not None and gap.extent.start == start * 588
     assert gap.status == status
     if status == GapStatus.INCONCLUSIVE:
-        assert gap.measurement is not None and not gap.measurement.complete
+        # Every frame is delivered; the unreadable beginning is only suspicious.
+        assert gap.measurement is not None and gap.measurement.complete
+        assert gap.reason == "The drive did not return this audio consistently"
         return
 
     output = tmp_path / "output"

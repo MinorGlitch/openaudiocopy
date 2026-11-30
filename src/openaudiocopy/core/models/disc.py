@@ -25,10 +25,15 @@ class TrackKind(StrEnum):
 class TrackIndex:
     number: int
     position: SectorAddress
+    # The sector at the position carries no position frame, so the index
+    # begins there or one sector later.
+    approximate: bool = False
 
     def __post_init__(self) -> None:
         if not 0 <= self.number <= 99:
             raise ValueError("Index number must be between 0 and 99")
+        if type(self.approximate) is not bool:
+            raise ValueError("Index certainty must be boolean")
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +47,9 @@ class DiscTrack:
     indices_complete: bool = True
     emphasis: DiscEmphasis = DiscEmphasis()
     copy_permitted: bool = False
+    # Gap detection could not determine the pregap or the higher indices, and
+    # the track is treated as having none. Nothing was measured.
+    gap_assumed: bool = False
 
     def __post_init__(self) -> None:
         if not 1 <= self.number <= 99:
@@ -55,9 +63,12 @@ class DiscTrack:
                 self.pregap_known,
                 self.indices_complete,
                 self.copy_permitted,
+                self.gap_assumed,
             )
         ):
             raise ValueError("Index discovery status must be boolean")
+        if self.gap_assumed and not (self.pregap_known and self.indices_complete):
+            raise ValueError("An assumed gap leaves no boundary of the track open")
         if not isinstance(self.emphasis, DiscEmphasis):
             raise ValueError("Track requires typed pre-emphasis observations")
         if not self.pregap_known and any(index.number == 0 for index in self.indices):
@@ -273,10 +284,16 @@ class DriveInfo:
     supports_cache_bypass: bool = False
     supports_fresh_reads: bool = False
     requires_cache_bypass: bool = False
+    # A stretch of audio at least this long can be read twice in succession
+    # without the second reading coming from the drive's cache. Zero when a
+    # repeated read is always a new one.
+    fresh_sweep_sectors: SectorCount = SectorCount(0)
 
     def __post_init__(self) -> None:
         if not self.identifier or self.max_read_sectors <= 0:
             raise ValueError("Drive identifier and positive read limit are required")
+        if self.fresh_sweep_sectors < 0:
+            raise ValueError("Sweep length must not be negative")
         if self.requires_cache_bypass and not (
             self.supports_cache_bypass and self.supports_fresh_reads
         ):

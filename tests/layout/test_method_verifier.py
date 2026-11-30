@@ -242,9 +242,11 @@ def test_auto_does_not_merge_partial_layouts_from_different_methods() -> None:
         ) -> tuple[QPosition, ...]:
             if play:
                 raise DeviceError(DeviceErrorCode.UNSUPPORTED, "C unavailable")
-            if start == 0:
+            # Method B cannot see the first sectors of track 1, so it cannot
+            # confirm where that track begins.
+            if 3 <= start < 8:
                 self._request(GapMethod.B, start, end, cancel)
-                raise DeviceError(DeviceErrorCode.READ_FAILED, "No Q at zero")
+                raise DeviceError(DeviceErrorCode.READ_FAILED, "No Q at the start")
             return super().read_position_samples(start, end, cancel, play=play)
 
     first = detect_layout(
@@ -252,11 +254,19 @@ def test_auto_does_not_merge_partial_layouts_from_different_methods() -> None:
     )
     assert first.layout.tracks[0].pregap_known
     assert not first.layout.tracks[1].pregap_known
+    assert first.layout.tracks[0].indices_complete
+    second = detect_layout(
+        PartialMethods(), CancellationToken(), settings=GapSettings(GapMethod.B)
+    )
+    assert not second.layout.tracks[0].pregap_known
+    assert second.layout.tracks[1].pregap_known
+
+    # Each method resolves one track. The result is one method's own layout,
+    # not the two put together.
     result = detect_layout(PartialMethods(), CancellationToken())
-    assert result.method == GapMethod.B.value
-    assert not result.layout.tracks[0].pregap_known
-    assert result.layout.tracks[1].pregap_known
-    assert all(t.indices_complete for t in result.layout.tracks)
+    assert result.method == GapMethod.A.value
+    assert result.layout == first.layout
+    assert not result.complete
 
 
 def test_calibration_deadline_is_not_reset_by_retrying_another_anchor() -> None:

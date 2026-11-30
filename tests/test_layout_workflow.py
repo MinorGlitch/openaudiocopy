@@ -266,8 +266,40 @@ def test_create_cue_discovers_unknown_layout_before_save_as(
     assert not list(tmp_path.rglob("*.wav"))
 
 
-@pytest.mark.parametrize("outcome", ["partial", "error", "cancel", "changed"])
-def test_cue_discovery_never_saves_without_current_complete_layout(
+def test_create_cue_goes_on_without_the_gaps_detection_left_open(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend = FakeBackend()
+    drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
+    window = _window(qtbot, tmp_path)
+    window.controller.load_drive(drive)
+    destination = tmp_path / "Undetermined.cue"
+
+    def discover(
+        session: HardwareSession, cancel: CancellationToken, **_kwargs: object
+    ) -> LayoutDiscoveryResult:
+        session.check_media(cancel)
+        return LayoutDiscoveryResult(layout=session.layout, issues=())
+
+    monkeypatch.setattr("openaudiocopy.application.layout.detect_layout", discover)
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", lambda *_args: (str(destination), "")
+    )
+    window.controller.execute("cue_current")
+    qtbot.waitUntil(lambda: "Saved CUE sheet" in window.profiles.notice.text())
+
+    updated = window.controller.audio_drive
+    assert updated is not None
+    assert all(track.gap_assumed for track in updated.layout.tracks)
+    sheet = destination.read_text()
+    assert "INDEX 00" not in sheet
+    assert sheet.count("INDEX 01") == len(updated.layout.tracks)
+    assert sheet.count("could not be determined") == len(updated.layout.tracks)
+    assert all(connection.closed for connection in backend.connections)
+
+
+@pytest.mark.parametrize("outcome", ["error", "cancel", "changed"])
+def test_cue_discovery_never_saves_without_a_current_layout(
     qtbot: QtBot,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -287,12 +319,10 @@ def test_cue_discovery_never_saves_without_current_complete_layout(
             cancel.check()
         if outcome == "error":
             raise OSError("Subchannel read failed")
-        if outcome == "partial":
-            return LayoutDiscoveryResult(layout=session.layout, issues=())
         return _enriched(session.layout)
 
     def unexpected(*_args: object) -> tuple[str, str]:
-        pytest.fail("Save As must not open without complete, current layout")
+        pytest.fail("Save As must not open without a current layout")
 
     monkeypatch.setattr("openaudiocopy.application.layout.detect_layout", discover)
     monkeypatch.setattr(QFileDialog, "getSaveFileName", unexpected)
@@ -307,8 +337,6 @@ def test_cue_discovery_never_saves_without_current_complete_layout(
     release.set()
     qtbot.waitUntil(lambda: window.active_dialog is None)
     qtbot.wait(20)  # Drain queued continuations; none may open Save As.
-    if outcome == "partial":
-        assert "incomplete" in window.profiles.notice.text()
     assert not list(tmp_path.rglob("*.cue"))
     assert all(connection.closed for connection in backend.connections)
 

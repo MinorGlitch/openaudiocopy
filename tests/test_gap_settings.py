@@ -20,14 +20,12 @@ from openaudiocopy.ui.settings import SettingsDialog
 
 
 def test_store_keys_all_drive_firmware_and_transport_fields(tmp_path: Path) -> None:
-    identity = HardwareIdentity(
-        "drive", "model", "firmware", "transport", "environment"
-    )
+    identity = HardwareIdentity("model", "firmware", "transport", "connection")
     store = GapSettingsStore(tmp_path)
     record = GapRecord(GapSettings(GapMethod.AUTO, GapAccuracy.SECURE), GapMethod.B)
     store.save(identity, record)
     assert store.load(identity) == record
-    for field in ("device_id", "model", "firmware", "transport", "environment"):
+    for field in ("model", "firmware", "transport", "connection"):
         assert store.load(replace(identity, **{field: "changed"})) is None
     assert store.load(None) is None
     assert len(list(tmp_path.glob("*.cfg"))) == 1

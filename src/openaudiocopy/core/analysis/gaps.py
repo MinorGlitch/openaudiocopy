@@ -149,6 +149,7 @@ def _measure_gap(
 ) -> GapResult:
     meter = SilenceMeter(extent)
     reason = ""
+    secure_reader: SecureReader | None = None
     try:
         reader: ReadSession = session
         if overread:
@@ -160,7 +161,8 @@ def _measure_gap(
             )
             reader, available = boundary, boundary.available
         if secure is not None:
-            reader = SecureReader(reader, drive, available, secure)
+            secure_reader = SecureReader(reader, drive, available, secure)
+            reader = secure_reader
         for block in read_samples(
             reader,
             extent,
@@ -186,15 +188,21 @@ def _measure_gap(
         if error.code not in (
             DeviceErrorCode.READ_FAILED,
             DeviceErrorCode.TIMEOUT,
-            DeviceErrorCode.UNRESOLVED,
             DeviceErrorCode.OUT_OF_RANGE,
             DeviceErrorCode.UNSUPPORTED,
         ):
             raise
         reason = str(error)
 
+    # Silence measured in audio the drive could not confirm proves nothing.
+    suspicious = secure_reader is not None and bool(
+        secure_reader.report.suspicious_ranges
+    )
+    if suspicious:
+        reason = reason or "The drive did not return this audio consistently"
+
     measured = meter.measurement()
-    if not measured.complete:
+    if suspicious or not measured.complete:
         status = GapStatus.INCONCLUSIVE
         reason = reason or "Some gap samples were unavailable"
     else:

@@ -1,8 +1,10 @@
 """Locate on-disc index transitions without inferring gaps from TOC spacing.
 
 Search uses the CD position-Q ordering rule: track and index numbers do not
-decrease through a session. Exact transitions require consistent repeated Q on
-both sides. Corrupt or unsupported position reports leaves explicit per-track unknowns.
+decrease through a session. A sector without a position frame, which holds
+the catalog number or an ISRC, is placed by the frames around it. Only when
+such a sector lies on a transition is the index marked approximate. Corrupt or
+unsupported position reports leave explicit per-track unknowns.
 """
 
 import time
@@ -18,6 +20,8 @@ from .interfaces import (
     InconclusiveLayout,
     PositionSource,
     SubchannelSession,
+    UnplacedBoundary,
+    WorkLimitReached,
 )
 from .interfaces import DiscoveryProgress as DiscoveryProgress
 from .interfaces import LayoutDiscoveryResult as LayoutDiscoveryResult
@@ -29,8 +33,8 @@ from .subchannel import QPosition
 def _probe(reader: PositionReader, low: int, high: int) -> tuple[int, QPosition]:
     """Catalog/ISRC Q at a midpoint must not defeat a position search.
 
-    Nearby positions can divide the same search bracket. They cannot substitute
-    for either exact transition edge, which _boundary confirms separately.
+    Nearby positions can divide the same search bracket as well as the
+    midpoint does.
     """
     middle = (low + high) // 2
     for displacement in (0, -1, 1, -2, 2, -3, 3, -4, 4):
@@ -39,12 +43,26 @@ def _probe(reader: PositionReader, low: int, high: int) -> tuple[int, QPosition]
             continue
         try:
             return address, reader.position(address)
+        except WorkLimitReached:
+            raise
         except InconclusiveLayout:
             continue
     raise InconclusiveLayout(f"No usable position Q inside sectors {low}–{high}")
 
 
-def _boundary(reader: PositionReader, low: int, high: int, ordinal: int) -> int:
+def _reconfirm(reader: PositionReader, address: int) -> QPosition | None:
+    """Read a sector again; None when it carries no usable position frame."""
+    try:
+        return reader.position(address, confirm=True)
+    except WorkLimitReached:
+        raise
+    except InconclusiveLayout:
+        return None
+
+
+def _boundary(
+    reader: PositionReader, low: int, high: int, ordinal: int
+) -> tuple[int, bool]:
     measurements = []
     for repetition in range(reader.policy.boundary_repetitions):
         if repetition:
@@ -55,22 +73,72 @@ def _boundary(reader: PositionReader, low: int, high: int, ordinal: int) -> int:
     return measurements[0]
 
 
-def _measure_boundary(reader: PositionReader, low: int, high: int, ordinal: int) -> int:
-    """First sector at or beyond a requested track/index ordinal, inclusive."""
+def _measure_boundary(
+    reader: PositionReader, low: int, high: int, ordinal: int
+) -> tuple[int, bool]:
+    """Find the first sector at or beyond a track/index ordinal.
+
+    The caller knows that `high` is at or beyond the ordinal and that no
+    sector below `low` is. Track and index numbers never decrease along the
+    disc, so the search only has to narrow those two sides. Returns the
+    sector and whether it is exact.
+    """
     lower = low
-    if reader.position(high).ordinal < ordinal:
-        raise InconclusiveLayout("Requested index has no upper boundary")
     while low < high:
-        middle, position = _probe(reader, low, high)
+        try:
+            middle, position = _probe(reader, low, high)
+        except WorkLimitReached:
+            raise
+        except InconclusiveLayout:
+            # No sector left between the two sides carries a position.
+            break
         if position.ordinal < ordinal:
             low = middle + 1
         else:
             high = middle
 
-    reader.position(low, confirm=True)
-    if low > lower and reader.position(low - 1, confirm=True).ordinal >= ordinal:
+    if high - low > 1:
+        raise UnplacedBoundary(low, high)
+    if high - low == 1:
+        # One sector without a position frame lies on the boundary. Like EAC,
+        # count it to the index that begins here.
+        return low, False
+
+    below = _reconfirm(reader, low - 1) if low > lower else None
+    at = _reconfirm(reader, low)
+    if (below is not None and below.ordinal >= ordinal) or (
+        at is not None and at.ordinal < ordinal
+    ):
         raise InconclusiveLayout("Index transition has conflicting neighbours")
-    return low
+    return low, True
+
+
+def _confirm_start(reader: PositionReader, track: DiscTrack) -> None:
+    """Check the TOC start against a position frame of INDEX 01 or later.
+
+    Relative time counts from INDEX 01, and every frame is validated against
+    it, so any such frame of the track confirms where the index begins. The
+    frame need not lie on the first sector.
+    """
+    _, position = reader.nearest(track.start, track.end - 1, confirm=True)
+    if position.track != track.number or position.index < 1:
+        raise InconclusiveLayout("INDEX 01 does not match the TOC start")
+
+
+def _first_pregap_start(reader: PositionReader, track: DiscTrack) -> int:
+    """Return where the pregap of a session's first track begins.
+
+    Nothing precedes that pregap in the session, so every sector before the
+    track belongs to it whether or not its position frames can be read. A
+    frame that says otherwise is still found by the search.
+    """
+    try:
+        boundary, _ = _boundary(reader, 0, track.start, track.number * 100)
+    except WorkLimitReached:
+        raise
+    except InconclusiveLayout:
+        return 0
+    return boundary
 
 
 def discover_pregap(reader: PositionReader, track: DiscTrack) -> DiscTrack:
@@ -79,40 +147,73 @@ def discover_pregap(reader: PositionReader, track: DiscTrack) -> DiscTrack:
     session = layout.session_for(track)
     members = tuple(t for t in layout.tracks if layout.session_for(t) == session)
     index = members.index(track)
-    start = reader.position(track.start, confirm=True)
-    if start.track != track.number or start.index != 1:
-        raise InconclusiveLayout("INDEX 01 does not match the TOC start")
+    _confirm_start(reader, track)
     if not index and session.number > 1:
         raise InconclusiveLayout(
             "First pregap of this session has no readable lower bound"
         )
 
     lower = members[index - 1].start if index else 0
-    boundary = _boundary(reader, lower, track.start, track.number * 100)
+    if index:
+        boundary, exact = _boundary(reader, lower, track.start, track.number * 100)
+    else:
+        boundary, exact = _first_pregap_start(reader, track), True
+    if not exact and boundary == track.start - 1:
+        # The one sector before INDEX 01 has no position frame. Tracks that
+        # follow on without a gap are common and one-sector pregaps are not,
+        # so this is not taken for a pregap.
+        boundary = track.start
+
     indices = [TrackIndex(1, track.start), *(i for i in track.indices if i.number >= 2)]
     if boundary < track.start:
-        position = reader.position(boundary)
-        if position.index != 0 or position.track != track.number:
-            raise InconclusiveLayout("Pregap transition is not INDEX 00")
-        indices.insert(0, TrackIndex(0, SectorAddress(boundary)))
+        try:
+            _, position = reader.nearest(boundary, track.start - 1)
+        except WorkLimitReached:
+            raise
+        except InconclusiveLayout:
+            # A first pregap, or a single doubtful sector, may have no
+            # readable frame at all.
+            if exact and index:
+                raise
+        else:
+            if position.index != 0 or position.track != track.number:
+                raise InconclusiveLayout("Pregap transition is not INDEX 00")
+        indices.insert(0, TrackIndex(0, SectorAddress(boundary), approximate=not exact))
     return replace(track, indices=tuple(indices), pregap_known=True)
+
+
+def _known_program_end(
+    reader: PositionReader, track: DiscTrack, following: DiscTrack
+) -> int:
+    """Return how far a track certainly runs when the next pregap is open.
+
+    The search for that pregap narrows to the sectors that carry no position.
+    Everything before them is this track, which is enough to look for its
+    higher indices.
+    """
+    try:
+        boundary, _ = _boundary(
+            reader, track.start, following.start, following.number * 100
+        )
+    except UnplacedBoundary as unplaced:
+        return unplaced.first
+    return boundary
 
 
 def _indices(
     reader: PositionReader, track: DiscTrack, following: DiscTrack | None
 ) -> DiscTrack:
     end = track.end
-    if following is not None:
-        if not following.pregap_known:
-            raise InconclusiveLayout(
-                "Following pregap must be resolved before higher indices"
-            )
+    if following is not None and following.pregap_known:
         end = min(end, following.pregap_start)
+    elif following is not None:
+        end = _known_program_end(reader, track, following)
     if end <= track.start:
         raise InconclusiveLayout("No program area remains before the following pregap")
-    first = reader.position(track.start, confirm=True)
-    last = reader.position(end - 1, confirm=True)
-    if first.track != track.number or first.index != 1 or last.track != track.number:
+    _confirm_start(reader, track)
+    # The last position frame of the program area names its highest index.
+    last_address, last = reader.nearest(end - 1, track.start, confirm=True)
+    if last.track != track.number or last.index < 1:
         raise InconclusiveLayout("Track program boundaries differ from the TOC")
 
     indices = [index for index in track.indices if index.number <= 1]
@@ -121,11 +222,15 @@ def _indices(
     number = 2
     while number <= last.index:
         reader.index_number = number
-        boundary = _boundary(reader, track.start, end - 1, track.number * 100 + number)
-        actual = reader.position(boundary)
+        boundary, exact = _boundary(
+            reader, track.start, last_address, track.number * 100 + number
+        )
+        _, actual = reader.nearest(boundary, last_address)
         if actual.track != track.number or actual.index < number:
             raise InconclusiveLayout("Higher index boundary belongs to another track")
-        indices.append(TrackIndex(actual.index, SectorAddress(boundary)))
+        indices.append(
+            TrackIndex(actual.index, SectorAddress(boundary), approximate=not exact)
+        )
         number = actual.index + 1
     return replace(track, indices=tuple(indices), indices_complete=True)
 

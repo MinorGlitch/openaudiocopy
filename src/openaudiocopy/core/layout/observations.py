@@ -13,8 +13,14 @@ from .interfaces import (
     InconclusiveLayout,
     PositionSource,
     SubchannelSession,
+    WorkLimitReached,
 )
 from .subchannel import QPosition, decode_position
+
+# At least nine of any ten frames on a disc carry a position; the others hold
+# the catalog number or an ISRC. A position frame this close can stand in for
+# a sector that has none.
+REACH_SECTORS = 4
 
 
 class PositionReader:
@@ -76,12 +82,32 @@ class PositionReader:
         self.positions[address] = current
         return current
 
+    def nearest(
+        self, address: int, limit: int, *, confirm: bool = False
+    ) -> tuple[int, QPosition]:
+        """Return the closest position frame from a sector towards a limit.
+
+        The limit is inclusive and may lie on either side. A sector without a
+        usable position frame is passed over.
+        """
+        step = 1 if limit >= address else -1
+        reach = min(REACH_SECTORS, abs(limit - address))
+
+        for candidate in range(address, address + step * (reach + 1), step):
+            try:
+                return candidate, self.position(candidate, confirm=confirm)
+            except WorkLimitReached:
+                raise
+            except InconclusiveLayout:
+                continue
+        raise InconclusiveLayout(f"No usable position Q near sector {address}")
+
     def _acquire(self, address: int, *, fresh: bool = False) -> QPosition:
         reason = "No position Q packet"
         for _ in range(self.policy.attempts_per_sector):
             self.cancel.check()
             if self.queries >= self.policy.max_queries or self.clock() >= self.deadline:
-                raise InconclusiveLayout("Layout discovery reached its work limit")
+                raise WorkLimitReached()
             self.queries += 1
             if self.progress is not None:
                 self.progress(
@@ -108,7 +134,7 @@ class PositionReader:
                 continue
             self.cancel.check()
             if self.clock() >= self.deadline:
-                raise InconclusiveLayout("Layout discovery reached its work limit")
+                raise WorkLimitReached()
             try:
                 position = decode_position(raw)
             except ValueError as error:
@@ -124,13 +150,23 @@ class PositionReader:
     def _validate(self, position: QPosition, address: int) -> None:
         layout = self.session.layout
         track = next((t for t in layout.tracks if t.number == position.track), None)
-        if track is None or position.kind != track.kind:
+        if track is None:
             raise InconclusiveLayout("Position Q track/type differs from the TOC")
         session = layout.session_for(track)
         members = tuple(
             item for item in layout.tracks if layout.session_for(item) == session
         )
         index = members.index(track)
+        if position.kind != track.kind:
+            # Between a data and an audio track, the first part of the pregap
+            # is still recorded as the preceding track's kind.
+            transition = (
+                position.index == 0
+                and index > 0
+                and members[index - 1].kind == position.kind
+            )
+            if not transition:
+                raise InconclusiveLayout("Position Q track/type differs from the TOC")
         lower = members[index - 1].start if index else MIN_CD_LBA
         if index == 0 and session.number > 1:
             lower = track.start

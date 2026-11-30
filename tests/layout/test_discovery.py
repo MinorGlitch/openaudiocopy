@@ -9,7 +9,12 @@ from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.layout.discovery import discover_layout
 from openaudiocopy.core.layout.interfaces import DiscoveryPolicy
 from openaudiocopy.core.layout.subchannel import decode_position
-from openaudiocopy.core.models.disc import DiscLayout, DiscSession, TrackKind
+from openaudiocopy.core.models.disc import (
+    DiscLayout,
+    DiscSession,
+    TrackIndex,
+    TrackKind,
+)
 from openaudiocopy.core.models.units import SectorAddress
 
 from .fakes import QDisc, example, position_q, raw_packet, track
@@ -78,7 +83,9 @@ def test_gap_only_scan_does_not_search_or_claim_higher_indices() -> None:
 
 
 @pytest.mark.parametrize("fault", ["crc", "address", "timing", "catalog", "read"])
-def test_unreadable_boundary_is_unknown_not_a_zero_gap(fault: str) -> None:
+def test_one_unusable_sector_on_a_boundary_places_it_within_a_sector(
+    fault: str,
+) -> None:
     source = QDisc(example())
 
     def damage(address: int, packet: bytes) -> bytes:
@@ -98,10 +105,17 @@ def test_unreadable_boundary_is_unknown_not_a_zero_gap(fault: str) -> None:
 
     source.filter = damage
     result = discover_layout(source, CancellationToken())
-    assert not result.complete
-    assert not result.layout.tracks[1].pregap_known
-    assert result.layout.tracks[0].pregap_known
-    assert result.issues
+
+    # Sector 94 is still track 1 and sector 96 already the pregap, so the
+    # pregap begins at sector 95 or 96.
+    assert result.complete
+    assert result.layout.tracks[0] == source.truth.tracks[0]
+    assert result.layout.tracks[1].indices == (
+        TrackIndex(0, SectorAddress(95), approximate=True),
+        TrackIndex(1, SectorAddress(100)),
+        TrackIndex(2, SectorAddress(140)),
+    )
+    assert not result.issues
 
 
 def test_transient_invalid_q_then_valid_packet_can_be_used() -> None:

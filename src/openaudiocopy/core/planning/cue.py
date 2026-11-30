@@ -79,6 +79,17 @@ def plan_cue(
                 "for CUE export"
             )
         _check_pregap_coverage(files, track)
+        if source.gap_assumed:
+            warnings.append(
+                f"Track {source.number:02d}: its gap and higher indices could "
+                "not be determined; none are recorded"
+            )
+        warnings.extend(
+            f"Track {source.number:02d} INDEX {index.number:02d} is known to "
+            "within one sector"
+            for index in source.indices
+            if index.approximate
+        )
         indices = list(source.indices)
         if not any(index.number == 1 for index in indices):
             indices.append(TrackIndex(1, source.start))

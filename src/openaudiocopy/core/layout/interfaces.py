@@ -93,3 +93,19 @@ class LayoutDiscoveryResult:
 
 class InconclusiveLayout(Exception):
     """Position reports do not locate the track boundary; do not guess it."""
+
+
+class UnplacedBoundary(InconclusiveLayout):
+    """Several sectors without a position frame lie across a transition."""
+
+    def __init__(self, first: int, end: int) -> None:
+        super().__init__(f"No usable position Q inside sectors {first}–{end}")
+        # Every sector before this one is known to precede the transition.
+        self.first = first
+
+
+class WorkLimitReached(InconclusiveLayout):
+    """Discovery spent its queries or time; reading elsewhere cannot help."""
+
+    def __init__(self) -> None:
+        super().__init__("Layout discovery reached its work limit")

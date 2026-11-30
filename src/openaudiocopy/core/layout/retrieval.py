@@ -20,6 +20,7 @@ from .interfaces import (
     InconclusiveLayout,
     PositionSession,
     SubchannelSession,
+    WorkLimitReached,
 )
 from .intervals import playback_bounds, session_bounds
 from .raw_positions import AddressCorrection, decode_window
@@ -27,6 +28,11 @@ from .settings import GapMethod
 from .subchannel import QPosition
 
 logger = logging.getLogger(__name__)
+
+# A drive answers a repeated request from its buffer, including a window it
+# read from the wrong place after a seek. Reading this much elsewhere first
+# makes it seek to the window and read it again.
+DISPLACEMENT_SECTORS = 600
 
 
 class Retrieval:
@@ -95,7 +101,7 @@ class Retrieval:
     def _check(self) -> None:
         self.cancel.check()
         if self.queries >= self.policy.max_queries or self.clock() >= self.deadline:
-            raise InconclusiveLayout("Layout discovery reached its work limit")
+            raise WorkLimitReached()
 
     def _collect(self, center: int) -> dict[int, QPosition]:
         self._check()
@@ -153,7 +159,7 @@ class Retrieval:
             observations = [(int(p.absolute), p) for p in samples]
         self.cancel.check()
         if self.clock() >= self.deadline:
-            raise InconclusiveLayout("Layout discovery reached its work limit")
+            raise WorkLimitReached()
         for coordinate, position in observations:
             known = self._samples.get(coordinate)
             if known is not None and known != position:
@@ -163,6 +169,25 @@ class Retrieval:
                 )
             self._samples[coordinate] = position
         return dict(observations)
+
+    def _displace(self, center: int) -> None:
+        """Read subchannel away from a window, so that a retry is a new read."""
+        lower, upper = self.bounds(center)
+        start = center - 4 * DISPLACEMENT_SECTORS
+        if start < lower:
+            start = center + 3 * DISPLACEMENT_SECTORS
+        start = max(lower, min(start, upper - DISPLACEMENT_SECTORS))
+        end = min(upper, start + DISPLACEMENT_SECTORS)
+
+        batch = max(1, min(25, getattr(self.session, "subchannel_batch_size", 1)))
+        for address in range(start, end, batch):
+            self._check()
+            self.queries += 1
+            self.session.read_subchannel(
+                SectorAddress(address),
+                SectorCount(min(batch, end - address)),
+                self.cancel,
+            )
 
     def _confirm_address(self, address: int, requested: int) -> QPosition | None:
         candidate = self._address_corrections.get(address)
@@ -203,12 +228,14 @@ class Retrieval:
             if confirmations >= 2:
                 requested = max(lower, min(upper - 1, requested + adjustment))
         reason = "No position observation at the requested coordinate"
-        for _ in range(self.policy.attempts_per_sector):
+        for attempt in range(self.policy.attempts_per_sector):
             self._check()
             position = self._samples.get(address)
             if position is not None:
                 return position
             try:
+                if attempt and self.method == GapMethod.A:
+                    self._displace(requested)
                 observations = self._collect(requested)
                 corrected = self._confirm_address(address, requested)
             except DeviceError as error:
