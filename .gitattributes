@@ -1,0 +1,4 @@
+# Check out every file exactly as committed. Bundled virtual-disc data and test
+# fixtures are verified by SHA-256 or compared byte for byte, and Git's
+# line-ending conversion on Windows would change them.
+* -text
