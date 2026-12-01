@@ -6,6 +6,7 @@ from typing import cast
 from unittest.mock import Mock
 
 import pytest
+from support.windows_api import u32
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -14,12 +15,6 @@ from openaudiocopy.devices.hardware.macos.registry import RegistryDrive
 from openaudiocopy.devices.hardware.windows import presence as win
 from openaudiocopy.devices.hardware.windows.abi import PropertyKey
 from openaudiocopy.devices.hardware.windows.discovery import WindowsDevice
-
-
-def u32(pointer: object) -> ctypes.c_uint32:
-    return ctypes.cast(
-        cast(ctypes.c_void_p, pointer), ctypes.POINTER(ctypes.c_uint32)
-    ).contents
 
 
 @pytest.mark.parametrize("failure", ["none", "drive", "media", "allocation", "cancel"])

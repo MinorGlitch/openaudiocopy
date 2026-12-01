@@ -5,6 +5,8 @@ from typing import cast
 from unittest.mock import Mock
 
 import pytest
+from support.native_harness import LinuxHarness, WindowsHarness
+from support.scripted_drive import full_toc
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -20,9 +22,6 @@ from openaudiocopy.devices.hardware.macos.registry import RegistryDrive
 from openaudiocopy.devices.hardware.session import HardwareSession
 from openaudiocopy.devices.hardware.windows.abi import CHECK_VERIFY, READ_TOC_EX
 from openaudiocopy.devices.hardware.windows.presence import DevicePresence
-
-from .fakes import full_toc
-from .native_fakes import LinuxHarness, WindowsHarness
 
 
 def test_configured_linux_reads_keep_live_guards_without_toc_or_double_decode(

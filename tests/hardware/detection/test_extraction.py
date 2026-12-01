@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.detection import record_for
+from support.scripted_drive import CachedBackend, DetectionBackend
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -25,10 +27,6 @@ from openaudiocopy.devices.hardware.detection.store import CapabilityStore
 from openaudiocopy.devices.hardware.detection.strategy import configure
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.main_window import MainWindow
-
-from ..cache_fakes import CachedBackend
-from .fakes import DetectionBackend
-from .test_store_strategy import record_for
 
 
 @pytest.mark.parametrize("use_c2", [False, True])

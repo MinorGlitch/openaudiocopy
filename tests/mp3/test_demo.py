@@ -2,9 +2,8 @@
 
 from pathlib import Path
 
-import pytest
+from support.extraction_jobs import run_extraction
 
-from openaudiocopy.application.extraction import extract
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.models.codec import ValidationKind
@@ -20,9 +19,8 @@ from openaudiocopy.outputs.report import result_text
 
 
 def test_virtual_mp3_keeps_accuraterip_and_ctdb_source_checksums(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     workspace = open_workspace(
         tmp_path / "workspace", album_by_key("quick"), Scenario.CLEAN
     )
@@ -40,13 +38,13 @@ def test_virtual_mp3_keeps_accuraterip_and_ctdb_source_checksums(
         ),
         encoding_workers=2,
     )
-    result = extract(
+    result = run_extraction(
         plan,
         drive,
         CancellationToken(),
         lambda _: None,
-        AccurateRipProvider(workspace.resources),
-        FetchMode.OFFLINE,
+        provider=AccurateRipProvider(workspace.resources),
+        mode=FetchMode.OFFLINE,
         ctdb_provider=CTDBProvider(workspace.resources),
     )
     assert result.phase == JobPhase.COMPLETED, result.failure

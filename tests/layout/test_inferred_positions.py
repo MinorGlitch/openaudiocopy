@@ -4,6 +4,7 @@ from collections import OrderedDict
 from dataclasses import replace
 
 import pytest
+from support.subchannel import QDisc, catalog_q, example, position_q, track
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.layout.detection import detect_layout
@@ -15,8 +16,6 @@ from openaudiocopy.core.layout.requirements import (
 from openaudiocopy.core.layout.settings import GapMethod, GapSettings
 from openaudiocopy.core.models.disc import DiscLayout, TrackIndex
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
-
-from .fakes import QDisc, catalog_q, example, position_q, track
 
 # The example disc: track 1 from sector 3 with INDEX 02 at 25 and INDEX 03 at
 # 60; track 2 from sector 100 with its pregap at 95 and INDEX 02 at 140.

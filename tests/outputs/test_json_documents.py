@@ -4,7 +4,7 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 
-from core.test_selected_extraction import indexed_drive
+from support.indexed_disc import indexed_drive
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase

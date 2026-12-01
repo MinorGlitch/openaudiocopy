@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.outputs import image_drive
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobResult, PassStatus
@@ -18,7 +19,6 @@ from openaudiocopy.core.models.units import SampleFramePosition, SampleRange
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.outputs.report_header import header_lines
 from openaudiocopy.outputs.report_metrics import measurement_lines
-from outputs.helpers import image_drive
 
 
 @pytest.fixture

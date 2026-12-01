@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from outputs.helpers import image_drive
+from support.outputs import image_drive
 
 from openaudiocopy.application.disc_codes import prepare_disc_codes
 from openaudiocopy.application.disc_metadata import MetadataStatus

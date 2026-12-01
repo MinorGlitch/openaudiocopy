@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import pytest
-from encoding.helpers import PNG, pcm_input
+from support.encoding import PNG, pcm_input
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.encoding import (

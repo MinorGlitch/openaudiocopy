@@ -3,7 +3,9 @@
 from pathlib import Path
 
 import pytest
-from splitting.test_split import PCM, read_audio, write_audio
+from support.audio import read_audio, write_audio
+from support.grids import all_pairs
+from support.splitting import PCM, values
 
 from openaudiocopy.application.splitting.job import run_split
 from openaudiocopy.application.splitting.metadata import resolve_metadata
@@ -13,7 +15,7 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.cue.model import SplitMode
 from openaudiocopy.core.cue.parser import parse_cue
 from openaudiocopy.core.models.encoding import OutputPreset
-from openaudiocopy.core.models.tags import TagValues, overlay_tags
+from openaudiocopy.core.models.tags import overlay_tags
 from openaudiocopy.encoding.metadata import read_metadata
 
 SOURCE_TAGS = (
@@ -33,13 +35,14 @@ EXPECTED_INTERVALS = {
 }
 
 
-def values(tags: TagValues, key: str) -> tuple[str, ...]:
-    return tuple(value for name, value in tags if name == key)
-
-
-@pytest.mark.parametrize("mode", list(SplitMode))
-@pytest.mark.parametrize("create_cue", [False, True])
-@pytest.mark.parametrize("cue_override", [False, True])
+@pytest.mark.parametrize(
+    ("mode", "create_cue", "cue_override"),
+    all_pairs(
+        list(SplitMode),
+        [False, True],
+        [False, True],
+    ),
+)
 def test_encoded_splits_preserve_repeated_values(
     tmp_path: Path, mode: SplitMode, create_cue: bool, cue_override: bool
 ) -> None:

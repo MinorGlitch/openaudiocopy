@@ -7,6 +7,7 @@ from itertools import permutations
 from pathlib import Path
 
 import pytest
+from support.accuraterip import DISC, digest, response
 
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackKind
 from openaudiocopy.core.models.units import (
@@ -16,7 +17,7 @@ from openaudiocopy.core.models.units import (
     SectorAddress,
 )
 from openaudiocopy.core.models.verification import VerificationStatus
-from openaudiocopy.core.pcm.accuraterip import AccurateRipChecksums, AccurateRipDigest
+from openaudiocopy.core.pcm.accuraterip import AccurateRipChecksums
 from openaudiocopy.core.verification.accuraterip.disc import AccurateRipDiscId, disc_id
 from openaudiocopy.core.verification.accuraterip.matching import match_track
 from openaudiocopy.core.verification.accuraterip.records import (
@@ -27,7 +28,6 @@ from openaudiocopy.core.verification.accuraterip.records import (
 REFERENCE = json.loads(
     (Path(__file__).parents[1] / "fixtures/accuraterip/reference.json").read_text()
 )
-DISC = AccurateRipDiscId(2, 0x12345678, 0x9ABCDEF0, 0x10203040)
 
 
 @pytest.mark.parametrize("block_frames", [1, 587, 588, 589, 4096, 20000])
@@ -135,27 +135,6 @@ def test_reference_disc_ids_include_data_tracks_only_in_cddb_component() -> None
         )
 
     assert DISC.relative_path == "8/7/6/dBAR-002-12345678-9abcdef0-10203040.bin"
-
-
-def response(
-    records: tuple[tuple[int, int, int], ...], disc: AccurateRipDiscId = DISC
-) -> bytes:
-    # Deliberately use literal format strings, independently of parser constants.
-    return struct.pack("<BIII", disc.tracks, disc.id1, disc.id2, disc.cddb) + b"".join(
-        struct.pack("<BII", *record) for record in records
-    )
-
-
-def digest(
-    v1: int = 0x1234, v2: int = 0x5678, *, missing: int = 0
-) -> AccurateRipDigest:
-    return AccurateRipDigest(
-        v1,
-        v2,
-        SampleFrameCount(8),
-        SampleRange(SampleFramePosition(0), SampleFramePosition(8)),
-        SampleFrameCount(missing),
-    )
 
 
 def test_parser_skips_unrelated_blocks_and_preserves_matching_order() -> None:

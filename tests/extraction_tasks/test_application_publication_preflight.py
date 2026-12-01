@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Never
 
 import pytest
-from core.test_selected_extraction import indexed_drive, interval
+from support.indexed_disc import indexed_drive, interval
 
 from openaudiocopy.application.extraction_tasks.service import ExtractionTasks
 from openaudiocopy.core.control import CancellationToken

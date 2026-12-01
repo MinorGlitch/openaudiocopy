@@ -4,9 +4,9 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from core.test_selected_extraction import read_wave
-from encoding.helpers import decode
 from pytestqt.qtbot import QtBot
+from support.audio import read_wave
+from support.encoding import decode
 
 from openaudiocopy.application.hidden_audio import analyze_hidden_audio
 from openaudiocopy.application.layout import discover_drive_layout
@@ -22,9 +22,8 @@ from openaudiocopy.demo.workspace import open_workspace
 
 @pytest.mark.parametrize("compressed", [False, True])
 def test_first_gap_copy_does_not_require_the_next_audio_pregap(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, compressed: bool
+    tmp_path: Path, compressed: bool
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     workspace = open_workspace(
         tmp_path / "workspace", album_by_key("quick"), Scenario.GAP_AUDIO
     )
@@ -61,15 +60,14 @@ def test_first_gap_copy_does_not_require_the_next_audio_pregap(
 
 
 def test_negative_hidden_audio_audition_uses_complete_selected_range(
-    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    qtbot: QtBot, tmp_path: Path
 ) -> None:
-    from playback.test_playback import Output
+    from support.playback import Output
 
     from openaudiocopy.preferences import Preferences
     from openaudiocopy.ui.main_window import MainWindow
     from openaudiocopy.ui.workflows.hidden_audio import HiddenAudioDialog
 
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     window = MainWindow(settings=Preferences(tmp_path / "current.cfg"))
     qtbot.addWidget(window)
     window.show()
@@ -109,7 +107,7 @@ def test_negative_hidden_audio_audition_uses_complete_selected_range(
 def test_first_gap_measurement_does_not_need_a_later_data_pregap(
     tmp_path: Path,
 ) -> None:
-    from core.test_gap_silence import gap_drive
+    from support.drives import gap_drive
 
     from openaudiocopy.core.models.disc import TrackKind
     from openaudiocopy.core.models.units import SectorAddress

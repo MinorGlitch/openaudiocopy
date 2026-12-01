@@ -3,15 +3,14 @@
 from pathlib import Path
 
 import pytest
-from extraction_jobs import start_job
+from support.extraction_jobs import run_extraction
+from support.outputs import image_drive
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.models.naming import NamingSettings
 from openaudiocopy.core.models.output import AlbumMetadata, OutputMode
 from openaudiocopy.core.planning.plan import make_plan
-
-from .helpers import image_drive
 
 
 @pytest.mark.parametrize(
@@ -45,7 +44,7 @@ def test_tracks_are_logged_under_the_album_artist_and_title(
         naming=NamingSettings(track="%tracknr2% - %artist% - %title%"),
     )
 
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.log_path == tmp_path / f"{name}.log"
@@ -66,7 +65,7 @@ def test_an_image_is_logged_under_its_own_name(tmp_path: Path) -> None:
         naming=NamingSettings(image="Whole Disc"),
     )
 
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert [output.path.name for output in result.outputs] == ["Whole Disc.wav"]
@@ -78,7 +77,7 @@ def test_no_folder_is_made_when_no_folder_template_is_set(tmp_path: Path) -> Non
     drive = image_drive()
     plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path)
 
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.directory == tmp_path

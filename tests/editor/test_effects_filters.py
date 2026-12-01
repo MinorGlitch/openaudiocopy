@@ -2,6 +2,7 @@ import math
 import random
 
 import pytest
+from support.editor import MemoryAudio, apply, frames, region
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.editor.effects import (
@@ -10,8 +11,6 @@ from openaudiocopy.core.editor.effects import (
     NoiseReduction,
     profile_noise,
 )
-
-from .effect_helpers import MemoryAudio, apply, frames, region
 
 
 def test_flat_equalizer_is_exact_at_file_and_selection_boundaries() -> None:

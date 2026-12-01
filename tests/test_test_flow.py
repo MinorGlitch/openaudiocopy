@@ -4,10 +4,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from metadata.test_ui import window_for
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QFileDialog, QMessageBox, QPushButton
 from pytestqt.qtbot import QtBot
+from support.metadata_ui import window_for
 
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress, PassStatus
 from openaudiocopy.core.models.units import SampleFrameCount

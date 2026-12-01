@@ -14,7 +14,8 @@ def main() -> int:
         ("ruff", "check", "."),
         ("ruff", "format", "--check", "."),
         ("pyrefly", "check"),
-        ("pytest",),
+        # Work stealing balances the few long virtual-disc scenarios across workers.
+        ("pytest", "-n", "auto", "--dist", "worksteal"),
     )
 
     for check in checks:

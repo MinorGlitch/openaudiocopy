@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from support.drives import WaitRecordingToken
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError
@@ -18,16 +19,6 @@ from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 
 
-class TimingToken(CancellationToken):
-    def __init__(self) -> None:
-        super().__init__()
-        self.waits: list[float] = []
-
-    def wait(self, seconds: float) -> None:
-        self.check()
-        self.waits.append(seconds)
-
-
 @pytest.mark.parametrize("scenario", list(Scenario))
 @pytest.mark.parametrize("c2", [False, True])
 def test_fast_mode_preserves_transfers_and_fault_sequence(
@@ -37,7 +28,7 @@ def test_fast_mode_preserves_transfers_and_fault_sequence(
     observed: list[list[AudioTransfer | str]] = []
     for fast in (False, True):
         backend = DemoBackend(album, scenario, fast=fast)
-        token = TimingToken()
+        token = WaitRecordingToken()
         connection = backend.connect(backend.info.identifier, token)
         results: list[AudioTransfer | str] = []
         target = (
@@ -65,7 +56,7 @@ def test_fast_mode_preserves_transfers_and_fault_sequence(
 @pytest.mark.parametrize("fast", [False, True])
 def test_fast_mode_retains_single_sector_cache_detection_timing(fast: bool) -> None:
     backend = DemoBackend(album_by_key("quick"), Scenario.CACHED, fast=fast)
-    token = TimingToken()
+    token = WaitRecordingToken()
     connection = backend.connect(backend.info.identifier, token)
     for _ in range(2):
         connection.read_audio(
@@ -77,7 +68,7 @@ def test_fast_mode_retains_single_sector_cache_detection_timing(fast: bool) -> N
 
 def test_fast_mode_omits_only_bulk_delay() -> None:
     backend = DemoBackend(album_by_key("quick"), fast=True)
-    token = TimingToken()
+    token = WaitRecordingToken()
     connection = backend.connect(backend.info.identifier, token)
     connection.read_audio(
         SectorAddress(400), SectorCount(32), token, bypass_cache=False, c2=True
@@ -104,7 +95,8 @@ def test_batched_source_matches_sector_reads_across_gaps(hidden: bool) -> None:
 def test_fast_workspace_test_copy_matches_frozen_service_records(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from openaudiocopy.application.extraction import extract
+    from support.extraction_jobs import run_extraction
+
     from openaudiocopy.application.layout import discover_drive_layout
     from openaudiocopy.core.jobs.model import JobPhase, PassComparison
     from openaudiocopy.core.models.operation import ExtractionOperation
@@ -140,13 +132,13 @@ def test_fast_workspace_test_copy_matches_frozen_service_records(
         ),
         operation=ExtractionOperation.TEST_COPY,
     )
-    result = extract(
+    result = run_extraction(
         plan,
         drive,
         CancellationToken(),
         lambda _: None,
-        AccurateRipProvider(workspace.resources),
-        FetchMode.OFFLINE,
+        provider=AccurateRipProvider(workspace.resources),
+        mode=FetchMode.OFFLINE,
         ctdb_provider=CTDBProvider(workspace.resources),
     )
     assert result.phase == JobPhase.COMPLETED, result.failure

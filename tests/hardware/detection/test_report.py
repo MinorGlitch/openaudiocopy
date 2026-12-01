@@ -3,6 +3,8 @@
 from dataclasses import replace
 
 import pytest
+from support.detection import record_for
+from support.scripted_drive import CachedBackend
 
 from openaudiocopy.core.models.units import SectorCount
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
@@ -18,9 +20,6 @@ from openaudiocopy.devices.hardware.detection.report import (
     detection_document,
     detection_summary,
 )
-
-from ..cache_fakes import CachedBackend
-from .test_store_strategy import record_for
 
 
 def test_forced_features_do_not_change_reported_measurements() -> None:

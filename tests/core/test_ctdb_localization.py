@@ -3,14 +3,7 @@
 from dataclasses import replace
 
 import pytest
-from fixtures.ctdb.repair.helpers import (
-    DISC,
-    ORIGINAL,
-    damage,
-    drive,
-    recovery,
-    response,
-)
+from support.ctdb_repair import DISC, ORIGINAL, damage, drive, recovery, response
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.models.operation import ReadPass

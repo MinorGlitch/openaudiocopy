@@ -4,10 +4,11 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from core.test_normalization import NORMALIZE, reference_normalize
-from core.test_selected_extraction import PCM, indexed_drive, read_wave
-from fixtures.ctdb.repair.helpers import ORIGINAL
-from test_ctdb_repair_integration import setup_repair
+from support.audio import read_wave
+from support.ctdb_repair import ORIGINAL, setup_repair
+from support.encoding import decode
+from support.indexed_disc import PCM, indexed_drive
+from support.oracles.processing import NORMALIZE, reference_normalize
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.core.control import CancellationToken
@@ -20,8 +21,6 @@ from openaudiocopy.encoding.model import EncodingStatus
 from openaudiocopy.encoding.publication import Publications
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.outputs.logfile import read_report
-
-from .helpers import decode
 
 
 def test_multiple_presets_and_retry_use_normalized_pcm_once(

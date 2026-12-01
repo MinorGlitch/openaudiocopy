@@ -5,6 +5,9 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QCheckBox, QComboBox, QToolButton
 from pytestqt.qtbot import QtBot
+from support.http import ScriptedTransport
+from support.metadata_ui import window_for
+from support.musicbrainz import MusicBrainzService
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.external.http import Request, Response
@@ -13,9 +16,6 @@ from openaudiocopy.ui.icons import icon
 from openaudiocopy.ui.metadata_records import record_from_disc
 from openaudiocopy.ui.settings import SettingsDialog
 from openaudiocopy.ui.workflows.metadata import MetadataDialog
-
-from .helpers import FakeTransport
-from .test_ui import window_for
 
 
 def test_toolbar_opens_the_selected_provider_and_searches_automatically(
@@ -69,7 +69,7 @@ def test_toolbar_opens_the_selected_provider_and_searches_automatically(
     assert saved.metadata.title == window.controller.disc.title == "Lookup album"
 
 
-class UnavailableTransport(FakeTransport):
+class UnavailableTransport(ScriptedTransport[MusicBrainzService]):
     available = False
 
     def send(self, request: Request, cancel: CancellationToken) -> Response:
@@ -85,7 +85,9 @@ def test_service_errors_explain_the_next_action_without_http_details(
     window, _transport = window_for(qtbot, tmp_path)
     drive = window.controller.audio_drive
     assert drive is not None
-    window.controller.resources = UnavailableTransport(drive.layout).client(tmp_path)
+    window.controller.resources = UnavailableTransport(
+        MusicBrainzService(drive.layout)
+    ).client(tmp_path)
     window.controller.execute("get_metadata")
     dialog = window.active_dialog
     assert isinstance(dialog, MetadataDialog)
@@ -105,7 +107,7 @@ def test_failed_automatic_lookup_can_retry_without_reopening(
     window, _transport = window_for(qtbot, tmp_path)
     drive = window.controller.audio_drive
     assert drive is not None
-    transport = UnavailableTransport(drive.layout)
+    transport = UnavailableTransport(MusicBrainzService(drive.layout))
     window.controller.resources = transport.client(tmp_path)
     window.drive.buttons["metadata"].click()
     dialog = window.active_dialog
@@ -170,9 +172,10 @@ def test_provider_settings_update_toolbar_on_accept_only(
 def test_eac_subscription_setting_is_opt_in_and_reaches_gd3_requests(
     qtbot: QtBot, tmp_path: Path
 ) -> None:
-    from openaudiocopy.preferences import Preferences
+    from support.gd3 import ACCOUNT, Gd3Service, client
+    from support.http import ScriptedTransport
 
-    from .test_gd3 import ACCOUNT, Transport, client
+    from openaudiocopy.preferences import Preferences
 
     window, _transport = window_for(qtbot, tmp_path)
     controller = window.controller
@@ -190,7 +193,7 @@ def test_eac_subscription_setting_is_opt_in_and_reaches_gd3_requests(
     settings.accept()
     assert Preferences(controller.settings.path).get("metadata/gd3/eac_subscription")
 
-    transport = Transport()
+    transport = ScriptedTransport(Gd3Service())
     controller.resources = client(transport, tmp_path)
     controller.gd3_credentials = ACCOUNT
     controller.execute("get_metadata")

@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 from copy import deepcopy
 
 import pytest
-from fixtures.ctdb.helpers import RESPONSE_WITH_METADATA, drive, response
+from support.ctdb import RESPONSE_WITH_METADATA, drive, response
 
 from openaudiocopy.core.verification.ctdb.disc import disc_geometry
 from openaudiocopy.core.verification.ctdb.records import (

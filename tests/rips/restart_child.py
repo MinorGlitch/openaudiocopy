@@ -5,7 +5,8 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
-from fixtures.ctdb.repair.helpers import damage
+from support.ctdb_repair import damage
+from support.rips import client, wave_file
 
 from openaudiocopy.application.rips.model import RipInput
 from openaudiocopy.application.rips.service import RipService
@@ -16,8 +17,6 @@ from openaudiocopy.core.repair.ctdb.patch import AudioPatch
 from openaudiocopy.encoding.store import JobStore
 from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.outputs.replacement import ReplacementJournal
-
-from .helpers import client, wave_file
 
 
 def main() -> None:

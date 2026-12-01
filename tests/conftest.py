@@ -1,13 +1,45 @@
 """Portable test identifiers and isolated application state."""
 
 import hashlib
+import ipaddress
+import os
+import shutil
+import socket
+import tempfile
 import time
-from collections.abc import Generator
+from collections.abc import Buffer, Generator
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, QStandardPaths
 from PySide6.QtWidgets import QWidget
+
+from openaudiocopy.external.dns import AddressInfo
+
+# Qt resolves its standard locations from the home directory. Give every test
+# process its own home before any Qt location is read, so tests never write
+# configuration, caches or music folders beneath the user's real home.
+TEST_HOME = Path(tempfile.mkdtemp(prefix="openaudiocopy-test-home-"))
+for variable in ("HOME", "USERPROFILE"):
+    os.environ[variable] = str(TEST_HOME)
+for variable, folder in (
+    ("XDG_CONFIG_HOME", ".config"),
+    ("XDG_DATA_HOME", ".local/share"),
+    ("XDG_CACHE_HOME", ".cache"),
+    ("XDG_STATE_HOME", ".local/state"),
+):
+    os.environ[variable] = str(TEST_HOME / folder)
+QStandardPaths.setTestModeEnabled(True)
+
+type SocketAddress = tuple[object, ...] | str | int | Buffer
+
+collect_ignore = ["support"]
+# Fixtures shared by test modules in several directories.
+pytest_plugins = ["support.editor", "support.windows", "support.writing"]
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    shutil.rmtree(TEST_HOME, ignore_errors=True)
 
 
 def pytest_make_parametrize_id(val: object) -> str | None:
@@ -26,6 +58,83 @@ def isolated_extraction_library(
         "openaudiocopy.ui.persistence_controller.library_directory",
         lambda: tmp_path / "app-data",
     )
+
+
+@pytest.fixture(autouse=True)
+def virtual_drive_timing(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read virtual discs without simulated drive delays unless a test asks."""
+    if request.node.get_closest_marker("real_timing") is None:
+        monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
+    else:
+        monkeypatch.delenv("OPENAUDIOCOPY_VIRTUAL_FAST", raising=False)
+
+
+def _is_local_host(host: object) -> bool:
+    if isinstance(host, bytes):
+        host = host.decode("ascii", "replace")
+    if host is None or host == "localhost":
+        return True
+    if not isinstance(host, str):
+        return False
+
+    try:
+        return ipaddress.ip_address(host.split("%", 1)[0]).is_loopback
+    except ValueError:
+        return False
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
+    """Fail any test that resolves or connects to a host other than loopback.
+
+    The attempt is refused where it happens and reported again at teardown,
+    because the code under test may catch the refusal as a transport error.
+    """
+    attempts: list[str] = []
+    resolve = socket.getaddrinfo
+    connect = socket.socket.connect
+    connect_ex = socket.socket.connect_ex
+
+    def refuse(host: object) -> None:
+        attempts.append(str(host))
+        raise OSError(f"Tests must not use the network: {host}")
+
+    def guarded_resolve(
+        host: bytes | str | None,
+        port: bytes | int | str | None,
+        family: int = 0,
+        type: int = 0,
+        proto: int = 0,
+        flags: int = 0,
+    ) -> list[AddressInfo]:
+        if not _is_local_host(host):
+            refuse(host)
+        return resolve(host, port, family, type, proto, flags)
+
+    def remote(address: SocketAddress) -> object | None:
+        if isinstance(address, tuple) and not _is_local_host(address[0]):
+            return address[0]
+        return None
+
+    def guarded_connect(self: socket.socket, address: SocketAddress) -> None:
+        if (host := remote(address)) is not None:
+            refuse(host)
+        connect(self, address)
+
+    def guarded_connect_ex(self: socket.socket, address: SocketAddress) -> int:
+        if (host := remote(address)) is not None:
+            refuse(host)
+        return connect_ex(self, address)
+
+    monkeypatch.setattr(socket, "getaddrinfo", guarded_resolve)
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", guarded_connect_ex)
+    yield
+
+    if attempts:
+        pytest.fail(f"Test attempted network access: {', '.join(attempts)}")
 
 
 def _finish_closing(widget: QWidget) -> None:

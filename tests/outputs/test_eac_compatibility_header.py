@@ -5,11 +5,11 @@ from importlib.metadata import version
 from pathlib import Path
 
 import pytest
-from core.test_selected_extraction import indexed_drive, interval
-from extraction_jobs import saved_manifest, start_job
 from PySide6.QtWidgets import QCheckBox
 from pytestqt.qtbot import QtBot
-from test_selected_extraction_ui import make_window
+from support.extraction_jobs import run_extraction, saved_manifest
+from support.indexed_disc import indexed_drive, interval
+from support.windows import make_window
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -43,7 +43,7 @@ def test_compatibility_changes_only_headers_before_signing(
         catalog=CatalogSettings(0, 1, 0, 0) if mode == OutputMode.CATALOG else None,
         eac_log_compatibility=True,
     )
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.details is not None and result.details.eac_log_compatibility
@@ -100,7 +100,7 @@ def test_checkbox_persists_and_manual_saving_keeps_frozen_header(
         settings.update({"tools/eac_log_compatibility": not enabled})
         drive = window.controller.audio_drive
         assert drive is not None
-        result = start_job(plan, drive, CancellationToken())
+        result = run_extraction(plan, drive, CancellationToken())
         assert result.phase == JobPhase.COMPLETED, result.failure
         assert result.details is not None
         assert result.details.eac_log_compatibility is enabled

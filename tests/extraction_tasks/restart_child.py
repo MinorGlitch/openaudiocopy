@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
-from small_disc import LOW, drive
+from support.small_disc import LOW, drive
 
 from openaudiocopy.application.extraction_tasks.model import ExtractionTask, TaskStatus
 from openaudiocopy.application.extraction_tasks.service import ExtractionTasks

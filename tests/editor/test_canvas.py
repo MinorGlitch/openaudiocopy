@@ -8,49 +8,15 @@ import pytest
 from PySide6.QtCore import QRect
 from PySide6.QtGui import QImage
 from pytestqt.qtbot import QtBot
+from support.editor import data
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
-from openaudiocopy.core.editor.audio import AudioPiece, AudioSnapshot
-from openaudiocopy.core.spectral import BALANCED, PeakEnvelope, PeakStrip, SpectralImage
+from openaudiocopy.core.spectral import PeakStrip
 from openaudiocopy.ui.editor import canvas_layers
-from openaudiocopy.ui.editor.analysis import ViewData, ViewRequest, ViewStrip
+from openaudiocopy.ui.editor.analysis import ViewData, ViewStrip
 from openaudiocopy.ui.editor.canvas import AudioCanvas
 from openaudiocopy.ui.editor.canvas_export import write_export
 from openaudiocopy.ui.editor.canvas_marks import CanvasMark
-
-
-def data(first: int = 17, end: int = 16841, colour: int = 20) -> ViewData:
-    audio = AudioSnapshot((AudioPiece(None, 0, 20000),))
-    request = ViewRequest(audio, first, end, BALANCED, "linear")
-    peaks = PeakEnvelope(
-        first,
-        end - first,
-        1024,
-        tuple(
-            (-(index % 128) * 100, (index % 128) * 100 + 1024) for index in range(1024)
-        ),
-        tuple(
-            (-(index % 128) * 90 - 1024, (index % 128) * 100) for index in range(1024)
-        ),
-    )
-    width, height = 1024, 16
-    rgb = bytes(
-        component
-        for row in range(height)
-        for column in range(width)
-        for component in ((colour + row) % 256, (column * 5 + 20) % 256, row * 3)
-    )
-    raster = SpectralImage(
-        width, height, width * 3, rgb, height // 2, "linear", 0, 22050, -120, 0
-    )
-    columns = tuple(
-        (
-            first + index * (end - first) / width,
-            first + (index + 1) * (end - first) / width,
-        )
-        for index in range(width)
-    )
-    return ViewData(request, peaks, raster, columns, False)
 
 
 def strips(value: ViewData) -> tuple[ViewStrip, ...]:

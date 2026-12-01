@@ -113,7 +113,6 @@ def test_virtual_ui_drive_control_and_verification(
     def network_forbidden(*_args: object, **_kwargs: object) -> None:
         pytest.fail("Virtual speed-control scenario attempted a live request")
 
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     monkeypatch.setattr(HttpxTransport, "send", network_forbidden)
     settings_path = tmp_path / "current.cfg"
     settings = Preferences(settings_path)

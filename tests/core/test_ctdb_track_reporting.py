@@ -1,62 +1,20 @@
 """CTDB log results from real verification and independent sliced-PCM CRCs."""
 
-import zlib
 from dataclasses import replace
 
 import pytest
-from fixtures.ctdb.helpers import drive, pcm, response
+from support.ctdb import database, drive, pcm, response, track_checksums, verifier
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.operation import ReadPass
 from openaudiocopy.core.models.verification import VerificationStatus
 from openaudiocopy.core.verification.ctdb.disc import (
     MAX_OFFSET,
-    CTDBDisc,
     disc_geometry,
 )
-from openaudiocopy.core.verification.ctdb.model import CTDBDatabase, CTDBSnapshot
 from openaudiocopy.core.verification.ctdb.records import NAMESPACE, parse_database
-from openaudiocopy.core.verification.ctdb.service import CTDBVerifier
 from openaudiocopy.core.verification.ctdb.tracks import TRACK_MAX_OFFSET, TrackCRCs
-from openaudiocopy.core.verification.lookup import LookupStatus
 from openaudiocopy.outputs.report_ctdb import ctdb_lines
-
-
-def track_checksums(audio: bytes, disc: CTDBDisc, offset: int = 0) -> tuple[int, ...]:
-    # Track CRC coverage excludes 5880 frames at the start of track 1;
-    # trim 5880 + audio_length % 5880 at the end of the last audio track.
-    boundaries = (5880, *(sector * 588 for sector in disc.offsets[1:]))
-    ends = (*boundaries[1:], disc.frames - 5880 - disc.frames % 5880)
-    return tuple(
-        zlib.crc32(audio[(start + offset) * 4 : (end + offset) * 4])
-        for start, end in zip(boundaries, ends, strict=True)
-    )
-
-
-def database(*, track_crcs: bool = True) -> CTDBDatabase:
-    disc = disc_geometry(drive().layout)
-    result = parse_database(response(), disc)
-    if not track_crcs:
-        return result
-    return replace(
-        result,
-        entries=(
-            replace(result.entries[0], track_crcs=track_checksums(pcm(83), disc)),
-        ),
-    )
-
-
-def verifier(
-    data: CTDBDatabase,
-    passes: tuple[ReadPass, ...] = (ReadPass.COPY,),
-) -> CTDBVerifier:
-    return CTDBVerifier(
-        drive().layout,
-        (1, 2),
-        passes,
-        enabled=True,
-        snapshot=CTDBSnapshot(data.disc, LookupStatus.AVAILABLE, "Fixture", data),
-    )
 
 
 @pytest.mark.parametrize("block", [1, 137, 4096])

@@ -3,7 +3,8 @@
 from pathlib import Path
 
 import pytest
-from outputs.helpers import image_drive
+from support.encoding import decode
+from support.outputs import image_drive
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -14,8 +15,6 @@ from openaudiocopy.core.planning.plan import make_plan
 from openaudiocopy.encoding import publication as encoding_publication
 from openaudiocopy.encoding.model import EncodingStatus
 from openaudiocopy.encoding.queue import EncodingQueue
-
-from .helpers import decode
 
 
 @pytest.mark.parametrize("scope", ["task", "batch"])

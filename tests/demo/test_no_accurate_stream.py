@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support.extraction_jobs import run_extraction
 
-from openaudiocopy.application.extraction import extract
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobResult, TrackStatus
@@ -36,7 +36,6 @@ from openaudiocopy.devices.hardware.detection.run import detect
 from openaudiocopy.devices.hardware.detection.strategy import configure
 from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
 from openaudiocopy.external.ctdb.provider import CTDBProvider
-from openaudiocopy.external.http import HttpxTransport
 from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.outputs.logfile import read_report
 from openaudiocopy.outputs.manifest import manifest_document
@@ -51,15 +50,6 @@ GAPLESS_TRACKS = (3, 6)
 # audio. Nothing delivered shows where that audio lies, so the pressing offsets
 # that reach into it are not checked.
 SILENT_ENDINGS = (1, 3, 4)
-
-
-@pytest.fixture(autouse=True)
-def fast_offline_virtual_drive(monkeypatch: pytest.MonkeyPatch) -> None:
-    def forbidden(*_args: object, **_kwargs: object) -> None:
-        pytest.fail("The virtual workspace attempted a live request")
-
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
-    monkeypatch.setattr(HttpxTransport, "send", forbidden)
 
 
 def read_album(
@@ -92,13 +82,13 @@ def read_album(
         ),
         operation=operation,
     )
-    result = extract(
+    result = run_extraction(
         plan,
         drive,
         token,
         lambda _: None,
-        AccurateRipProvider(workspace.resources),
-        FetchMode.OFFLINE,
+        provider=AccurateRipProvider(workspace.resources),
+        mode=FetchMode.OFFLINE,
         ctdb_provider=CTDBProvider(workspace.resources),
     )
 

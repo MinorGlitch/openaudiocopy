@@ -14,6 +14,7 @@ from openaudiocopy.encoding.process import EncoderError, run_process
 from openaudiocopy.encoding.windows_job import _BasicLimits, _ExtendedLimits
 
 
+@pytest.mark.process
 def test_large_output_is_drained_and_logs_are_bounded() -> None:
     result = run_process(
         (
@@ -27,6 +28,7 @@ def test_large_output_is_drained_and_logs_are_bounded() -> None:
     assert result.stdout == b"a" * 65536 and result.stderr == b"b" * 65536
 
 
+@pytest.mark.process
 def test_streaming_sink_preserves_all_bytes_and_errors_stop_process() -> None:
     blocks: list[bytes] = []
     run_process(
@@ -53,6 +55,7 @@ def test_streaming_sink_preserves_all_bytes_and_errors_stop_process() -> None:
     assert time.monotonic() - started < 5
 
 
+@pytest.mark.process
 def test_nonzero_exit_and_timeout_are_normal_encoder_errors() -> None:
     with pytest.raises(EncoderError, match="code 7: deliberate"):
         run_process(
@@ -71,6 +74,7 @@ def test_nonzero_exit_and_timeout_are_normal_encoder_errors() -> None:
         )
 
 
+@pytest.mark.process
 def test_cancellation_terminates_encoder_and_its_child(tmp_path: Path) -> None:
     pidfile = tmp_path / "child.pid"
     code = (

@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support.extraction_jobs import run_extraction
 
-from openaudiocopy.application.extraction import extract
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.application.repair_prepare import assess_repair, prepare_repair
@@ -51,7 +51,6 @@ from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.demo.workspace import DemoWorkspace, open_workspace
 from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
 from openaudiocopy.external.ctdb.provider import CTDBProvider
-from openaudiocopy.external.http import HttpxTransport
 from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.outputs.logfile import read_report
 from openaudiocopy.outputs.manifest import manifest_document
@@ -98,15 +97,6 @@ WRONG_FRAME = SampleFramePosition(DAMAGED_SECTOR * FRAMES + 100)
 BOTH_READ_METHODS = pytest.mark.parametrize(
     "use_c2", [True, False], ids=["one C2 read", "two reads"]
 )
-
-
-@pytest.fixture(autouse=True)
-def fast_offline_virtual_drive(monkeypatch: pytest.MonkeyPatch) -> None:
-    def forbidden(*_args: object, **_kwargs: object) -> None:
-        pytest.fail("The virtual workspace attempted a live request")
-
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
-    monkeypatch.setattr(HttpxTransport, "send", forbidden)
 
 
 @dataclass(frozen=True)
@@ -182,13 +172,13 @@ def read_album(
     )
 
     ctdb = CTDBProvider(workspace.resources)
-    result = extract(
+    result = run_extraction(
         plan,
         drive,
         token,
         lambda _: None,
-        AccurateRipProvider(workspace.resources),
-        FetchMode.OFFLINE,
+        provider=AccurateRipProvider(workspace.resources),
+        mode=FetchMode.OFFLINE,
         ctdb_provider=ctdb,
     )
 

@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from setup_helpers import make_setup
+from support.setup_service import make_setup
 
 from openaudiocopy.application.setup import SetupService
 from openaudiocopy.application.setup.service import current_profile

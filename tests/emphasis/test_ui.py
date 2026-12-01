@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from outputs.helpers import image_drive
 from pytestqt.qtbot import QtBot
+from support.outputs import image_drive
 
 from openaudiocopy.core.models.emphasis import Emphasis, EmphasisOverride
 from openaudiocopy.core.models.encoding import OutputPreset

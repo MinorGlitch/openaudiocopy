@@ -5,12 +5,14 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.accuraterip_metadata import ART_URL, AccurateRipMetadataService, payload
+from support.http import ScriptedTransport
+from support.musicbrainz import png, response
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.models.disc import DiscLayout, DiscSession, DiscTrack, TrackKind
 from openaudiocopy.core.models.units import SectorAddress
 from openaudiocopy.external.accuraterip.metadata import (
-    METADATA_URL,
     AccurateRipArtworkProvider,
     AccurateRipMetadataProvider,
 )
@@ -19,17 +21,12 @@ from openaudiocopy.external.accuraterip.metadata_parser import (
     metadata_disc_id,
     parse_candidates,
 )
-from openaudiocopy.external.cache import ResponseCache
 from openaudiocopy.external.http import Request, Response, TransportError
 from openaudiocopy.external.musicbrainz.parser import parse_candidates as parse_mb
-from openaudiocopy.external.resources import FetchMode, ResourceClient
+from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.metadata.selection import changes, select_changes
 from openaudiocopy.ui.metadata_records import record_from_disc
 from openaudiocopy.ui.state import Disc, Track
-
-from .helpers import png, response
-
-ART_URL = "http://meta.accuraterip.com/albumart/0123456789ABCDEF0123"
 
 
 def layout() -> DiscLayout:
@@ -41,54 +38,6 @@ def layout() -> DiscLayout:
         ),
         lead_out=SectorAddress(30000),
     )
-
-
-def payload() -> dict:
-    # The shape and CR separators follow the AccurateRip metadata service's
-    # responses for a public disc. These values are entirely synthetic.
-    return {
-        "_tocid": "123",
-        "Artist": "First Artist\rSecond Artist",
-        "Album": "Example album",
-        "Year": "2026",
-        "Genre": "Rock\rPop",
-        "Label": "Example Records",
-        "Styles": "Alternative\rIndie",
-        "CatalogNum": "EX-123",
-        "UPC": "123456789012",
-        "_albumid": "456",
-        "_arturl": ART_URL,
-        "tracks": [
-            {
-                "TrackNumber": str(number),
-                "Title": f"Title {number}",
-                "Artist": "Singer\rGuest",
-                "Composers": "Writer One\r\nWriter Two",
-                "Conductors": "Conductor One\rConductor Two",
-                "ISRC": "USAAA2600001",
-            }
-            for number in (2, 1)
-        ],
-    }
-
-
-class Transport:
-    def __init__(self, body: bytes | None = None, status: int = 200) -> None:
-        self.body = json.dumps(payload()).encode() if body is None else body
-        self.status = status
-        self.image = png()
-        self.requests: list[Request] = []
-
-    def send(self, request: Request, cancel: CancellationToken) -> Response:
-        cancel.check()
-        self.requests.append(request)
-        if request.url == ART_URL:
-            return Response(self.status, self.image)
-        assert request.url == METADATA_URL
-        return Response(self.status, self.body)
-
-    def client(self, path: Path) -> ResourceClient:
-        return ResourceClient(self, ResponseCache(path / "cache.sqlite3"))
 
 
 def test_disc_id_has_native_request_format() -> None:
@@ -158,8 +107,8 @@ def test_data_session_keeps_audio_extents_and_original_disc_identifier() -> None
 
 
 def test_post_and_artwork_share_cache_without_personal_contact(tmp_path: Path) -> None:
-    transport = Transport()
-    client = transport.client(tmp_path)
+    transport = ScriptedTransport(AccurateRipMetadataService())
+    client = transport.client(tmp_path, "cache.sqlite3")
     provider = AccurateRipMetadataProvider(client)
     result = provider.lookup(layout(), CancellationToken(), mode=FetchMode.ONLINE)
     request = transport.requests[0]
@@ -186,8 +135,8 @@ def test_post_and_artwork_share_cache_without_personal_contact(tmp_path: Path) -
 
 
 def test_different_disc_post_bodies_have_separate_cache_entries(tmp_path: Path) -> None:
-    transport = Transport()
-    client = transport.client(tmp_path)
+    transport = ScriptedTransport(AccurateRipMetadataService())
+    client = transport.client(tmp_path, "cache.sqlite3")
     provider = AccurateRipMetadataProvider(client)
     first = layout()
     second = replace(
@@ -202,7 +151,7 @@ def test_different_disc_post_bodies_have_separate_cache_entries(tmp_path: Path) 
     provider.lookup(first, CancellationToken(), mode=FetchMode.ONLINE)
     document = payload()
     document["Album"] = "Second album"
-    transport.body = json.dumps(document).encode()
+    transport.answer.body = json.dumps(document).encode()
     provider.lookup(second, CancellationToken(), mode=FetchMode.ONLINE)
     assert len(transport.requests) == 2
     assert (
@@ -241,8 +190,8 @@ def test_invalid_responses_are_rejected_before_caching(
         body = b"{}"
     elif failure == "oversized":
         body = b" " * (MAX_METADATA_BYTES + 1)
-    transport = Transport(body)
-    provider = AccurateRipMetadataProvider(transport.client(tmp_path))
+    transport = ScriptedTransport(AccurateRipMetadataService(body))
+    provider = AccurateRipMetadataProvider(transport.client(tmp_path, "cache.sqlite3"))
     with pytest.raises(ValueError):
         provider.lookup(layout(), CancellationToken(), mode=FetchMode.ONLINE)
     with pytest.raises(TransportError):
@@ -253,7 +202,11 @@ def test_invalid_responses_are_rejected_before_caching(
 def test_not_found_and_service_failure_are_distinct(
     tmp_path: Path, status: int
 ) -> None:
-    provider = AccurateRipMetadataProvider(Transport(status=status).client(tmp_path))
+    provider = AccurateRipMetadataProvider(
+        ScriptedTransport(AccurateRipMetadataService(status=status)).client(
+            tmp_path, "cache.sqlite3"
+        )
+    )
     if status == 404:
         assert not provider.lookup(
             layout(), CancellationToken(), mode=FetchMode.ONLINE
@@ -264,8 +217,8 @@ def test_not_found_and_service_failure_are_distinct(
 
 
 def test_cancelled_lookup_issues_no_request(tmp_path: Path) -> None:
-    transport = Transport()
-    provider = AccurateRipMetadataProvider(transport.client(tmp_path))
+    transport = ScriptedTransport(AccurateRipMetadataService())
+    provider = AccurateRipMetadataProvider(transport.client(tmp_path, "cache.sqlite3"))
     token = CancellationToken()
     token.cancel()
     with pytest.raises(JobCancelled):
@@ -284,19 +237,19 @@ def test_cancelled_lookup_issues_no_request(tmp_path: Path) -> None:
     ],
 )
 def test_artwork_address_is_checked_again_at_fetch(tmp_path: Path, url: str) -> None:
-    transport = Transport()
+    transport = ScriptedTransport(AccurateRipMetadataService())
     choice = parse_candidates(json.dumps(payload()).encode(), layout())[0].covers[0]
     with pytest.raises(ValueError):
-        AccurateRipArtworkProvider(transport.client(tmp_path)).fetch(
+        AccurateRipArtworkProvider(transport.client(tmp_path, "cache.sqlite3")).fetch(
             replace(choice, identifier=url), CancellationToken(), mode=FetchMode.ONLINE
         )
     assert not transport.requests
 
 
 def test_bad_artwork_is_not_cached(tmp_path: Path) -> None:
-    transport = Transport()
-    transport.image = png()[:40]
-    provider = AccurateRipArtworkProvider(transport.client(tmp_path))
+    transport = ScriptedTransport(AccurateRipMetadataService())
+    transport.answer.image = png()[:40]
+    provider = AccurateRipArtworkProvider(transport.client(tmp_path, "cache.sqlite3"))
     choice = parse_candidates(json.dumps(payload()).encode(), layout())[0].covers[0]
     with pytest.raises(ValueError):
         provider.fetch(choice, CancellationToken(), mode=FetchMode.ONLINE)
@@ -307,13 +260,16 @@ def test_bad_artwork_is_not_cached(tmp_path: Path) -> None:
 def test_cancellation_after_transport_does_not_cache_partial_job(
     tmp_path: Path,
 ) -> None:
-    class CancellingTransport(Transport):
-        def send(self, request: Request, cancel: CancellationToken) -> Response:
-            result = super().send(request, cancel)
-            cancel.cancel()
-            return result
+    service = AccurateRipMetadataService()
 
-    provider = AccurateRipMetadataProvider(CancellingTransport().client(tmp_path))
+    def answer_then_cancel(request: Request, cancel: CancellationToken) -> Response:
+        result = service(request, cancel)
+        cancel.cancel()
+        return result
+
+    provider = AccurateRipMetadataProvider(
+        ScriptedTransport(answer_then_cancel).client(tmp_path, "cache.sqlite3")
+    )
     with pytest.raises(JobCancelled):
         provider.lookup(layout(), CancellationToken(), mode=FetchMode.ONLINE)
     with pytest.raises(TransportError):

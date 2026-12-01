@@ -10,6 +10,7 @@ from openaudiocopy_flac import executable
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 from pytestqt.qtbot import QtBot
+from support.playback import player, region
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.playback.audition import Audition
@@ -17,8 +18,6 @@ from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.editor.window import EditorWindow
 from openaudiocopy.ui.main_window import MainWindow
 from openaudiocopy.ui.workflows.audition import AuditionDialog
-
-from .test_playback import player, region
 
 
 def audio_file(root: Path, compressed: bool) -> tuple[Path, bytes, bytes]:

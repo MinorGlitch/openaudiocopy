@@ -1,114 +1,16 @@
 """Playback lifecycle tests use deterministic PCM and a clocked output."""
 
-import struct
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from threading import Event, get_ident
 
 from pytestqt.qtbot import QtBot
+from support.playback import Output, Source, player, region
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.models.units import SampleFramePosition, SampleRange
+from openaudiocopy.core.models.units import SampleRange
 from openaudiocopy.core.playback.buffer import PcmBuffer
 from openaudiocopy.core.playback.model import PlaybackState, Playlist
 from openaudiocopy.playback.service import PlaybackService
-
-
-def region(start: int, end: int) -> SampleRange:
-    return SampleRange(SampleFramePosition(start), SampleFramePosition(end))
-
-
-class Source:
-    def __init__(self, frames: int = 100000) -> None:
-        self.pcm = b"".join(
-            struct.pack("<hh", i % 32000, -i % 32000) for i in range(frames)
-        )
-        self.opens = 0
-        self.active = 0
-        self.threads: set[int] = set()
-        self.released = Event()
-        self.block = False
-        self.fail = False
-
-    def stream(
-        self,
-        ranges: tuple[SampleRange, ...],
-        cancel: CancellationToken,
-        consume: Callable[[bytes], None],
-    ) -> None:
-        self.opens += 1
-        self.active += 1
-        assert self.active == 1
-        self.threads.add(get_ident())
-        try:
-            if self.block:
-                while not self.released.wait(0.01):
-                    pass  # Deliberately emulate a non-interruptible native read.
-            cancel.check()
-            if self.fail:
-                raise OSError("Disc changed")
-            for part in ranges:
-                for start in range(part.start, part.end, 1024):
-                    consume(self.pcm[start * 4 : min(part.end, start + 1024) * 4])
-        finally:
-            self.active -= 1
-
-
-class Output:
-    def __init__(self) -> None:
-        self.pcm = bytearray()
-        self.consumed = 0
-        self.closed = False
-        self.thread = 0
-        self.stalled = False
-        self.fail = False
-        self.level = 0.0
-
-    def open(self, device_id: str, volume: float) -> None:
-        self.thread = get_ident()
-        self.level = volume
-
-    def write(self, pcm: bytes) -> int:
-        assert self.thread == get_ident()
-        if self.fail:
-            raise OSError("Output disconnected")
-        count = min(400, len(pcm))
-        if self.stalled:
-            return 0
-        self.pcm.extend(pcm[:count])
-        return count
-
-    def position(self) -> int:
-        self.consumed = len(self.pcm) // 4
-        return self.consumed
-
-    def drained(self) -> bool:
-        return not self.stalled
-
-    def volume(self, value: float) -> None:
-        self.level = value
-
-    def close(self) -> None:
-        assert self.thread == get_ident()
-        self.closed = True
-
-
-@contextmanager
-def player(qtbot: QtBot) -> Iterator[tuple[PlaybackService, list[Output]]]:
-    outputs = []
-
-    def factory() -> Output:
-        output = Output()
-        outputs.append(output)
-        return output
-
-    service = PlaybackService(output_factory=factory)
-    try:
-        yield service, outputs
-    finally:
-        service.stop()
-        qtbot.waitUntil(lambda: not service.busy, timeout=5000)
-        qtbot.waitUntil(service.shutdown, timeout=5000)
 
 
 def test_playlist_joins_only_contiguous_audio_and_maps_seeks() -> None:

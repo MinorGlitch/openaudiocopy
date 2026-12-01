@@ -1,12 +1,11 @@
 import pytest
+from support.native_harness import LinuxHarness, WindowsHarness
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.recovery import SecureSettings
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
-
-from ..native_fakes import LinuxHarness, WindowsHarness
 
 
 @pytest.mark.parametrize("factory", [LinuxHarness, WindowsHarness])

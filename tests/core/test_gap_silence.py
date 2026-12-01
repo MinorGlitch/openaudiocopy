@@ -4,19 +4,19 @@ import struct
 from dataclasses import replace
 
 import pytest
+from support.drives import gap_drive
 
 from openaudiocopy.application.gaps import analyze_drive_gaps
 from openaudiocopy.core.analysis.gaps import GapProgress, GapStatus, analyze_gaps
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.extraction.samples import PcmBlock
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackIndex, TrackKind
+from openaudiocopy.core.models.disc import TrackKind
 from openaudiocopy.core.models.recovery import SecureSettings
 from openaudiocopy.core.models.units import (
     SampleFrameOffset,
     SampleFramePosition,
     SampleRange,
-    SectorAddress,
     SectorCount,
 )
 from openaudiocopy.core.pcm.silence import SilenceMeter
@@ -26,32 +26,6 @@ from openaudiocopy.playback.disc import DiscSource
 
 def region(start: int, end: int) -> SampleRange:
     return SampleRange(SampleFramePosition(start), SampleFramePosition(end))
-
-
-def gap_drive(*, faults: tuple[ReadFault, ...] = ()) -> VirtualDrive:
-    layout = DiscLayout(
-        "gap-test",
-        (
-            DiscTrack(
-                1,
-                SectorAddress(2),
-                SectorAddress(5),
-                indices=(TrackIndex(0, SectorAddress(0)),),
-            ),
-            DiscTrack(
-                2,
-                SectorAddress(5),
-                SectorAddress(8),
-                indices=(TrackIndex(0, SectorAddress(4)),),
-            ),
-            DiscTrack(3, SectorAddress(8), SectorAddress(10)),
-        ),
-        SectorAddress(10),
-    )
-    data = bytearray(10 * 2352)
-    # Only right-channel audio, including the last frame of a one-sector gap.
-    struct.pack_into("<hh", data, (5 * 588 - 1) * 4, 0, -32768)
-    return VirtualDrive(layout, MemoryPcm(bytes(data)), faults=faults)
 
 
 @pytest.mark.parametrize("chunk", [1, 2, 5])
@@ -211,7 +185,7 @@ def test_cancellation_and_disc_change_propagate_without_returning_results() -> N
 def test_final_hardware_media_check_discards_completed_analysis(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from hardware.fakes import FakeBackend
+    from support.scripted_drive import FakeBackend
 
     from openaudiocopy.devices.hardware.service import HardwareService
 

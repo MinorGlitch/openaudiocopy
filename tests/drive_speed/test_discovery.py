@@ -3,6 +3,7 @@
 from collections.abc import Callable
 
 import pytest
+from support.drive_speed import SpeedBackend, SpeedConnection, damaged
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceErrorCode
@@ -10,8 +11,6 @@ from openaudiocopy.core.extraction.drive_control import DriveControl
 from openaudiocopy.core.extraction.speed_discovery import MAX_PROBES, discover_speeds
 from openaudiocopy.core.models.drive_speed import DriveSpeed, SpeedReason, SpeedSettings
 from openaudiocopy.devices.hardware import HardwareService
-
-from .helpers import SpeedBackend, SpeedConnection, damaged
 
 
 def test_upward_rounding_learns_reported_rates_before_recovery() -> None:

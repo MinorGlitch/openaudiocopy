@@ -2,9 +2,9 @@
 
 import random
 
-import ctdb_locator_reference
 import pytest
 from openaudiocopy_kernels import locator, shift_syndrome
+from support.oracles import ctdb_locator
 
 from openaudiocopy.core.repair.ctdb.field import multiply, power
 
@@ -14,7 +14,7 @@ def test_locator_preserves_recurrence_for_arbitrary_syndromes(count: int) -> Non
     rng = random.Random(count)
     for _ in range(128):
         values = tuple(rng.randrange(65536) for _ in range(count))
-        assert locator(values) == ctdb_locator_reference.locator(values)
+        assert locator(values) == ctdb_locator.locator(values)
     assert locator((0,) * count) == (1,)
 
 
@@ -27,7 +27,7 @@ def test_locator_for_known_error_positions(errors: int) -> None:
             word ^= multiply(0x1234 + position, power((50 + position * 17) * index))
         syndrome.append(word)
     result = locator(tuple(syndrome))
-    assert result == ctdb_locator_reference.locator(tuple(syndrome))
+    assert result == ctdb_locator.locator(tuple(syndrome))
     assert len(result) == errors + 1
 
 

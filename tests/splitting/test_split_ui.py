@@ -5,10 +5,8 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import Qt
 from pytestqt.qtbot import QtBot
-from splitting.test_metadata_policy import tagged_sources
-from splitting.test_repeated_metadata import values
-from splitting.test_split import fixture
-from test_selected_extraction_ui import make_window
+from support.splitting import fixture, tagged_sources, values
+from support.windows import make_window
 
 from openaudiocopy.application.splitting.model import MetadataPreference
 from openaudiocopy.core.cue.model import SplitMode

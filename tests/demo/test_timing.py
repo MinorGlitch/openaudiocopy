@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import Timer
 
 import pytest
+from support.drives import WaitRecordingToken
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -31,16 +32,6 @@ from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.devices.hardware.service import HardwareService
 
 
-class MeasuredToken(CancellationToken):
-    def __init__(self) -> None:
-        super().__init__()
-        self.waits: list[float] = []
-
-    def wait(self, seconds: float) -> None:
-        self.check()
-        self.waits.append(seconds)
-
-
 def read(
     connection: DemoConnection,
     token: CancellationToken,
@@ -63,7 +54,7 @@ def test_two_seconds_of_audio_follow_the_selected_speed(
     speed: int, audio_seconds: float
 ) -> None:
     backend = DemoBackend(album_by_key("quick"))
-    token = MeasuredToken()
+    token = WaitRecordingToken()
     connection = backend.connect(backend.info.identifier, token)
     connection.set_read_speed(speed * CD_RATE_KBPS, token)
 
@@ -82,7 +73,7 @@ def test_timing_uses_the_drive_response_not_the_requested_rate(
     scenario: Scenario, reported: int
 ) -> None:
     backend = DemoBackend(album_by_key("quick"), scenario)
-    token = MeasuredToken()
+    token = WaitRecordingToken()
     connection = backend.connect(backend.info.identifier, token)
     connection.set_read_speed(5 * CD_RATE_KBPS, token)
 
@@ -94,7 +85,7 @@ def test_timing_uses_the_drive_response_not_the_requested_rate(
 
 def test_cache_hits_skip_rotation_but_partial_hits_and_bypass_do_not() -> None:
     backend = DemoBackend(album_by_key("quick"), Scenario.CACHED)
-    token = MeasuredToken()
+    token = WaitRecordingToken()
     connection = backend.connect(backend.info.identifier, token)
     connection.set_read_speed(CD_RATE_KBPS, token)
 
@@ -110,7 +101,7 @@ def test_cache_hits_skip_rotation_but_partial_hits_and_bypass_do_not() -> None:
 
 def test_failed_read_takes_time_and_lower_speed_recovers_the_same_sector() -> None:
     backend = DemoBackend(album_by_key("quick"), Scenario.SPEED_RECOVERY)
-    token = MeasuredToken()
+    token = WaitRecordingToken()
     connection = backend.connect(backend.info.identifier, token)
 
     with pytest.raises(DeviceError) as caught:
@@ -147,7 +138,7 @@ def test_timed_recovery_keeps_exact_audio_and_emits_visible_retry_progress(
     tmp_path: Path,
 ) -> None:
     backend = DemoBackend(album_by_key("quick"), Scenario.SPEED_RECOVERY)
-    token = MeasuredToken()
+    token = WaitRecordingToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
     plan = make_plan(
         drive.info,

@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from test_library import disc
+from support.library import disc
 
 from openaudiocopy.application.library_files import (
     backup_library,

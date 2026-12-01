@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from support.editor import MemoryAudio, region
 
 from openaudiocopy.application.editor import noise_profiles as profile_files
 from openaudiocopy.application.editor.noise_profiles import (
@@ -20,8 +21,6 @@ from openaudiocopy.application.editor.noise_profiles import (
 )
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.editor.filters import NoiseProfile, profile_noise
-
-from .effect_helpers import MemoryAudio, region
 
 
 def profile() -> NoiseProfile:

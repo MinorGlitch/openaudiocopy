@@ -1,101 +1,21 @@
 """Exercise addresses, exact transfers and media lifetime below native adapters."""
 
 import ctypes
+from collections.abc import Callable
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from hardware.native_fakes import LinuxHarness, WindowsHarness
+from support.native_harness import MacOSMetadataHarness
+from support.overreading import LinuxEdges, WindowsEdges, audio_payload
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
-from openaudiocopy.devices.hardware.linux.native import SG_IO, SgRequest
 from openaudiocopy.devices.hardware.macos.ioctl import READ_CD, ReadRequest
 from openaudiocopy.devices.hardware.macos.ioctl import NativeCd as MacCd
 from openaudiocopy.devices.hardware.session import HardwareSession
-from openaudiocopy.devices.hardware.windows.scsi import (
-    SCSI_PASS_THROUGH,
-    ScsiPassThrough,
-)
-
-
-def audio_payload(start: int, count: int, c2: bool) -> bytes:
-    return b"".join(
-        (
-            (sector & 0xFFFFFFFF).to_bytes(4, "little") * 588
-            + (b"\x80" + bytes(293) if c2 else b"")
-        )
-        for sector in range(start, start + count)
-    )
-
-
-class LinuxEdges(LinuxHarness):
-    def __init__(self) -> None:
-        super().__init__()
-        self.short = False
-
-    def ioctl(self, fd: int, code: int, argument: int | bytearray) -> int:
-        if code == SG_IO and isinstance(argument, bytearray):
-            request = SgRequest.from_buffer(argument)
-            command = ctypes.string_at(request.command, request.command_length)
-            if command[0] == 0xBE:
-                self.commands.append(command)
-                start = int.from_bytes(command[2:6], "big", signed=True)
-                count = int.from_bytes(command[6:9], "big")
-                data = audio_payload(start, count, command[9] == 0x12)
-                assert request.data_length == len(data)
-                ctypes.memmove(request.data, data, len(data))
-                request.residual = int(self.short)
-                self.after_read()
-                return 0
-        return super().ioctl(fd, code, argument)
-
-
-class WindowsEdges(WindowsHarness):
-    def __init__(self) -> None:
-        super().__init__()
-        self.commands: list[bytes] = []
-        self.short = False
-        # Large enough adapter limit to test the small buffered-command bound.
-        self.descriptor = b"".join(
-            v.to_bytes(4, "little") for v in (32, 32, 262144, 64, 7, 0, 0, 0)
-        )
-        self.command_opens = 0
-
-    def open_commands(self, path: str) -> int:
-        assert path == self.devices[0].path
-        self.command_opens += 1
-        return 43
-
-    def control(
-        self,
-        handle: int,
-        command: int,
-        payload: bytes,
-        capacity: int,
-        *,
-        alignment: int = 1,
-    ) -> bytes:
-        if command != SCSI_PASS_THROUGH:
-            return super().control(
-                handle, command, payload, capacity, alignment=alignment
-            )
-        assert handle == 43
-        response = bytearray(payload)
-        request = ScsiPassThrough.from_buffer(response)
-        cdb = bytes(request.command[: request.command_length])
-        self.commands.append(cdb)
-        start = int.from_bytes(cdb[2:6], "big", signed=True)
-        count = int.from_bytes(cdb[6:9], "big")
-        audio = audio_payload(start, count, cdb[9] == 0x12)
-        assert request.data_length == len(audio) <= 16384
-        assert request.data_offset % alignment == 0
-        assert request.direction == 1
-        response[request.data_offset : request.data_offset + len(audio)] = audio
-        request.sense_length = 0
-        request.data_length -= int(self.short)
-        self.after_read()
-        return bytes(response)
 
 
 @pytest.mark.parametrize("factory", [LinuxEdges, WindowsEdges])
@@ -195,3 +115,223 @@ def test_cancellation_drops_native_edge_audio(
     with pytest.raises(JobCancelled):
         reader.edge_audio(SectorAddress(-1), SectorCount(1), token)
     reader.close()
+
+
+class MacEdges(MacOSMetadataHarness):
+    def __init__(self) -> None:
+        super().__init__()
+        self.reads: list[tuple[int, int]] = []
+        self.after_read: Callable[[], None] = lambda: None
+        self.short = False
+
+    def ioctl(self, fd: int, command: int, payload: bytearray) -> None:
+        if command != READ_CD:
+            super().ioctl(fd, command, payload)
+            return
+
+        request = ReadRequest.from_buffer(payload)
+        stride = 2646 if request.sector_area == 0x12 else 2352
+        lba = request.offset // stride
+        signed = lba if lba < 0x80000000 else lba - 0x100000000
+        count = request.buffer_length // stride
+        self.reads.append((signed, count))
+        data = b"".join(
+            (address & 0xFFFFFFFF).to_bytes(4, "little") * 588
+            + (bytes(294) if stride == 2646 else b"")
+            for address in range(signed, signed + count)
+        )
+        ctypes.memmove(request.buffer, data, len(data))
+        if self.short:
+            request.buffer_length -= 1
+        self.after_read()
+
+
+@pytest.mark.parametrize("address", [-1, 8])
+@pytest.mark.parametrize("c2", [False, True])
+def test_macos_connection_forwards_edge_reads(
+    monkeypatch: pytest.MonkeyPatch,
+    address: int,
+    c2: bool,
+) -> None:
+    monkeypatch.setattr(
+        "openaudiocopy.devices.hardware.macos.ioctl.os",
+        SimpleNamespace(close=lambda _: None),
+    )
+    fixture = MacEdges()
+    token = CancellationToken()
+    service = HardwareService(fixture.backend)
+    drive = service.load(fixture.devices[0].identifier, token)
+    with drive.inspect(token) as session:
+        assert isinstance(session, HardwareSession)
+        block = session.read_edge(SectorAddress(address), SectorCount(1), token, c2=c2)
+    assert fixture.reads == [(address, 1)]
+    assert block.pcm == (address & 0xFFFFFFFF).to_bytes(4, "little") * 588
+    assert not block.fresh
+    assert block.c2_masks == (bytes(588) if c2 else None)
+
+
+@pytest.mark.parametrize("platform", ["linux", "windows", "macos"])
+def test_known_negative_pregap_uses_native_signed_command(
+    monkeypatch: pytest.MonkeyPatch,
+    platform: str,
+) -> None:
+    from dataclasses import replace
+
+    from support.overreading import LinuxEdges, WindowsEdges
+
+    from openaudiocopy.core.models.disc import TrackIndex
+
+    monkeypatch.setattr(
+        "openaudiocopy.devices.hardware.macos.ioctl.os",
+        SimpleNamespace(close=lambda _: None),
+    )
+    if platform == "linux":
+        fixture = LinuxEdges()
+    elif platform == "windows":
+        fixture = WindowsEdges()
+    else:
+        fixture = MacEdges()
+    token = CancellationToken()
+    service = HardwareService(fixture.backend)
+    drive = service.load(fixture.devices[0].identifier, token)
+    first, second = drive.layout.tracks
+    first = replace(
+        first,
+        pregap_known=True,
+        indices=(TrackIndex(0, SectorAddress(-1)), TrackIndex(1, first.start)),
+    )
+    drive = drive.with_layout(replace(drive.layout, tracks=(first, second)))
+    with drive.open(drive.layout.media_id) as session:
+        block = session.read(SectorAddress(-1), SectorCount(2), token)
+    expected = b"\xff" * 2352 + bytes(2352)
+    assert block.pcm == expected
+
+
+def test_cache_displacement_handles_known_negative_program_audio() -> None:
+    from dataclasses import replace
+
+    from support.overreading import LinuxEdges
+
+    from openaudiocopy.core.models.disc import TrackIndex
+    from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
+
+    fixture = LinuxEdges()
+    token = CancellationToken()
+    service = HardwareService(fixture.backend)
+    drive = service.load(fixture.devices[0].identifier, token)
+    first, second = drive.layout.tracks
+    first = replace(
+        first,
+        pregap_known=True,
+        indices=(TrackIndex(0, SectorAddress(-1)), TrackIndex(1, first.start)),
+    )
+    drive = drive.with_layout(replace(drive.layout, tracks=(first, second)))
+    drive = drive.with_cache_rule(
+        CacheRule(CacheMethod.DISPLACE, eviction_sectors=SectorCount(8))
+    )
+    with drive.open(drive.layout.media_id) as session:
+        block = session.read(SectorAddress(7), SectorCount(1), token, bypass_cache=True)
+    assert block.pcm == (7).to_bytes(4, "little") * 588
+    assert block.fresh
+
+
+@pytest.mark.parametrize("fault", ["cancel", "media_change", "short"])
+def test_macos_edge_transfer_never_hides_lifetime_or_length_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+) -> None:
+    monkeypatch.setattr(
+        "openaudiocopy.devices.hardware.macos.ioctl.os",
+        SimpleNamespace(close=lambda _: None),
+    )
+    fixture = MacEdges()
+    token = CancellationToken()
+    drive = HardwareService(fixture.backend).load(fixture.devices[0].identifier, token)
+    if fault == "cancel":
+        fixture.after_read = token.cancel
+    elif fault == "media_change":
+        fixture.after_read = fixture.change_media
+    else:
+        fixture.short = True
+    with drive.open(drive.layout.media_id) as session:
+        assert isinstance(session, HardwareSession)
+        if fault == "cancel":
+            with pytest.raises(JobCancelled):
+                session.read_edge(SectorAddress(-1), SectorCount(1), token)
+        else:
+            with pytest.raises(DeviceError) as caught:
+                session.read_edge(SectorAddress(-1), SectorCount(1), token)
+            expected = (
+                DeviceErrorCode.MEDIA_CHANGED
+                if fault == "media_change"
+                else DeviceErrorCode.READ_FAILED
+            )
+            assert caught.value.code == expected
+
+
+@pytest.mark.parametrize("correction", [-47, 47])
+def test_macos_secure_job_recovers_edge_frames_without_padding(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    correction: int,
+) -> None:
+    import wave
+
+    from openaudiocopy.core.jobs.model import JobPhase
+    from openaudiocopy.core.jobs.runner import ExtractionJob
+    from openaudiocopy.core.models.audio import MissingSamples
+    from openaudiocopy.core.models.edges import EdgeStatus
+    from openaudiocopy.core.models.operation import ExtractionOperation
+    from openaudiocopy.core.models.recovery import ReadMode, SecureSettings
+    from openaudiocopy.core.models.units import SampleFrameOffset
+    from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
+    from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
+
+    monkeypatch.setattr(
+        "openaudiocopy.devices.hardware.macos.ioctl.os",
+        SimpleNamespace(close=lambda _: None),
+    )
+    fixture = MacEdges()
+    token = CancellationToken()
+    drive = HardwareService(fixture.backend).load(fixture.devices[0].identifier, token)
+    secure = SecureSettings(align_reads=False, bypass_cache=False)
+    drive = drive.with_read_features(CacheRule(CacheMethod.UNCACHED), secure)
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [1, 2],
+        {},
+        tmp_path,
+        ExtractionSettings(
+            overread=True,
+            read_offset_frames=SampleFrameOffset(correction),
+            missing_samples=MissingSamples.PAD_SILENCE,
+            use_accuraterip=False,
+            read_mode=ReadMode.SECURE,
+            secure=secure,
+        ),
+        operation=ExtractionOperation.TEST_COPY,
+    )
+    result = ExtractionJob(plan, drive, token).run()
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    edge_track = result.tracks[0 if correction < 0 else -1]
+    assert all(
+        read.edges[0].status == EdgeStatus.READABLE for read in edge_track.passes
+    )
+    assert all(
+        not read.missing_ranges for track in result.tracks for read in track.passes
+    )
+    assert any(
+        start < 0 if correction < 0 else start + count > 8
+        for start, count in fixture.reads
+    )
+    actual = bytearray()
+    for track in result.tracks:
+        assert track.output is not None
+        with wave.open(str(track.output), "rb") as stream:
+            actual.extend(stream.readframes(stream.getnframes()))
+    expected = b"".join(
+        (((frame + correction) // 588) & 0xFFFFFFFF).to_bytes(4, "little")
+        for frame in range(8 * 588)
+    )
+    assert actual == expected

@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
-from setup_helpers import make_setup
+from support.setup_service import make_setup
 
 from openaudiocopy.core.loudness.model import GainMode
 from openaudiocopy.core.models.encoding import AlacSettings, OpusMode, OpusSettings

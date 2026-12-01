@@ -2,7 +2,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from tagging.helpers import read_prefix_tags
+from support.loudness import request
+from support.tagging import read_prefix_tags
 
 from openaudiocopy.application.loudness.scanning import scan_files
 from openaudiocopy.application.loudness.tagging import (
@@ -13,8 +14,6 @@ from openaudiocopy.application.tagging.job import apply_changes
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.models.encoding import Mp3Settings, OutputPreset
 from openaudiocopy.encoding.queue import EncodingQueue
-
-from .test_outputs import request
 
 
 @pytest.mark.parametrize("mp3", [False, True])

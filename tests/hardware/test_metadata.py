@@ -5,6 +5,16 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
+from support.native_harness import (
+    CATALOG,
+    CD_TEXT,
+    ISRC,
+    LinuxMetadataHarness,
+    MacOSMetadataHarness,
+    WindowsMetadataHarness,
+    identifier_response,
+)
+from support.scripted_drive import FakeBackend
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -17,17 +27,6 @@ from openaudiocopy.devices.hardware.mmc_metadata import (
     read_cd_text,
 )
 from openaudiocopy.devices.hardware.session import HardwareSession
-
-from .fakes import FakeBackend
-from .metadata_fakes import (
-    CATALOG,
-    CD_TEXT,
-    ISRC,
-    LinuxMetadataHarness,
-    MacOSMetadataHarness,
-    WindowsMetadataHarness,
-    identifier_response,
-)
 
 type Harness = LinuxMetadataHarness | WindowsMetadataHarness | MacOSMetadataHarness
 

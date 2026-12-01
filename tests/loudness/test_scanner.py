@@ -1,30 +1,15 @@
 import hashlib
 import json
 import math
-import struct
 from pathlib import Path
 
 import pytest
+from support.loudness import scan, tone
 
-from openaudiocopy.core.loudness.model import GainMode, Loudness, album_loudness
+from openaudiocopy.core.loudness.model import GainMode, album_loudness
 from openaudiocopy.core.loudness.scanner import LoudnessScanner
 from openaudiocopy.core.loudness.tags import gain_edit, playback_gain
 from openaudiocopy.core.models.encoding import AudioTags
-
-
-def tone(seconds: int = 3, amplitude: int = 8192, frequency: int = 1000) -> bytes:
-    return b"".join(
-        struct.pack("<hh", value, value)
-        for i in range(seconds * 44100)
-        for value in (round(amplitude * math.sin(2 * math.pi * frequency * i / 44100)),)
-    )
-
-
-def scan(pcm: bytes, chunk: int = 8192) -> Loudness:
-    scanner = LoudnessScanner()
-    for offset in range(0, len(pcm), chunk * 4):
-        scanner.update(pcm[offset : offset + chunk * 4])
-    return scanner.result()
 
 
 @pytest.mark.parametrize("chunk", [1, 441, 8192, 65536])

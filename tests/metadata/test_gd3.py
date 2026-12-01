@@ -1,27 +1,24 @@
 """GD3 uses the public SOAP contract without paid calls or personal credentials."""
 
-import base64
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import pytest
-from outputs.helpers import image_drive
+from support.gd3 import ACCOUNT, Gd3Service, album, client, envelope, matches
+from support.http import ScriptedTransport
+from support.musicbrainz import png
+from support.outputs import image_drive
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
-from openaudiocopy.external.cache import ResponseCache
 from openaudiocopy.external.gd3 import GD3Credentials, GD3Provider
 from openaudiocopy.external.gd3.parser import disc_toc, parse_album, parse_matches
 from openaudiocopy.external.gd3.soap import NAMESPACE, SOAP, prepare_response
-from openaudiocopy.external.http import Request, Response, TransportError
-from openaudiocopy.external.resources import FetchMode, ResourceClient
+from openaudiocopy.external.http import Response, TransportError
+from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.metadata.errors import (
     MetadataConfigurationError,
     MetadataLookupError,
 )
-
-from .helpers import png
-
-ACCOUNT = GD3Credentials("synthetic-user", "synthetic-secret")
 
 
 def xml_field(parent: ET.Element, path: str) -> ET.Element:
@@ -30,83 +27,11 @@ def xml_field(parent: ET.Element, path: str) -> ET.Element:
     return value
 
 
-def envelope(operation: str, content: str, *, header: bool = False) -> bytes:
-    auth = ""
-    if header:
-        auth = (
-            f'<soap:Header><AuthHeader xmlns="{NAMESPACE}">'
-            "<Username>synthetic-user</Username><Password>synthetic-secret</Password>"
-            "<RequestID>42</RequestID></AuthHeader></soap:Header>"
-        )
-    return (
-        f'<soap:Envelope xmlns:soap="{SOAP}">{auth}<soap:Body>'
-        f'<{operation}Response xmlns="{NAMESPACE}"><{operation}Result>'
-        f"{content}</{operation}Result></{operation}Response>"
-        "</soap:Body></soap:Envelope>"
-    ).encode()
-
-
-def matches() -> bytes:
-    return envelope(
-        "MatchCDID",
-        "".join(
-            "<AlbumCode><MatchType>1</MatchType>"
-            f"<AlbumCode>{identifier}</AlbumCode><Album>Edition {identifier}</Album>"
-            "<Artist>Album artist</Artist><RequestID>42</RequestID></AlbumCode>"
-            for identifier in (123, 456)
-        ),
-        header=True,
-    )
-
-
-def album(identifier: int = 456) -> bytes:
-    picture = base64.b64encode(png()).decode()
-    return envelope(
-        "RetrieveAlbum",
-        f"<AlbumCode>{identifier}</AlbumCode><Album>Detailed album</Album>"
-        "<Artist>Album artist</Artist><Genre>Jazz</Genre><AlbumYear>2020</AlbumYear>"
-        "<Compilation>true</Compilation><Publisher>Label</Publisher>"
-        "<CatalogNumber>CAT-1</CatalogNumber><Country>GB</Country>"
-        "<SubGenre1>Orchestral</SubGenre1><SubGenre3>Fusion</SubGenre3>"
-        f"<AlbumImage>{picture}</AlbumImage><trackMeta>"
-        + "".join(
-            f"<TrackMeta><TrackNumber>{number}</TrackNumber>"
-            f"<TrackName>Title {number}</TrackName>"
-            f"<TrackArtist>Artist {number}</TrackArtist>"
-            "<ComposerName>Composer</ComposerName><ConductorName>Conductor</ConductorName>"
-            "<TrackLength>9999999</TrackLength>"
-            "<SoloistsColl><Soloist><SoloistName>First</SoloistName></Soloist>"
-            "<Soloist><SoloistName>Second</SoloistName></Soloist></SoloistsColl>"
-            "</TrackMeta>"
-            for number in (1, 2)
-        )
-        + "</trackMeta>",
-    )
-
-
-class Transport:
-    def __init__(self) -> None:
-        self.requests: list[Request] = []
-        self.match_response = Response(200, matches())
-        self.album_response = Response(200, album())
-
-    def send(self, request: Request, cancel: CancellationToken) -> Response:
-        cancel.check()
-        self.requests.append(request)
-        if b"MatchCDID" in request.body:
-            return self.match_response
-        return self.album_response
-
-
-def client(transport: Transport, path: Path) -> ResourceClient:
-    return ResourceClient(transport, ResponseCache(path / "gd3.sqlite3"))
-
-
 def test_selected_album_is_retrieved_once_and_cached_without_credentials(
     tmp_path: Path,
 ) -> None:
     layout = image_drive().layout
-    transport = Transport()
+    transport = ScriptedTransport(Gd3Service())
     resources = client(transport, tmp_path)
     provider = GD3Provider(resources, ACCOUNT)
     result = provider.lookup(layout, CancellationToken(), mode=FetchMode.ONLINE)
@@ -160,7 +85,7 @@ def test_selected_album_is_retrieved_once_and_cached_without_credentials(
 
 
 def test_account_cache_does_not_cross_accounts(tmp_path: Path) -> None:
-    transport = Transport()
+    transport = ScriptedTransport(Gd3Service())
     resources = client(transport, tmp_path)
     GD3Provider(resources, ACCOUNT).lookup(
         image_drive().layout, CancellationToken(), mode=FetchMode.ONLINE
@@ -186,8 +111,8 @@ def test_soap_faults_are_safe_and_not_cached(
     error_type: type[ValueError],
     expected: str,
 ) -> None:
-    transport = Transport()
-    transport.match_response = Response(
+    transport = ScriptedTransport(Gd3Service())
+    transport.answer.match_response = Response(
         500,
         (
             f'<soap:Envelope xmlns:soap="{SOAP}"><soap:Body><soap:Fault>'
@@ -250,7 +175,7 @@ def test_bounded_xml_and_match_count() -> None:
 
 
 def test_cancellation_and_missing_credentials_do_not_send(tmp_path: Path) -> None:
-    transport = Transport()
+    transport = ScriptedTransport(Gd3Service())
     resources = client(transport, tmp_path)
     with pytest.raises(MetadataConfigurationError):
         GD3Provider(resources).lookup(
@@ -313,8 +238,8 @@ def test_mixed_disc_keeps_audio_only_and_uses_real_audio_session_boundaries() ->
 
 
 def test_invalid_album_is_not_cached_and_does_not_refetch_match(tmp_path: Path) -> None:
-    transport = Transport()
-    transport.album_response = Response(200, album(123))
+    transport = ScriptedTransport(Gd3Service())
+    transport.answer.album_response = Response(200, album(123))
     resources = client(transport, tmp_path)
     provider = GD3Provider(resources, ACCOUNT)
     result = provider.lookup(
@@ -333,8 +258,8 @@ def test_invalid_album_is_not_cached_and_does_not_refetch_match(tmp_path: Path) 
 
 
 def test_empty_lookup_is_not_an_error(tmp_path: Path) -> None:
-    transport = Transport()
-    transport.match_response = Response(200, envelope("MatchCDID", ""))
+    transport = ScriptedTransport(Gd3Service())
+    transport.answer.match_response = Response(200, envelope("MatchCDID", ""))
     provider = GD3Provider(client(transport, tmp_path), ACCOUNT)
     result = provider.lookup(
         image_drive().layout, CancellationToken(), mode=FetchMode.ONLINE
@@ -344,7 +269,7 @@ def test_empty_lookup_is_not_an_error(tmp_path: Path) -> None:
 
 
 def test_eac_subscription_is_explicit_and_has_separate_cache(tmp_path: Path) -> None:
-    transport = Transport()
+    transport = ScriptedTransport(Gd3Service())
     resources = client(transport, tmp_path)
     layout = image_drive().layout
     general = GD3Provider(resources, ACCOUNT)

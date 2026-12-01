@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 import pytest
+from support.overreading import EdgeBackend
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -27,8 +28,6 @@ from openaudiocopy.core.models.units import (
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
 from openaudiocopy.devices.hardware.session import HardwareSession
-
-from .helpers import EdgeBackend
 
 
 def interval(start: int, end: int) -> SampleRange:

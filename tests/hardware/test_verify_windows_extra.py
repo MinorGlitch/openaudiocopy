@@ -1,15 +1,14 @@
 """Independent Windows review: isolate an unrelated optical interface disappearing."""
 
 import pytest
+from support.native_harness import WindowsHarness
+from support.windows_api import SetupFixture
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.windows.discovery import SetupApi
-
-from .native_fakes import WindowsHarness
-from .test_windows_api import SetupFixture
 
 
 class TwoInterfaces(SetupFixture):

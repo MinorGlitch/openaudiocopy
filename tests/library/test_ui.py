@@ -30,8 +30,7 @@ from openaudiocopy.ui.workflows.metadata_batch import MetadataBatchDialog
 
 
 @pytest.fixture
-def window(qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MainWindow:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
+def window(qtbot: QtBot, tmp_path: Path) -> MainWindow:
     window = MainWindow(settings=Preferences(tmp_path / "current.cfg"))
     qtbot.addWidget(window)
     window.show()

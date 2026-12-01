@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.metadata_ui import window_for
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -14,8 +15,6 @@ from openaudiocopy.encoding.metadata import read_metadata
 from openaudiocopy.library.repository import Library
 from openaudiocopy.ui.metadata_records import record_from_disc
 from openaudiocopy.ui.workflows.metadata import MetadataDialog
-
-from .test_ui import window_for
 
 
 @pytest.mark.parametrize(

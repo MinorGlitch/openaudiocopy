@@ -5,8 +5,9 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from extraction_jobs import saved_manifest, start_job
-from outputs.helpers import image_drive, parse_cue
+from support.encoding import PNG, decode
+from support.extraction_jobs import run_extraction, saved_manifest
+from support.outputs import image_drive, parse_cue
 
 from openaudiocopy.application.extraction import extraction_service
 from openaudiocopy.core.control import CancellationToken
@@ -29,8 +30,6 @@ from openaudiocopy.encoding.metadata import read_metadata
 from openaudiocopy.encoding.model import EncodingStatus
 from openaudiocopy.encoding.publication import Publications
 from openaudiocopy.encoding.queue import EncodingQueue
-
-from .helpers import PNG, decode
 
 
 @pytest.mark.parametrize("mode", [OutputMode.TRACKS, OutputMode.IMAGE])
@@ -65,7 +64,7 @@ def test_repeated_metadata_survives_album_and_track_merge(
             pictures=front_cover(PNG),
         ),
     )
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     for output in result.outputs:
         if output.path.suffix != ".flac":
@@ -125,7 +124,7 @@ def test_multiple_presets_preserve_corrected_pcm_checksums_and_cue(
         encoding_workers=2,
     )
     events: list[JobProgress] = []
-    result = start_job(plan, drive, CancellationToken(), events.append)
+    result = run_extraction(plan, drive, CancellationToken(), events.append)
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert not result.retained_audio
     waves = [f for f in result.outputs if f.path.suffix == ".wav"]
@@ -163,7 +162,7 @@ def test_encoded_image_preserves_successful_accuraterip_results(tmp_path: Path) 
         output_mode=OutputMode.IMAGE,
         encodings=(OutputPreset(),),
     )
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert len(result.outputs) == len(result.cue_sheets) == 1
     assert all(
@@ -243,7 +242,7 @@ def test_cancel_during_image_read_removes_unsubmitted_partial_pcm(
         if event.phase == JobPhase.READING and event.track_number == 2:
             token.cancel()
 
-    result = start_job(plan, drive, token, stop)
+    result = run_extraction(plan, drive, token, stop)
     assert result.phase == JobPhase.CANCELLED
     assert not result.outputs and not result.retained_audio
     assert not list(tmp_path.rglob("*.pcm"))
@@ -269,7 +268,7 @@ def test_missing_encoder_fails_before_opening_drive_or_creating_public_outputs(
         pytest.fail("Missing encoder must fail before opening the drive")
 
     monkeypatch.setattr(drive, "open", no_reads)
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
     assert result.phase == JobPhase.FAILED and result.directory is None
     assert not [p for p in tmp_path.iterdir() if not p.name.startswith(".")]
     assert not list(tmp_path.rglob("*.wav"))

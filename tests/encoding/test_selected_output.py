@@ -3,7 +3,9 @@
 from pathlib import Path
 
 import pytest
-from core.test_selected_extraction import PCM, indexed_drive, interval, read_wave
+from support.audio import read_wave
+from support.encoding import decode
+from support.indexed_disc import PCM, indexed_drive, interval
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -12,8 +14,6 @@ from openaudiocopy.core.models.encoding import AudioTags, OutputPreset
 from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.encoding.metadata import read_metadata
-
-from .helpers import decode
 
 
 @pytest.mark.parametrize("mode", [OutputMode.RANGE, OutputMode.INDICES])

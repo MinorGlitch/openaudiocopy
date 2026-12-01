@@ -1,6 +1,7 @@
 from dataclasses import replace
 
 import pytest
+from support.scripted_drive import DetectionBackend
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError
@@ -17,8 +18,6 @@ from openaudiocopy.devices.hardware.detection.strategy import (
     configure,
     select_strategy,
 )
-
-from .fakes import DetectionBackend
 
 
 @pytest.mark.parametrize("ahead", [0, 2])

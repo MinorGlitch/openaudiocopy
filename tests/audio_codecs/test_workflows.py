@@ -2,11 +2,11 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from conversion.test_conversion import tagged_flac
-from conversion.test_recovery import interrupt
-from fixtures.ctdb.repair.helpers import ORIGINAL, damage
-from outputs.helpers import image_drive
-from rips.helpers import client
+from support.codecs import ALAC, OPUS, decode, encode, repeated_tags
+from support.conversion import interrupt, tagged_flac
+from support.ctdb_repair import ORIGINAL, damage
+from support.outputs import image_drive
+from support.rips import client
 
 from openaudiocopy.application.conversion.job import run_conversion
 from openaudiocopy.application.conversion.model import WAVE_OUTPUT, ConversionOptions
@@ -32,10 +32,6 @@ from openaudiocopy.encoding.id3 import grouped_tags
 from openaudiocopy.encoding.model import EncodingStatus
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.external.resources import FetchMode
-
-from .helpers import decode, encode
-from .test_adapters import ALAC, OPUS
-from .test_metadata import repeated_tags
 
 
 @pytest.mark.parametrize(
@@ -121,6 +117,7 @@ def test_conversion_replaygain_and_decompression(
         queue.close()
 
 
+@pytest.mark.process
 @pytest.mark.parametrize("codec", ["alac", "opus"])
 @pytest.mark.parametrize(
     "stage", ["decoding", "prepared", "linked", "completed", "state"]

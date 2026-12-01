@@ -4,16 +4,16 @@ import sys
 from pathlib import Path
 
 import pytest
-from fixtures.ctdb.repair.helpers import ORIGINAL, damage
+from support.ctdb_repair import ORIGINAL, damage
+from support.rips import client, read, wave_file
 
 from openaudiocopy.application.rips.service import RipService
 from openaudiocopy.application.rips.store import RipStore
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.external.resources import FetchMode
 
-from .helpers import client, read, wave_file
 
-
+@pytest.mark.process
 @pytest.mark.parametrize(
     "stage", ("staging", "registered", "first-file", "committed", "cleanup")
 )

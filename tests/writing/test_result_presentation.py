@@ -6,13 +6,11 @@ from typing import Never
 import pytest
 from PySide6.QtWidgets import QMessageBox
 from pytestqt.qtbot import QtBot
+from support.writing import wave_file, writer
 
 from openaudiocopy.application.writing.project import open_files
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.demo.writing import CONDITIONS
-
-from .test_import_ui import writer
-from .test_preparation import wave_file
 
 
 @pytest.mark.parametrize(

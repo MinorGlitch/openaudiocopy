@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import pytest
+from support.scripted_drive import FakeBackend, FakeConnection, full_toc
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -21,8 +22,6 @@ from openaudiocopy.devices.hardware.cache import SectorRead, audio_regions
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
 from openaudiocopy.devices.hardware.interfaces import MediaSnapshot
 from openaudiocopy.devices.hardware.session import HardwareSession
-
-from .fakes import FakeBackend, FakeConnection, full_toc
 
 
 class SubchannelBackend(FakeBackend):

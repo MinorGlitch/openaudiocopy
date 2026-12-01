@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 import pytest
-from fixtures.ctdb.repair.helpers import DISC, ORIGINAL, recovery
+from support.ctdb_repair import DISC, ORIGINAL, recovery
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.extraction.samples import PcmBlock

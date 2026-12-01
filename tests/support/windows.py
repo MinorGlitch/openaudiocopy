@@ -1,0 +1,70 @@
+"""Main windows prepared for extraction and selection tests."""
+
+from collections.abc import Iterator
+from pathlib import Path
+from threading import Event
+
+import pytest
+from PySide6.QtCore import QCoreApplication, QEvent
+from pytestqt.qtbot import QtBot
+from shiboken6 import isValid
+
+from openaudiocopy.core.models.units import SampleFrameCount, SampleFramePosition
+from openaudiocopy.preferences import Preferences
+from openaudiocopy.ui.main_window import MainWindow
+from support.indexed_disc import PCM, indexed_drive
+from support.outputs import image_drive
+
+
+@pytest.fixture
+def extraction_window(qtbot: QtBot, tmp_path: Path) -> Iterator[MainWindow]:
+    settings = Preferences(tmp_path / "current.cfg")
+    settings.update(
+        {
+            "drive/offset/accuraterip": False,
+            "general/show_status": True,
+        }
+    )
+    window = MainWindow(settings=settings, library_path=tmp_path / "library.sqlite3")
+    window.controller.load_drive(image_drive())
+    window.show()
+
+    # These tests deliberately destroy the window before normal QtBot teardown.
+    try:
+        yield window
+    finally:
+        if isValid(window):
+            window.close()
+            qtbot.waitUntil(lambda: not window.isVisible(), timeout=10000)
+            window.deleteLater()
+            QCoreApplication.sendPostedEvents(window, QEvent.Type.DeferredDelete)
+
+
+def library_window(qtbot: QtBot, tmp_path: Path) -> MainWindow:
+    window = MainWindow(
+        settings=Preferences(tmp_path / "current.cfg"),
+        library_path=tmp_path / "library.sqlite3",
+    )
+    qtbot.addWidget(window)
+    return window
+
+
+def make_window(qtbot: QtBot, tmp_path: Path) -> MainWindow:
+    settings = Preferences(tmp_path / "current.cfg")
+    settings.update({"drive/extraction/mode": "burst", "general/show_status": False})
+    window = MainWindow(settings=settings)
+    qtbot.addWidget(window)
+    window.controller.load_drive(indexed_drive())
+    window.show()
+    return window
+
+
+class BlockingAudio:
+    def __init__(self) -> None:
+        self.entered = Event()
+        self.released = Event()
+
+    def read(self, start: SampleFramePosition, count: SampleFrameCount) -> bytes:
+        self.entered.set()
+        assert self.released.wait(5)
+        return PCM[start * 4 : (start + count) * 4]

@@ -6,13 +6,13 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from core.test_catalog_extraction import reference_fade
-from core.test_selected_extraction import read_wave
-from encoding.helpers import decode
-from hardware.fakes import FakeBackend, full_toc
 from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
-from test_layout_workflow import _window
+from support.audio import read_wave
+from support.encoding import decode
+from support.oracles.processing import reference_fade
+from support.scripted_drive import FakeBackend, full_toc
+from support.windows import library_window
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -52,7 +52,7 @@ def catalog_source(
             ),
         )
     )
-    window = _window(qtbot, tmp_path)
+    window = library_window(qtbot, tmp_path)
     window.controller.settings.update(
         {
             "drive/extraction/mode": "burst",

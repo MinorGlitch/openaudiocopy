@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
+from support.scripted_drive import DetectionBackend, DetectionConnection
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode, SpeedSession
@@ -21,8 +22,6 @@ from openaudiocopy.devices.hardware.detection.run import detect
 from openaudiocopy.devices.hardware.detection.store import decode, encode
 from openaudiocopy.devices.hardware.detection.strategy import configure
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
-
-from .fakes import DetectionBackend, DetectionConnection
 
 
 class RateBackend(DetectionBackend):

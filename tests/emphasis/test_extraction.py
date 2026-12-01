@@ -1,8 +1,8 @@
 from dataclasses import replace
 from pathlib import Path
 
-from audio_codecs.helpers import decode
-from outputs.helpers import image_drive
+from support.codecs import decode
+from support.outputs import image_drive
 
 from openaudiocopy.audiofiles.source import FileSource
 from openaudiocopy.core.control import CancellationToken

@@ -5,8 +5,9 @@ from dataclasses import asdict
 from pathlib import Path
 
 import pytest
-from extraction_jobs import saved_manifest
-from test_ctdb_repair_integration import setup_repair
+from support.ctdb_repair import setup_repair
+from support.extraction_jobs import saved_manifest
+from support.mp3 import MP3
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.audiofiles.source import FileSource
@@ -19,8 +20,6 @@ from openaudiocopy.encoding.model import EncodingSnapshot, EncodingStatus
 from openaudiocopy.encoding.mp3 import Mp3Adapter
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.outputs.manifest import album_rips
-
-from .test_integration import MP3
 
 
 def check_records(directory: Path, snapshots: tuple[EncodingSnapshot, ...]) -> dict:

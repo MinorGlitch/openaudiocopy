@@ -1,11 +1,28 @@
 """Extraction-log byte conventions, atomic append and explicit UI choices."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.outputs import image_drive
 
-from openaudiocopy.core.jobs.model import JobPhase, JobResult
+from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.devices import ReadBlock
+from openaudiocopy.core.jobs.model import JobPhase, JobResult, TrackStatus
+from openaudiocopy.core.jobs.runner import ExtractionJob
+from openaudiocopy.core.models.encoding import OutputPreset
+from openaudiocopy.core.models.operation import ExtractionOperation
+from openaudiocopy.core.models.output import OutputMode
+from openaudiocopy.core.models.recovery import ReadMode
+from openaudiocopy.core.models.units import SectorAddress, SectorCount
+from openaudiocopy.core.pcm.checksums import PcmDigest
+from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
+from openaudiocopy.devices.virtual import VirtualDrive, _VirtualSession
+from openaudiocopy.encoding.adapter import EncoderIdentity
+from openaudiocopy.encoding.flac import FlacAdapter, encode_flac
+from openaudiocopy.encoding.input import EncoderMetadata
+from openaudiocopy.encoding.process import EncoderError
 from openaudiocopy.outputs import logfile
 from openaudiocopy.outputs.logfile import (
     extend_report,
@@ -13,6 +30,8 @@ from openaudiocopy.outputs.logfile import (
     report_bytes,
     save_report,
 )
+from openaudiocopy.outputs.report import result_text
+from openaudiocopy.outputs.report_header import header_lines
 from openaudiocopy.ui.workflows.engine_extraction import EngineResultsDialog
 
 
@@ -173,3 +192,115 @@ def test_append_error_uses_normal_ui_error_message(
     dialog.choose_log_file()
     assert len(warnings) == 1 and "UTF-16LE" in warnings[0]
     assert path.read_bytes() == b"Some unrelated UTF-8 text\n"
+
+
+@pytest.mark.parametrize(
+    "mode", [OutputMode.TRACKS, OutputMode.IMAGE, OutputMode.INDICES]
+)
+@pytest.mark.parametrize("keep_wave", [False, True])
+def test_one_failed_output_preset_cannot_be_reported_as_copy_ok(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: OutputMode,
+    keep_wave: bool,
+) -> None:
+    def encode(
+        source: Path,
+        destination: Path,
+        expected: PcmDigest,
+        tags: EncoderMetadata,
+        preset: OutputPreset,
+        identity: EncoderIdentity,
+        cancel: CancellationToken,
+        progress: Callable[[str, int], None],
+    ) -> None:
+        if preset.identifier == "fails":
+            raise EncoderError("One requested preset failed")
+        encode_flac(
+            source, destination, expected, tags, preset, identity, cancel, progress
+        )
+
+    monkeypatch.setattr(FlacAdapter, "encode", staticmethod(encode))
+    drive = image_drive()
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [1, 2],
+        {},
+        tmp_path,
+        ExtractionSettings(use_accuraterip=False),
+        output_mode=mode,
+        encodings=(OutputPreset(), OutputPreset(identifier="fails")),
+        keep_wave=keep_wave,
+    )
+    result = ExtractionJob(plan, drive, CancellationToken()).run()
+
+    assert result.phase == JobPhase.FAILED
+    assert result.outputs and all(output.checked for output in result.outputs)
+    assert all(output.preset in ("flac", None) for output in result.outputs)
+    assert all(track.status == TrackStatus.FAILED for track in result.tracks)
+    assert any(outcome.status == "Failed" for outcome in result.encodings)
+    text = result_text(result)
+    assert "Copy OK" not in text
+
+
+@pytest.mark.parametrize(
+    "operation,mode,supported,expected",
+    [
+        (ExtractionOperation.TEST, ReadMode.SEQUENTIAL, True, True),
+        (ExtractionOperation.TEST_COPY, ReadMode.SEQUENTIAL, True, True),
+        (ExtractionOperation.COPY, ReadMode.SEQUENTIAL, True, False),
+        (ExtractionOperation.TEST_COPY, ReadMode.SEQUENTIAL, False, False),
+        (ExtractionOperation.COPY, ReadMode.SECURE, True, True),
+        (ExtractionOperation.COPY, ReadMode.SECURE, False, False),
+    ],
+)
+def test_header_records_effective_cache_bypass(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: ExtractionOperation,
+    mode: ReadMode,
+    supported: bool,
+    expected: bool,
+) -> None:
+    original = _VirtualSession.read
+    bypasses: list[bool] = []
+
+    def read(
+        session: _VirtualSession,
+        start: SectorAddress,
+        count: SectorCount,
+        cancel: CancellationToken,
+        *,
+        bypass_cache: bool = False,
+        c2: bool = False,
+    ) -> ReadBlock:
+        bypasses.append(bypass_cache)
+        return original(session, start, count, cancel, bypass_cache=bypass_cache, c2=c2)
+
+    monkeypatch.setattr(_VirtualSession, "read", read)
+    source = image_drive()
+    drive = VirtualDrive(source.layout, source._source, supports_cache_bypass=supported)
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [1],
+        {},
+        tmp_path,
+        ExtractionSettings(use_accuraterip=False, use_ctdb=False, read_mode=mode),
+        operation=operation,
+    )
+    result = ExtractionJob(plan, drive, CancellationToken()).run()
+
+    assert result.phase == JobPhase.COMPLETED
+    assert bypasses and set(bypasses) == {expected}
+    fields = {
+        label.strip(): value.strip()
+        for line in header_lines(result)
+        if ":" in line
+        for label, value in [line.split(":", 1)]
+    }
+    if mode == ReadMode.SECURE:
+        assert fields["Defeat audio cache"] == ("Yes" if expected else "No")
+    else:
+        assert "Defeat audio cache" not in fields

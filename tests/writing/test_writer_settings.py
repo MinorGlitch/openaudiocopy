@@ -2,9 +2,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from playback.test_ui import close, window_for
 from PySide6.QtWidgets import QPushButton
 from pytestqt.qtbot import QtBot
+from support.playback_ui import close, window_for
+from support.writing import wave_file
 
 from openaudiocopy.application.writing.project import open_files
 from openaudiocopy.application.writing.service import WritingService
@@ -16,8 +17,6 @@ from openaudiocopy.ui.settings.dialog import SettingsDialog
 from openaudiocopy.ui.workflows.recorders import recording_context, writer_offsets
 from openaudiocopy.ui.writing.calibration import CalibrationWindow
 from openaudiocopy.ui.writing.window import WritingWindow
-
-from .test_preparation import wave_file
 
 
 def test_writer_settings_load_and_replace_selected_drive_correction(

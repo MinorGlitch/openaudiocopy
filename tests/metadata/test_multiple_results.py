@@ -8,6 +8,9 @@ import pytest
 from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtWidgets import QDialogButtonBox
 from pytestqt.qtbot import QtBot
+from support.http import ScriptedTransport
+from support.metadata_ui import choose, field_row, window_for
+from support.musicbrainz import RELEASE, MusicBrainzService, png
 
 from openaudiocopy.external.musicbrainz.parser import parse_candidates
 from openaudiocopy.library.repository import Library
@@ -15,15 +18,14 @@ from openaudiocopy.ui.main_window import MainWindow
 from openaudiocopy.ui.widgets.drive import DrivePanel
 from openaudiocopy.ui.workflows.metadata import MetadataDialog
 
-from .helpers import RELEASE, FakeTransport, png
-from .test_ui import window_for
-
 SECOND_RELEASE = "33333333-3333-4333-8333-333333333333"
 SECOND_RECORDING = "44444444-4444-4444-8444-444444444444"
 
 
-def editions(transport: FakeTransport, *, same_release: bool = False) -> bytes:
-    body = json.loads(transport.body)
+def editions(
+    transport: ScriptedTransport[MusicBrainzService], *, same_release: bool = False
+) -> bytes:
+    body = json.loads(transport.answer.body)
     first = body["releases"][0]
     first.update(
         country="GB",
@@ -54,38 +56,14 @@ def editions(transport: FakeTransport, *, same_release: bool = False) -> bytes:
 
 def start_lookup(
     qtbot: QtBot, tmp_path: Path, *, same_release: bool = False
-) -> tuple[MetadataDialog, FakeTransport]:
+) -> tuple[MetadataDialog, ScriptedTransport[MusicBrainzService]]:
     window, transport = window_for(qtbot, tmp_path)
-    transport.body = editions(transport, same_release=same_release)
+    transport.answer.body = editions(transport, same_release=same_release)
     window.controller.execute("get_metadata")
     dialog = window.active_dialog
     assert isinstance(dialog, MetadataDialog)
     qtbot.waitUntil(lambda: not dialog.busy)
     return dialog, transport
-
-
-def choose(qtbot: QtBot, dialog: MetadataDialog, index: int) -> None:
-    item = next(
-        item
-        for row in range(dialog.releases.rowCount())
-        if (item := dialog.releases.item(row, 0)) is not None
-        and item.data(Qt.ItemDataRole.UserRole) == index
-    )
-    dialog.releases.scrollToItem(item)
-    qtbot.mouseClick(
-        dialog.releases.viewport(),
-        Qt.MouseButton.LeftButton,
-        pos=dialog.releases.visualItemRect(item).center(),
-    )
-    assert dialog.selected_candidate is dialog.candidates[index]
-
-
-def field_row(dialog: MetadataDialog, field: str, track: int = 0) -> int:
-    return next(
-        row
-        for row, change in enumerate(dialog.review.rows)
-        if change.field == field and change.track == track
-    )
 
 
 def test_multiple_editions_require_selection_and_sort_without_changing_identity(
@@ -164,7 +142,7 @@ def test_switching_results_preserves_each_draft_and_artwork(
     dialog.review._cell(field_row(dialog, "title"), 3).setText("My second draft")
     dialog.review.select_all()
     # The same release's two discs share cover URLs; each draft still owns its choice.
-    transport.image = png("blue")
+    transport.answer.image = png("blue")
     dialog.find_covers.click()
     qtbot.waitUntil(lambda: not dialog.busy)
     dialog.preview_cover.click()

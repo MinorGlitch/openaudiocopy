@@ -2,7 +2,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from fixtures.ctdb.repair.helpers import ORIGINAL, damage
+from support.ctdb_repair import ORIGINAL, damage
+from support.rips import client, image, read, wave_file
 
 from openaudiocopy.application.rips.model import RipInput
 from openaudiocopy.application.rips.prepare import prepare_rip
@@ -10,8 +11,6 @@ from openaudiocopy.application.rips.service import RipService
 from openaudiocopy.application.rips.store import RipStore
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.external.resources import FetchMode
-
-from .helpers import client, image, read, wave_file
 
 
 def test_noncompliant_cue_and_image_have_identical_verification(tmp_path: Path) -> None:

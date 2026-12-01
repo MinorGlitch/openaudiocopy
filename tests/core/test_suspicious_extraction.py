@@ -2,19 +2,13 @@
 
 import struct
 import wave
-from collections.abc import Generator
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from support.drives import UnreadableSectorsDrive
 
-from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import (
     AudioDrive,
-    DeviceError,
-    DeviceErrorCode,
-    ReadBlock,
-    ReadSession,
 )
 from openaudiocopy.core.jobs.control import ExtractionControl
 from openaudiocopy.core.jobs.model import (
@@ -24,7 +18,7 @@ from openaudiocopy.core.jobs.model import (
     TrackStatus,
 )
 from openaudiocopy.core.jobs.runner import ExtractionJob
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, DriveInfo
+from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.operation import ExtractionOperation
 from openaudiocopy.core.models.read_policy import ReadPolicy
 from openaudiocopy.core.models.recovery import (
@@ -62,61 +56,6 @@ ORDINARY_READS = 2
 # Reading a block sector by sector ends after this many sectors in a row
 # whose read fails.
 UNREADABLE_READS = 3
-
-
-class UnreadableSectors:
-    """Fail every command that covers one of the given sectors."""
-
-    def __init__(self, session: ReadSession, unreadable: range) -> None:
-        self._session = session
-        self._unreadable = unreadable
-
-    @property
-    def layout(self) -> DiscLayout:
-        return self._session.layout
-
-    def read(
-        self,
-        start: SectorAddress,
-        count: SectorCount,
-        cancel: CancellationToken,
-        *,
-        bypass_cache: bool = False,
-        c2: bool = False,
-    ) -> ReadBlock:
-        if start < self._unreadable.stop and self._unreadable.start < start + count:
-            raise DeviceError(DeviceErrorCode.READ_FAILED, "Unreadable sector")
-        return self._session.read(
-            start, count, cancel, bypass_cache=bypass_cache, c2=c2
-        )
-
-
-class UnreadableSectorsDrive:
-    """A drive that cannot read some sectors of its disc.
-
-    A `ReadFault` fails the command with a given ordinal, wherever that
-    command reads. This damage belongs to the sectors instead, so it also
-    meets the commands a reader issues once it reads them one at a time.
-    """
-
-    def __init__(self, drive: AudioDrive, unreadable: range) -> None:
-        self._drive = drive
-        self._unreadable = unreadable
-
-    @property
-    def info(self) -> DriveInfo:
-        return self._drive.info
-
-    @property
-    def layout(self) -> DiscLayout:
-        return self._drive.layout
-
-    @contextmanager
-    def open(
-        self, media_id: str, *, cancel: CancellationToken | None = None
-    ) -> Generator[ReadSession]:
-        with self._drive.open(media_id, cancel=cancel) as session:
-            yield UnreadableSectors(session, self._unreadable)
 
 
 def sectors(start: int, end: int) -> SampleRange:

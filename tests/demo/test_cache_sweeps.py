@@ -11,8 +11,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.extraction_jobs import run_extraction
 
-from openaudiocopy.application.extraction import extract
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -26,22 +26,12 @@ from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.demo.workspace import open_workspace
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
 from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
-from openaudiocopy.external.http import HttpxTransport
 from openaudiocopy.external.resources import FetchMode
 
 ALBUM = album_by_key("quick")
 TRACKS = ALBUM.layout.tracks
 ALBUM_SECTORS = sum(track.end - track.start for track in TRACKS)
 EVICTION_SECTORS = SectorCount(32)
-
-
-@pytest.fixture(autouse=True)
-def fast_offline_virtual_drive(monkeypatch: pytest.MonkeyPatch) -> None:
-    def forbidden(*_args: object, **_kwargs: object) -> None:
-        pytest.fail("The virtual workspace attempted a live request")
-
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
-    monkeypatch.setattr(HttpxTransport, "send", forbidden)
 
 
 def read_wave(path: Path) -> bytes:
@@ -91,13 +81,13 @@ def test_a_caching_drive_is_cleared_once_where_each_track_begins(
     )
     caplog.clear()
 
-    result = extract(
+    result = run_extraction(
         plan,
         drive,
         token,
         lambda _: None,
-        AccurateRipProvider(workspace.resources),
-        FetchMode.OFFLINE,
+        provider=AccurateRipProvider(workspace.resources),
+        mode=FetchMode.OFFLINE,
     )
 
     assert result.phase == JobPhase.COMPLETED, result.failure

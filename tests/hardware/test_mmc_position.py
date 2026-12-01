@@ -1,14 +1,13 @@
 """Command bytes and native position semantics from the MMC response format."""
 
 import pytest
+from support.native_harness import position_response
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.disc import TrackKind
 from openaudiocopy.core.models.units import SectorAddress
 from openaudiocopy.devices.hardware import mmc_position as mmc
-
-from .position_fakes import position_response
 
 
 def test_position_commands_have_exact_binary_cdb_fields() -> None:

@@ -1,7 +1,7 @@
 from pathlib import Path
 
-import pytest
 from mutagen.id3 import ID3, TPOS, TRCK
+from support.tagging import ID3_INPUT
 
 from openaudiocopy.application.conversion.model import WAVE_OUTPUT, ConversionOptions
 from openaudiocopy.application.conversion.naming import relative_name
@@ -11,11 +11,10 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.naming import NamingSettings
 
 
+@ID3_INPUT
 def test_combined_id3_numbering_reaches_tagging_and_conversion_names(
     tagged_file: Path, tmp_path: Path
 ) -> None:
-    if tagged_file.suffix != ".mp3":
-        pytest.skip("ID3 input")
     tags = ID3(tagged_file)
     tags.add(TRCK(encoding=3, text=["2/12"]))
     tags.add(TPOS(encoding=3, text=["1/3"]))

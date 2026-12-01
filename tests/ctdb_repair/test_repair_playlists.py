@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from test_ctdb_repair_integration import setup_repair
+from support.ctdb_repair import setup_repair
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.core.control import CancellationToken

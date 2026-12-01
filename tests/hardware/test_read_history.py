@@ -8,6 +8,7 @@ whether audio a session calls new was returned to it before.
 import random
 
 import pytest
+from support.scripted_drive import CachedBackend
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError
@@ -16,8 +17,6 @@ from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.cache import SectorRead
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
 from openaudiocopy.devices.hardware.read_history import ReadHistory
-
-from .cache_fakes import CachedBackend
 
 SECTOR = 2352
 DISC_SECTORS = 72

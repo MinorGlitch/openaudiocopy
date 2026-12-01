@@ -4,6 +4,7 @@ import wave
 from pathlib import Path
 
 import pytest
+from support.drive_speed import UNREADABLE_READS
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -31,16 +32,12 @@ from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.demo.workspace import open_workspace
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
 
-from .helpers import UNREADABLE_READS
-
 
 @pytest.mark.parametrize("reduce_speed", [False, True])
 def test_virtual_recovery_with_cache_tested_rates_below_automatic(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     reduce_speed: bool,
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     workspace = open_workspace(
         tmp_path / "workspace", album_by_key("quick"), Scenario.SPEED_RECOVERY
     )

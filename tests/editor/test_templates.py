@@ -1,11 +1,10 @@
 import random
 
 import pytest
+from support.editor import MemoryAudio, frames, region
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.editor.templates import render_replacement, search_template
-
-from .effect_helpers import MemoryAudio, frames, region
 
 
 @pytest.mark.parametrize("chunk", [1, 13, 1024, 65536])

@@ -3,8 +3,8 @@
 from pathlib import Path
 
 import pytest
-from core.test_test_copy import drive_for_test
-from fixtures.ctdb.repair.helpers import drive, response
+from support.copy_passes import drive_for_test
+from support.ctdb_repair import drive, response
 
 from openaudiocopy.core.control import JobCancelled
 from openaudiocopy.core.jobs.control import ExtractionControl, TrackSkipped

@@ -55,6 +55,7 @@ def test_handlers_restore_when_event_loop_raises(qtbot: QtBot) -> None:
     assert all(signal.getsignal(n) == h for n, h in previous.items())
 
 
+@pytest.mark.process
 @pytest.mark.skipif(
     os.name == "nt", reason="POSIX process signals; Qt routing is portable"
 )

@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 from mutagen.ogg import OggPage
+from support.codecs import OPUS, decode, encode, pcm
 
 from openaudiocopy.application.tagging.job import apply_changes
 from openaudiocopy.application.tagging.prepare import prepare_changes, scan_files
@@ -12,9 +13,6 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.loudness.model import GainMode
 from openaudiocopy.core.loudness.tags import playback_gain
 from openaudiocopy.core.models.encoding import AudioTags
-
-from .helpers import decode, encode, pcm
-from .test_adapters import OPUS
 
 
 def test_opus_header_gain_is_applied_once_and_tagging_preserves_it(

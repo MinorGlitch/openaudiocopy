@@ -3,9 +3,9 @@
 import random
 import struct
 
-import pcm_processing_reference as reference
 import pytest
 from openaudiocopy_kernels import pcm_fade, pcm_gain
+from support.oracles import scalar_kernels as reference
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.models.normalization import NormalizationGain

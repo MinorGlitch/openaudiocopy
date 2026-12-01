@@ -4,6 +4,15 @@ from collections import OrderedDict
 from collections.abc import Callable
 
 import pytest
+from support.subchannel import (
+    MethodDisc,
+    QDisc,
+    catalog_q,
+    example,
+    position_q,
+    raw_packet,
+    track,
+)
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.layout.detection import detect_layout
@@ -13,9 +22,6 @@ from openaudiocopy.core.layout.settings import GapAccuracy, GapMethod, GapSettin
 from openaudiocopy.core.layout.subchannel import QPosition, decode_position
 from openaudiocopy.core.models.disc import DiscLayout, TrackIndex
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
-
-from .fakes import QDisc, catalog_q, example, position_q, raw_packet, track
-from .test_methods import MethodDisc
 
 # Track 2 begins at sector 3000 and its pregap at 2850.
 LONG_TRACKS = DiscLayout(

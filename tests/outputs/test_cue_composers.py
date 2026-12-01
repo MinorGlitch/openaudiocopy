@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from support.outputs import image_drive
 
 from openaudiocopy.core.cue.export import split_cue
 from openaudiocopy.core.cue.model import SplitMode
@@ -11,8 +12,6 @@ from openaudiocopy.core.cue.planning import plan_split
 from openaudiocopy.core.models.tags import TagValues, overlay_tags
 from openaudiocopy.core.planning.plan import make_plan
 from openaudiocopy.outputs.cue import render_cue
-
-from .helpers import image_drive
 
 
 @pytest.mark.parametrize(

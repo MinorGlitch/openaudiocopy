@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from support.writing import wave_file
 
 from openaudiocopy.application.writing.prepare import prepare_disc
 from openaudiocopy.application.writing.project import open_files
@@ -25,8 +26,6 @@ from openaudiocopy.devices.writing.sleep_prevention import (
     CaffeinateSleepAssertion,
     LogindSleepInhibitor,
 )
-
-from .test_preparation import wave_file
 
 
 class FakeInhibitorProcess:
@@ -215,6 +214,7 @@ def executable_script(path: Path, body: str) -> Path:
     return path
 
 
+@pytest.mark.process
 @pytest.mark.skipif(sys.platform != "linux", reason="the logind path is Linux's")
 def test_inhibitor_input_is_held_by_the_recorder_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -267,6 +267,7 @@ def test_inhibitor_input_is_held_by_the_recorder_alone(
     assert not warnings
 
 
+@pytest.mark.process
 @pytest.mark.skipif(sys.platform != "linux", reason="the logind path is Linux's")
 def test_refused_inhibitor_does_not_stop_the_burn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

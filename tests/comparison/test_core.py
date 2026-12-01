@@ -1,6 +1,7 @@
 from dataclasses import replace
 
 import pytest
+from support.comparison import blocks, pcm
 
 from openaudiocopy.core.comparison.model import (
     CompareOptions,
@@ -10,8 +11,6 @@ from openaudiocopy.core.comparison.model import (
 from openaudiocopy.core.comparison.offsets import detect_offset
 from openaudiocopy.core.comparison.scan import compare_pcm
 from openaudiocopy.core.control import CancellationToken, JobCancelled
-
-from .helpers import blocks, pcm
 
 
 @pytest.mark.parametrize("chunk", [1, 17, 8192])

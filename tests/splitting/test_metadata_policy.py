@@ -5,8 +5,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from splitting.test_repeated_metadata import values
-from splitting.test_split import PCM, read_audio, write_audio
+from support.audio import read_audio, write_audio
+from support.splitting import ALBUM_TAGS, PCM, tagged_sources, track_tags, values
 
 from openaudiocopy.application.splitting.job import run_split
 from openaudiocopy.application.splitting.metadata import resolve_metadata
@@ -17,43 +17,8 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.cue.model import SplitMode
 from openaudiocopy.core.cue.parser import parse_cue
 from openaudiocopy.core.models.encoding import OutputPreset
-from openaudiocopy.core.models.tags import TagValues, overlay_tags
+from openaudiocopy.core.models.tags import overlay_tags
 from openaudiocopy.encoding.metadata import read_metadata
-
-ALBUM_TAGS = (
-    ("ALBUM", "Embedded album"),
-    ("ALBUMARTIST", "Ensemble One"),
-    ("ALBUMARTIST", "Ensemble; Literal"),
-    ("ALBUMARTIST", "Ensemble One"),
-    ("COMPOSER", "Composer One"),
-    ("COMPOSER", "Composer Two"),
-    ("GENRE", "First genre"),
-    ("GENRE", "Second genre"),
-)
-
-
-def track_tags(number: int) -> TagValues:
-    return ALBUM_TAGS + (
-        ("TITLE", f"Embedded title {number}"),
-        ("ARTIST", f"Artist {number}"),
-        ("ARTIST", "Artist; Literal"),
-        ("ARTIST", f"Artist {number}"),
-    )
-
-
-def tagged_sources(tmp_path: Path, count: int = 1) -> Path:
-    text = 'TITLE "CUE album"\nPERFORMER "CUE album artist"\n'
-    for number in range(1, count + 1):
-        write_audio(tmp_path / f"source{number}.flac", PCM, track_tags(number))
-        text += (
-            f'FILE "source{number}.flac" WAVE\nTRACK {number:02d} AUDIO\n'
-            f'TITLE "CUE title {number}"\nPERFORMER "CUE artist"\n'
-            'REM GENRE "CUE genre"\n'
-            "INDEX 00 00:00:00\nINDEX 01 00:00:02\nINDEX 02 00:00:06\n"
-        )
-    cue = tmp_path / "source.cue"
-    cue.write_text(text)
-    return cue
 
 
 @pytest.mark.parametrize("mode", list(SplitMode))

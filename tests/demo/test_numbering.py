@@ -3,9 +3,9 @@
 from pathlib import Path
 
 import pytest
-from outputs.helpers import image_drive
 from PySide6.QtCore import Qt
 from pytestqt.qtbot import QtBot
+from support.outputs import image_drive
 
 from openaudiocopy.core.jobs.model import JobPhase, PassComparison
 from openaudiocopy.core.models.operation import ExtractionOperation

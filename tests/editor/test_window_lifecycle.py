@@ -1,16 +1,15 @@
 from pathlib import Path
 
-from playback.test_playback import Output, Source, region
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLineEdit
 from pytestqt.qtbot import QtBot
+from support.editor import sound_file as sound_file
+from support.playback import Output, Source, region
 
 from openaudiocopy.core.playback.model import Playlist
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.editor.window import EditorWindow
 from openaudiocopy.ui.main_window import MainWindow
-
-from .test_ui import sound_file as sound_file
 
 
 def test_editor_does_not_block_main_window_or_share_its_playback(

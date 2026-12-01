@@ -5,6 +5,7 @@ from typing import cast
 from unittest.mock import Mock
 
 import pytest
+from support.scripted_drive import full_toc
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode, SpeedSession
@@ -17,8 +18,6 @@ from openaudiocopy.devices.hardware.macos.backend import MacOSBackend
 from openaudiocopy.devices.hardware.macos.direct import DirectCd
 from openaudiocopy.devices.hardware.macos.ioctl import NativeCd
 from openaudiocopy.devices.hardware.macos.registry import RegistryDrive
-
-from .fakes import full_toc
 
 
 class OwnedDrive:

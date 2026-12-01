@@ -201,7 +201,7 @@ def test_selected_files_can_exchange_names_without_losing_audio(
     plan = prepare_changes(files, edits, token, naming=NamingSettings(track="%title%"))
     result = apply_changes(plan, token)
     assert result.status == "Completed", result.error
-    from tagging.helpers import read_prefix_tags
+    from support.tagging import read_prefix_tags
 
     for file, original in zip(result.files, before, strict=True):
         info = read_prefix_tags(file.destination)

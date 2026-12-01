@@ -6,7 +6,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from outputs.helpers import image_drive
+from support.http import ScriptedTransport
+from support.musicbrainz import RELEASE, MusicBrainzService, png, response
+from support.outputs import image_drive
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.disc import DiscLayout, DiscSession, DiscTrack, TrackKind
@@ -18,8 +20,6 @@ from openaudiocopy.external.musicbrainz.parser import VARIOUS_ARTISTS, parse_can
 from openaudiocopy.external.musicbrainz.provider import MusicBrainzProvider
 from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.metadata.artwork import inspect_artwork
-
-from .helpers import RELEASE, FakeTransport, png, response
 
 
 def test_guest_credits_do_not_make_a_various_artists_release() -> None:
@@ -98,7 +98,7 @@ def test_provider_maps_tracks_and_repeated_fields_and_uses_cache(
     tmp_path: Path,
 ) -> None:
     layout = image_drive().layout
-    transport = FakeTransport(layout)
+    transport = ScriptedTransport(MusicBrainzService(layout))
     client = transport.client(tmp_path)
     provider = MusicBrainzProvider(client, "https://example.org/contact")
     result = provider.lookup(layout, CancellationToken(), mode=FetchMode.ONLINE)
@@ -134,8 +134,8 @@ def test_provider_maps_tracks_and_repeated_fields_and_uses_cache(
 )
 def test_bad_responses_are_not_cached(tmp_path: Path, change: str) -> None:
     layout = image_drive().layout
-    transport = FakeTransport(layout)
-    body = json.loads(transport.body)
+    transport = ScriptedTransport(MusicBrainzService(layout))
+    body = json.loads(transport.answer.body)
     tracks = body["releases"][0]["media"][0]["tracks"]
     if change == "wrong_id":
         body["id"] = "other"
@@ -145,7 +145,7 @@ def test_bad_responses_are_not_cached(tmp_path: Path, change: str) -> None:
         tracks[1]["position"] = 1
     elif change == "wrong_release_id":
         body["releases"][0]["id"] = "../../elsewhere"
-    transport.body = b"[" if change == "malformed" else json.dumps(body).encode()
+    transport.answer.body = b"[" if change == "malformed" else json.dumps(body).encode()
     client = transport.client(tmp_path)
     with pytest.raises(ValueError):
         MusicBrainzProvider(client, "https://example.org").lookup(
@@ -160,7 +160,7 @@ def test_bad_responses_are_not_cached(tmp_path: Path, change: str) -> None:
 def test_artwork_selection_fetches_only_caa_endpoint_and_survives_offline(
     tmp_path: Path,
 ) -> None:
-    transport = FakeTransport(image_drive().layout)
+    transport = ScriptedTransport(MusicBrainzService(image_drive().layout))
     provider = CoverArtProvider(transport.client(tmp_path))
     choices = provider.choices(RELEASE, CancellationToken(), mode=FetchMode.ONLINE)
     assert len(transport.requests) == 1

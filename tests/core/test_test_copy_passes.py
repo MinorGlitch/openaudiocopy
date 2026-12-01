@@ -4,7 +4,7 @@ import random
 from dataclasses import replace
 from pathlib import Path
 
-from extraction_jobs import start_job
+from support.extraction_jobs import run_extraction
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, PassComparison
@@ -50,7 +50,7 @@ def test_test_and_copy_each_issue_their_own_commands(tmp_path: Path) -> None:
         ),
         operation=ExtractionOperation.TEST_COPY,
     )
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert {record.kind for record in result.tracks[0].passes} == {
         ReadPass.TEST,
@@ -106,7 +106,7 @@ def test_test_and_copy_of_a_track_after_silence_deliver_the_same_samples(
         operation=ExtractionOperation.TEST_COPY,
     )
 
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     (track,) = result.tracks

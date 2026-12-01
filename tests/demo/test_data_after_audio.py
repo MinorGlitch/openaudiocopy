@@ -8,8 +8,8 @@ from typing import Any
 import pytest
 from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
+from support.extraction_jobs import run_extraction
 
-from openaudiocopy.application.extraction import extract
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -37,7 +37,6 @@ from openaudiocopy.demo.workspace import DemoWorkspace, open_workspace
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
-from openaudiocopy.external.http import HttpxTransport
 from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.outputs.manifest import manifest_document
 from openaudiocopy.outputs.report import result_text
@@ -59,15 +58,6 @@ FACT = "Track 06: the pregap of data track 07, which follows it, could not be me
 ASSUMPTION_START = (
     "Track 06: assumed to end at sector 6674, 150 sectors before data track 07."
 )
-
-
-@pytest.fixture(autouse=True)
-def fast_offline_virtual_drive(monkeypatch: pytest.MonkeyPatch) -> None:
-    def forbidden(*_args: object, **_kwargs: object) -> None:
-        pytest.fail("The virtual workspace attempted a live request")
-
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
-    monkeypatch.setattr(HttpxTransport, "send", forbidden)
 
 
 def _workspace(root: Path) -> DemoWorkspace:
@@ -198,13 +188,13 @@ def test_the_sixth_track_is_extracted_to_the_assumed_end_and_reported(
         create_cue=True,
     )
 
-    result = extract(
+    result = run_extraction(
         plan,
         drive,
         CancellationToken(),
         lambda _: None,
-        AccurateRipProvider(workspace.resources),
-        FetchMode.OFFLINE,
+        provider=AccurateRipProvider(workspace.resources),
+        mode=FetchMode.OFFLINE,
     )
 
     assert result.phase == JobPhase.COMPLETED, result.failure

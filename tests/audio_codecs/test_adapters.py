@@ -2,24 +2,19 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.codecs import ALAC, OPUS, decode, encode, pcm
 
 from openaudiocopy.audiofiles.mp4_structure import inspect_alac
 from openaudiocopy.audiofiles.opus import inspect_opus
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.codec import ValidationKind
 from openaudiocopy.core.models.encoding import (
-    AlacSettings,
     OpusMode,
     OpusSettings,
     OutputPreset,
 )
 from openaudiocopy.encoding.adapter import adapter_for
 from openaudiocopy.encoding.process import EncoderError
-
-from .helpers import decode, encode, pcm
-
-ALAC = OutputPreset(identifier="alac", name="ALAC", settings=AlacSettings())
-OPUS = OutputPreset(identifier="opus", name="Opus", settings=OpusSettings())
 
 
 @pytest.mark.parametrize("preset", [ALAC, OPUS], ids=["alac", "opus"])

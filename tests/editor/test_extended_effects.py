@@ -5,6 +5,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from support.editor import MemoryAudio, frames, region
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.editor.delays import Echo, Flanger, Phaser, Reverb, render_delay
@@ -14,8 +15,6 @@ from openaudiocopy.core.editor.waveform_replacement import (
     _continuation,
     render_replacement,
 )
-
-from .effect_helpers import MemoryAudio, frames, region
 
 
 def trunc(numerator: int, denominator: int) -> int:

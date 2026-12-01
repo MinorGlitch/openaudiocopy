@@ -4,8 +4,8 @@ from pathlib import Path
 from threading import Event
 
 import pytest
-from core.test_selected_extraction import interval
 from pytestqt.qtbot import QtBot
+from support.indexed_disc import interval
 
 from openaudiocopy.core.jobs.model import JobPhase, PassStatus
 from openaudiocopy.core.models.catalog import CatalogSettings

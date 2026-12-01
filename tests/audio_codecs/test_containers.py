@@ -3,14 +3,13 @@ from pathlib import Path
 
 import pytest
 from mutagen.ogg import OggPage
+from support.codecs import decode, pcm
 
 from openaudiocopy.audiofiles.mp4_structure import inspect_alac
 from openaudiocopy.audiofiles.opus import inspect_opus
 from openaudiocopy.audiofiles.source import FileSource
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.models.units import SampleFramePosition, SampleRange
-
-from .helpers import decode, pcm
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "codecs"
 

@@ -4,28 +4,15 @@ from pathlib import Path
 from threading import Event
 
 import pytest
-from playback.test_playback import player
-from playback.test_ui import close, window_for
 from pytestqt.qtbot import QtBot
-from splitting.test_split import write_audio
+from support.comparison import inputs
+from support.playback import player
+from support.playback_ui import close, window_for
 
 from openaudiocopy.core.comparison.model import CompareOptions
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.ui.workflows import compare_audio
 from openaudiocopy.ui.workflows.compare_audio import CompareAudioDialog
-
-from .helpers import pcm
-
-
-def inputs(tmp_path: Path) -> tuple[Path, Path, bytes, bytes]:
-    a, b = tmp_path / "a.wav", tmp_path / "b.flac"
-    first = pcm(2000)
-    second = bytearray(first)
-    second[4000:4004] = b"bad!"
-    second = pcm(47, seed=9) + bytes(second)
-    write_audio(a, first)
-    write_audio(b, second)
-    return a, b, first, second
 
 
 def wait_result(qtbot: QtBot, dialog: CompareAudioDialog) -> None:

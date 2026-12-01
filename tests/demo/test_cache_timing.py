@@ -18,7 +18,9 @@ from openaudiocopy.demo.workspace import open_workspace
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
 
 
-class ClockToken(CancellationToken):
+class ElapsedWaitToken(CancellationToken):
+    """Add every wait to an elapsed time that serves as the reader's clock."""
+
     def __init__(self) -> None:
         super().__init__()
         self.seconds = 0.0
@@ -31,15 +33,15 @@ class ClockToken(CancellationToken):
         return self.seconds
 
 
+@pytest.mark.real_timing
 def test_virtual_slow_region_relocates_full_clearing_and_keeps_exact_pcm(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.delenv("OPENAUDIOCOPY_VIRTUAL_FAST", raising=False)
     caplog.set_level(logging.DEBUG, logger="openaudiocopy.devices.hardware.acquisition")
     workspace = open_workspace(tmp_path, album_by_key("quick"), Scenario.SLOW_REGION)
     rule = CacheRule(CacheMethod.DISPLACE, SectorCount(32))
     drive = workspace.drive.with_cache_rule(rule)
-    token = ClockToken()
+    token = ElapsedWaitToken()
     elapsed = []
     # The normal session with a deterministic clock observes the virtual transport's
     # ordinary waits. No planner feedback or audio success is injected by the test.

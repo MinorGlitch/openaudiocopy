@@ -4,9 +4,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from fixtures.ctdb.helpers import RESPONSE_WITH_METADATA, drive, response
+from support.ctdb import RESPONSE_WITH_METADATA, drive, response
+from support.extraction_jobs import run_extraction
+from support.http import Answer, ScriptedTransport
 
-from openaudiocopy.application.extraction import extract
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.models.disc import DiscLayout, DiscSession, DiscTrack, TrackKind
@@ -19,8 +20,6 @@ from openaudiocopy.external.cache import ResponseCache
 from openaudiocopy.external.ctdb.provider import CTDBProvider
 from openaudiocopy.external.http import Response, TransportError
 from openaudiocopy.external.resources import FetchMode, ResourceClient
-
-from .test_accuraterip_provider import Transport
 
 
 @pytest.mark.parametrize(
@@ -36,7 +35,7 @@ from .test_accuraterip_provider import Transport
 def test_lookup_states_and_read_only_query(
     tmp_path: Path, body: Response | Exception, status: LookupStatus
 ) -> None:
-    transport = Transport(body)
+    transport = ScriptedTransport(body)
     provider = CTDBProvider(
         ResourceClient(transport, ResponseCache(tmp_path / "cache.sqlite"))
     )
@@ -106,7 +105,7 @@ def test_lookup_sends_the_whole_toc_as_cuetools_does(
 ) -> None:
     # The database publishes an entry under the TOC it was submitted with.
     published = response().replace(b'toc="0:20:83"', f'toc="{toc}"'.encode())
-    transport = Transport(Response(200, published))
+    transport = ScriptedTransport(Response(200, published))
     provider = CTDBProvider(
         ResourceClient(transport, ResponseCache(tmp_path / "cache.sqlite"))
     )
@@ -119,7 +118,7 @@ def test_lookup_sends_the_whole_toc_as_cuetools_does(
 
 
 def test_invalid_refresh_does_not_destroy_offline_snapshot(tmp_path: Path) -> None:
-    transport = Transport(Response(200, response()))
+    transport = ScriptedTransport(Response(200, response()))
     now = [100.0]
     provider = CTDBProvider(
         ResourceClient(
@@ -129,7 +128,7 @@ def test_invalid_refresh_does_not_destroy_offline_snapshot(tmp_path: Path) -> No
     layout = drive().layout
     initial = provider.lookup(layout, CancellationToken())
     now[0] += 86401
-    transport.response = Response(200, b"invalid")
+    transport.answer = Response(200, b"invalid")
     assert (
         provider.lookup(layout, CancellationToken(), FetchMode.REFRESH).status
         == LookupStatus.INVALID
@@ -146,7 +145,7 @@ def test_application_looks_up_once_and_does_not_require_accuraterip(
     tmp_path: Path,
 ) -> None:
     source = drive()
-    transport = Transport(Response(200, response()))
+    transport = ScriptedTransport(Response(200, response()))
     provider = CTDBProvider(
         ResourceClient(transport, ResponseCache(tmp_path / "cache.sqlite"))
     )
@@ -158,13 +157,13 @@ def test_application_looks_up_once_and_does_not_require_accuraterip(
         tmp_path,
         ExtractionSettings(use_accuraterip=False, use_ctdb=True),
     )
-    result = extract(
+    result = run_extraction(
         plan,
         source,
         CancellationToken(),
         lambda _: None,
-        None,
-        FetchMode.ONLINE,
+        provider=None,
+        mode=FetchMode.ONLINE,
         ctdb_provider=provider,
     )
     assert result.phase == JobPhase.COMPLETED
@@ -174,20 +173,20 @@ def test_application_looks_up_once_and_does_not_require_accuraterip(
 
 def test_partial_selection_does_not_query_service(tmp_path: Path) -> None:
     source = drive()
-    transport = Transport(Response(200, response()))
+    transport = ScriptedTransport(Response(200, response()))
     provider = CTDBProvider(
         ResourceClient(transport, ResponseCache(tmp_path / "cache.sqlite"))
     )
     plan = make_plan(
         source.info, source.layout, [1], {}, tmp_path, ExtractionSettings(use_ctdb=True)
     )
-    result = extract(
+    result = run_extraction(
         plan,
         source,
         CancellationToken(),
         lambda _: None,
-        None,
-        FetchMode.ONLINE,
+        provider=None,
+        mode=FetchMode.ONLINE,
         ctdb_provider=provider,
     )
     assert not transport.requests
@@ -199,7 +198,9 @@ def test_server_metadata_survives_lookup_cache_and_saved_xml(
     tmp_path: Path, source_kind: str
 ) -> None:
     source = drive()
-    transport = Transport(Response(200, RESPONSE_WITH_METADATA))
+    transport: ScriptedTransport[Answer] = ScriptedTransport(
+        Response(200, RESPONSE_WITH_METADATA)
+    )
     provider = CTDBProvider(
         ResourceClient(transport, ResponseCache(tmp_path / "cache.sqlite"))
     )
@@ -209,11 +210,11 @@ def test_server_metadata_survives_lookup_cache_and_saved_xml(
         lookup = provider.lookup(source.layout, CancellationToken())
         assert lookup.status == LookupStatus.AVAILABLE
         mode = FetchMode.OFFLINE
-        transport.response = AssertionError("Offline extraction must use cached XML")
+        transport.answer = AssertionError("Offline extraction must use cached XML")
     elif source_kind == "local":
         local_file = tmp_path / "ctdb.xml"
         local_file.write_bytes(RESPONSE_WITH_METADATA)
-        transport.response = AssertionError("Saved XML must bypass the online provider")
+        transport.answer = AssertionError("Saved XML must bypass the online provider")
 
     plan = make_plan(
         source.info,
@@ -225,13 +226,13 @@ def test_server_metadata_survives_lookup_cache_and_saved_xml(
         operation=ExtractionOperation.TEST_COPY,
         ctdb_file=local_file,
     )
-    result = extract(
+    result = run_extraction(
         plan,
         source,
         CancellationToken(),
         lambda _: None,
-        None,
-        mode,
+        provider=None,
+        mode=mode,
         ctdb_provider=provider,
     )
     assert result.phase == JobPhase.COMPLETED

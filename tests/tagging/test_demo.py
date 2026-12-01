@@ -2,9 +2,9 @@
 
 from pathlib import Path
 
-import pytest
+from support.extraction_jobs import run_extraction
+from support.tagging import read_prefix_tags
 
-from openaudiocopy.application.extraction import extract
 from openaudiocopy.application.tagging.job import apply_changes
 from openaudiocopy.application.tagging.prepare import prepare_changes, scan_files
 from openaudiocopy.core.control import CancellationToken
@@ -19,13 +19,9 @@ from openaudiocopy.demo.workspace import open_workspace
 from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
 from openaudiocopy.external.ctdb.provider import CTDBProvider
 from openaudiocopy.external.resources import FetchMode
-from tagging.helpers import read_prefix_tags
 
 
-def test_virtual_album_tags_names_and_compressed_audio(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
+def test_virtual_album_tags_names_and_compressed_audio(tmp_path: Path) -> None:
     workspace = open_workspace(
         tmp_path / "workspace", album_by_key("quick"), Scenario.CLEAN
     )
@@ -44,13 +40,13 @@ def test_virtual_album_tags_names_and_compressed_audio(
         encoding_workers=2,
     )
     token = CancellationToken()
-    extraction = extract(
+    extraction = run_extraction(
         plan,
         drive,
         token,
         lambda _: None,
-        AccurateRipProvider(workspace.resources),
-        FetchMode.OFFLINE,
+        provider=AccurateRipProvider(workspace.resources),
+        mode=FetchMode.OFFLINE,
         ctdb_provider=CTDBProvider(workspace.resources),
     )
     assert extraction.phase == JobPhase.COMPLETED, extraction.failure

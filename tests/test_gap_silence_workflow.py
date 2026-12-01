@@ -5,10 +5,10 @@ from pathlib import Path
 from threading import Event
 
 import pytest
-from core.test_gap_silence import gap_drive
-from hardware.fakes import FakeBackend, full_toc
-from playback.test_playback import player
 from pytestqt.qtbot import QtBot
+from support.drives import gap_drive
+from support.playback import player
+from support.scripted_drive import FakeBackend, full_toc
 
 from openaudiocopy.application.gaps import analyze_drive_gaps
 from openaudiocopy.core.analysis.gaps import GapStatus

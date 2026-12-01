@@ -4,13 +4,12 @@ import random
 from dataclasses import replace
 
 import pytest
+from support.drives import CommandLog
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import (
     DeviceError,
     DeviceErrorCode,
-    ReadBlock,
-    ReadSession,
 )
 from openaudiocopy.core.extraction.secure.reader import DeliveredTail, SecureReader
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
@@ -107,32 +106,6 @@ def frames(first_sector: int, end_sector: int) -> SampleRange:
         SampleFramePosition(first_sector * FRAMES),
         SampleFramePosition(end_sector * FRAMES),
     )
-
-
-class CommandLog:
-    """Record the commands a reader issues to its session."""
-
-    def __init__(self, session: ReadSession) -> None:
-        self._session = session
-        self.commands: list[tuple[int, int]] = []
-
-    @property
-    def layout(self) -> DiscLayout:
-        return self._session.layout
-
-    def read(
-        self,
-        start: SectorAddress,
-        count: SectorCount,
-        cancel: CancellationToken,
-        *,
-        bypass_cache: bool = False,
-        c2: bool = False,
-    ) -> ReadBlock:
-        self.commands.append((start, count))
-        return self._session.read(
-            start, count, cancel, bypass_cache=bypass_cache, c2=c2
-        )
 
 
 def read(

@@ -4,6 +4,7 @@ import ctypes
 from pathlib import Path
 
 import pytest
+from support.native_harness import LinuxHarness
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -15,8 +16,6 @@ from openaudiocopy.devices.hardware.linux.native import (
     SgRequest,
     device_error,
 )
-
-from .native_fakes import LinuxHarness
 
 
 @pytest.mark.parametrize(

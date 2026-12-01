@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.writing import wave_file
 
 from openaudiocopy.application.writing.prepare import prepare_disc
 from openaudiocopy.application.writing.project import open_files
@@ -14,8 +15,6 @@ from openaudiocopy.core.layout.subchannel import decode_position
 from openaudiocopy.core.writing.devices import WriteOptions
 from openaudiocopy.devices.writing.native import NativeWriter, plan_message
 from openaudiocopy.devices.writing.protocol import run_helper
-
-from .test_preparation import wave_file
 
 
 def render(plan: dict[str, object], sectors: list[int]) -> list[bytes]:

@@ -1,7 +1,8 @@
 """Seek/play response sequences exercised through MMC collection and discovery."""
 
 import pytest
-from hardware.position_fakes import position_response
+from support.native_harness import position_response
+from support.subchannel import MethodDisc
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.layout.detection import detect_layout
@@ -9,8 +10,6 @@ from openaudiocopy.core.layout.settings import GapAccuracy, GapMethod, GapSettin
 from openaudiocopy.core.layout.subchannel import QPosition, decode_position
 from openaudiocopy.core.models.units import SectorAddress
 from openaudiocopy.devices.hardware import mmc_position as mmc
-
-from .test_methods import MethodDisc
 
 
 class PollingDisc(MethodDisc):

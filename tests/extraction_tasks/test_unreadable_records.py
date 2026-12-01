@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Never
 
 import pytest
-from outputs.helpers import image_drive
 from PySide6.QtCore import QObject
 from pytestqt.qtbot import QtBot
+from support.outputs import image_drive
 
 from openaudiocopy.application.extraction_tasks.model import (
     TaskStatus,

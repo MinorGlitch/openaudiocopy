@@ -1,10 +1,11 @@
 from dataclasses import replace
 from pathlib import Path
 
-from external.test_accuraterip_provider import Transport, offset_bytes, provider
-from hardware.cache_fakes import CachedBackend
 from PySide6.QtWidgets import QDialogButtonBox, QSpinBox
 from pytestqt.qtbot import QtBot
+from support.accuraterip_service import offset_bytes, provider
+from support.http import ScriptedTransport
+from support.scripted_drive import CachedBackend
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.devices.hardware import HardwareService
@@ -22,7 +23,7 @@ def test_lookup_is_staged_and_saved_by_identity(qtbot: QtBot, tmp_path: Path) ->
     backend = CachedBackend()
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
     assert drive.identity is not None
-    transport = Transport(Response(200, offset_bytes(6, drive.identity.model)))
+    transport = ScriptedTransport(Response(200, offset_bytes(6, drive.identity.model)))
     store = OffsetStore(tmp_path / "offsets")
     dialog = DriveOffsetDialog(drive, store, provider(tmp_path, transport))
     qtbot.addWidget(dialog)
@@ -52,7 +53,7 @@ def test_manual_cancel_preserves_saved_offset(qtbot: QtBot, tmp_path: Path) -> N
     original = DriveOffset(drive.identity, 6, OffsetOrigin.MANUAL)
     store.save(original)
     dialog = DriveOffsetDialog(
-        drive, store, provider(tmp_path, Transport(Response(404, b"")))
+        drive, store, provider(tmp_path, ScriptedTransport(Response(404, b"")))
     )
     qtbot.addWidget(dialog)
     dialog.manual.setValue(12)

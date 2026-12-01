@@ -4,6 +4,7 @@ from dataclasses import replace
 from itertools import pairwise
 
 import pytest
+from support.scripted_drive import DetectionBackend
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
@@ -15,8 +16,6 @@ from openaudiocopy.devices.hardware.detection.model import (
 )
 from openaudiocopy.devices.hardware.detection.run import detect
 from openaudiocopy.devices.hardware.detection.strategy import configure
-
-from .fakes import DetectionBackend
 
 
 @pytest.mark.parametrize("outer_seconds", [0.012, 0.080])

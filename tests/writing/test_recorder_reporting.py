@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.writing import wave_file
 
 from openaudiocopy.application.writing.project import open_files
 from openaudiocopy.application.writing.service import WritingService
@@ -28,8 +29,6 @@ from openaudiocopy.demo.writing import (
 )
 from openaudiocopy.devices.writing.native import uppercase_cd_text
 from openaudiocopy.devices.writing.protocol import run_helper
-
-from .test_preparation import wave_file
 
 
 def recorder(root: Path, condition: str = CONDITIONS[0]) -> VirtualWriter:
@@ -224,6 +223,7 @@ def launch_python(monkeypatch: pytest.MonkeyPatch, helper: Path) -> None:
     monkeypatch.setattr(subprocess, "Popen", launch)
 
 
+@pytest.mark.process
 def test_indeterminate_progress_and_diagnostics_do_not_stop_the_recorder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -269,6 +269,7 @@ def test_indeterminate_progress_and_diagnostics_do_not_stop_the_recorder(
     ]
 
 
+@pytest.mark.process
 def test_helper_failure_carries_its_diagnostics(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

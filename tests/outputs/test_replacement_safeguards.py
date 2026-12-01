@@ -84,6 +84,7 @@ def test_removal_refuses_redirected_working_directory(tmp_path: Path) -> None:
         store.close()
 
 
+@pytest.mark.process
 @pytest.mark.parametrize("operation", ["finish", "discard"])
 def test_removal_resumes_after_process_termination(
     tmp_path: Path, operation: str

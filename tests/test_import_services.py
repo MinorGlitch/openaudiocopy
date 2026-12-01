@@ -87,6 +87,7 @@ def test_native_import_clears_foreign_drive_assignments(tmp_path: Path) -> None:
     assert result.notes
 
 
+@pytest.mark.process
 def test_malformed_sdf_fails_in_child_and_cleans_up(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -101,6 +102,7 @@ def test_malformed_sdf_fails_in_child_and_cleans_up(
     assert source.read_bytes() == bytes(4096)
 
 
+@pytest.mark.process
 def test_cancelling_stops_running_worker_and_removes_staging(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

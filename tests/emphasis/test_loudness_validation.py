@@ -7,7 +7,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from audio_codecs.helpers import encode, pcm
+from support.codecs import encode, pcm
 
 from openaudiocopy.application.loudness.scanning import scan_files
 from openaudiocopy.audiofiles.loudness import scan_file

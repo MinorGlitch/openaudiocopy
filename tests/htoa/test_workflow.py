@@ -3,9 +3,9 @@
 from pathlib import Path
 
 import pytest
-from core.test_selected_extraction import read_wave
+from support.audio import read_wave
+from support.extraction_jobs import run_extraction
 
-from openaudiocopy.application.extraction import extract
 from openaudiocopy.application.hidden_audio import analyze_hidden_audio
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.core.analysis.gaps import GapStatus
@@ -29,7 +29,6 @@ from openaudiocopy.outputs.cue import render_cue
 def test_unknown_first_pregap_can_fall_back_to_position_queries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     workspace = open_workspace(tmp_path, album_by_key("quick"), Scenario.GAP_AUDIO)
 
     def unavailable(*_args: object, **_kwargs: object) -> None:
@@ -47,7 +46,6 @@ def test_unknown_first_pregap_can_fall_back_to_position_queries(
 def test_hidden_audio_reuses_the_measured_subchannel_address_correction(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     workspace = open_workspace(tmp_path, album_by_key("quick"), Scenario.HTOA_NEGATIVE)
     read = DemoConnection.read_subchannel
 
@@ -81,12 +79,10 @@ def test_hidden_audio_reuses_the_measured_subchannel_address_correction(
 )
 def test_first_gap_analysis_and_separate_extraction(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     scenario: Scenario,
     start: int,
     status: GapStatus,
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     workspace = open_workspace(tmp_path / "workspace", album_by_key("quick"), scenario)
     token = CancellationToken()
     layout = discover_drive_layout(workspace.drive, token).layout
@@ -115,13 +111,13 @@ def test_first_gap_analysis_and_separate_extraction(
         output_mode=OutputMode.RANGE,
         selection=gap.extent,
     )
-    job = extract(
+    job = run_extraction(
         plan,
         result.drive,
         token,
         lambda _: None,
-        AccurateRipProvider(workspace.resources),
-        FetchMode.OFFLINE,
+        provider=AccurateRipProvider(workspace.resources),
+        mode=FetchMode.OFFLINE,
     )
     assert job.phase == JobPhase.COMPLETED, job.failure
     assert len(job.outputs) == 1
@@ -135,9 +131,8 @@ def test_first_gap_analysis_and_separate_extraction(
     "mode", [OutputMode.TRACKS, OutputMode.IMAGE, OutputMode.INDICES]
 )
 def test_negative_hidden_audio_preserves_pcm_cue_and_frozen_verification(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: OutputMode
+    tmp_path: Path, mode: OutputMode
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     workspace = open_workspace(
         tmp_path / "workspace", album_by_key("quick"), Scenario.HTOA_NEGATIVE
     )
@@ -158,13 +153,13 @@ def test_negative_hidden_audio_preserves_pcm_cue_and_frozen_verification(
         create_cue=mode != OutputMode.INDICES,
     )
     assert plan.output.files[0].spans[0].source.start == -150 * 588
-    job = extract(
+    job = run_extraction(
         plan,
         drive,
         token,
         lambda _: None,
-        AccurateRipProvider(workspace.resources),
-        FetchMode.OFFLINE,
+        provider=AccurateRipProvider(workspace.resources),
+        mode=FetchMode.OFFLINE,
         ctdb_provider=CTDBProvider(workspace.resources),
     )
     assert job.phase == JobPhase.COMPLETED, job.failure

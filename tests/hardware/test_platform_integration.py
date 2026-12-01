@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.native_harness import LinuxHarness, WindowsHarness
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -16,8 +17,6 @@ from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.service import platform_backend
-
-from .native_fakes import LinuxHarness, WindowsHarness
 
 
 @pytest.mark.parametrize("factory", [LinuxHarness, WindowsHarness])

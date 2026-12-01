@@ -6,7 +6,8 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from fixtures.ctdb.repair.helpers import ORIGINAL
+from support.ctdb_repair import ORIGINAL
+from support.rips import client, flac_file, wave_file
 
 from openaudiocopy.application.rips.model import RipInput
 from openaudiocopy.application.rips.service import RipService
@@ -16,9 +17,6 @@ from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.models.units import SampleRange
 from openaudiocopy.encoding.process import EncoderError
 from openaudiocopy.external.resources import FetchMode
-
-from .helpers import client, wave_file
-from .test_algorithm_review import _flac_file
 
 
 def album_cue(path: Path, audio: Path, pregap: int = 0) -> Path:
@@ -39,7 +37,7 @@ def test_understated_flac_length_cannot_verify_or_start_repair(
     tmp_path: Path, extra_frames: int, operation: str
 ) -> None:
     audio = tmp_path / "image.flac"
-    _flac_file(audio, ORIGINAL + bytes.fromhex("12345678") * extra_frames)
+    flac_file(audio, ORIGINAL + bytes.fromhex("12345678") * extra_frames)
     payload = bytearray(audio.read_bytes())
     packed = int.from_bytes(payload[18:26], "big")
     payload[18:26] = ((packed & ~((1 << 36) - 1)) | (len(ORIGINAL) // 4)).to_bytes(
@@ -69,7 +67,7 @@ def test_multitrack_flac_md5_is_checked_even_with_a_stored_pregap(
     tmp_path: Path,
 ) -> None:
     audio = tmp_path / "image.flac"
-    _flac_file(audio, bytes(8 * 2352) + ORIGINAL)
+    flac_file(audio, bytes(8 * 2352) + ORIGINAL)
     payload = bytearray(audio.read_bytes())
     payload[26] ^= 1  # STREAMINFO MD5; decoded PCM still matches the database.
     audio.write_bytes(payload)
@@ -96,7 +94,7 @@ def test_complete_stream_routes_tracks_without_checksum_or_progress_changes(
     audio = tmp_path / f"image{extension}"
     pcm = bytes.fromhex("aabbccdd") * (8 * 588) + ORIGINAL
     if extension == ".flac":
-        _flac_file(audio, pcm)
+        flac_file(audio, pcm)
     else:
         wave_file(audio, pcm)
     before = audio.read_bytes()
@@ -150,7 +148,7 @@ def test_cancellation_during_pregap_decoding_keeps_the_job_resumable(
     tmp_path: Path,
 ) -> None:
     audio = tmp_path / "image.flac"
-    _flac_file(audio, bytes(30 * 2352) + ORIGINAL)
+    flac_file(audio, bytes(30 * 2352) + ORIGINAL)
     before = audio.read_bytes()
     cue = album_cue(tmp_path / "album.cue", audio, pregap=30)
     token = CancellationToken()

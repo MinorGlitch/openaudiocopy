@@ -6,7 +6,8 @@ from threading import Event
 import pytest
 from PySide6.QtWidgets import QDialog, QFileDialog
 from pytestqt.qtbot import QtBot
-from splitting.test_split import write_audio
+from support.audio import write_audio
+from support.media import poll, window_for
 
 from openaudiocopy.application.comparison import FileComparison
 from openaudiocopy.core.comparison.model import CompareOptions
@@ -15,8 +16,6 @@ from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.ui.workflows import compare_audio
 from openaudiocopy.ui.workflows.compare_audio import CompareAudioDialog
 from openaudiocopy.ui.workflows.engine_extraction import EngineResultsDialog
-
-from .test_ui import poll, window_for
 
 
 def test_removal_does_not_cancel_a_saved_file_comparison(

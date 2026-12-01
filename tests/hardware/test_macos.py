@@ -7,6 +7,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from support.scripted_drive import full_toc, msf
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -24,8 +25,6 @@ from openaudiocopy.devices.hardware.macos.ioctl import (
     device_error,
 )
 from openaudiocopy.devices.hardware.macos.registry import RegistryDrive, parse_registry
-
-from .fakes import full_toc, msf
 
 
 def test_darwin_requests_use_correct_buffers_counts_and_byte_offsets() -> None:

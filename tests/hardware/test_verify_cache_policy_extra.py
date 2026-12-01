@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 import pytest
+from support.scripted_drive import CachedBackend, CachedConnection, FakeConnection
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -13,9 +14,6 @@ from openaudiocopy.devices.hardware.capabilities import (
     CacheRule,
 )
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
-
-from .cache_fakes import CachedBackend, CachedConnection
-from .fakes import FakeConnection
 
 
 @pytest.mark.parametrize("failure", ["short", "read", "cancel"])

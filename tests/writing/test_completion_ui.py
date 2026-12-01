@@ -2,10 +2,11 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from hardware.fakes import FakeBackend
-from playback.test_ui import close, window_for
 from PySide6.QtWidgets import QApplication, QPushButton
 from pytestqt.qtbot import QtBot
+from support.playback_ui import close, window_for
+from support.scripted_drive import FakeBackend
+from support.writing import wave_file
 
 from openaudiocopy.application.writing.project import open_files
 from openaudiocopy.application.writing.service import WritingService
@@ -19,8 +20,6 @@ from openaudiocopy.ui.settings import SettingsDialog
 from openaudiocopy.ui.workflows.recorders import show_recorder_features
 from openaudiocopy.ui.writing.features import RecorderFeaturesWindow
 from openaudiocopy.ui.writing.window import WritingWindow
-
-from .test_preparation import wave_file
 
 
 @pytest.mark.parametrize(

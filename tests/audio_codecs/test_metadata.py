@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from mutagen.mp4 import MP4, MP4FreeForm
 from PIL import Image
+from support.codecs import ALAC, OPUS, decode, encode, pcm, repeated_tags
 
 from openaudiocopy.application.tagging.job import apply_changes
 from openaudiocopy.application.tagging.prepare import prepare_changes, scan_files
@@ -13,37 +14,6 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.encoding import AudioPicture, AudioTags, OutputPreset
 from openaudiocopy.core.tagging.model import FieldEdit, TagEdit
 from openaudiocopy.encoding.id3 import grouped_tags
-
-from .helpers import decode, encode, pcm
-from .test_adapters import ALAC, OPUS
-
-
-def artwork(format: str, role: int, description: str) -> AudioPicture:
-    data = io.BytesIO()
-    Image.new("RGB", (8, 6), (17, 135, 212)).save(data, format=format)
-    return AudioPicture(data.getvalue(), role=role, description=description)
-
-
-def repeated_tags() -> AudioTags:
-    return AudioTags(
-        values=(
-            ("ARTIST", "Artist One"),
-            ("ARTIST", "Artist Two"),
-            ("COMPOSER", "First"),
-            ("COMPOSER", "Second"),
-            ("GENRE", "Rock"),
-            ("GENRE", "Alternative"),
-            ("COMMENT", "Line one\nLine two"),
-            ("COMMENT", "Another comment"),
-            ("TRACKNUMBER", "2"),
-            ("TRACKTOTAL", "12"),
-            ("DISCNUMBER", "1"),
-            ("DISCTOTAL", "3"),
-            ("CUSTOM~FIELD", "Custom"),
-            ("COMPILATION", "1"),
-        ),
-        pictures=(artwork("BMP", 3, "Front"), artwork("PNG", 4, "Back")),
-    )
 
 
 @pytest.mark.parametrize("preset", [ALAC, OPUS], ids=["alac", "opus"])

@@ -8,8 +8,10 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from core.test_test_copy import PCM, drive_for_test
-from hardware.fakes import FakeBackend, FakeConnection
+from support.copy_passes import PCM, drive_for_test
+from support.encoding import decode
+from support.read_policy import RecordedWaitsControl
+from support.scripted_drive import FakeBackend, FakeConnection
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import ReadBlock, ReadSession
@@ -19,6 +21,7 @@ from openaudiocopy.core.jobs.progress import ExtractionProgress
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.jobs.scheduling import ReadingSchedule
 from openaudiocopy.core.models.drive_speed import SpeedSettings
+from openaudiocopy.core.models.encoding import OutputPreset
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.models.read_policy import ReadPolicy
@@ -33,21 +36,6 @@ from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 from openaudiocopy.devices.virtual import FaultKind, MemoryPcm, ReadFault, VirtualDrive
 from openaudiocopy.persistence.records import RecordCodec
-
-
-class ClockToken(ExtractionControl):
-    def __init__(self) -> None:
-        super().__init__()
-        self.now = 0.0
-        self.waits: list[float] = []
-        self.cancel_wait = False
-
-    def wait(self, seconds: float) -> None:
-        self.waits.append(seconds)
-        self.now += seconds
-        if self.cancel_wait:
-            self.cancel()
-        self.check()
 
 
 @pytest.mark.parametrize("mode", list(ReadMode))
@@ -224,7 +212,7 @@ def test_connected_outputs_never_publish_partial_images_or_index_sets(
 
 
 def test_deadline_is_checked_inside_a_device_wait_and_keeps_skip_local() -> None:
-    token = ClockToken()
+    token = RecordedWaitsControl()
     schedule = ReadingSchedule(
         ReadPolicy(duration_multiplier=1), clock=lambda: token.now
     )
@@ -243,7 +231,7 @@ def test_deadline_is_checked_inside_a_device_wait_and_keeps_skip_local() -> None
 
 
 def test_pass_without_a_duration_multiplier_has_no_deadline() -> None:
-    token = ClockToken()
+    token = RecordedWaitsControl()
     schedule = ReadingSchedule(
         ReadPolicy(cooling_interval_seconds=1, cooling_duration_seconds=3),
         clock=lambda: token.now,
@@ -256,7 +244,7 @@ def test_pass_without_a_duration_multiplier_has_no_deadline() -> None:
 
 
 def test_pass_limit_counts_reading_time_against_the_duration_multiplier() -> None:
-    token = ClockToken()
+    token = RecordedWaitsControl()
     schedule = ReadingSchedule(
         ReadPolicy(duration_multiplier=200), clock=lambda: token.now
     )
@@ -271,7 +259,7 @@ def test_pass_limit_counts_reading_time_against_the_duration_multiplier() -> Non
 
 
 def test_cooling_counts_read_time_across_passes_and_excludes_its_own_rest() -> None:
-    token = ClockToken()
+    token = RecordedWaitsControl()
     messages = []
     schedule = ReadingSchedule(
         ReadPolicy(
@@ -299,7 +287,7 @@ def test_cooling_counts_read_time_across_passes_and_excludes_its_own_rest() -> N
 
 
 def test_cooling_is_cancellable_and_does_not_issue_another_read() -> None:
-    token = ClockToken()
+    token = RecordedWaitsControl()
     schedule = ReadingSchedule(
         ReadPolicy(cooling_interval_seconds=1, cooling_duration_seconds=60),
         clock=lambda: token.now,
@@ -321,7 +309,7 @@ def test_virtual_extraction_cools_between_commands_without_changing_audio(
         MemoryPcm(PCM),
         read_latency=0.02,
     )
-    token = ClockToken()
+    token = RecordedWaitsControl()
     plan = make_plan(
         drive.info,
         drive.layout,
@@ -362,7 +350,7 @@ def test_timed_virtual_extraction_skips_only_expired_track(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     drive = drive_for_test()
-    token = ClockToken()
+    token = RecordedWaitsControl()
     original = drive.open
 
     class TimedSession:
@@ -436,3 +424,83 @@ def test_typed_policy_roundtrips_in_saved_extraction_records(tmp_path: Path) -> 
 def test_policy_rejects_invalid_limits(values: dict[str, object]) -> None:
     with pytest.raises(ValueError):
         cast(Callable[..., ReadPolicy], ReadPolicy)(**values)
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+@pytest.mark.parametrize(
+    "operation", [ExtractionOperation.COPY, ExtractionOperation.TEST_COPY]
+)
+def test_error_after_first_image_track_discards_whole_file(
+    tmp_path: Path, compressed: bool, operation: ExtractionOperation
+) -> None:
+    drive = drive_for_test(faults=(ReadFault(5, FaultKind.READ_ERROR),))
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [1, 2],
+        {},
+        tmp_path,
+        ExtractionSettings(
+            read_sectors=SectorCount(1),
+            use_accuraterip=False,
+            policy=ReadPolicy(skip_errors=True),
+        ),
+        operation=operation,
+        output_mode=OutputMode.IMAGE,
+        encodings=(OutputPreset(),) if compressed else (),
+    )
+    events = []
+
+    result = ExtractionJob(
+        plan, drive, ExtractionControl(), ExtractionProgress(plan, events.append)
+    ).run()
+
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    first_pass = operation.passes[0]
+    first = result.tracks[0].pass_result(first_pass)
+    second = result.tracks[1].pass_result(first_pass)
+    assert first is not None and first.status == PassStatus.COMPLETE
+    assert second is not None and second.status == PassStatus.SKIPPED
+    assert all(track.status == TrackStatus.SKIPPED for track in result.tracks)
+    if operation == ExtractionOperation.TEST_COPY:
+        for track in result.tracks:
+            copied = track.pass_result(ReadPass.COPY)
+            assert copied is not None and copied.status == PassStatus.SKIPPED
+    assert not result.outputs and not result.cue_sheets
+    assert not result.retained_audio
+    assert not list(tmp_path.rglob("*.pcm"))
+    assert [event.work_done for event in events] == sorted(
+        event.work_done for event in events
+    )
+    assert events[-1].work_done == events[-1].work_total
+
+
+def test_skipped_compressed_track_does_not_block_later_independent_output(
+    tmp_path: Path,
+) -> None:
+    drive = drive_for_test(faults=(ReadFault(1, FaultKind.READ_ERROR),))
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [1, 2],
+        {},
+        tmp_path,
+        ExtractionSettings(
+            use_accuraterip=False,
+            policy=ReadPolicy(skip_errors=True),
+        ),
+        encodings=(OutputPreset(),),
+        create_cue=True,
+    )
+
+    result = ExtractionJob(plan, drive, ExtractionControl()).run()
+
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert result.tracks[0].status == TrackStatus.SKIPPED
+    assert result.tracks[1].status == TrackStatus.WRITTEN
+    assert len(result.outputs) == 1
+    assert (
+        decode(result.outputs[0].path) == PCM[plan.tracks[1].audio.output.start * 4 :]
+    )
+    assert not result.cue_sheets and not result.retained_audio
+    assert not list(tmp_path.rglob("*.pcm"))

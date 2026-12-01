@@ -59,7 +59,6 @@ def test_known_virtual_read_features_reach_secure_extraction(
     operation: ExtractionOperation,
     saved_unknown: bool,
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
 
     def network_forbidden(*_args: object, **_kwargs: object) -> None:
         pytest.fail("The virtual workspace attempted a live request")

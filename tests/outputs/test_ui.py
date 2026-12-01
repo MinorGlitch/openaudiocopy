@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
+from support.outputs import image_drive
 
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.models.audio import GapPolicy
@@ -15,8 +16,6 @@ from openaudiocopy.outputs.cue import render_cue
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.main_window import MainWindow
 from openaudiocopy.ui.workflows.engine_extraction import EngineExtractionDialog
-
-from .helpers import image_drive
 
 
 def _window(qtbot: QtBot, tmp_path: Path) -> MainWindow:

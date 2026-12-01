@@ -3,9 +3,9 @@
 from pathlib import Path
 
 import pytest
-from core.test_selected_extraction import read_wave
+from support.audio import read_wave
+from support.extraction_jobs import run_extraction
 
-from openaudiocopy.application.extraction import extract
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -46,13 +46,13 @@ def test_quick_album_selection_retains_actual_track_verification(
         if mode == OutputMode.RANGE
         else None,
     )
-    result = extract(
+    result = run_extraction(
         plan,
         drive,
         token,
         lambda _: None,
-        AccurateRipProvider(workspace.resources),
-        FetchMode.OFFLINE,
+        provider=AccurateRipProvider(workspace.resources),
+        mode=FetchMode.OFFLINE,
         ctdb_provider=CTDBProvider(workspace.resources),
     )
     assert result.phase == JobPhase.COMPLETED, result.failure
@@ -95,13 +95,13 @@ def test_hidden_audio_range_works_in_each_virtual_album(
         output_mode=OutputMode.RANGE,
         selection=SampleRange(SampleFramePosition(0), SampleFramePosition(300 * 588)),
     )
-    result = extract(
+    result = run_extraction(
         plan,
         drive,
         token,
         lambda _: None,
-        AccurateRipProvider(workspace.resources),
-        FetchMode.OFFLINE,
+        provider=AccurateRipProvider(workspace.resources),
+        mode=FetchMode.OFFLINE,
         ctdb_provider=CTDBProvider(workspace.resources),
     )
     assert result.phase == JobPhase.COMPLETED

@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.writing import wave_file, writer
 
 from openaudiocopy.application.writing.project import open_files
 from openaudiocopy.application.writing.service import WritingService
@@ -13,9 +14,6 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.writing.devices import WriteOptions, WriteProgress, WriteStage
 from openaudiocopy.demo.writing import VirtualWriter
 from openaudiocopy.ui.writing.results import write_message
-
-from .test_import_ui import writer
-from .test_preparation import wave_file
 
 
 @pytest.mark.parametrize("displacement", [-47, 47])

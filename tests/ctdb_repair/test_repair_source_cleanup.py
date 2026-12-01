@@ -12,7 +12,7 @@ from openaudiocopy.core.repair.model import RepairAudio
 def test_repair_cleanup_warning_keeps_source_owned_by_results_window(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from test_ctdb_repair_integration import setup_repair
+    from support.ctdb_repair import setup_repair
 
     import openaudiocopy.application.repair_apply as repair_apply
     from openaudiocopy.ui.workflows.engine_extraction import EngineResultsDialog

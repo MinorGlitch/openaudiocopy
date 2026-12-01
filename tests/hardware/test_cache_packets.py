@@ -3,6 +3,9 @@
 from dataclasses import replace
 
 import pytest
+from support.cache import PacketLimitedBackend
+from support.detection import BufferedBackend
+from support.scripted_drive import cache_planner
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import (
@@ -34,53 +37,7 @@ from openaudiocopy.devices.hardware.detection.strategy import (
     MIN_EVICTION_SECTORS,
     configure,
 )
-from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 from openaudiocopy.devices.hardware.session import HardwareSession
-
-from .cache_fakes import CachedBackend, CachedConnection, cache_planner
-from .detection.test_direction_review import BufferedBackend
-
-
-class PacketLimitedBackend(CachedBackend):
-    def __init__(self, maximum: int) -> None:
-        super().__init__(capacity=8, read_ahead=2)
-        self.info = replace(self.info, max_read_sectors=SectorCount(64))
-        self.maximum = maximum
-
-    def sector(self, position: int) -> bytes:
-        # FIFO hits leave insertion order unchanged.
-        if position in self.cache:
-            return self.cache[position]
-        return super().sector(position)
-
-    def connect(self, identifier: str, cancel: CancellationToken) -> PacketConnection:
-        assert identifier == self.info.identifier
-        cancel.check()
-        connection = PacketConnection(self)
-        self.connections.append(connection)
-        return connection
-
-
-class PacketConnection(CachedConnection):
-    def __init__(self, backend: PacketLimitedBackend) -> None:
-        super().__init__(backend)
-        self.limited = backend
-
-    def read_audio(
-        self,
-        start: SectorAddress,
-        count: SectorCount,
-        cancel: CancellationToken,
-        *,
-        bypass_cache: bool,
-        c2: bool,
-    ) -> AudioTransfer:
-        if count > self.limited.maximum:
-            self.limited.log.append((start, count))
-            raise DeviceError(DeviceErrorCode.READ_FAILED, "Native packet is too large")
-        return super().read_audio(
-            start, count, cancel, bypass_cache=bypass_cache, c2=c2
-        )
 
 
 def read_damaged_sectors(

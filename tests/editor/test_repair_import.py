@@ -1,68 +1,24 @@
 """Repair requests stay scoped to their source and survive accepted conversion."""
 
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from pathlib import Path
 from threading import Event
 
 import numpy as np
 import pytest
-from playback.test_playback import player, region
-from PySide6.QtWidgets import QFileDialog, QMessageBox
+from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
+from support.editor import repair_editor, repair_file, write_audio
+from support.playback import region
 
 from openaudiocopy.application.editor.document import AudioDocument
 from openaudiocopy.application.editor.opening import ConversionOffer
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.editor.effects import GlitchRepair
 from openaudiocopy.core.models.pcm import PcmFormat
 from openaudiocopy.core.models.units import SampleRange
 from openaudiocopy.ui.editor import opening
-from openaudiocopy.ui.editor.window import EditorWindow
 
-from .test_import_conversion import write_audio
-
-
-def repair_file(
-    tmp_path: Path, suffix: str, *, frames: int = 1200, rate: int = 44100
-) -> Path:
-    samples = np.column_stack((100 + np.arange(frames), -200 - np.arange(frames)))
-    samples[50, 0] = 32767
-    if frames > 700:
-        samples[587, 0] = 32767
-        samples[700, 1] = -32768
-    return write_audio(
-        tmp_path / ("source" + suffix), PcmFormat(rate, 2, 24), samples / 32768
-    )
-
-
-@contextmanager
-def repair_editor(
-    qtbot: QtBot, path: Path, selection: SampleRange
-) -> Iterator[EditorWindow]:
-    with player(qtbot) as (service, _outputs):
-        editor = EditorWindow(
-            path,
-            service,
-            source_copy=True,
-            selection=selection,
-            initial_effect=GlitchRepair(1024),
-            initial_effect_name="Glitch Removal",
-        )
-        qtbot.addWidget(editor)
-        editor.show()
-        try:
-            yield editor
-        finally:
-            editor.reject()
-            qtbot.waitUntil(lambda: editor._dismissed, timeout=10000)
-
-
-@pytest.fixture(autouse=True)
-def discard_on_close(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Discard
-    )
+pytestmark = pytest.mark.usefixtures("discard_on_close")
 
 
 @pytest.mark.parametrize("suffix", [".wav", ".flac"])

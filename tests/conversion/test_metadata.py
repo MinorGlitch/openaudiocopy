@@ -3,8 +3,8 @@
 from pathlib import Path
 
 import pytest
-from encoding.helpers import PNG, pcm
-from splitting.test_split import read_audio, write_audio
+from support.audio import read_audio, write_audio
+from support.encoding import PNG, pcm
 
 from openaudiocopy.application.conversion.job import run_conversion
 from openaudiocopy.application.conversion.model import WAVE_OUTPUT, ConversionOptions

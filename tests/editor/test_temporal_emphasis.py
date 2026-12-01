@@ -2,6 +2,7 @@ import math
 from dataclasses import replace
 
 import pytest
+from support.editor import MemoryAudio, region
 
 from openaudiocopy.application.editor.document import AudioDocument
 from openaudiocopy.application.editor.storage import PcmStorage
@@ -20,8 +21,6 @@ from openaudiocopy.core.editor.emphasis import effect_emphasis
 from openaudiocopy.core.models.emphasis import Emphasis, EmphasisRegion
 from openaudiocopy.core.models.encoding import AudioTags
 from openaudiocopy.core.playback.emphasis import stream_audible
-
-from .effect_helpers import MemoryAudio, region
 
 
 @pytest.mark.parametrize(

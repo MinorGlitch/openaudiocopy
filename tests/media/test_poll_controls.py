@@ -6,6 +6,7 @@ from threading import Event
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.media import window_for
 
 from openaudiocopy.application.media import MediaUpdate
 from openaudiocopy.core.control import CancellationToken
@@ -13,8 +14,6 @@ from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.hardware.interfaces import DeviceListing
 from openaudiocopy.devices.hardware.service import HardwareService
 from openaudiocopy.ui import media_controller
-
-from .test_ui import window_for
 
 
 @pytest.mark.parametrize("operation", ["discover", "poll"])

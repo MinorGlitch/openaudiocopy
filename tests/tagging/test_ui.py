@@ -7,6 +7,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 from pytestqt.qtbot import QtBot
+from support.tagging import read_prefix_tags
 
 from openaudiocopy.application.tagging.model import TagPlan, TagResult
 from openaudiocopy.application.tagging.prepare import Progress
@@ -18,7 +19,6 @@ from openaudiocopy.ui.tagging import window
 from openaudiocopy.ui.tagging.artwork import ArtworkDialog
 from openaudiocopy.ui.tagging.window import TagFilesDialog
 from openaudiocopy.ui.workflows import tag_files
-from tagging.helpers import read_prefix_tags
 
 
 @pytest.fixture
@@ -403,7 +403,7 @@ def test_value_editor_adds_and_removes_values_without_splitting_lines(
 def test_combined_artwork_limit_keeps_dialog_open_and_editable(
     dialog: TagFilesDialog, qtbot: QtBot
 ) -> None:
-    from encoding.helpers import PNG
+    from support.encoding import PNG
 
     data = PNG + bytes(17 * 1024 * 1024 - len(PNG))
     first = AudioPicture(data, description="First")
@@ -435,8 +435,8 @@ def test_artwork_add_reports_combined_limit_before_adding_image(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from encoding.helpers import PNG
     from PySide6.QtWidgets import QFileDialog
+    from support.encoding import PNG
 
     data = PNG + bytes(17 * 1024 * 1024 - len(PNG))
     path = tmp_path / "large.png"

@@ -4,12 +4,11 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from support.encoding import pcm_input, request
 
 from openaudiocopy.encoding.model import EncodingSnapshot, EncodingStatus
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.encoding.store import _RECORD_FORMAT, JobStore
-
-from .helpers import pcm_input, request
 
 # SQLite's user version of a catalog nothing has stamped, and one stamped by a
 # version whose record classes differ.

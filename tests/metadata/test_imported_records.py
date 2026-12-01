@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 from PIL import Image
 from pytestqt.qtbot import QtBot
+from support.metadata_ui import window_for
+from support.musicbrainz import png
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.library.model import Artwork
@@ -15,9 +17,6 @@ from openaudiocopy.metadata.artwork import inspect_artwork
 from openaudiocopy.ui.metadata_records import record_from_disc
 from openaudiocopy.ui.workflows.cd_information import CDInformationDialog
 from openaudiocopy.ui.workflows.metadata import MetadataDialog
-
-from .helpers import png
-from .test_ui import window_for
 
 
 @pytest.mark.parametrize("editing", ["untouched", "view_only", "deliberate_defaults"])

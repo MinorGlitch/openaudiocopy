@@ -2,7 +2,8 @@ from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
-from splitting.test_split import write_audio
+from support.audio import write_audio
+from support.loudness import tone
 
 from openaudiocopy.application.conversion.job import run_conversion
 from openaudiocopy.application.conversion.model import ConversionOptions
@@ -27,13 +28,8 @@ from openaudiocopy.preferences.cfg import decode_profile, encode_profile
 from openaudiocopy.preferences.model import Profile
 from openaudiocopy.ui.workflows.loudness import LoudnessDialog
 
-from .test_scanner import tone
 
-
-def test_virtual_extraction_uses_album_scanning_offline(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
+def test_virtual_extraction_uses_album_scanning_offline(tmp_path: Path) -> None:
     workspace = open_workspace(tmp_path / "virtual", ALBUMS[1], Scenario.CLEAN)
     discovered = discover_drive_layout(workspace.drive, CancellationToken())
     drive = workspace.drive.with_layout(discovered.layout)

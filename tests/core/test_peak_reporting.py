@@ -4,8 +4,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from core.test_selected_extraction import indexed_drive
-from extraction_jobs import start_job
+from support.extraction_jobs import run_extraction
+from support.indexed_disc import indexed_drive
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobResult
@@ -40,7 +40,7 @@ def extract_indices(tmp_path: Path, correction: int) -> JobResult:
         output_mode=OutputMode.INDICES,
         operation=ExtractionOperation.TEST_COPY,
     )
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     return result
 

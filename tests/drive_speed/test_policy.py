@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 import pytest
+from support.drive_speed import clean, damaged, reread
 
 from openaudiocopy.core.extraction.speed_policy import (
     CEILING_FAILURES,
@@ -18,8 +19,6 @@ from openaudiocopy.core.models.drive_speed import (
 )
 from openaudiocopy.core.models.recovery import ReadObservation
 from openaudiocopy.core.models.units import FRAMES_PER_SECTOR
-
-from .helpers import clean, damaged, reread
 
 # Halving from 4224 selects 1408, then 704, then 176.
 RATES = (176, 704, 1408, 2816, 3520, 4224)

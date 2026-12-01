@@ -3,13 +3,12 @@
 from dataclasses import replace
 
 import pytest
+from support.subchannel import example, track
 
 from openaudiocopy.core.layout.requirements import unresolved_audio_layout
 from openaudiocopy.core.models.audio import GapPolicy
 from openaudiocopy.core.models.disc import DiscLayout, DiscSession
 from openaudiocopy.core.models.units import SectorAddress
-
-from .fakes import example, track
 
 
 def test_ordinary_gap_ownership_does_not_require_higher_indices() -> None:

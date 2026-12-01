@@ -3,10 +3,10 @@
 from pathlib import Path
 
 import pytest
-from core.test_normalization import NORMALIZE, reference_normalize
-from core.test_selected_extraction import read_wave
+from support.audio import read_wave
+from support.extraction_jobs import run_extraction
+from support.oracles.processing import NORMALIZE, reference_normalize
 
-from openaudiocopy.application.extraction import extract
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -25,9 +25,8 @@ from openaudiocopy.external.resources import FetchMode
 
 @pytest.mark.parametrize("key", ["quick", "extra", "horizons"])
 def test_virtual_normalization_keeps_frozen_source_verification(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str
+    tmp_path: Path, key: str
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     album = album_by_key(key)
     workspace = open_workspace(tmp_path / "workspace", album, Scenario.CLEAN)
     token = CancellationToken()
@@ -51,13 +50,13 @@ def test_virtual_normalization_keeps_frozen_source_verification(
         output_mode=OutputMode.TRACKS if full else OutputMode.CATALOG,
         catalog=None if full else CatalogSettings(60, 1, 0, 0),
     )
-    result = extract(
+    result = run_extraction(
         plan,
         drive,
         token,
         lambda _: None,
-        AccurateRipProvider(workspace.resources),
-        FetchMode.OFFLINE,
+        provider=AccurateRipProvider(workspace.resources),
+        mode=FetchMode.OFFLINE,
         ctdb_provider=CTDBProvider(workspace.resources),
     )
     assert result.phase == JobPhase.COMPLETED, result.failure

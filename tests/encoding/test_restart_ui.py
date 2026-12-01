@@ -3,14 +3,13 @@
 from pathlib import Path
 
 from pytestqt.qtbot import QtBot
+from support.encoding import decode, pcm, pcm_input, request
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.encoding.model import EncodingStatus
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.main_window import MainWindow
 from openaudiocopy.ui.workflows.compression_queue import CompressionQueueDialog
-
-from .helpers import decode, pcm, pcm_input, request
 
 
 def test_real_and_virtual_queues_restore_separately(

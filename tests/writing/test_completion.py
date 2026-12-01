@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from support.writing import wave_file
 
 from openaudiocopy.application.writing.project import open_files
 from openaudiocopy.application.writing.service import WriteResult, WritingService
@@ -14,8 +15,6 @@ from openaudiocopy.core.writing.devices import (
     WriteStage,
 )
 from openaudiocopy.demo.writing import CONDITIONS, VirtualWriter
-
-from .test_preparation import wave_file
 
 
 @pytest.mark.parametrize("action", tuple(WriteCompletionAction))

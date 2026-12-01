@@ -7,6 +7,7 @@ from threading import Event
 import pytest
 from PySide6.QtWidgets import QWidget
 from pytestqt.qtbot import QtBot
+from support.writing import wave_file, writer
 
 from openaudiocopy.application.writing.project import open_files
 from openaudiocopy.core.control import CancellationToken
@@ -22,9 +23,6 @@ from openaudiocopy.core.writing.devices import (
 from openaudiocopy.demo.writing import VirtualWriter
 from openaudiocopy.ui.writing.dialogs import WriteProgressDialog
 from openaudiocopy.ui.writing.window import WritingWindow
-
-from .test_import_ui import writer
-from .test_preparation import wave_file
 
 
 @pytest.fixture

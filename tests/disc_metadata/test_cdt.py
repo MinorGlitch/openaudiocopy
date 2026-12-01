@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 import pytest
+from support.cdtext import cdtext_block, cdtext_crc, cdtext_response
 
 from openaudiocopy.core.disc_metadata import (
     DiscTextBlock,
@@ -12,8 +13,6 @@ from openaudiocopy.core.disc_metadata import (
     parse_cdt,
 )
 from openaudiocopy.core.disc_metadata.text_codes import language_name
-
-from .test_cdtext import _block, _crc, _response
 
 FROZEN = bytes.fromhex(
     "80000000416c62756d004f6e65005477f670"
@@ -54,7 +53,7 @@ def test_encoder_matches_independently_frozen_packs() -> None:
     data = encode_cdt((BLOCK,), (1, 2))
     assert data == FROZEN
     for offset in range(0, len(data), 18):
-        assert _crc(data[offset : offset + 16]) == data[offset + 16 : offset + 18]
+        assert cdtext_crc(data[offset : offset + 16]) == data[offset + 16 : offset + 18]
 
 
 def test_ms_jis_matches_compiled_libburn_reference() -> None:
@@ -78,13 +77,13 @@ def test_supported_file_envelopes(wrapper: str) -> None:
     if wrapper == "sony":
         data += b"\0"
     elif wrapper == "mmc":
-        data = _response(data)
+        data = cdtext_response(data)
     assert parse_cdt(data, (1, 2)).blocks == (BLOCK,)
 
 
 @pytest.mark.parametrize(
     "data",
-    [b"", FROZEN[:-1], FROZEN + b"x", _response(FROZEN) + bytes(18)],
+    [b"", FROZEN[:-1], FROZEN + b"x", cdtext_response(FROZEN) + bytes(18)],
 )
 def test_file_framing_is_exact(data: bytes) -> None:
     with pytest.raises(ValueError):
@@ -132,15 +131,15 @@ def test_ms_jis_single_byte_and_double_byte_characters_share_a_stream(
         (0x80, 1, 0x80 | min(offset // 2, 15), raw[offset : offset + 12])
         for offset in range(0, len(raw), 12)
     )
-    response = _response(_block(specs, code=0x80, language=0x69))
+    response = cdtext_response(cdtext_block(specs, code=0x80, language=0x69))
     result = parse_cd_text(response, (1, 2))
     assert result.issues == ()
     assert result.blocks[0].fields == (TextField(1, "TITLE", value),)
 
 
 def test_ms_jis_double_terminator_can_straddle_a_pack() -> None:
-    response = _response(
-        _block(
+    response = cdtext_response(
+        cdtext_block(
             (
                 (0x80, 0, 0x80, b"ABCDEFGHIJK\0"),
                 (0x80, 0, 0x86, b"\0\x93\xfa\x96\x7b\0\0AB\0\0"),
@@ -178,7 +177,7 @@ def test_standard_language_names_do_not_choose_character_encoding() -> None:
     assert language_name(0x65) == "Korean"
     assert language_name(0x75) == "Chinese"
     assert language_name(0x42) == "Language 0x42"
-    unsupported = _block(((0x80, 0, 0, b"Album\0"),), code=0x82, language=0x75)
+    unsupported = cdtext_block(((0x80, 0, 0, b"Album\0"),), code=0x82, language=0x75)
     with pytest.raises(ValueError, match="unsupported character encoding"):
         parse_cdt(unsupported, (1, 2))
 

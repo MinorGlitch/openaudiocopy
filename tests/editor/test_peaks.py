@@ -1,9 +1,8 @@
 import pytest
+from support.editor import MemoryAudio, region
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.editor.peaks import scan_peak
-
-from .effect_helpers import MemoryAudio, region
 
 
 @pytest.mark.parametrize("chunk", [1, 17, 588, 16384, 65536])

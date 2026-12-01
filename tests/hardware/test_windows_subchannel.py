@@ -3,14 +3,13 @@
 import mmap
 
 import pytest
+from support.native_harness import WindowsHarness
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware.windows.abi import RAW_READ, RawReadInfo
 from openaudiocopy.devices.hardware.windows.errors import device_error
-
-from .native_fakes import WindowsHarness
 
 
 def raw_symbols(sector: int) -> bytes:

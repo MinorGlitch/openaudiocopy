@@ -3,24 +3,18 @@
 from pathlib import Path
 
 import pytest
-from playback.test_playback import region
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QMessageBox
 from pytestqt.qtbot import QtBot
+from support.editor import repair_editor, repair_file
+from support.playback import region
 
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.editor import opening
 from openaudiocopy.ui.editor.window import EditorWindow
 from openaudiocopy.ui.main_window import MainWindow
 
-from .test_repair_import import repair_editor, repair_file
-
-
-@pytest.fixture(autouse=True)
-def discard_on_close(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Discard
-    )
+pytestmark = pytest.mark.usefixtures("discard_on_close")
 
 
 def visible_confirmation(editor: EditorWindow) -> QMessageBox | None:

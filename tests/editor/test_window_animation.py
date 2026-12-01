@@ -5,11 +5,10 @@ from PySide6.QtCore import QEvent, QPoint
 from PySide6.QtGui import QPaintEvent
 from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
+from support.editor import data
 
 from openaudiocopy.ui.editor.canvas import AudioCanvas
 from openaudiocopy.ui.widgets.window_animation import WindowAnimation
-
-from .test_canvas import data
 
 
 class RecordedCanvas(AudioCanvas):

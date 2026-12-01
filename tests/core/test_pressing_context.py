@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from core.test_accuraterip_extraction import RESPONSE, TOTAL, disc, pcm
+from support.accuraterip import RESPONSE, TOTAL, disc, pcm
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import (

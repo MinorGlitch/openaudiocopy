@@ -1,8 +1,9 @@
 from pathlib import Path
 
-from fixtures.ctdb.repair.helpers import ORIGINAL, damage
 from PySide6.QtCore import QThread
 from pytestqt.qtbot import QtBot
+from support.ctdb_repair import ORIGINAL, damage
+from support.rips import client, image, read
 
 from openaudiocopy.application.rips.model import Progress, RipCheck, RipInput
 from openaudiocopy.application.rips.service import RipService
@@ -10,8 +11,6 @@ from openaudiocopy.application.rips.store import RipStore
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.ui.workflows.verify_rips import TrackSetDialog, VerifyRipsDialog
-
-from .helpers import client, image, read
 
 
 def test_ui_checks_reviews_then_repairs_off_the_ui_thread(

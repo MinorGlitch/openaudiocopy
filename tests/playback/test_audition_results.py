@@ -4,11 +4,13 @@ import wave
 from pathlib import Path
 
 import pytest
-from core.test_selected_extraction import interval
-from core.test_suspicious_extraction import UnreadableSectorsDrive
-from extraction_jobs import start_job
 from PySide6.QtWidgets import QMessageBox
 from pytestqt.qtbot import QtBot
+from support.drives import UnreadableSectorsDrive
+from support.extraction_jobs import run_extraction
+from support.indexed_disc import interval
+from support.playback import region
+from support.playback_ui import close, window_for
 
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.core.control import CancellationToken
@@ -31,9 +33,6 @@ from openaudiocopy.devices.virtual import FaultKind, ReadFault, demonstration_dr
 from openaudiocopy.playback.audition import saved_auditions
 from openaudiocopy.ui.workflows.audition import AuditionDialog
 from openaudiocopy.ui.workflows.engine_extraction import EngineResultsDialog
-
-from .test_playback import region
-from .test_ui import close, window_for
 
 
 @pytest.mark.parametrize("mode", tuple(OutputMode))
@@ -65,7 +64,7 @@ def test_reread_regions_from_a_completed_copy_are_playable(
         if mode == OutputMode.RANGE
         else None,
     )
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
     assert result.failure is None
     assert result.tracks[0].recovery.status == RecoveryStatus.RECOVERED
     # A secure block holds at most twenty sectors.
@@ -104,7 +103,7 @@ def test_actual_checksum_mismatch_offers_track_without_invented_positions(
         if test_copy
         else Path(__file__).parents[1] / "fixtures/accuraterip/virtual-disc.bin",
     )
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
     assert result.failure is None
     if test_copy:
         assert result.tracks[0].comparison == PassComparison.MISMATCH
@@ -135,7 +134,7 @@ def test_unreadable_block_is_published_and_offered_as_suspicious(
             use_accuraterip=False,
         ),
     )
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
 
     assert result.failure is None
     assert result.tracks[0].recovery.suspicious_ranges == (interval(0, 20),)

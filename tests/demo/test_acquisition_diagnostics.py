@@ -15,11 +15,9 @@ from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
 @pytest.mark.parametrize("c2", [False, True])
 def test_validated_audio_distinguishes_c2_absence_from_measured_errors(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     c2: bool,
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     caplog.set_level(logging.DEBUG, logger="openaudiocopy.devices.hardware.acquisition")
     workspace = open_workspace(tmp_path, album_by_key("quick"), Scenario.RECOVERABLE)
     drive = workspace.drive.with_cache_rule(

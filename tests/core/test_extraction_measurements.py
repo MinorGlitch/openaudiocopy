@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from core.test_selected_extraction import indexed_drive, interval
-from small_disc import AVAILABLE, LOW, PCM, drive
+from support.indexed_disc import indexed_drive, interval
+from support.small_disc import AVAILABLE, LOW, PCM, drive
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.extraction.processing import ProcessingSink

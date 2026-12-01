@@ -3,11 +3,12 @@
 from dataclasses import replace
 
 import pytest
+from support.cache import large_layout
+from support.scripted_drive import CachedBackend, cache_planner
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import CachePreparationError, DeviceErrorCode
 from openaudiocopy.core.extraction.secure.reader import SecureReader
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.recovery import (
     RecoveryQuality,
     RecoveryStatus,
@@ -22,8 +23,6 @@ from openaudiocopy.core.models.units import (
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.cache import CachePlanner, SectorRead
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
-
-from .cache_fakes import CachedBackend, cache_planner
 
 
 def secure_read(backend: CachedBackend) -> tuple[bytes, SecureReader]:
@@ -131,14 +130,6 @@ def test_cache_exception_preserves_last_failed_command_and_cause() -> None:
     assert error.__cause__ is not None
     assert "Cache clearing" in str(error)
     assert backend.physical_reads[20] == 0
-
-
-def large_layout() -> DiscLayout:
-    return DiscLayout(
-        "large",
-        (DiscTrack(1, SectorAddress(0), SectorAddress(300_000)),),
-        SectorAddress(300_000),
-    )
 
 
 @pytest.mark.parametrize("packet_limit", [1, 2, 4, 8, 16, 32])

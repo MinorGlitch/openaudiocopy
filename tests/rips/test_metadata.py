@@ -1,8 +1,9 @@
 import struct
 from pathlib import Path
 
-from encoding.helpers import PNG
-from fixtures.ctdb.repair.helpers import ORIGINAL, damage
+from support.ctdb_repair import ORIGINAL, damage
+from support.encoding import PNG
+from support.rips import client, image, read
 
 from openaudiocopy.application.rips.model import RipInput
 from openaudiocopy.application.rips.service import RipService
@@ -15,8 +16,6 @@ from openaudiocopy.core.tagging.model import FieldEdit, TagEdit
 from openaudiocopy.encoding.flac import encode_flac, resolve_encoder
 from openaudiocopy.encoding.input import prepare_metadata
 from openaudiocopy.external.resources import FetchMode
-
-from .helpers import client, image, read
 
 
 def test_flac_repair_preserves_native_metadata_and_removes_stale_gain(

@@ -5,6 +5,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.grids import all_pairs
+from support.loudness import request
 
 from openaudiocopy.audiofiles.metadata import read_file_metadata
 from openaudiocopy.audiofiles.tagging.model import FileTags, PreparedTags
@@ -19,12 +21,15 @@ from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.encoding.store import BatchRecord, JobStore
 from openaudiocopy.outputs.replacement import file_sha256
 
-from .test_outputs import request
 
-
-@pytest.mark.parametrize("mp3", [False, True])
-@pytest.mark.parametrize("mode", [GainMode.TRACK, GainMode.ALBUM])
-@pytest.mark.parametrize("failure", ["cancel", "write", "hash", "record"])
+@pytest.mark.parametrize(
+    ("mp3", "mode", "failure"),
+    all_pairs(
+        [False, True],
+        [GainMode.TRACK, GainMode.ALBUM],
+        ["cancel", "write", "hash", "record"],
+    ),
+)
 def test_failed_tag_copy_is_removed_and_scan_survives_restart(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

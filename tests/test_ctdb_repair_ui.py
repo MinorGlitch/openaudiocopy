@@ -2,10 +2,9 @@
 
 from pathlib import Path
 
-from external.test_accuraterip_provider import Transport
-from fixtures.ctdb.repair.helpers import RECOVERY
 from pytestqt.qtbot import QtBot
-from test_ctdb_repair_integration import setup_repair
+from support.ctdb_repair import RECOVERY, setup_repair
+from support.http import ScriptedTransport
 
 from openaudiocopy.external.cache import ResponseCache
 from openaudiocopy.external.ctdb.provider import CTDBProvider
@@ -21,7 +20,8 @@ def test_review_apply_and_saved_log_keep_repair_results(
     proposal = setup_repair(tmp_path)
     provider = CTDBProvider(
         ResourceClient(
-            Transport(Response(200, RECOVERY)), ResponseCache(tmp_path / "cache.sqlite")
+            ScriptedTransport(Response(200, RECOVERY)),
+            ResponseCache(tmp_path / "cache.sqlite"),
         )
     )
     dialog = EngineResultsDialog(

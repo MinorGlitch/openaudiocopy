@@ -3,6 +3,7 @@
 from collections.abc import Callable
 
 import pytest
+from support.scripted_drive import full_toc
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -12,8 +13,6 @@ from openaudiocopy.devices.hardware.macos.direct import (
     DirectCd,
     optical_error,
 )
-
-from .fakes import full_toc
 
 
 def success(data: bytes) -> CommandReply:

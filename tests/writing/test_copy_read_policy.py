@@ -6,9 +6,9 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from playback.test_ui import close, window_for
 from pytestqt.qtbot import QtBot
-from scheduling.test_read_policy import ClockToken
+from support.playback_ui import close, window_for
+from support.read_policy import RecordedWaitsControl
 
 from openaudiocopy.application.writing.copy_storage import CopyImage
 from openaudiocopy.application.writing.copying import DiscCopyService
@@ -32,7 +32,7 @@ def test_source_button_applies_current_read_policy(
     policy: str,
 ) -> None:
     main, _ = window_for(qtbot, tmp_path)
-    clock = ClockToken()
+    clock = RecordedWaitsControl()
     requests: list[ReadPolicy] = []
     original_prepare = DiscCopyService.prepare
 

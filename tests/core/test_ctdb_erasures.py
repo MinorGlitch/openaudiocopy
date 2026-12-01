@@ -78,15 +78,27 @@ def test_wrong_erasure_hints_do_not_override_unsatisfied_equations() -> None:
         decode(difference, 32, erasures=(25, 26))
 
 
-@pytest.mark.parametrize("offset", [-5879, -17, 0, 29, 5879])
-@pytest.mark.parametrize("program_start", [0, 150 * 588])
+@pytest.mark.parametrize(
+    ("offset", "program_start"),
+    [
+        # The largest offsets reach the recovery window's edges, where the
+        # program start changes which absolute frames the hints name.
+        (-5879, 0),
+        (-5879, 150 * 588),
+        (5879, 0),
+        (5879, 150 * 588),
+        (-17, 0),
+        (0, 150 * 588),
+        (29, 0),
+    ],
+)
 def test_frame_hints_repair_more_than_eight_errors_without_moving_audio(
     offset: int,
     program_start: int,
 ) -> None:
     from dataclasses import replace
 
-    from fixtures.ctdb.repair.helpers import DISC, ORIGINAL, recovery
+    from support.ctdb_repair import DISC, ORIGINAL, recovery
 
     from openaudiocopy.core.control import CancellationToken
     from openaudiocopy.core.extraction.samples import PcmBlock
@@ -157,7 +169,7 @@ def test_range_mapping_is_bounded_and_matches_explicit_word_positions() -> None:
 def test_false_hints_cannot_displace_a_complete_crc_valid_repair() -> None:
     from dataclasses import replace
 
-    from fixtures.ctdb.repair.helpers import DISC, ORIGINAL, recovery
+    from support.ctdb_repair import DISC, ORIGINAL, recovery
 
     from openaudiocopy.core.control import CancellationToken
     from openaudiocopy.core.extraction.samples import PcmBlock

@@ -5,7 +5,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from splitting.test_split import PCM, read_audio, write_audio
+from support.audio import read_audio, write_audio
+from support.splitting import PCM
 
 from openaudiocopy.application.splitting.job import run_split
 from openaudiocopy.application.splitting.model import MetadataPreference, SplitOptions

@@ -4,6 +4,7 @@ import mmap
 from dataclasses import replace
 
 import pytest
+from support.native_harness import WindowsHarness
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -12,8 +13,6 @@ from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.windows.abi import CHECK_VERIFY
 from openaudiocopy.devices.hardware.windows.discovery import wide_string
 from openaudiocopy.devices.hardware.windows.errors import device_error
-
-from .native_fakes import WindowsHarness
 
 
 def test_windows_raw_read_uses_cooked_offsets_and_adapter_limits() -> None:

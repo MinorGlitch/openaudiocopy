@@ -2,6 +2,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.detection import record_for
+from support.scripted_drive import CachedBackend
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.recovery import SecureSettings
@@ -10,7 +12,6 @@ from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
 from openaudiocopy.devices.hardware.detection.model import (
     CacheDetection,
-    DriveDetection,
     DriveOptions,
     DriveRecord,
     Finding,
@@ -32,25 +33,6 @@ from openaudiocopy.devices.hardware.detection.strategy import (
     detected_features,
     select_strategy,
 )
-
-from ..cache_fakes import CachedBackend
-
-
-def record_for(backend: CachedBackend) -> DriveRecord:
-    cache = CacheDetection(
-        Finding(Outcome.YES, "Fixture cache", 9),
-        CacheRule(CacheMethod.DISPLACE, SectorCount(16)),
-    )
-    return DriveRecord(
-        DriveDetection(
-            backend.identity,
-            "2026-10-27T00:00:00+00:00",
-            "a" * 64,
-            cache,
-            Finding(Outcome.YES, "Fixture overlap", 18),
-            Finding(Outcome.YES, "Fixture C2 payload", 3),
-        )
-    )
 
 
 def test_native_cfg_roundtrip_keeps_facts_and_assumptions_separate(

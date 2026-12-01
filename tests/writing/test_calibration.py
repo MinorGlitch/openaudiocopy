@@ -1,12 +1,12 @@
 import hashlib
-import json
 import struct
 import wave
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from hardware.cache_fakes import CachedBackend
+from support.scripted_drive import CachedBackend
+from support.writing import identity, shifted_drive
 
 from openaudiocopy.application.writing.calibration import (
     BurnedCalibrationDisc,
@@ -20,12 +20,9 @@ from openaudiocopy.application.writing.calibration import (
 from openaudiocopy.application.writing.project import open_files
 from openaudiocopy.application.writing.service import WritingService
 from openaudiocopy.core.control import CancellationToken, JobCancelled
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
-from openaudiocopy.core.models.units import SectorAddress
 from openaudiocopy.core.writing.calibration import (
     SEARCH_FRAMES,
     TEST_FRAMES,
-    TEST_SECTORS,
     WINDOW_FRAMES,
     WINDOW_STARTS,
     WindowMatch,
@@ -35,9 +32,7 @@ from openaudiocopy.core.writing.calibration import (
 )
 from openaudiocopy.core.writing.devices import WriteOptions
 from openaudiocopy.demo.writing import CONDITIONS, VirtualWriter
-from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
 from openaudiocopy.devices.hardware.service import HardwareService
-from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
 from openaudiocopy.devices.writing.offsets import (
     WriterOffset,
     WriterOffsetOrigin,
@@ -45,33 +40,6 @@ from openaudiocopy.devices.writing.offsets import (
     decode,
     encode,
 )
-
-
-def identity(model: str = "Fixture writer") -> HardwareIdentity:
-    return HardwareIdentity(model, "1", "virtual", "tests")
-
-
-@pytest.fixture
-def burned(tmp_path: Path) -> BurnedCalibrationDisc:
-    token = CancellationToken()
-    backend = VirtualWriter(tmp_path / "recorder")
-    service = WritingService(backend, tmp_path / "jobs", backend.load, backend.reserve)
-    test = create_test_disc(tmp_path / "tests", identity(), token)
-    result = write_test_disc(
-        service,
-        test,
-        backend.media,
-        WriteOptions(write_offset=813, verify=True),
-        token,
-        lambda _: None,
-    )
-    assert result.result.written
-    assert result.result.verification_status == "Not requested"
-    assert result.result.report is not None
-    report = json.loads(result.result.report.read_text())
-    assert report["options"]["write_offset"] == 0
-    assert report["options"]["verify"] is False
-    return result
 
 
 def test_pattern_is_addressed_quiet_and_matches_independent_hash_blocks() -> None:
@@ -122,31 +90,6 @@ def test_missing_duplicate_and_disagreeing_windows_are_inconclusive() -> None:
         )
         is None
     )
-
-
-def shifted_drive(
-    burned: BurnedCalibrationDisc,
-    shift: int,
-    *,
-    damaged: bool = False,
-) -> VirtualDrive:
-    with wave.open(str(burned.test.project.sources[0].audio.path), "rb") as source:
-        original = source.readframes(TEST_FRAMES)
-    if shift >= 0:
-        pcm = (bytes(shift * 4) + original)[: len(original)]
-    else:
-        pcm = original[-shift * 4 :] + bytes(-shift * 4)
-    if damaged:
-        changed = bytearray(pcm)
-        for start in WINDOW_STARTS:
-            changed[(start + shift) * 4] ^= 0x7F
-        pcm = bytes(changed)
-    layout = DiscLayout(
-        "written-test",
-        (DiscTrack(1, SectorAddress(0), SectorAddress(TEST_SECTORS)),),
-        SectorAddress(TEST_SECTORS),
-    )
-    return VirtualDrive(layout, MemoryPcm(pcm), identifier="virtual:reader")
 
 
 @pytest.mark.parametrize(

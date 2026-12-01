@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from support.editor import region
 
 from openaudiocopy.application.editor.clipboard import (
     prepare_mix,
@@ -22,8 +23,6 @@ from openaudiocopy.core.editor.effects import (
 from openaudiocopy.core.editor.mixing import Mix
 from openaudiocopy.core.editor.peaks import scan_peak
 from openaudiocopy.demo.editor import example_document
-
-from .effect_helpers import region
 
 
 @pytest.mark.parametrize(

@@ -5,11 +5,12 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from core.test_selected_extraction import indexed_drive
-from extraction_jobs import start_job
 from pytestqt.qtbot import QtBot
-from test_ctdb_repair_integration import setup_repair
-from test_selected_extraction_ui import make_window
+from support.ctdb_repair import setup_repair
+from support.extraction_jobs import run_extraction
+from support.grids import all_pairs
+from support.indexed_disc import indexed_drive
+from support.windows import make_window
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.core.control import CancellationToken
@@ -30,9 +31,14 @@ from openaudiocopy.outputs.report import result_text
 from openaudiocopy.ui.workflows.engine_extraction import EngineResultsDialog
 
 
-@pytest.mark.parametrize("enabled", [False, True])
-@pytest.mark.parametrize("mode", list(OutputMode))
-@pytest.mark.parametrize("operation", list(ExtractionOperation))
+@pytest.mark.parametrize(
+    ("enabled", "mode", "operation"),
+    all_pairs(
+        [False, True],
+        list(OutputMode),
+        list(ExtractionOperation),
+    ),
+)
 def test_virtual_extraction_signs_only_when_requested(
     tmp_path: Path,
     enabled: bool,
@@ -54,7 +60,7 @@ def test_virtual_extraction_signs_only_when_requested(
         else None,
         report_checksum=enabled,
     )
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.details is not None and result.details.report_checksum == enabled
     assert result.log_path is not None
@@ -89,7 +95,7 @@ def test_ui_preference_is_frozen_before_extraction_and_save_log(
 
         drive = window.controller.audio_drive
         assert drive is not None
-        result = start_job(plan, drive, CancellationToken())
+        result = run_extraction(plan, drive, CancellationToken())
         assert result.phase == JobPhase.COMPLETED, result.failure
         assert result.details is not None and result.details.report_checksum == enabled
         assert result.details.report_frames

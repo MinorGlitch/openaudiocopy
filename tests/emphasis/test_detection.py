@@ -10,10 +10,9 @@ from openaudiocopy.demo.catalog import ALBUMS, Scenario
 from openaudiocopy.demo.workspace import open_workspace
 
 
-def test_flagged_virtual_album_keeps_offline_verification(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from openaudiocopy.application.extraction import extract
+def test_flagged_virtual_album_keeps_offline_verification(tmp_path: Path) -> None:
+    from support.extraction_jobs import run_extraction
+
     from openaudiocopy.application.layout import discover_drive_layout
     from openaudiocopy.core.jobs.model import JobPhase
     from openaudiocopy.core.models.encoding import OutputPreset
@@ -23,7 +22,6 @@ def test_flagged_virtual_album_keeps_offline_verification(
     from openaudiocopy.external.ctdb.provider import CTDBProvider
     from openaudiocopy.external.resources import FetchMode
 
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     workspace = open_workspace(tmp_path / "workspace", ALBUMS[1], Scenario.PRE_EMPHASIS)
     cancel = CancellationToken()
     layout = discover_drive_layout(workspace.drive, cancel).layout
@@ -40,13 +38,13 @@ def test_flagged_virtual_album_keeps_offline_verification(
         ExtractionSettings(use_accuraterip=True, use_ctdb=True),
         encodings=(OutputPreset(deemphasis=True),),
     )
-    result = extract(
+    result = run_extraction(
         plan,
         drive,
         cancel,
         lambda _: None,
-        AccurateRipProvider(workspace.resources),
-        FetchMode.OFFLINE,
+        provider=AccurateRipProvider(workspace.resources),
+        mode=FetchMode.OFFLINE,
         ctdb_provider=CTDBProvider(workspace.resources),
     )
     assert result.phase == JobPhase.COMPLETED, result.failure

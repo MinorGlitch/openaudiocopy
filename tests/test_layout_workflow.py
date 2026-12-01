@@ -5,10 +5,11 @@ from pathlib import Path
 from threading import Event, get_ident
 
 import pytest
-from hardware.fakes import FakeBackend
-from layout.fakes import example
 from PySide6.QtWidgets import QDialog, QFileDialog, QPushButton
 from pytestqt.qtbot import QtBot
+from support.scripted_drive import FakeBackend
+from support.subchannel import example
+from support.windows import library_window
 
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.core.control import CancellationToken, JobCancelled
@@ -27,9 +28,7 @@ from openaudiocopy.devices.virtual import (
     VirtualDrive,
     demonstration_drive,
 )
-from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.availability import command_reason
-from openaudiocopy.ui.main_window import MainWindow
 from openaudiocopy.ui.metadata_records import record_from_disc
 from openaudiocopy.ui.models.tracks import Column
 from openaudiocopy.ui.state import GapHandling, format_frames
@@ -109,15 +108,6 @@ def test_virtual_layout_is_reported_without_running_hardware_discovery(
         discover_drive_layout(drive, token)
 
 
-def _window(qtbot: QtBot, tmp_path: Path) -> MainWindow:
-    window = MainWindow(
-        settings=Preferences(tmp_path / "current.cfg"),
-        library_path=tmp_path / "library.sqlite3",
-    )
-    qtbot.addWidget(window)
-    return window
-
-
 def test_real_discovery_runs_off_ui_thread_and_applies_without_losing_metadata(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -133,7 +123,7 @@ def test_real_discovery_runs_off_ui_thread_and_applies_without_losing_metadata(
         return _enriched(session.layout)
 
     monkeypatch.setattr("openaudiocopy.application.layout.detect_layout", discover)
-    window = _window(qtbot, tmp_path)
+    window = library_window(qtbot, tmp_path)
     window.controller.load_drive(drive)
     disc = window.controller.disc
     disc.title = "Edited album"
@@ -174,7 +164,7 @@ def test_grid_and_selected_total_follow_output_policy_without_changing_toc(
     starts: tuple[int, int],
     lengths: tuple[int, int],
 ) -> None:
-    window = _window(qtbot, tmp_path)
+    window = library_window(qtbot, tmp_path)
     drive = VirtualDrive(example(), GeneratedPcm())
     window.controller.load_drive(drive)
     window.controller.execute(command)
@@ -214,7 +204,7 @@ def test_completed_results_cannot_apply_to_a_newly_loaded_source(
         return _enriched(session.layout)
 
     monkeypatch.setattr("openaudiocopy.application.layout.detect_layout", discover)
-    window = _window(qtbot, tmp_path)
+    window = library_window(qtbot, tmp_path)
     window.controller.load_drive(first)
     window.controller._detect_gaps()
     qtbot.waitUntil(entered.is_set)
@@ -234,7 +224,7 @@ def test_create_cue_discovers_unknown_layout_before_save_as(
 ) -> None:
     backend = FakeBackend()
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
-    window = _window(qtbot, tmp_path)
+    window = library_window(qtbot, tmp_path)
     window.controller.load_drive(drive)
     destination = tmp_path / "Discovered.cue"
     stages = []
@@ -271,7 +261,7 @@ def test_create_cue_goes_on_without_the_gaps_detection_left_open(
 ) -> None:
     backend = FakeBackend()
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
-    window = _window(qtbot, tmp_path)
+    window = library_window(qtbot, tmp_path)
     window.controller.load_drive(drive)
     destination = tmp_path / "Undetermined.cue"
 
@@ -307,7 +297,7 @@ def test_cue_discovery_never_saves_without_a_current_layout(
 ) -> None:
     backend = FakeBackend()
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
-    window = _window(qtbot, tmp_path)
+    window = library_window(qtbot, tmp_path)
     window.controller.load_drive(drive)
     entered, release = Event(), Event()
 
@@ -453,7 +443,7 @@ def test_compact_dialog_shows_real_track_and_index_progress(
 def test_f4_detects_all_gaps_without_higher_indices_and_reuses_results(
     qtbot: QtBot, tmp_path: Path
 ) -> None:
-    window = _window(qtbot, tmp_path)
+    window = library_window(qtbot, tmp_path)
     window.controller.load_virtual("quick")
     window.model.check_all(False)
     window.controller.disc.tracks[1].checked = True
@@ -474,7 +464,7 @@ def test_f4_detects_all_gaps_without_higher_indices_and_reuses_results(
 def test_cue_after_f4_discovers_higher_indices(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    window = _window(qtbot, tmp_path)
+    window = library_window(qtbot, tmp_path)
     window.controller.load_virtual("quick")
     window.controller.execute("detect_gaps")
     qtbot.waitUntil(lambda: window.active_dialog is None)
@@ -493,7 +483,7 @@ def test_cue_after_f4_discovers_higher_indices(
 def test_track_output_with_gaps_does_not_require_a_higher_index_scan(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    window = _window(qtbot, tmp_path)
+    window = library_window(qtbot, tmp_path)
     controller = window.controller
     controller.load_virtual("quick")
     controller.execute("detect_gaps")
@@ -516,7 +506,7 @@ def test_track_output_with_gaps_does_not_require_a_higher_index_scan(
 def test_cd_extra_unknown_data_session_gap_does_not_block_audio_cue(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    window = _window(qtbot, tmp_path)
+    window = library_window(qtbot, tmp_path)
     window.controller.load_virtual("extra")
     loaded = window.controller.audio_drive
     assert isinstance(loaded, HardwareDrive)
@@ -562,7 +552,7 @@ def test_shutdown_during_discovery_never_continues_to_save_as(
 
     monkeypatch.setattr("openaudiocopy.application.layout.detect_layout", discover)
     monkeypatch.setattr(QFileDialog, "getSaveFileName", unexpected)
-    window = _window(qtbot, tmp_path)
+    window = library_window(qtbot, tmp_path)
     window.show()
     window.controller.load_drive(drive)
     original_disc = window.controller.disc
@@ -583,7 +573,7 @@ def test_shutdown_after_discovery_stops_queued_cue_continuation(
         pytest.fail("A queued continuation must not open Save As during shutdown")
 
     monkeypatch.setattr(QFileDialog, "getSaveFileName", unexpected)
-    window = _window(qtbot, tmp_path)
+    window = library_window(qtbot, tmp_path)
     window.show()
     window.controller.load_virtual("quick")
     window.controller.execute("cue_single")

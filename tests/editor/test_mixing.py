@@ -2,11 +2,10 @@ import math
 import random
 
 import pytest
+from support.editor import MemoryAudio, frames, region
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.editor.mixing import Mix, render_mix
-
-from .effect_helpers import MemoryAudio, frames, region
 
 
 def expected_mix(

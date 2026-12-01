@@ -1,79 +1,16 @@
 """A repair commit can reconcile a process exit between any two file moves."""
 
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from support.encoding_restart import MOVES_PER_FILE, interrupt, registered
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.encoding.store import JobStore
-from openaudiocopy.outputs.replacement import (
-    Replacement,
-    ReplacementJournal,
-    file_sha256,
-)
-
-# Replacing one file takes two moves: the original steps aside to its backup,
-# then the new file takes its name. Undoing it takes the two in reverse.
-MOVES_PER_FILE = 2
-
-# Exit after the given number of moves made by one journal operation.
-CHILD = """
-import os, sys
-from pathlib import Path
-from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.encoding.store import JobStore
-from openaudiocopy.outputs.replacement import ReplacementJournal
-store = JobStore(Path(sys.argv[1]))
-operation, remaining = sys.argv[2], int(sys.argv[3])
-original = os.rename
-def interrupted(source, destination):
-    global remaining
-    original(source, destination)
-    remaining -= 1
-    if remaining == 0:
-        os._exit(73)
-os.rename = interrupted
-journal = ReplacementJournal(store)
-if operation == "finish":
-    journal.finish("repair", CancellationToken())
-else:
-    journal.discard("repair")
-"""
+from openaudiocopy.outputs.replacement import ReplacementJournal, RollbackError
 
 
-def interrupt(database: Path, operation: str, moves: int) -> None:
-    result = subprocess.run(
-        [sys.executable, "-c", CHILD, str(database), operation, str(moves)],
-        timeout=20,
-    )
-    assert result.returncode == 73
-
-
-def registered(tmp_path: Path, count: int) -> tuple[Path, list[Replacement]]:
-    database = tmp_path / "jobs.sqlite3"
-    staging = tmp_path / ".repair-stage-test"
-    staging.mkdir()
-    items = []
-    for index in range(count):
-        destination = tmp_path / f"output{index}.flac"
-        destination.write_bytes(f"original {index}".encode())
-        staged = staging / f"replacement{index}.flac"
-        staged.write_bytes(f"replacement {index}".encode())
-        items.append(
-            Replacement(
-                staged, destination, file_sha256(destination, CancellationToken())
-            )
-        )
-    store = JobStore(database)
-    try:
-        ReplacementJournal(store).register("repair", tuple(items), staging)
-    finally:
-        store.close()
-    return database, items
-
-
+@pytest.mark.process
 @pytest.mark.parametrize("changed", [False, True])
 def test_replacement_commit_resumes_or_rolls_back_owned_files(
     tmp_path: Path, changed: bool
@@ -102,6 +39,7 @@ def test_replacement_commit_resumes_or_rolls_back_owned_files(
         store.close()
 
 
+@pytest.mark.process
 @pytest.mark.parametrize("operation", ["finish", "discard"])
 def test_an_exit_between_the_two_moves_of_a_file_loses_neither_version(
     tmp_path: Path, operation: str
@@ -130,6 +68,7 @@ def test_an_exit_between_the_two_moves_of_a_file_loses_neither_version(
         store.close()
 
 
+@pytest.mark.process
 @pytest.mark.parametrize("operation", ["finish", "discard"])
 @pytest.mark.parametrize("checkpoint", ["taken back", "restored"])
 def test_rollback_resumes_after_termination(
@@ -181,3 +120,70 @@ def test_rollback_resumes_after_termination(
             ]
         finally:
             store.close()
+
+
+@pytest.mark.process
+@pytest.mark.parametrize("operation", ["finish", "discard"])
+@pytest.mark.parametrize("foreign", ["changed", "symlink", "dangling"])
+def test_rollback_refuses_a_foreign_backup_and_remains_recoverable(
+    tmp_path: Path, operation: str, foreign: str
+) -> None:
+    database, items = registered(tmp_path, 2)
+    interrupt(database, "finish", MOVES_PER_FILE)
+    assert items[0].destination.read_bytes() == b"replacement 0"
+
+    backup = items[0].staged.parent / "rollback" / "0"
+    assert backup.read_bytes() == b"original 0"
+    original = tmp_path / "original-0.kept"
+    backup.rename(original)
+    if foreign == "changed":
+        backup.write_bytes(b"Something else under the backup's name")
+    else:
+        # The right bytes behind a link are still not the journal's own file.
+        target = tmp_path / "elsewhere.bin"
+        if foreign == "symlink":
+            target.write_bytes(b"original 0")
+        backup.symlink_to(target)
+
+    original_second = tmp_path / "second-original"
+    if operation == "finish":
+        items[1].destination.rename(original_second)
+        items[1].destination.write_bytes(b"Unrelated final output")
+
+    for _ in range(2):
+        store = JobStore(database)
+        try:
+            before = store.publication("replace:repair")
+            journal = ReplacementJournal(store)
+            with pytest.raises(RollbackError if operation == "finish" else ValueError):
+                if operation == "finish":
+                    journal.finish("repair", CancellationToken())
+                else:
+                    journal.discard("repair")
+
+            # Nothing was moved: neither version of the first file is lost.
+            assert store.publication("replace:repair") == before
+            assert items[0].destination.read_bytes() == b"replacement 0"
+            assert items[1].destination.read_bytes() == (
+                b"Unrelated final output" if operation == "finish" else b"original 1"
+            )
+            assert backup.is_symlink() == (foreign != "changed")
+        finally:
+            store.close()
+
+    backup.unlink()
+    original.rename(backup)
+    store = JobStore(database)
+    try:
+        journal = ReplacementJournal(store)
+        if operation == "finish":
+            with pytest.raises(ValueError, match="changed before replacement"):
+                journal.finish("repair", CancellationToken())
+            assert items[1].destination.read_bytes() == b"Unrelated final output"
+        else:
+            journal.discard("repair")
+            assert items[1].destination.read_bytes() == b"original 1"
+        assert items[0].destination.read_bytes() == b"original 0"
+        assert items[0].staged.read_bytes() == b"replacement 0"
+    finally:
+        store.close()

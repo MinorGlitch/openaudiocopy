@@ -5,10 +5,12 @@ import wave
 from pathlib import Path
 
 import pytest
-from playback.test_playback import Output
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 from pytestqt.qtbot import QtBot
+from support.editor import editor as editor_fixture
+from support.editor import sound_file as sound_file
+from support.playback import Output
 
 from openaudiocopy.application.editor.files import open_document, save_audio
 from openaudiocopy.core.control import CancellationToken
@@ -17,9 +19,6 @@ from openaudiocopy.playback.service import PlaybackService
 from openaudiocopy.ui.editor.window import EditorWindow
 from openaudiocopy.ui.widgets.level_meter import LevelMeter
 from openaudiocopy.ui.widgets.volume import VolumeControl
-
-from .test_ui import editor as editor_fixture
-from .test_ui import sound_file as sound_file
 
 editor = editor_fixture
 

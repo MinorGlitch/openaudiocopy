@@ -91,6 +91,7 @@ def prepare_records(tmp_path: Path) -> tuple[Path, Path, CodecValidation]:
     return database, staging, validation
 
 
+@pytest.mark.process
 @pytest.mark.parametrize("checkpoint", ["repair.json", "job.json"])
 def test_record_completion_recovers_after_process_exit(
     tmp_path: Path, checkpoint: str

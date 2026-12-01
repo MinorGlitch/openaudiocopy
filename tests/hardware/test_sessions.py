@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.scripted_drive import FakeBackend, FakeConnection, full_toc
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -16,8 +17,6 @@ from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
-
-from .fakes import FakeBackend, FakeConnection, full_toc
 
 
 def test_loading_and_duplicate_views_share_a_session_lock() -> None:

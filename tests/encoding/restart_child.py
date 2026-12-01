@@ -6,6 +6,11 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+# The child runs as tests.encoding.restart_child; shared helpers live in tests/.
+sys.path.insert(0, str(Path(__file__).parents[1]))
+
+from support.encoding import PNG, pcm_input, request
+
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.encoding import AudioTags, front_cover
 from openaudiocopy.encoding import flac
@@ -14,8 +19,6 @@ from openaudiocopy.encoding.model import EncodingSnapshot, EncodingStatus
 from openaudiocopy.encoding.pcm_files import PcmFiles
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.encoding.store import JobStore
-
-from .helpers import PNG, pcm_input, request
 
 
 def main() -> None:

@@ -1,42 +1,24 @@
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.loudness import request
 
 from openaudiocopy.audiofiles.loudness import scan_file
 from openaudiocopy.audiofiles.metadata import read_file_metadata
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.loudness.model import GainMode
 from openaudiocopy.core.loudness.tags import gain_edit
-from openaudiocopy.core.models.encoding import AudioTags, Mp3Settings, OutputPreset
-from openaudiocopy.core.pcm.checksums import PcmChecksums
-from openaudiocopy.encoding.adapter import adapter_for
-from openaudiocopy.encoding.model import EncodingRequest, EncodingStatus, PcmInput
+from openaudiocopy.core.models.codec import CodecValidation
+from openaudiocopy.core.models.encoding import Mp3Settings, OutputPreset
+from openaudiocopy.core.pcm.checksums import PcmDigest
+from openaudiocopy.encoding.adapter import EncoderIdentity
+from openaudiocopy.encoding.flac import FlacAdapter
+from openaudiocopy.encoding.input import EncoderMetadata
+from openaudiocopy.encoding.model import EncodingStatus
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.encoding.store import BatchRecord
-
-from .test_scanner import tone
-
-
-def request(
-    root: Path, name: str, preset: OutputPreset, *, batch: str | None = None
-) -> EncodingRequest:
-    root.mkdir(exist_ok=True, parents=True)
-    raw = root / f"{name}.pcm"
-    pcm = tone(1, amplitude=8192 if name == "one" else 2048)
-    raw.write_bytes(pcm)
-    checksum = PcmChecksums()
-    checksum.update(pcm)
-    return EncodingRequest(
-        source=PcmInput(raw, checksum.digest()),
-        destination=root / f"{name}.{preset.codec}",
-        preset=preset,
-        identity=adapter_for(preset).resolve(preset, CancellationToken()),
-        tags=AudioTags((("TITLE", name), ("ARTIST", "First"), ("ARTIST", "Second"))),
-        track_numbers=(1,),
-        batch_id=batch,
-        source_filename=f"{name}.wav",
-    )
 
 
 @pytest.mark.parametrize("mp3", [False, True])
@@ -103,5 +85,80 @@ def test_album_waits_for_members_and_resumes_without_reencoding(
             queue.publications.validate_task(result, CancellationToken())
         assert not first.source.path.exists() and not second.source.path.exists()
         assert not list(tmp_path.glob(".encode-*"))
+    finally:
+        queue.close()
+
+
+def test_cancelled_waiting_album_is_not_published_by_another_worker(
+    tmp_path: Path,
+) -> None:
+    preset = OutputPreset(replay_gain=GainMode.ALBUM)
+    first = request(tmp_path, "one", preset, batch="album")
+    second = request(tmp_path, "two", preset, batch="album")
+    queue = EncodingQueue()
+    queue.register_batch(BatchRecord("album", tmp_path, ("one.wav", "two.wav"), ()))
+    try:
+        first_ids = queue.submit((first,), CancellationToken())
+        assert queue.wait(first_ids, CancellationToken())[0].status == (
+            EncodingStatus.WAITING_ALBUM
+        )
+        queue.cancel(first_ids)
+        second_ids = queue.submit((second,), CancellationToken())
+        results = queue.wait(first_ids + second_ids, CancellationToken())
+        assert results[0].status == EncodingStatus.CANCELLED
+        assert not first.destination.exists()
+        assert not second.destination.exists()
+
+        queue.retry(first_ids[0])
+        results = queue.wait(first_ids + second_ids, CancellationToken())
+        assert all(
+            item.status == EncodingStatus.COMPLETE and not item.error
+            for item in results
+        )
+    finally:
+        queue.close()
+
+
+def test_discard_cannot_delete_a_hidden_album_dependency(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    preset = OutputPreset(replay_gain=GainMode.ALBUM)
+    first = request(tmp_path, "one", preset, batch="album")
+    second = request(tmp_path, "two", preset, batch="album")
+    original = FlacAdapter.encode
+
+    def fail_second(
+        source: Path,
+        destination: Path,
+        expected: PcmDigest,
+        tags: EncoderMetadata,
+        preset: OutputPreset,
+        identity: EncoderIdentity,
+        cancel: CancellationToken,
+        progress: Callable[[str, int], None],
+    ) -> CodecValidation:
+        if source.name == "two.pcm":
+            raise OSError("Synthetic encoder failure")
+        return original(
+            source, destination, expected, tags, preset, identity, cancel, progress
+        )
+
+    monkeypatch.setattr(FlacAdapter, "encode", staticmethod(fail_second))
+    queue = EncodingQueue()
+    queue.register_batch(BatchRecord("album", tmp_path, ("one.wav", "two.wav"), ()))
+    try:
+        identifiers = queue.submit((first, second), CancellationToken())
+        results = queue.wait(identifiers, CancellationToken())
+        assert [item.status for item in results] == [
+            EncodingStatus.WAITING_ALBUM,
+            EncodingStatus.FAILED,
+        ]
+        queue.discard(identifiers[0])
+        # Discarding an unfinished album must discard the whole dependency group.
+        assert not queue.snapshots()
+        assert not first.source.path.exists()
+        assert not second.source.path.exists()
+        assert not tuple(tmp_path.glob(".encode-*"))
     finally:
         queue.close()

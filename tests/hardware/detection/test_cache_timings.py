@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support.detection import record_for
+from support.scripted_drive import CachedBackend, DetectionBackend
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.devices.hardware import HardwareService
@@ -36,10 +38,6 @@ from openaudiocopy.devices.hardware.detection.store import (
     decode,
     encode,
 )
-
-from ..cache_fakes import CachedBackend
-from .fakes import DetectionBackend
-from .test_store_strategy import record_for
 
 
 def detected(backend: DetectionBackend) -> DriveDetection:

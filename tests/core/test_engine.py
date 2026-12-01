@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from extraction_jobs import saved_manifest, start_job
+from support.extraction_jobs import run_extraction, saved_manifest
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -84,7 +84,7 @@ def test_exact_pcm_and_checksums_are_independent_of_read_block_size(
         ExtractionSettings(SectorCount(block_sectors)),
     )
     events: list[JobProgress] = []
-    result = start_job(plan, drive, CancellationToken(), events.append)
+    result = run_extraction(plan, drive, CancellationToken(), events.append)
 
     assert result.phase == JobPhase.COMPLETED
     assert [track.number for track in result.tracks] == [1, 2]
@@ -155,7 +155,7 @@ def test_read_failures_never_publish_an_incomplete_wave(
 ) -> None:
     drive = fixture_drive((ReadFault(1, fault),))
     plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path)
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.FAILED
     assert result.failure is not None and result.failure.code == code
@@ -186,7 +186,7 @@ def test_cancellation_cleans_current_track_and_retains_completed_output(
         if event.track_number == 2 and event.phase == phase and event.track_done > 0:
             token.cancel()
 
-    result = start_job(plan, drive, token, cancel_during_second_track)
+    result = run_extraction(plan, drive, token, cancel_during_second_track)
 
     assert result.phase == JobPhase.CANCELLED
     assert result.tracks[0].status == TrackStatus.WRITTEN
@@ -209,7 +209,7 @@ def test_cancel_before_start_creates_no_files(tmp_path: Path) -> None:
     plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
     token = CancellationToken()
     token.cancel()
-    result = start_job(plan, drive, token)
+    result = run_extraction(plan, drive, token)
 
     assert result.phase == JobPhase.CANCELLED
     assert result.directory is None
@@ -225,7 +225,7 @@ def test_job_folder_collision_preserves_existing_content(tmp_path: Path) -> None
     sentinel = directory / plan.output.files[0].filename
     sentinel.write_text("user data")
     with pytest.raises(FileExistsError, match=sentinel.name):
-        start_job(plan, drive, CancellationToken())
+        run_extraction(plan, drive, CancellationToken())
 
     assert sentinel.read_text() == "user data"
     assert {path.name for path in directory.iterdir()} - {".oac-extractions"} == {
@@ -241,7 +241,7 @@ def test_an_existing_job_folder_keeps_its_other_files(tmp_path: Path) -> None:
     sentinel = directory / "notes.txt"
     sentinel.write_text("user data")
 
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.directory == directory
@@ -286,7 +286,7 @@ def test_changed_layout_is_rejected_before_output(tmp_path: Path) -> None:
     plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
     changed = replace(drive.layout, media_id="replacement-disc")
     replacement = VirtualDrive(changed, MemoryPcm(SOURCE_PCM))
-    result = start_job(plan, replacement, CancellationToken())
+    result = run_extraction(plan, replacement, CancellationToken())
 
     assert result.failure is not None and result.failure.code == "media_changed"
     assert not [p for p in tmp_path.iterdir() if not p.name.startswith(".")]
@@ -295,7 +295,7 @@ def test_changed_layout_is_rejected_before_output(tmp_path: Path) -> None:
 def test_a_corrupt_source_is_not_mislabeled_as_verified(tmp_path: Path) -> None:
     drive = fixture_drive((ReadFault(1, FaultKind.CORRUPT),))
     plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED
 
@@ -315,7 +315,7 @@ def test_a_corrupt_source_is_not_mislabeled_as_verified(tmp_path: Path) -> None:
 def test_payload_corruption_is_detected_on_reopen(tmp_path: Path) -> None:
     drive = fixture_drive()
     plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
     track = result.tracks[0]
 
     assert track.output is not None and track.digest is not None
@@ -391,7 +391,7 @@ def test_output_failure_retains_earlier_track_and_records_failure(
         original(staged, destination)
 
     monkeypatch.setattr(publication, "place", fail_second)
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.FAILED
     assert result.failure is not None and result.failure.code == "output_io"
@@ -406,6 +406,7 @@ def test_output_failure_retains_earlier_track_and_records_failure(
     assert manifest["result"]["phase"] == "Failed"
 
 
+@pytest.mark.process
 def test_headless_core_imports_do_not_load_qt() -> None:
     subprocess.run(
         [

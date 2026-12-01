@@ -4,8 +4,8 @@ from pathlib import Path
 from threading import Event, get_ident
 
 import pytest
-from playback.test_playback import player, region
 from pytestqt.qtbot import QtBot
+from support.playback import player, region
 
 from openaudiocopy.audiofiles.source import FileSource
 from openaudiocopy.core.control import CancellationToken

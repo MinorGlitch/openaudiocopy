@@ -1,10 +1,9 @@
 import hashlib
-import struct
-import wave
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.writing import wave_file
 
 from openaudiocopy.application.writing.prepare import prepare_disc
 from openaudiocopy.application.writing.project import open_cue, open_files
@@ -30,14 +29,6 @@ from openaudiocopy.core.writing.model import (
     plan_disc,
 )
 from openaudiocopy.outputs.cue import render_cue
-
-
-def wave_file(path: Path, frames: int, value: int = 1223) -> bytes:
-    pcm = struct.pack("<hh", value, -value) * frames
-    with wave.open(str(path), "wb") as output:
-        output.setparams((2, 2, 44100, 0, "NONE", "not compressed"))
-        output.writeframes(pcm)
-    return pcm
 
 
 def test_plan_records_gaps_indices_and_partial_sector() -> None:

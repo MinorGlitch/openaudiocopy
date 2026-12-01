@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 import pytest
+from support.subchannel import MethodDisc, position_q, raw_packet
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError
@@ -14,9 +15,6 @@ from openaudiocopy.core.layout.retrieval import Retrieval
 from openaudiocopy.core.layout.settings import GapAccuracy, GapMethod, GapSettings
 from openaudiocopy.core.layout.subchannel import decode_position, extract_q
 from openaudiocopy.core.models.units import SectorAddress
-
-from .fakes import position_q, raw_packet
-from .test_methods import MethodDisc
 
 
 def flip_q(raw: bytes, *bits: int) -> bytes:

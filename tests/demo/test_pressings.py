@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.extraction_jobs import run_extraction
 
-from openaudiocopy.application.extraction import extract
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -37,7 +37,6 @@ def test_other_pressings_are_available_for_every_virtual_album(
         raise AssertionError("Virtual request contacted the public network")
 
     monkeypatch.setattr(HttpxTransport, "send", forbidden)
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     workspace = open_workspace(tmp_path / "workspace", album, Scenario.OTHER_PRESSING)
     token = CancellationToken()
     drive = workspace.drive.with_layout(
@@ -62,7 +61,9 @@ def test_other_pressings_are_available_for_every_virtual_album(
         tmp_path,
         ExtractionSettings(use_ctdb=False),
     )
-    result = extract(plan, drive, token, lambda _: None, provider, FetchMode.OFFLINE)
+    result = run_extraction(
+        plan, drive, token, lambda _: None, provider=provider, mode=FetchMode.OFFLINE
+    )
     assert result.phase == JobPhase.COMPLETED
     search = result.tracks[0].accuraterip.pressings
     assert search is not None and search.complete

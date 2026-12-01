@@ -7,7 +7,7 @@ from typing import cast
 
 import pytest
 from openaudiocopy_kernels import pcm_silence
-from silence_reference import SilenceMeter as ReferenceMeter
+from support.oracles.silence_meter import SilenceMeter as ReferenceMeter
 
 from openaudiocopy.core.extraction.samples import PcmBlock
 from openaudiocopy.core.models.units import SampleFramePosition, SampleRange

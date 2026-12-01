@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.native_harness import LinuxHarness, WindowsHarness
+from support.scripted_drive import CachedBackend
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -22,9 +24,6 @@ from openaudiocopy.devices.hardware.capabilities import (
 )
 from openaudiocopy.devices.hardware.probe import observe_cache
 from openaudiocopy.ui.workflows.hardware import HardwareDialog
-
-from .cache_fakes import CachedBackend
-from .native_fakes import LinuxHarness, WindowsHarness
 
 
 @pytest.mark.parametrize("capacity", [1, 3, 12])

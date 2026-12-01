@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from outputs.helpers import image_drive
+from support.outputs import image_drive
 
 from openaudiocopy.core.models.audio import GapPolicy
 from openaudiocopy.core.models.encoding import AudioTags

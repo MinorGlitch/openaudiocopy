@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog
 from pytest import MonkeyPatch
 from pytestqt.qtbot import QtBot
+from support.writing import identity, shifted_drive
 
 from openaudiocopy.application.writing.service import WritingService
 from openaudiocopy.core.control import CancellationToken
@@ -15,8 +16,6 @@ from openaudiocopy.demo.writing import CONDITIONS, VirtualWriter
 from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
 from openaudiocopy.devices.writing.offsets import WriterOffsetStore
 from openaudiocopy.ui.writing.calibration import CalibrationWindow
-
-from .test_calibration import identity, shifted_drive
 
 
 def device_identity(device: str) -> HardwareIdentity:

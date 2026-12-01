@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 import pytest
+from support.drive_speed import SpeedBackend, SpeedConnection, clean, damaged, reread
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -13,8 +14,6 @@ from openaudiocopy.core.models.recovery import SecureSettings
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
-
-from .helpers import SpeedBackend, SpeedConnection, clean, damaged, reread
 
 
 class AutomaticConnection(SpeedConnection):

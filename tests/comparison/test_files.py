@@ -5,7 +5,8 @@ import threading
 from pathlib import Path
 
 import pytest
-from splitting.test_split import write_audio
+from support.audio import write_audio
+from support.comparison import pcm
 
 from openaudiocopy.application.comparison import (
     CompareProgress,
@@ -17,8 +18,6 @@ from openaudiocopy.audiofiles.source import FileSource
 from openaudiocopy.core.comparison.model import CompareOptions, OffsetStatus
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.encoding.process import EncoderError
-
-from .helpers import pcm
 
 
 @pytest.mark.parametrize(

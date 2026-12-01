@@ -159,7 +159,6 @@ def test_unreadable_negative_positions_remain_inconclusive_after_f4(
 def test_action_updates_layout_and_copies_only_hidden_audio(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, compressed: bool
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     window = MainWindow(settings=Preferences(tmp_path / "current.cfg"))
     qtbot.addWidget(window)
     window.show()
@@ -206,7 +205,6 @@ def test_action_updates_layout_and_copies_only_hidden_audio(
 def test_shutdown_after_acceptance_does_not_open_save_dialog(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     window = MainWindow(settings=Preferences(tmp_path / "current.cfg"))
     qtbot.addWidget(window)
     window.show()

@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.encoding import PNG, decode, pcm, pcm_input, request
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.encoding.flac import FlacAdapter
@@ -14,9 +15,8 @@ from openaudiocopy.encoding.metadata import read_metadata
 from openaudiocopy.encoding.model import EncodingStatus
 from openaudiocopy.encoding.queue import EncodingQueue
 
-from .helpers import PNG, decode, pcm, pcm_input, request
 
-
+@pytest.mark.process
 @pytest.mark.parametrize(
     "stage",
     [
@@ -73,6 +73,7 @@ def interrupted_after_placing(tmp_path: Path) -> Path:
     return tmp_path / "output.flac"
 
 
+@pytest.mark.process
 def test_recovery_does_not_adopt_an_unrelated_output(tmp_path: Path) -> None:
     output = interrupted_after_placing(tmp_path)
     output.write_bytes(b"Unrelated file that took the name")
@@ -88,6 +89,7 @@ def test_recovery_does_not_adopt_an_unrelated_output(tmp_path: Path) -> None:
         queue.close()
 
 
+@pytest.mark.process
 def test_recovery_recognises_its_output_by_content(tmp_path: Path) -> None:
     # A copy made by a backup tool or a filesystem has another inode but the
     # validated bytes; there is nothing left to publish.

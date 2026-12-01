@@ -1,13 +1,11 @@
 """Explicit import conversion uses complete files and preserves the originals."""
 
 import gc
-import subprocess
-import wave
 from pathlib import Path
 
 import numpy as np
 import pytest
-from openaudiocopy_flac import executable
+from support.editor import write_audio
 
 from openaudiocopy.application.editor.document import AudioDocument
 from openaudiocopy.application.editor.files import open_document, save_audio
@@ -24,56 +22,6 @@ from openaudiocopy.core.pcm.conversion import CdPcmConverter
 from openaudiocopy.demo.editor import write_import_example
 from openaudiocopy.encoding.metadata import read_metadata
 from openaudiocopy.encoding.process import EncoderError
-
-
-def write_audio(
-    path: Path,
-    pcm_format: PcmFormat,
-    values: np.ndarray,
-    tags: tuple[str, ...] = (),
-) -> Path:
-    integers = np.rint(values * (1 << (pcm_format.bits_per_sample - 1))).astype("<i4")
-    if pcm_format.bits_per_sample == 24:
-        raw = integers.view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
-    else:
-        raw = integers.astype(f"<i{pcm_format.sample_bytes}").tobytes()
-    if path.suffix == ".flac":
-        source = path.with_suffix(".raw")
-        source.write_bytes(raw)
-        subprocess.run(
-            [
-                str(executable()),
-                "--silent",
-                "--force-raw-format",
-                "--endian=little",
-                "--sign=signed",
-                f"--channels={pcm_format.channels}",
-                f"--bps={pcm_format.bits_per_sample}",
-                f"--sample-rate={pcm_format.sample_rate}",
-                *(f"--tag={tag}" for tag in tags),
-                "--output-name",
-                str(path),
-                str(source),
-            ],
-            check=True,
-            capture_output=True,
-        )
-    else:
-        if pcm_format.bits_per_sample == 8:
-            raw = bytes(value ^ 128 for value in raw)
-        with wave.open(str(path), "wb") as stream:
-            stream.setparams(
-                (
-                    pcm_format.channels,
-                    pcm_format.sample_bytes,
-                    pcm_format.sample_rate,
-                    0,
-                    "NONE",
-                    "",
-                )
-            )
-            stream.writeframes(raw)
-    return path
 
 
 def tone(frames: int, rate: int, frequency: int = 1000) -> np.ndarray:

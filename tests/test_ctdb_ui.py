@@ -4,10 +4,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from external.test_accuraterip_provider import Transport
-from fixtures.ctdb.helpers import drive, response
-from metadata.test_ui import window_for
 from pytestqt.qtbot import QtBot
+from support.ctdb import drive, response
+from support.http import ScriptedTransport
+from support.metadata_ui import window_for
 
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.models.operation import ExtractionOperation
@@ -26,7 +26,7 @@ def test_online_ctdb_runs_from_extraction_and_exports_same_log(
     controller.load_drive(drive())
     controller.select_metadata_provider("local")
     controller.settings.update({"drive/offset/accuraterip": False})
-    transport = Transport(Response(200, response()))
+    transport = ScriptedTransport(Response(200, response()))
     controller.resources.transport = transport
     controller.ctdb = CTDBProvider(controller.resources)
     dialog = controller.start_extraction(
@@ -63,7 +63,7 @@ def test_local_response_precedes_network_and_disabled_ctdb_does_not_read_it(
     controller = window.controller
     controller.load_drive(drive())
     controller.settings.update({"drive/offset/accuraterip": False})
-    transport = Transport(Response(503, b""))
+    transport = ScriptedTransport(Response(503, b""))
     controller.resources.transport = transport
     controller.ctdb = CTDBProvider(controller.resources)
     path = tmp_path / "ctdb.xml"

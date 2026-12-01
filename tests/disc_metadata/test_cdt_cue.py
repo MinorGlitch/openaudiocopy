@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QFileDialog, QInputDialog
 from pytestqt.qtbot import QtBot
-from test_selected_extraction_ui import make_window
-from writing.test_import_ui import writer
-from writing.test_preparation import wave_file
+from support.cdtext import FROZEN_CDT, image
+from support.windows import make_window
+from support.writing import writer
 
 from openaudiocopy.application.cue_text import (
     CdTextSelectionRequired,
@@ -21,46 +21,7 @@ from openaudiocopy.application.writing.project import open_cue
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.cue.model import SplitMode
 from openaudiocopy.core.cue.parser import parse_cue
-from openaudiocopy.core.disc_metadata.cdt import encode_cdt
-from openaudiocopy.core.disc_metadata.cdtext import DiscTextBlock, TextField
 from openaudiocopy.ui.workflows.split_audio import SplitAudioDialog
-
-FROZEN_CDT = bytes.fromhex(
-    "80000000416c62756d004f6e65005477f670"
-    "800201026f0000000000000000000000ebf3"
-    "8f000200000102000200000000000000f133"
-    "8f01030000000000000000030400000089e8"
-    "8f02040000000000090000000000000067e1"
-)
-
-
-def image(root: Path, *, multilingual: bool = False) -> tuple[Path, bytes]:
-    pcm = wave_file(root / "audio.wav", 600 * 588)
-    cue = root / "audio.cue"
-    cue.write_text(
-        'CDTEXTFILE "text.cdt"\nFILE "audio.wav" WAVE\n'
-        "TRACK 01 AUDIO\nINDEX 01 00:00:00\n"
-        "TRACK 02 AUDIO\nINDEX 01 00:04:00\n",
-    )
-    text = FROZEN_CDT
-    if multilingual:
-        text = encode_cdt(
-            (
-                DiscTextBlock(0, 9, (TextField(0, "TITLE", "English album"),)),
-                DiscTextBlock(
-                    1,
-                    15,
-                    (
-                        TextField(0, "TITLE", "Album français"),
-                        TextField(1, "TITLE", "Un"),
-                        TextField(2, "TITLE", "Deux"),
-                    ),
-                ),
-            ),
-            (1, 2),
-        )
-    (root / "text.cdt").write_bytes(text)
-    return cue, pcm
 
 
 def test_frozen_cdt_reaches_authoring_and_split_outputs(tmp_path: Path) -> None:

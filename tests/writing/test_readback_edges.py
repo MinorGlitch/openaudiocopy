@@ -59,7 +59,7 @@ def test_corrected_readback_leaves_unreachable_edge_samples_uncompared(
 def test_read_correction_alone_leaves_only_unreachable_samples_uncompared(
     tmp_path: Path,
 ) -> None:
-    from .test_preparation import wave_file
+    from support.writing import wave_file
 
     path = tmp_path / "source.wav"
     wave_file(path, 300 * 588)
@@ -81,7 +81,7 @@ def test_read_correction_alone_leaves_only_unreachable_samples_uncompared(
 
 
 def test_readback_waits_for_mount_without_restarting_write(tmp_path: Path) -> None:
-    from .test_preparation import wave_file
+    from support.writing import wave_file
 
     path = tmp_path / "source.wav"
     wave_file(path, 300 * 588)

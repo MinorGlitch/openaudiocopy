@@ -3,13 +3,13 @@ from pathlib import Path
 
 import pytest
 from mutagen.id3 import COMM, ID3, PRIV, TIT2
+from support.tagging import ID3_INPUT, read_prefix_tags
 
 from openaudiocopy.application.tagging.job import apply_changes
 from openaudiocopy.application.tagging.prepare import prepare_changes, scan_files
 from openaudiocopy.audiofiles.tagging import flac, id3
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.tagging.model import FieldEdit, TagEdit
-from tagging.helpers import read_prefix_tags
 
 
 def test_selected_fields_keep_audio_and_all_other_metadata(tagged_file: Path) -> None:
@@ -129,12 +129,11 @@ def test_unknown_blocks_and_frames_are_byte_preserved(tagged_file: Path) -> None
         ]
 
 
+@ID3_INPUT
 @pytest.mark.parametrize("version", (3, 4))
 def test_id3_version_and_repeated_values_survive_update(
     tagged_file: Path, version: int
 ) -> None:
-    if tagged_file.suffix != ".mp3":
-        pytest.skip("ID3 fixture")
     document = ID3()
     document.add(TIT2(encoding=1, text=["Old"]))
     document.save(tagged_file, v2_version=version)

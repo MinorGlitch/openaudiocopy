@@ -1,16 +1,27 @@
 """Speed changes affect how audio is acquired, never its content or read limits."""
 
 import wave
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from extraction_jobs import saved_manifest, start_job
+from support.drive_speed import (
+    TRACK_BYTES,
+    UNREADABLE_READS,
+    ScratchReader,
+    SimulatedTimeToken,
+    SpeedBackend,
+    SpeedConnection,
+    job,
+    recovery_requests,
+    sectors,
+    track_audio,
+    warm_up,
+)
+from support.extraction_jobs import run_extraction, saved_manifest
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.devices import DeviceErrorCode
-from openaudiocopy.core.jobs.model import JobPhase, JobResult
-from openaudiocopy.core.jobs.runner import ExtractionJob
+from openaudiocopy.core.devices import DeviceErrorCode, ReadBlock
+from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.models.drive_speed import (
     CD_RATE_KBPS,
     ControlStatus,
@@ -18,82 +29,16 @@ from openaudiocopy.core.models.drive_speed import (
     SpeedReason,
     SpeedSettings,
 )
-from openaudiocopy.core.models.operation import ExtractionOperation
 from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.models.recovery import (
     RECOVERY_ROUND,
     ReadMode,
     RecoveryQuality,
     RecoveryStatus,
-    SecureSettings,
 )
-from openaudiocopy.core.models.units import SECTOR_BYTES
-from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
-from openaudiocopy.devices.hardware import HardwareService
+from openaudiocopy.core.models.units import SECTOR_BYTES, SectorAddress, SectorCount
+from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 from openaudiocopy.outputs.logfile import read_report
-
-from .helpers import UNREADABLE_READS, SpeedBackend, sectors
-
-# The fixture drive transfers four sectors per command. Two of them repeat the
-# end of the preceding block, so a four-sector track is two blocks and the
-# command for sectors 2-3 also returns sectors 0-1.
-TRACK_BYTES = 4 * SECTOR_BYTES
-
-
-def job(
-    backend: SpeedBackend,
-    destination: Path,
-    settings: SpeedSettings,
-    *,
-    mode: OutputMode = OutputMode.TRACKS,
-    token: CancellationToken | None = None,
-    quality: RecoveryQuality = RecoveryQuality.LOW,
-    read_mode: ReadMode = ReadMode.SECURE,
-    use_c2: bool = True,
-) -> ExtractionJob:
-    token = token or CancellationToken()
-    drive = HardwareService(backend).load(backend.info.identifier, token)
-    drive = drive.with_declared_features(
-        SecureSettings(align_reads=False, use_c2=use_c2)
-    )
-    drive = drive.with_layout(
-        replace(
-            drive.layout,
-            tracks=tuple(
-                replace(t, pregap_known=True, indices_complete=True)
-                for t in drive.layout.tracks
-            ),
-        )
-    )
-    plan = make_plan(
-        drive.info,
-        drive.layout,
-        [1, 2],
-        {},
-        destination,
-        ExtractionSettings(
-            use_accuraterip=False,
-            read_mode=read_mode,
-            secure=SecureSettings(align_reads=False, use_c2=use_c2, quality=quality),
-            speed=settings,
-        ),
-        operation=ExtractionOperation.TEST_COPY,
-        output_mode=mode,
-    )
-    return ExtractionJob(plan, drive, token)
-
-
-def track_audio(result: JobResult, number: int) -> bytes:
-    with wave.open(str(result.tracks[number - 1].output), "rb") as stream:
-        return stream.readframes(stream.getnframes())
-
-
-def recovery_requests(result: JobResult) -> list[int | None]:
-    return [
-        change.requested_kbps
-        for change in result.drive_control.changes
-        if change.reason == SpeedReason.RECOVERY
-    ]
 
 
 @pytest.mark.parametrize("mode", [OutputMode.TRACKS, OutputMode.IMAGE])
@@ -104,7 +49,7 @@ def test_requested_speed_remains_selected_without_changing_audio(
     engine = job(
         backend, tmp_path, SpeedSettings(requested_kbps=8 * CD_RATE_KBPS), mode=mode
     )
-    result = start_job(engine.plan, engine.drive, engine.cancel)
+    result = run_extraction(engine.plan, engine.drive, engine.cancel)
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert backend.requests == [8 * CD_RATE_KBPS, 8 * CD_RATE_KBPS]
     assert backend.rate == 8 * CD_RATE_KBPS
@@ -363,3 +308,134 @@ def test_sequential_reading_applies_automatic_without_probing(tmp_path: Path) ->
         change.reason == SpeedReason.DISCOVERY
         for change in result.drive_control.changes
     )
+
+
+def test_output_failure_keeps_configured_rate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail_publish(**_kwargs: object) -> None:
+        raise OSError("Scripted destination failure")
+
+    monkeypatch.setattr("openaudiocopy.core.jobs.runner.publish_wave", fail_publish)
+    backend = SpeedBackend()
+    result = job(
+        backend, tmp_path, SpeedSettings(requested_kbps=8 * CD_RATE_KBPS)
+    ).run()
+
+    assert result.phase == JobPhase.FAILED
+    assert result.failure is not None and result.failure.code == "output_io"
+    assert not result.outputs
+    assert backend.rate == 8 * CD_RATE_KBPS
+    assert result.drive_control.changes[-1].reason == SpeedReason.RESTORE
+    assert result.drive_control.changes[-1].status == ControlStatus.CONFIRMED
+
+
+def test_failed_restore_preserves_successful_audio_and_reports_failure(
+    tmp_path: Path,
+) -> None:
+    backend = SpeedBackend()
+    backend.after_read = lambda: setattr(
+        backend, "set_error", DeviceErrorCode.UNSUPPORTED
+    )
+    result = job(backend, tmp_path, SpeedSettings(reduce_speed=True)).run()
+
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert backend.rate == 24 * CD_RATE_KBPS
+    restoration = result.drive_control.changes[-1]
+    assert restoration.reason == SpeedReason.RESTORE
+    assert restoration.status == ControlStatus.UNAVAILABLE
+    assert any("restored" in warning for warning in result.warnings)
+    with wave.open(str(result.tracks[0].output), "rb") as audio:
+        assert audio.readframes(audio.getnframes()) == backend.raw[: 4 * 2352]
+
+
+def test_unknown_initial_rate_is_never_restored_by_guessing(tmp_path: Path) -> None:
+    backend = SpeedBackend()
+    backend.query_error = DeviceErrorCode.UNSUPPORTED
+    result = job(
+        backend, tmp_path, SpeedSettings(requested_kbps=8 * CD_RATE_KBPS)
+    ).run()
+
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert backend.requests == [8 * CD_RATE_KBPS, 8 * CD_RATE_KBPS]
+    assert result.drive_control.initial is None
+    assert result.drive_control.changes[0].status == ControlStatus.UNCONFIRMED
+    assert any("could not be determined" in warning for warning in result.warnings)
+
+
+class DifferentScratchConnection(SpeedConnection):
+    def read_audio(
+        self,
+        start: SectorAddress,
+        count: SectorCount,
+        cancel: CancellationToken,
+        *,
+        bypass_cache: bool,
+        c2: bool,
+    ) -> AudioTransfer:
+        transfer = super().read_audio(
+            start, count, cancel, bypass_cache=bypass_cache, c2=c2
+        )
+        if not c2:
+            # Warm-up bytes deliberately disagree with every subsequent secure
+            # observation. A successful warm-up must not become another read.
+            return AudioTransfer(bytes(len(transfer.data)), fresh=True)
+        return transfer
+
+
+class DifferentScratchBackend(SpeedBackend):
+    def connect(
+        self, identifier: str, cancel: CancellationToken
+    ) -> DifferentScratchConnection:
+        connection = DifferentScratchConnection(self)
+        self.connections.append(connection)
+        return connection
+
+
+def test_warm_up_audio_never_enters_test_or_copy_results(tmp_path: Path) -> None:
+    backend = DifferentScratchBackend()
+    result = job(
+        backend,
+        tmp_path,
+        SpeedSettings(requested_kbps=8 * CD_RATE_KBPS, spin_up=True),
+        token=SimulatedTimeToken(),
+    ).run()
+
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert result.drive_control.spin_up is not None
+    assert result.drive_control.spin_up.reads == 8
+    rendered = b""
+    for track in result.tracks:
+        assert len(track.passes) == 2
+        assert track.passes[0].digest == track.passes[1].digest
+        with wave.open(str(track.output), "rb") as audio:
+            rendered += audio.readframes(audio.getnframes())
+    assert rendered == backend.raw
+
+
+class SlowScratchReader(ScratchReader):
+    def __init__(self, clock: SimulatedTimeToken) -> None:
+        super().__init__()
+        self.clock = clock
+
+    def read(
+        self,
+        start: SectorAddress,
+        count: SectorCount,
+        cancel: CancellationToken,
+        *,
+        bypass_cache: bool = False,
+        c2: bool = False,
+    ) -> ReadBlock:
+        self.clock.now += 1.8
+        return super().read(start, count, cancel, bypass_cache=bypass_cache, c2=c2)
+
+
+def test_spin_up_does_not_start_a_read_after_wait_reaches_deadline() -> None:
+    token = SimulatedTimeToken()
+    reader = SlowScratchReader(token)
+    report = warm_up(reader, token, []).report.spin_up
+
+    assert report is not None and report.completed
+    assert report.reads == 1
+    assert report.seconds == pytest.approx(2.0)

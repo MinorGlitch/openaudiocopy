@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from playback.test_playback import Output
 from pytestqt.qtbot import QtBot
+from support.playback import Output
 
 from openaudiocopy.application.editor.files import open_document, save_audio
 from openaudiocopy.core.control import CancellationToken

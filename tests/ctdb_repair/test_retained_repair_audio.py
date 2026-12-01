@@ -11,9 +11,9 @@ from openaudiocopy.devices.virtual import FaultKind, MemoryPcm, ReadFault, Virtu
 
 
 def test_search_rereads_do_not_invalidate_retained_repair_audio(tmp_path: Path) -> None:
-    from fixtures.ctdb.repair.helpers import ORIGINAL
-    from fixtures.ctdb.repair.helpers import drive as repair_drive
-    from fixtures.ctdb.repair.helpers import response as ctdb_response
+    from support.ctdb_repair import ORIGINAL
+    from support.ctdb_repair import drive as repair_drive
+    from support.ctdb_repair import response as ctdb_response
 
     drive = VirtualDrive(
         repair_drive().layout,

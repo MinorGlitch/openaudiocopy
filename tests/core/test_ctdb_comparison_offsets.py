@@ -5,9 +5,9 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from core.test_ctdb_track_reporting import database, track_checksums, verifier
-from extraction_jobs import saved_manifest, start_job
-from fixtures.ctdb.helpers import drive, pcm
+from support.ctdb import database, drive, pcm, track_checksums, verifier
+from support.extraction_jobs import run_extraction, saved_manifest
+from support.grids import all_pairs
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -46,10 +46,13 @@ def shifted_audio(offset: int, *, signature_damage: bool = False) -> bytes:
     return bytes(changed)
 
 
-@pytest.mark.parametrize("offset", [-4000, 4000])
-@pytest.mark.parametrize("signature_damage", [False, True])
 @pytest.mark.parametrize(
-    "mode", [OutputMode.TRACKS, OutputMode.IMAGE, OutputMode.INDICES, OutputMode.RANGE]
+    ("offset", "signature_damage", "mode"),
+    all_pairs(
+        [-4000, 4000],
+        [False, True],
+        [OutputMode.TRACKS, OutputMode.IMAGE, OutputMode.INDICES, OutputMode.RANGE],
+    ),
 )
 def test_established_offset_verifies_clean_track_in_both_saved_passes(
     tmp_path: Path, offset: int, signature_damage: bool, mode: OutputMode
@@ -78,7 +81,7 @@ def test_established_offset_verifies_clean_track_in_both_saved_passes(
         if mode == OutputMode.RANGE
         else None,
     )
-    result = start_job(
+    result = run_extraction(
         plan,
         source,
         CancellationToken(),

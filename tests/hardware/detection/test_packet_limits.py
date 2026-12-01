@@ -3,6 +3,8 @@
 from dataclasses import replace
 
 import pytest
+from support.cache import PacketLimitedBackend
+from support.scripted_drive import DetectionBackend, DetectionConnection
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -20,9 +22,6 @@ from openaudiocopy.devices.hardware.detection.io import Samples
 from openaudiocopy.devices.hardware.detection.model import Outcome
 from openaudiocopy.devices.hardware.detection.run import detect
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
-
-from ..test_cache_packets import PacketLimitedBackend
-from .fakes import DetectionBackend, DetectionConnection
 
 
 @pytest.mark.parametrize("pcm_limit,c2_limit", [(3, 3), (4, 3), (6, 4), (8, 6)])

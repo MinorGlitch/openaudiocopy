@@ -9,6 +9,9 @@ from threading import get_ident
 import pytest
 from PySide6.QtWidgets import QDialog, QFileDialog
 from pytestqt.qtbot import QtBot
+from support.editor import editor as editor
+from support.editor import region
+from support.editor import sound_file as sound_file
 
 from openaudiocopy.application.editor.clipboard import prepare_mix
 from openaudiocopy.application.editor.document import AudioDocument, Edit
@@ -24,10 +27,6 @@ from openaudiocopy.core.spectral.model import Progress
 from openaudiocopy.ui.editor import clipboard_tools
 from openaudiocopy.ui.editor.extended_parameters import choose_delay, choose_mix
 from openaudiocopy.ui.editor.window import EditorWindow
-
-from .effect_helpers import region
-from .test_ui import editor as editor
-from .test_ui import sound_file as sound_file
 
 
 def wait_preview(editor: EditorWindow, qtbot: QtBot) -> None:

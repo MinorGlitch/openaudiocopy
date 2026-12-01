@@ -4,6 +4,7 @@ import struct
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.playback import ClockedOutput
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.playback.buffer import PcmBuffer
@@ -11,8 +12,6 @@ from openaudiocopy.core.playback.levels import PlaybackLevels
 from openaudiocopy.playback.output_status import LatestOutputStatus
 from openaudiocopy.playback.output_worker import OutputRun, OutputWorker
 from openaudiocopy.playback.service import PlaybackService
-
-from .test_output_timing import ClockedOutput
 
 
 def pcm(left: int, right: int, count: int) -> bytes:

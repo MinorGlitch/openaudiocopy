@@ -5,10 +5,10 @@ from pathlib import Path
 from threading import Event
 
 import pytest
-from core.test_selected_extraction import read_wave
-from encoding.helpers import decode
-from playback.test_playback import Output
 from pytestqt.qtbot import QtBot
+from support.audio import read_wave
+from support.encoding import decode
+from support.playback import Output
 
 from openaudiocopy.application.gaps import GapAnalysis
 from openaudiocopy.application.hidden_audio import (
@@ -32,8 +32,7 @@ from openaudiocopy.ui.workflows.hidden_audio_discovery import HiddenAudioDiscove
 
 
 @pytest.fixture
-def window(qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MainWindow:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
+def window(qtbot: QtBot, tmp_path: Path) -> MainWindow:
     window = MainWindow(settings=Preferences(tmp_path / "current.cfg"))
     qtbot.addWidget(window)
     window.show()

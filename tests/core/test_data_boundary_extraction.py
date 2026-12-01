@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from extraction_jobs import saved_manifest, start_job
+from support.extraction_jobs import run_extraction, saved_manifest
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -205,7 +205,7 @@ def test_the_job_reads_to_the_assumed_end_and_reports_fact_and_assumption(
         create_cue=True,
     )
 
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     second = result.tracks[1]
@@ -261,7 +261,7 @@ def test_offset_correction_past_the_assumed_end_follows_the_missing_sample_polic
     )
     plan = make_plan(drive.info, layout, [2], {}, tmp_path, settings)
 
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
 
     if policy == MissingSamples.ERROR:
         assert result.phase == JobPhase.FAILED

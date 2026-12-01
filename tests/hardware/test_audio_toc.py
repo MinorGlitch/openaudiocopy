@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 import pytest
+from support.scripted_drive import full_toc
 
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.disc import TrackKind
@@ -10,8 +11,6 @@ from openaudiocopy.core.models.units import SectorCount
 from openaudiocopy.devices.hardware.audio import decode_audio
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer, ByteOrder
 from openaudiocopy.devices.hardware.toc import decode_toc
-
-from .fakes import full_toc
 
 
 def test_full_toc_retains_track_types_and_binary_msf() -> None:

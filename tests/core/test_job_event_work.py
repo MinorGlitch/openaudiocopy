@@ -4,8 +4,8 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-from core.test_test_copy import drive_for_test
-from extraction_jobs import start_job
+from support.copy_passes import drive_for_test
+from support.extraction_jobs import run_extraction
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import TERMINAL_PHASES, JobPhase
@@ -64,7 +64,7 @@ def _check(
         keep_wave=keep_wave,
     )
     events = []
-    result = start_job(
+    result = run_extraction(
         plan, source, CancellationToken(), events.append, clock=lambda: 0.0
     )
 

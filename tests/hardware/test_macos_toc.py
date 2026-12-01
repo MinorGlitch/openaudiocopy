@@ -4,6 +4,7 @@ import ctypes
 from types import SimpleNamespace
 
 import pytest
+from support.scripted_drive import full_toc
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -12,8 +13,6 @@ from openaudiocopy.devices.hardware.macos.backend import MacOSBackend
 from openaudiocopy.devices.hardware.macos.ioctl import READ_TOC, NativeCd, TocRequest
 from openaudiocopy.devices.hardware.macos.registry import RegistryDrive
 from openaudiocopy.devices.hardware.toc import MAX_TOC_BYTES, decode_toc
-
-from .fakes import full_toc
 
 
 def native_response(data: bytes) -> NativeCd:

@@ -2,10 +2,12 @@
 
 from dataclasses import replace
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
-from hardware.fakes import FakeBackend, FakeConnection, full_toc, msf
-from layout.fakes import position_q
+from support.scripted_drive import FakeBackend, FakeConnection, full_toc, msf
+from support.subchannel import position_q
+from support.writing import wave_file
 
 from openaudiocopy.application.writing.project import open_files
 from openaudiocopy.application.writing.service import WriteResult, WritingService
@@ -13,11 +15,9 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import AudioDrive, DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.core.writing.devices import WriteOptions
-from openaudiocopy.demo.writing import VirtualWriter
+from openaudiocopy.demo.writing import CONDITIONS, VirtualWriter
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
-
-from .test_preparation import wave_file
 
 
 class WrittenDisc(FakeBackend):
@@ -192,3 +192,41 @@ def test_unconfirmed_pregap_does_not_become_verified_from_the_write_plan(
     assert not reader.audio_requests
     if fault == "unsupported":
         assert "pregap could not be confirmed" in result.error
+
+
+def test_readback_rejects_a_replacement_with_matching_audio(tmp_path: Path) -> None:
+    token = CancellationToken()
+    source = tmp_path / "audio.wav"
+    wave_file(source, 300 * 588)
+    backend = VirtualWriter(tmp_path / "recorder")
+    backend.insert(CONDITIONS[1], token)
+
+    def replacement(identifier: str, cancel: CancellationToken) -> AudioDrive:
+        # The written disc is damaged. A clean replacement has the same TOC,
+        # so only its insertion identity distinguishes it before comparison.
+        with backend.path.open("r+b") as image:
+            image.seek(150 * 2352 + 1000)
+            value = image.read(1)
+            image.seek(-1, 1)
+            image.write(bytes([value[0] ^ 1]))
+        backend.media = replace(backend.media, generation=uuid4().hex)
+        return backend.load(identifier, cancel)
+
+    service = WritingService(
+        backend,
+        tmp_path / "jobs",
+        replacement,
+        backend.reserve,
+        finish_disc=backend.finish,
+    )
+    result = service.write(
+        open_files((source,), token),
+        backend.media,
+        WriteOptions(),
+        token,
+        lambda _: None,
+    )
+
+    assert result.written
+    assert result.verification_status == "Failed"
+    assert result.verification is None

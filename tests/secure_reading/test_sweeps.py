@@ -3,6 +3,8 @@
 import random
 from collections.abc import Callable
 
+from support.drives import CommandLog
+
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import (
     CachePreparationError,
@@ -61,32 +63,6 @@ def drive(
 
 def audio(first_sector: int, end_sector: int) -> bytes:
     return AUDIO[first_sector * SECTOR : end_sector * SECTOR]
-
-
-class CommandLog:
-    """Record the commands a reader issues to its session."""
-
-    def __init__(self, session: ReadSession) -> None:
-        self._session = session
-        self.commands: list[tuple[int, int]] = []
-
-    @property
-    def layout(self) -> DiscLayout:
-        return self._session.layout
-
-    def read(
-        self,
-        start: SectorAddress,
-        count: SectorCount,
-        cancel: CancellationToken,
-        *,
-        bypass_cache: bool = False,
-        c2: bool = False,
-    ) -> ReadBlock:
-        self.commands.append((start, count))
-        return self._session.read(
-            start, count, cancel, bypass_cache=bypass_cache, c2=c2
-        )
 
 
 def test_a_sweep_reads_its_blocks_once_and_then_again() -> None:

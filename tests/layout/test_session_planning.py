@@ -6,9 +6,9 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.extraction_jobs import run_extraction
 
 from openaudiocopy.application.calibration import measure_offset
-from openaudiocopy.application.extraction import extract
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
@@ -221,8 +221,13 @@ def test_cd_extra_job_uses_audio_session_checksums_and_final_disc_lookup(
     provider = AccurateRipProvider(
         ResourceClient(FixtureResponse(), ResponseCache(tmp_path / "responses.sqlite3"))
     )
-    result = extract(
-        plan, drive, CancellationToken(), lambda _: None, provider, FetchMode.ONLINE
+    result = run_extraction(
+        plan,
+        drive,
+        CancellationToken(),
+        lambda _: None,
+        provider=provider,
+        mode=FetchMode.ONLINE,
     )
     assert result.phase == JobPhase.COMPLETED
     assert len(requests) == 1 and requests[0].endswith(identity.filename)
@@ -273,8 +278,13 @@ def test_multiple_audio_sessions_extract_without_hole_or_online_lookup(
     provider = AccurateRipProvider(
         ResourceClient(NoRequests(), ResponseCache(tmp_path / "responses.sqlite3"))
     )
-    result = extract(
-        plan, drive, CancellationToken(), lambda _: None, provider, FetchMode.ONLINE
+    result = run_extraction(
+        plan,
+        drive,
+        CancellationToken(),
+        lambda _: None,
+        provider=provider,
+        mode=FetchMode.ONLINE,
     )
     assert result.phase == JobPhase.COMPLETED
     for item, expected_sectors in zip(

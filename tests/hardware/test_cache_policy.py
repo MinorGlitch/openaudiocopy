@@ -4,6 +4,7 @@ import random
 from dataclasses import replace
 
 import pytest
+from support.scripted_drive import CachedBackend
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import (
@@ -24,8 +25,6 @@ from openaudiocopy.devices.hardware.capabilities import (
     CacheRule,
 )
 from openaudiocopy.devices.hardware.session import HardwareSession
-
-from .cache_fakes import CachedBackend
 
 
 def test_detection_can_require_each_direction_without_changing_runtime_selection() -> (

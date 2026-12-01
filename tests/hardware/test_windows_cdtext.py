@@ -1,14 +1,13 @@
 """READ_TOC_EX length alignment stays at the Windows native boundary."""
 
 import pytest
+from support.native_harness import WindowsMetadataHarness
 
 from openaudiocopy.application.disc_metadata import MetadataStatus, read_disc_metadata
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.windows.abi import READ_TOC_EX
-
-from .metadata_fakes import WindowsMetadataHarness
 
 # Independent frozen response also used by the portable parser conformance test.
 # Five packs occupy 94 bytes including the header, not a multiple of four or eight.

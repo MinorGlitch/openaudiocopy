@@ -5,9 +5,9 @@ from pathlib import Path
 from threading import Event
 
 import pytest
-from outputs.helpers import image_drive
 from PySide6.QtWidgets import QDialog, QDialogButtonBox
 from pytestqt.qtbot import QtBot
+from support.outputs import image_drive
 
 from openaudiocopy.application.disc_codes import CodePreparation
 from openaudiocopy.core.control import CancellationToken

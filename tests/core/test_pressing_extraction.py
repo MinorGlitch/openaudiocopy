@@ -6,8 +6,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from core.test_accuraterip_extraction import FRAMES, TOTAL, disc, pcm
-from extraction_jobs import saved_manifest, start_job
+from support.accuraterip import FRAMES, TOTAL, disc, pcm
+from support.extraction_jobs import run_extraction, saved_manifest
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -80,7 +80,7 @@ def test_other_pressings_preserve_audio_and_both_passes(
             else None
         ),
     )
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result
     assert plan.settings.read_offset_frames == 0
     for track in result.tracks:
@@ -121,7 +121,7 @@ def test_search_does_not_accept_outside_bound(tmp_path: Path, offset: int) -> No
     plan = make_plan(
         drive.info, drive.layout, [2], {}, tmp_path, accuraterip_file=database
     )
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED
     verification = result.tracks[0].accuraterip
     assert verification.status == VerificationStatus.MISMATCH
@@ -164,7 +164,7 @@ def test_context_of_aligned_reads_is_aligned_to_the_delivered_audio(
         operation=operation,
     )
 
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     for read in result.tracks[0].passes:
@@ -213,7 +213,7 @@ def test_context_beyond_silence_is_not_checked_rather_than_misplaced(
         accuraterip_file=database,
     )
 
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     pressings = result.tracks[0].accuraterip.pressings

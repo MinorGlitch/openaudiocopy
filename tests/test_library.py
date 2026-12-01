@@ -5,32 +5,17 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.library import disc
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
-from openaudiocopy.core.models.units import SectorAddress, SectorCount
+from openaudiocopy.core.models.units import SectorAddress
 from openaudiocopy.library.merge import MergeMode
 from openaudiocopy.library.model import (
     AlbumMetadata,
-    Artwork,
-    DiscIdentifier,
     DiscRecord,
     TrackRecord,
 )
 from openaudiocopy.library.repository import Library, StalePreviewError
-
-
-def disc(title: str = "Album", *, start: int = 0) -> DiscRecord:
-    return DiscRecord(
-        AlbumMetadata(title=title, artist="Artist", comment="", conductor="Conductor"),
-        (
-            TrackRecord(
-                1, "Track", start=SectorAddress(start), duration=SectorCount(15000)
-            ),
-        ),
-        SectorAddress(start + 15000),
-        (DiscIdentifier("cddb", "12345678"),),
-        (Artwork(b"synthetic image bytes", "application/octet-stream"),),
-    )
 
 
 def test_round_trip_and_repeat_import(tmp_path: Path) -> None:

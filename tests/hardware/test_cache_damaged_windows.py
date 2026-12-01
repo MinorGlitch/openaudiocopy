@@ -4,6 +4,7 @@ from pathlib import Path
 from time import monotonic
 
 import pytest
+from support.scripted_drive import CachedBackend, CachedConnection
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import (
@@ -28,8 +29,6 @@ from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 from openaudiocopy.devices.hardware.read_history import ReadHistory
 from openaudiocopy.devices.hardware.scsi_sense import command_error
 from openaudiocopy.devices.hardware.session import HardwareSession
-
-from .cache_fakes import CachedBackend, CachedConnection
 
 
 class DamagedCacheConnection(CachedConnection):
@@ -101,9 +100,8 @@ def test_acquisition_leaves_a_bad_window_and_still_evicts_corrupt_target() -> No
 
 
 def test_virtual_unreadable_displacement_does_not_block_neighboring_audio(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     workspace = open_workspace(
         tmp_path / "workspace", album_by_key("quick"), Scenario.UNREADABLE
     )

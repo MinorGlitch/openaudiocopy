@@ -5,7 +5,7 @@ import struct
 from dataclasses import replace
 
 import pytest
-from core.test_accuraterip_extraction import FRAMES, disc
+from support.accuraterip import FRAMES, disc
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.models.units import SampleFrameCount

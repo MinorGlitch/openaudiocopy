@@ -4,6 +4,8 @@ from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
+from support.detection import BufferedBackend
+from support.scripted_drive import DetectionBackend, DetectionConnection, full_toc, msf
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -15,12 +17,14 @@ from openaudiocopy.devices.hardware.detection.io import (
     Samples,
     UnreadableProbe,
 )
-from openaudiocopy.devices.hardware.detection.model import Outcome
+from openaudiocopy.devices.hardware.detection.model import (
+    DriveOptions,
+    DriveRecord,
+    Outcome,
+)
 from openaudiocopy.devices.hardware.detection.run import detect
+from openaudiocopy.devices.hardware.detection.strategy import configure
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
-
-from ..fakes import full_toc, msf
-from .fakes import DetectionBackend, DetectionConnection
 
 
 class DamagedBackend(DetectionBackend):
@@ -431,3 +435,43 @@ def test_surroundings_are_read_without_c2_on_a_drive_that_rejects_it() -> None:
         assert samples.probe_targets() == (4, 2048, 4091)
 
     assert [c2 for _, _, c2 in backend.attempts].count(True) == 1
+
+
+@pytest.mark.parametrize("prefetch", [64, 96])
+@pytest.mark.parametrize("c2", [False, True])
+def test_inward_probe_targets_do_not_authorize_stale_backward_displacement(
+    prefetch: int, c2: bool
+) -> None:
+    backend = BufferedBackend(prefetch)
+    token = CancellationToken()
+    drive = HardwareService(backend).load(backend.info.identifier, token)
+    result = detect(drive, token, clock=backend.clock)
+    cache = result.cache
+    assert cache.rule is not None
+
+    options = DriveOptions(use_c2=c2)
+    configured = configure(drive, DriveRecord(result, options))
+    backend.cache.clear()
+    backend.physical_reads.clear()
+    backend.log.clear()
+    backend.corrupt_first.add(1000)
+    expected = backend.raw[1000 * 2352 : 1064 * 2352]
+
+    with configured.open(configured.layout.media_id) as session:
+        original = session.read(SectorAddress(1000), SectorCount(64), token, c2=c2)
+        assert original.pcm != expected
+        before = backend.physical_reads[1000]
+        corrected = session.read(
+            SectorAddress(1000),
+            SectorCount(64),
+            token,
+            bypass_cache=True,
+            c2=c2,
+        )
+
+    assert corrected.fresh
+    assert backend.physical_reads[1000] > before
+    assert corrected.pcm == expected
+    assert cache.rule.read_ahead_sectors >= prefetch
+    assert len(backend.cache) <= 64 + prefetch
+    assert all(connection.closed for connection in backend.connections)

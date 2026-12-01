@@ -4,8 +4,9 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from core.test_selected_extraction import interval
 from pytestqt.qtbot import QtBot
+from support.indexed_disc import interval
+from support.playback import player, region
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.progress import ExtractionProgress
@@ -19,8 +20,6 @@ from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.devices.virtual import demonstration_drive
 from openaudiocopy.playback.audition import saved_auditions
 from openaudiocopy.ui.workflows.audition import AuditionDialog
-
-from .test_playback import player, region
 
 
 @pytest.mark.parametrize("mode", list(OutputMode))
@@ -69,9 +68,9 @@ def test_audition_maps_corrected_source_into_saved_track_or_image(
 def test_audition_plays_selected_saved_interval_and_closes(
     qtbot: QtBot, tmp_path: Path
 ) -> None:
-    from openaudiocopy.playback.audition import Audition
+    from support.playback import wave_file
 
-    from .test_sources import wave_file
+    from openaudiocopy.playback.audition import Audition
 
     path = tmp_path / "saved.wav"
     expected = wave_file(path)

@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from small_disc import RecordingSession
+from support.drives import CommandLog
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import PassResult, PassStatus
@@ -65,7 +65,7 @@ def read_fixture(
     results: list[PassResult] = []
 
     with source.open(LAYOUT.media_id) as session:
-        transport = RecordingSession(session)
+        transport = CommandLog(session)
         read_pass(
             AcquisitionSession(transport),
             plan,
@@ -81,7 +81,7 @@ def read_fixture(
 
     assert results[-1].status == PassStatus.COMPLETE
     assert results[-1].nonfresh_commands == 0
-    return bytes(output.pcm), results[-1], transport.requests
+    return bytes(output.pcm), results[-1], transport.commands
 
 
 @pytest.mark.parametrize(

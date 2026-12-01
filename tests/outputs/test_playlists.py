@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.outputs import image_drive
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress
@@ -26,7 +27,6 @@ from openaudiocopy.encoding.planning import extraction_encoding
 from openaudiocopy.outputs.extraction_playlists import publish_wave_playlist
 from openaudiocopy.outputs.playlist import render_playlist
 from openaudiocopy.outputs.wave import OutputIntegrityError
-from outputs.helpers import image_drive
 
 
 def test_extended_playlist_uses_relative_paths_and_safe_metadata(

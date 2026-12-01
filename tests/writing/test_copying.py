@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.writing import wave_file
 
 from openaudiocopy.application.writing.copy_metadata import read_copy_metadata
 from openaudiocopy.application.writing.copy_storage import (
@@ -38,8 +39,6 @@ from openaudiocopy.demo.writing import CONDITIONS, VirtualWriter
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
 from openaudiocopy.outputs.logfile import read_report
-
-from .test_preparation import wave_file
 
 
 def test_copy_discovers_and_retains_extended_hidden_audio(tmp_path: Path) -> None:
@@ -278,10 +277,9 @@ def copy_service(tmp_path: Path) -> tuple[DiscCopyService, VirtualWriter]:
 
 
 def sector_zero_source(
-    root: Path, scenario: Scenario, monkeypatch: pytest.MonkeyPatch
+    root: Path, scenario: Scenario
 ) -> tuple[HardwareDrive, AlbumPcm]:
     """Load the virtual album whose first track starts at sector zero."""
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     workspace = open_workspace(root / "workspace", album_by_key("zero"), scenario)
     return workspace.drive, workspace.backend.source
 
@@ -297,10 +295,10 @@ def image_pcm(image: CopyImage) -> bytes:
 
 
 def test_first_track_at_sector_zero_is_copied_without_positions_before_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     token = CancellationToken()
-    drive, source = sector_zero_source(tmp_path, Scenario.CLEAN, monkeypatch)
+    drive, source = sector_zero_source(tmp_path, Scenario.CLEAN)
     assert drive.layout.tracks[0].start == 0
     service, recorder = copy_service(tmp_path)
 
@@ -373,13 +371,12 @@ def test_unread_prefix_is_settled_only_for_a_first_track_at_sector_zero() -> Non
 )
 def test_samples_the_read_offset_puts_out_of_reach_are_copied_as_silence(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     scenario: Scenario,
     read_mode: ReadMode,
     end: str,
 ) -> None:
     token = CancellationToken()
-    drive, source = sector_zero_source(tmp_path, scenario, monkeypatch)
+    drive, source = sector_zero_source(tmp_path, scenario)
     service, recorder = copy_service(tmp_path)
 
     image = service.prepare(

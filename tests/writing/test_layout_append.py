@@ -3,14 +3,13 @@
 from pathlib import Path
 
 import pytest
+from support.writing import wave_file
 
 from openaudiocopy.application.writing.cue import open_cue_text, render_project_cue
 from openaudiocopy.application.writing.layout import append_files
 from openaudiocopy.application.writing.prepare import prepare_disc
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.writing.model import plan_disc
-
-from .test_preparation import wave_file
 
 
 def test_append_track_modes_distinguish_silent_and_stored_pregaps(

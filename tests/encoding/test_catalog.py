@@ -3,11 +3,12 @@
 from pathlib import Path
 
 import pytest
-from core.test_catalog_extraction import reference_fade
-from core.test_selected_extraction import PCM, indexed_drive, read_wave
-from extraction_jobs import start_job
-from fixtures.ctdb.repair.helpers import ORIGINAL
-from test_ctdb_repair_integration import setup_repair
+from support.audio import read_wave
+from support.ctdb_repair import ORIGINAL, setup_repair
+from support.encoding import decode
+from support.extraction_jobs import run_extraction
+from support.indexed_disc import PCM, indexed_drive
+from support.oracles.processing import reference_fade
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.core.control import CancellationToken
@@ -19,8 +20,6 @@ from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.encoding.metadata import read_metadata
 from openaudiocopy.outputs.logfile import read_report
-
-from .helpers import decode
 
 
 def test_catalog_multiple_presets_receive_identical_faded_pcm(tmp_path: Path) -> None:
@@ -41,7 +40,7 @@ def test_catalog_multiple_presets_receive_identical_faded_pcm(tmp_path: Path) ->
         keep_wave=True,
         tags=AudioTags(values=(("COMMENT", "A"), ("COMMENT", "B"))),
     )
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert len(result.outputs) == 6 and not result.retained_audio
     for output in result.outputs:

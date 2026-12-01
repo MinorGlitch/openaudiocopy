@@ -3,8 +3,8 @@
 from pathlib import Path
 
 import pytest
-from splitting.test_repeated_metadata import values
-from splitting.test_split import PCM, read_audio, write_audio
+from support.audio import read_audio, write_audio
+from support.splitting import PCM, values
 
 from openaudiocopy.application.splitting.fields import normalize_fields
 from openaudiocopy.application.splitting.job import run_split

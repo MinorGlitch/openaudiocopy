@@ -6,9 +6,8 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
-from encoding.helpers import pcm_input, request
-from writing.test_calibration import identity
-from writing.test_preparation import wave_file
+from support.encoding import pcm_input, request
+from support.writing import identity, wave_file
 
 from openaudiocopy.application.writing.calibration import (
     create_test_disc,

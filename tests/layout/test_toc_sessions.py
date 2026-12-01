@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 import pytest
+from support.subchannel import track
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError
@@ -10,8 +11,6 @@ from openaudiocopy.core.models.disc import DiscLayout, DiscSession
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware.toc import decode_toc
 from openaudiocopy.devices.virtual import GeneratedPcm, VirtualDrive
-
-from .fakes import track
 
 
 def full_toc(layout: DiscLayout) -> bytes:

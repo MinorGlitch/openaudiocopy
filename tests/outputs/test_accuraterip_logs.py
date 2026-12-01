@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from core.test_accuraterip import DISC, digest, response
+from support.accuraterip import DISC, digest, response
 
 from openaudiocopy.core.jobs.model import (
     JobPhase,

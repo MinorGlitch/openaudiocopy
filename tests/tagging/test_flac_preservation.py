@@ -3,21 +3,19 @@ from pathlib import Path
 from urllib.parse import urljoin
 
 import pytest
-from encoding.helpers import PNG
 from mutagen.flac import FLAC, Picture
+from support.encoding import PNG
+from support.tagging import FLAC_INPUT, read_prefix_tags
 
 from openaudiocopy.application.tagging.job import apply_changes
 from openaudiocopy.application.tagging.prepare import prepare_changes, scan_files
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.naming import NamingSettings
 from openaudiocopy.core.tagging.model import FieldEdit, TagEdit
-from tagging.helpers import read_prefix_tags
 
 
 @pytest.fixture
 def flac_file(tagged_file: Path) -> Path:
-    if tagged_file.suffix != ".flac":
-        pytest.skip("FLAC input")
     return tagged_file
 
 
@@ -47,6 +45,7 @@ def comment_strings(body: bytes) -> tuple[bytes, list[bytes]]:
     return vendor, values
 
 
+@FLAC_INPUT
 def test_title_edit_preserves_entire_flac_comment_name_range(flac_file: Path) -> None:
     blocks, audio = metadata_blocks(flac_file.read_bytes())
     values = [b"TITLE=Original", b"CUSTOM~FIELD=Keep me", b"CUSTOM~FIELD=Again"]
@@ -90,6 +89,7 @@ def test_title_edit_preserves_entire_flac_comment_name_range(flac_file: Path) ->
     assert tail == audio
 
 
+@FLAC_INPUT
 @pytest.mark.parametrize(
     "reference", ("cover.png", "art/Front%20cover.png?size=1#front")
 )
@@ -142,6 +142,7 @@ def test_moving_flac_keeps_relative_artwork_target(
     )
 
 
+@FLAC_INPUT
 @pytest.mark.parametrize(
     "reference",
     ("cover.png", "https://example.test/cover.png", "file:///covers/front.png"),

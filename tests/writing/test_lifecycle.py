@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from support.writing import wave_file
 
 from openaudiocopy.application.writing.project import open_files
 from openaudiocopy.application.writing.service import WritingService
@@ -18,8 +19,6 @@ from openaudiocopy.core.writing.devices import (
 )
 from openaudiocopy.demo.writing import VirtualWriter
 from openaudiocopy.devices.writing.protocol import run_helper
-
-from .test_preparation import wave_file
 
 
 def test_cleanup_error_keeps_written_and_verified_result(
@@ -121,6 +120,7 @@ def listening_recorder(root: Path, *lines: str) -> Path:
 PROGRESS = json.dumps({"event": "progress", "stage": "Writing"})
 
 
+@pytest.mark.process
 def test_failing_progress_observer_does_not_cancel_the_burn(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -153,6 +153,7 @@ def test_failing_progress_observer_does_not_cancel_the_burn(
     assert [record.levelname for record in caplog.records] == ["ERROR"]
 
 
+@pytest.mark.process
 def test_untrusted_message_does_not_cancel_the_burn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -171,6 +172,7 @@ def test_untrusted_message_does_not_cancel_the_burn(
     assert raised.value.__notes__ == ["A recorder observer failed: UI observer failed"]
 
 
+@pytest.mark.process
 def test_user_cancellation_still_reaches_the_recorder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -189,6 +191,7 @@ def test_user_cancellation_still_reaches_the_recorder(
     assert marker.read_text() == "cancelled"
 
 
+@pytest.mark.process
 def test_helper_exit_before_cancellation_keeps_its_reported_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

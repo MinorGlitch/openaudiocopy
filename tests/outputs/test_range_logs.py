@@ -5,7 +5,8 @@ import zlib
 from pathlib import Path
 
 import pytest
-from extraction_jobs import saved_manifest, start_job
+from support.extraction_jobs import run_extraction, saved_manifest
+from support.outputs import image_drive
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, PassStatus
@@ -18,7 +19,6 @@ from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.devices.virtual import FaultKind, MemoryPcm, ReadFault, VirtualDrive
 from openaudiocopy.outputs.logfile import read_report
 from openaudiocopy.outputs.report import result_text
-from outputs.helpers import image_drive
 
 
 def pcm(sectors: int) -> bytes:
@@ -47,7 +47,7 @@ def test_range_report_uses_whole_image_crc(
         output_mode=OutputMode.IMAGE,
         operation=operation,
     )
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED
     expected = crc(pcm(28))
     assert expected == "8A23B869"
@@ -96,7 +96,7 @@ def test_encoded_image_logs_its_actual_filename_and_whole_image_crcs(
         operation=ExtractionOperation.TEST_COPY,
         encodings=(OutputPreset(),),
     )
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert len(result.outputs) == 1 and result.outputs[0].path.suffix == ".flac"
     text = result_text(result)
@@ -125,7 +125,7 @@ def test_image_output_failure_preserves_read_crcs_without_copy_ok(
         output_mode=OutputMode.IMAGE,
         operation=ExtractionOperation.TEST_COPY,
     )
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
     text = result_text(result)
     assert result.phase == JobPhase.FAILED and not result.outputs
     assert "Test CRC 8A23B869" in text and "Copy CRC 8A23B869" in text
@@ -146,7 +146,7 @@ def test_partial_image_read_never_reports_a_complete_range_crc(tmp_path: Path) -
         ExtractionSettings(use_accuraterip=False, read_sectors=SectorCount(1)),
         output_mode=OutputMode.IMAGE,
     )
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
     text = result_text(result)
     assert result.phase == JobPhase.FAILED
     assert result.file_passes[0].status == PassStatus.FAILED
@@ -180,7 +180,7 @@ def test_multiple_images_have_separate_range_crcs(tmp_path: Path) -> None:
         output_mode=OutputMode.IMAGE,
         operation=ExtractionOperation.TEST_COPY,
     )
-    result = start_job(plan, drive, CancellationToken())
+    result = run_extraction(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED
     text = result_text(result)
     assert text.count("Selected range") == 2

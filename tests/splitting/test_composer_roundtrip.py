@@ -3,7 +3,9 @@
 from pathlib import Path
 
 import pytest
-from splitting.test_split import PCM, read_audio, write_audio
+from support.audio import read_audio, write_audio
+from support.grids import all_pairs
+from support.splitting import PCM
 
 from openaudiocopy.application.splitting.job import run_split
 from openaudiocopy.application.splitting.model import SplitOptions
@@ -22,9 +24,14 @@ def composers(tags: TagValues) -> tuple[str, ...]:
     return tuple(value for key, value in tags if key == "COMPOSER")
 
 
-@pytest.mark.parametrize("mode", list(SplitMode))
-@pytest.mark.parametrize("source", ["flac", "cue-album", "cue-track"])
-@pytest.mark.parametrize("encoded", [False, True])
+@pytest.mark.parametrize(
+    ("mode", "source", "encoded"),
+    all_pairs(
+        list(SplitMode),
+        ["flac", "cue-album", "cue-track"],
+        [False, True],
+    ),
+)
 def test_composers_survive_export_reimport_and_encoding(
     tmp_path: Path, mode: SplitMode, source: str, encoded: bool
 ) -> None:

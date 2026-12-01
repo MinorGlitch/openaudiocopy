@@ -144,6 +144,7 @@ def test_profile_names_cannot_escape_or_create_nonportable_files(
         store.save(name)
 
 
+@pytest.mark.process
 def test_preferences_import_without_qt() -> None:
     result = subprocess.run(
         [

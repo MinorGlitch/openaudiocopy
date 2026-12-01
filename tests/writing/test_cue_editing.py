@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.writing import wave_file
 
 from openaudiocopy.application.writing.cue import (
     open_cue_text,
@@ -14,8 +15,6 @@ from openaudiocopy.application.writing.prepare import prepare_disc
 from openaudiocopy.application.writing.project import open_cue, open_files
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.writing.model import AudioSlice, plan_disc
-
-from .test_preparation import wave_file
 
 
 def test_file_tracks_roundtrip_metadata_flags_and_generated_gaps(

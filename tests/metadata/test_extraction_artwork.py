@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.metadata_ui import apply_and_reopen, gd3_dialog, window_for
+from support.musicbrainz import png
 
 from openaudiocopy.audiofiles.metadata import read_file_metadata
 from openaudiocopy.core.control import CancellationToken
@@ -18,10 +20,6 @@ from openaudiocopy.encoding.model import EncodingStatus
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.library.model import Artwork
 from openaudiocopy.ui.metadata_records import record_from_disc
-
-from .helpers import png
-from .test_provider_acceptance import apply_and_reopen, gd3_dialog
-from .test_ui import window_for
 
 
 def saved_artwork() -> tuple[Artwork, ...]:

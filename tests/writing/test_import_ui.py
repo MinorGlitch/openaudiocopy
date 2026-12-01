@@ -9,16 +9,13 @@ from openaudiocopy_flac import executable
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QFileDialog
 from pytestqt.qtbot import QtBot
+from support.writing import wave_file, writer
 
 from openaudiocopy.application.writing.project import open_cue
-from openaudiocopy.application.writing.service import WritingService
 from openaudiocopy.application.writing.storage import load_project
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.demo.writing import VirtualWriter
 from openaudiocopy.ui.writing.track import TrackDialog
 from openaudiocopy.ui.writing.window import WritingWindow
-
-from .test_preparation import wave_file
 
 
 def tagged_flac(root: Path, barcode: str, isrc: str) -> Path:
@@ -40,16 +37,6 @@ def tagged_flac(root: Path, barcode: str, isrc: str) -> Path:
         capture_output=True,
     )
     return destination
-
-
-def writer(qtbot: QtBot, root: Path) -> tuple[WritingWindow, VirtualWriter]:
-    backend = VirtualWriter(root / "recorder")
-    service = WritingService(backend, root / "jobs", backend.load, backend.reserve)
-    window = WritingWindow(service)
-    qtbot.addWidget(window)
-    window.show()
-    window._media(backend.media)
-    return window, backend
 
 
 def add_file(

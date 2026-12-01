@@ -5,24 +5,23 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from outputs.helpers import image_drive
+from support.http import ScriptedTransport
+from support.musicbrainz import RELEASE, png
+from support.outputs import image_drive
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.models.disc import DiscLayout, DiscSession, DiscTrack, TrackKind
 from openaudiocopy.core.models.units import SectorAddress
 from openaudiocopy.core.verification.ctdb.disc import lookup_toc
-from openaudiocopy.external.cache import ResponseCache
 from openaudiocopy.external.ctdb.metadata import CTDBMetadataProvider
 from openaudiocopy.external.ctdb.metadata_artwork import CTDBArtworkProvider, cover_url
 from openaudiocopy.external.ctdb.metadata_response import (
     MAX_METADATA_BYTES,
     parse_candidates,
 )
-from openaudiocopy.external.http import Request, Response, TransportError
-from openaudiocopy.external.resources import FetchMode, ResourceClient
+from openaudiocopy.external.http import Response, TransportError
+from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.metadata.models import CoverChoice
-
-from .helpers import RELEASE, png
 
 NAMESPACE = "http://db.cuetools.net/ns/mmd-1.0#"
 COVER = f"http://coverartarchive.org/release/{RELEASE}/123.jpg"
@@ -48,21 +47,6 @@ def record(
     </metadata>'''
 
 
-class Transport:
-    def __init__(self, body: bytes, status: int = 200) -> None:
-        self.body = body
-        self.status = status
-        self.requests: list[Request] = []
-
-    def send(self, request: Request, cancel: CancellationToken) -> Response:
-        cancel.check()
-        self.requests.append(request)
-        return Response(status=self.status, body=self.body)
-
-    def resources(self, path: Path) -> ResourceClient:
-        return ResourceClient(self, ResponseCache(path / "ctdb-cache.sqlite3"))
-
-
 def test_metadata_lookup_keeps_absolute_toc_and_multiple_native_results(
     tmp_path: Path,
 ) -> None:
@@ -72,8 +56,8 @@ def test_metadata_lookup_keeps_absolute_toc_and_multiple_native_results(
         + '<metadata source="freedb" id="jazz/12345678" album="Another edition">'
         '<track name="First"/><track name="Second"/></metadata>'
     )
-    transport = Transport(payload)
-    provider = CTDBMetadataProvider(transport.resources(tmp_path))
+    transport = ScriptedTransport(Response(200, payload))
+    provider = CTDBMetadataProvider(transport.client(tmp_path, "ctdb-cache.sqlite3"))
     result = provider.lookup(layout, CancellationToken(), mode=FetchMode.ONLINE)
     assert len(result.candidates) == 2
     first, second = result.candidates
@@ -167,8 +151,10 @@ def test_leading_data_track_is_not_used_as_audio_metadata() -> None:
 def test_ctdb_search_modes_have_distinct_cached_queries(
     tmp_path: Path, search: str
 ) -> None:
-    transport = Transport(response())
-    provider = CTDBMetadataProvider(transport.resources(tmp_path), search=search)
+    transport = ScriptedTransport(Response(200, response()))
+    provider = CTDBMetadataProvider(
+        transport.client(tmp_path, "ctdb-cache.sqlite3"), search=search
+    )
     assert not provider.lookup(
         image_drive().layout, CancellationToken(), mode=FetchMode.ONLINE
     ).candidates
@@ -199,8 +185,8 @@ def test_live_empty_element_convention_is_absent_metadata(body: bytes) -> None:
     ],
 )
 def test_invalid_payloads_are_never_cached(tmp_path: Path, body: bytes) -> None:
-    transport = Transport(body)
-    provider = CTDBMetadataProvider(transport.resources(tmp_path))
+    transport = ScriptedTransport(Response(200, body))
+    provider = CTDBMetadataProvider(transport.client(tmp_path, "ctdb-cache.sqlite3"))
     with pytest.raises(ValueError):
         provider.lookup(
             image_drive().layout, CancellationToken(), mode=FetchMode.ONLINE
@@ -213,8 +199,8 @@ def test_invalid_payloads_are_never_cached(tmp_path: Path, body: bytes) -> None:
 
 
 def test_cancelled_lookup_never_contacts_service(tmp_path: Path) -> None:
-    transport = Transport(response(record()))
-    provider = CTDBMetadataProvider(transport.resources(tmp_path))
+    transport = ScriptedTransport(Response(200, response(record())))
+    provider = CTDBMetadataProvider(transport.client(tmp_path, "ctdb-cache.sqlite3"))
     cancel = CancellationToken()
     cancel.cancel()
     with pytest.raises(JobCancelled):
@@ -226,8 +212,8 @@ def test_cancelled_lookup_never_contacts_service(tmp_path: Path) -> None:
 def test_missing_results_are_distinct_from_service_failure(
     tmp_path: Path, status: int
 ) -> None:
-    transport = Transport(b"", status)
-    provider = CTDBMetadataProvider(transport.resources(tmp_path))
+    transport = ScriptedTransport(Response(status, b""))
+    provider = CTDBMetadataProvider(transport.client(tmp_path, "ctdb-cache.sqlite3"))
     if status == 404:
         assert not provider.lookup(
             image_drive().layout, CancellationToken(), mode=FetchMode.ONLINE
@@ -250,8 +236,8 @@ def test_cover_choices_and_download_share_normal_cache_and_image_validation(
     choice = candidate.covers[0]
     assert choice.identifier == COVER.replace("http:", "https:")
     assert choice.provider == "ctdb" and choice.role == "front"
-    transport = Transport(png())
-    provider = CTDBArtworkProvider(transport.resources(tmp_path))
+    transport = ScriptedTransport(Response(200, png()))
+    provider = CTDBArtworkProvider(transport.client(tmp_path, "ctdb-cache.sqlite3"))
     artwork = provider.fetch(choice, CancellationToken(), mode=FetchMode.ONLINE)
     assert artwork.data == png() and artwork.role == "front"
     assert (
@@ -292,8 +278,8 @@ def test_unknown_artwork_locations_do_not_drive_io(tmp_path: Path, url: str) -> 
         image_drive().layout,
     )[0]
     assert not candidate.covers
-    transport = Transport(png())
-    provider = CTDBArtworkProvider(transport.resources(tmp_path))
+    transport = ScriptedTransport(Response(200, png()))
+    provider = CTDBArtworkProvider(transport.client(tmp_path, "ctdb-cache.sqlite3"))
     choice = CoverChoice("", url, "Cover", "front", provider="ctdb")
     with pytest.raises(ValueError):
         provider.fetch(choice, CancellationToken(), mode=FetchMode.ONLINE)

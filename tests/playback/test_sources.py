@@ -1,13 +1,12 @@
 """Source ranges compare exact PCM, including decoded saved FLAC files."""
 
-import struct
-import wave
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from hardware.fakes import FakeBackend
 from openaudiocopy_flac import executable
+from support.playback import region, wave_file
+from support.scripted_drive import FakeBackend
 
 from openaudiocopy.audiofiles.source import FileSource
 from openaudiocopy.core.control import CancellationToken
@@ -16,8 +15,6 @@ from openaudiocopy.core.models.units import SectorCount
 from openaudiocopy.devices.hardware.service import HardwareService
 from openaudiocopy.encoding.process import run_process
 from openaudiocopy.playback.disc import DiscSource
-
-from .test_playback import region
 
 
 def test_hardware_source_exact_unaligned_range_and_transfer_limit() -> None:
@@ -41,16 +38,6 @@ def test_hardware_reopen_rejects_changed_media() -> None:
         )
     assert error.value.code == DeviceErrorCode.MEDIA_CHANGED
     assert all(c.closed for c in backend.connections)
-
-
-def wave_file(path: Path) -> bytes:
-    pcm = b"".join(struct.pack("<hh", i, -i) for i in range(10000))
-    with wave.open(str(path), "wb") as audio:
-        audio.setnchannels(2)
-        audio.setsampwidth(2)
-        audio.setframerate(44100)
-        audio.writeframes(pcm)
-    return pcm
 
 
 @pytest.mark.parametrize("flac", [False, True])

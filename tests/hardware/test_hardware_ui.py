@@ -6,6 +6,7 @@ from threading import Event, get_ident
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.scripted_drive import FakeBackend, full_toc
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.devices.hardware import HardwareService
@@ -13,8 +14,6 @@ from openaudiocopy.devices.hardware.interfaces import DeviceListing
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.main_window import MainWindow
 from openaudiocopy.ui.workflows.hardware import HardwareDialog
-
-from .fakes import FakeBackend, full_toc
 
 
 def test_load_hardware_through_menu_keeps_data_tracks_out_of_audio_selection(

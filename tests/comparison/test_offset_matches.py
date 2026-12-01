@@ -5,7 +5,7 @@ import random
 from pathlib import Path
 
 import pytest
-from splitting.test_split import write_audio
+from support.audio import write_audio
 
 from openaudiocopy.application.comparison import compare_files
 from openaudiocopy.core.comparison.anchor_scores import score_anchor

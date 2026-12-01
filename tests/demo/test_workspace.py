@@ -4,9 +4,9 @@ import wave
 from pathlib import Path
 
 import pytest
+from support.extraction_jobs import run_extraction
 
 from openaudiocopy.application.calibration import measure_offset
-from openaudiocopy.application.extraction import extract
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.application.repair_prepare import assess_repair, prepare_repair
@@ -100,8 +100,14 @@ def test_image_extraction_and_repair_use_actual_pcm_and_service_records(
         create_cue=True,
     )
 
-    result = extract(
-        plan, drive, token, lambda _: None, ar, FetchMode.OFFLINE, ctdb_provider=ctdb
+    result = run_extraction(
+        plan,
+        drive,
+        token,
+        lambda _: None,
+        provider=ar,
+        mode=FetchMode.OFFLINE,
+        ctdb_provider=ctdb,
     )
 
     assert result.phase == JobPhase.COMPLETED, result.failure
@@ -195,13 +201,13 @@ def test_device_failures_reach_the_extraction_result(
         tmp_path,
         ExtractionSettings(read_mode=read_mode, use_accuraterip=False, use_ctdb=False),
     )
-    result = extract(
+    result = run_extraction(
         plan,
         workspace.drive,
         CancellationToken(),
         lambda _: None,
-        None,
-        FetchMode.OFFLINE,
+        provider=None,
+        mode=FetchMode.OFFLINE,
     )
     assert result.phase == JobPhase.FAILED
     assert result.failure is not None

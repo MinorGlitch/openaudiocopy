@@ -24,9 +24,8 @@ from openaudiocopy.devices.hardware.session import HardwareSession
 
 
 def test_failed_clearing_command_costs_clean_audio_no_read_command(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     workspace = open_workspace(
         tmp_path / "workspace", album_by_key("quick"), Scenario.UNREADABLE
     )
@@ -67,10 +66,8 @@ def test_failed_clearing_command_costs_clean_audio_no_read_command(
 
 def test_virtual_recovery_reuses_successful_clearing_location(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     caplog.set_level(logging.DEBUG, logger="openaudiocopy.devices.hardware.acquisition")
     workspace = open_workspace(
         tmp_path / "workspace", album_by_key("quick"), Scenario.UNREADABLE
@@ -113,10 +110,8 @@ def test_virtual_recovery_reuses_successful_clearing_location(
 
 def test_virtual_recovery_keeps_older_readable_audio_away_from_damaged_windows(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     caplog.set_level(logging.DEBUG, logger="openaudiocopy.devices.hardware.acquisition")
     workspace = open_workspace(
         tmp_path / "workspace", album_by_key("quick"), Scenario.SPEED_RECURRING

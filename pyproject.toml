@@ -61,6 +61,8 @@ dev = [
     "pyrefly>=1.4.0",
     "pytest>=9.1.1",
     "pytest-qt>=4.5.0",
+    "pytest-timeout>=2.4.0",
+    "pytest-xdist>=3.8.0",
     "ruff>=0.17.2",
 ]
 packaging = [
@@ -89,4 +91,14 @@ python-version = "3.14"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 qt_api = "pyside6"
-addopts = ["-ra", "--strict-config", "--strict-markers"]
+addopts = ["-ra", "--strict-config", "--strict-markers", "-m", "not perf"]
+markers = [
+    "perf: measures responsiveness on a full album; excluded unless selected with -m perf",
+    "process: starts a separate Python or helper process, often to end it abruptly",
+    "real_timing: reads the virtual disc with simulated drive timing instead of fast mode",
+]
+# A full run writes several gigabytes of audio; keep only what failing tests wrote.
+tmp_path_retention_policy = "failed"
+# Dump every thread's stack when a test hangs, before pytest-timeout ends it.
+faulthandler_timeout = 120
+timeout = 300

@@ -6,6 +6,7 @@ from typing import cast
 from unittest.mock import Mock
 
 import pytest
+from support.native_harness import WindowsHarness, position_response
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -17,9 +18,6 @@ from openaudiocopy.devices.hardware.windows.scsi import (
     ScsiPassThrough,
     ScsiTransport,
 )
-
-from .native_fakes import WindowsHarness
-from .position_fakes import position_response
 
 
 class PositionHarness(WindowsHarness):

@@ -4,10 +4,12 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from outputs.helpers import image_drive
 from PySide6.QtCore import Qt
 from pytestqt.qtbot import QtBot
-from setup_helpers import make_setup
+from support.metadata_ui import window_for
+from support.musicbrainz import RECORDING, png
+from support.outputs import image_drive
+from support.setup_service import make_setup
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -15,14 +17,10 @@ from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.encoding.metadata import read_metadata
 from openaudiocopy.library.repository import Library
 from openaudiocopy.metadata.artwork import inspect_artwork
-from openaudiocopy.preferences import Preferences
-from openaudiocopy.ui.main_window import MainWindow
 from openaudiocopy.ui.metadata_records import record_from_disc
 from openaudiocopy.ui.models.tracks import Column
 from openaudiocopy.ui.settings import ConfigurationWizard
 from openaudiocopy.ui.workflows.metadata import MetadataDialog
-
-from .helpers import RECORDING, FakeTransport, png
 
 
 @pytest.mark.parametrize("already_loaded", [False, True])
@@ -92,18 +90,6 @@ def test_wizard_folder_choice_and_cddb_token_plan_output(
     ]
 
 
-def window_for(qtbot: QtBot, tmp_path: Path) -> tuple[MainWindow, FakeTransport]:
-    settings = Preferences(tmp_path / "current.cfg")
-    settings.update({"metadata/musicbrainz/contact": "https://example.org/contact"})
-    window = MainWindow(settings=settings, library_path=tmp_path / "library.sqlite3")
-    qtbot.addWidget(window)
-    drive = image_drive()
-    window.controller.load_drive(drive)
-    transport = FakeTransport(drive.layout)
-    window.controller.resources = transport.client(tmp_path)
-    return window, transport
-
-
 def test_review_preserves_edits_then_encodes_selected_metadata_and_artwork(
     qtbot: QtBot, tmp_path: Path
 ) -> None:
@@ -133,11 +119,11 @@ def test_review_preserves_edits_then_encodes_selected_metadata_and_artwork(
     assert controller.disc.title == "My album edit"
     assert controller.disc.genre == "Jazz; Fusion"
     assert controller.disc.tracks[0].title == "Lookup title 1"
-    assert window.cover.data == transport.image
+    assert window.cover.data == transport.answer.image
     library = Library(tmp_path / "library.sqlite3")
     identifier = library.list_discs()[0][0]
     saved = library.get(identifier)
-    assert saved.artwork[0].data == transport.image
+    assert saved.artwork[0].data == transport.answer.image
     assert ("MUSICBRAINZ_TRACKID", RECORDING) in saved.tracks[0].tags
 
     plan = controller._plan_output(tmp_path, compressed=True)
@@ -151,7 +137,7 @@ def test_review_preserves_edits_then_encodes_selected_metadata_and_artwork(
         ("GENRE", "Jazz"),
         ("GENRE", "Fusion"),
     )
-    assert metadata.pictures == (transport.image,)
+    assert metadata.pictures == (transport.answer.image,)
 
 
 @pytest.mark.parametrize("action", ["cancel", "change_disc", "edit", "shutdown"])

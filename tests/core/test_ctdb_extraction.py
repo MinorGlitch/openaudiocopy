@@ -4,8 +4,9 @@ import wave
 from pathlib import Path
 
 import pytest
-from extraction_jobs import saved_manifest, start_job
-from fixtures.ctdb.helpers import drive, pcm, response
+from support.ctdb import drive, pcm, snapshot
+from support.extraction_jobs import run_extraction, saved_manifest
+from support.grids import all_pairs
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress
@@ -21,25 +22,19 @@ from openaudiocopy.core.models.units import (
 )
 from openaudiocopy.core.models.verification import VerificationStatus
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
-from openaudiocopy.core.verification.ctdb.disc import disc_geometry
-from openaudiocopy.core.verification.ctdb.model import CTDBSnapshot
-from openaudiocopy.core.verification.ctdb.records import parse_database
-from openaudiocopy.core.verification.lookup import LookupStatus
 from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
 from openaudiocopy.outputs.logfile import read_report
 
 
-def snapshot(source: VirtualDrive) -> CTDBSnapshot:
-    disc = disc_geometry(source.layout)
-    return CTDBSnapshot(
-        disc, LookupStatus.AVAILABLE, "fixture", parse_database(response(), disc)
-    )
-
-
-@pytest.mark.parametrize("mode", list(ReadMode))
-@pytest.mark.parametrize("gaps", list(GapPolicy))
-@pytest.mark.parametrize("block", [1, 17])
-@pytest.mark.parametrize("image", [False, True])
+@pytest.mark.parametrize(
+    ("mode", "gaps", "block", "image"),
+    all_pairs(
+        list(ReadMode),
+        list(GapPolicy),
+        [1, 17],
+        [False, True],
+    ),
+)
 def test_ctdb_reuses_corrected_verification_audio_across_passes(
     tmp_path: Path, mode: ReadMode, gaps: GapPolicy, block: int, image: bool
 ) -> None:
@@ -60,7 +55,7 @@ def test_ctdb_reuses_corrected_verification_audio_across_passes(
         operation=ExtractionOperation.TEST_COPY,
         output_mode=OutputMode.IMAGE if image else OutputMode.TRACKS,
     )
-    result = start_job(plan, source, CancellationToken(), ctdb=snapshot(source))
+    result = run_extraction(plan, source, CancellationToken(), ctdb=snapshot(source))
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert [r.kind for r in result.ctdb] == [ReadPass.TEST, ReadPass.COPY]
     assert all(r.status == VerificationStatus.VERIFIED for r in result.ctdb), (
@@ -106,7 +101,7 @@ def test_ctdb_comparison_offset_never_changes_drive_correction(
             missing_samples=MissingSamples.PAD_SILENCE,
         ),
     )
-    result = start_job(plan, source, CancellationToken(), ctdb=snapshot(source))
+    result = run_extraction(plan, source, CancellationToken(), ctdb=snapshot(source))
     assert result.phase == JobPhase.COMPLETED
     assert result.ctdb[0].status == VerificationStatus.VERIFIED
     assert result.ctdb[0].matches[0].offset_frames == -correction
@@ -118,7 +113,7 @@ def test_partial_disc_and_cancelled_pass_do_not_verify(tmp_path: Path) -> None:
     plan = make_plan(
         source.info, source.layout, [2], {}, tmp_path, ExtractionSettings(use_ctdb=True)
     )
-    result = start_job(plan, source, CancellationToken(), ctdb=snapshot(source))
+    result = run_extraction(plan, source, CancellationToken(), ctdb=snapshot(source))
     assert result.phase == JobPhase.COMPLETED
     assert result.ctdb[0].status == VerificationStatus.INCOMPLETE
     assert not result.ctdb[0].matches
@@ -140,7 +135,7 @@ def test_partial_disc_and_cancelled_pass_do_not_verify(tmp_path: Path) -> None:
         if event.track_number == 2 and event.phase == JobPhase.READING:
             cancel.cancel()
 
-    result = start_job(plan, source, cancel, progress, ctdb=snapshot(source))
+    result = run_extraction(plan, source, cancel, progress, ctdb=snapshot(source))
     assert result.phase == JobPhase.CANCELLED
     assert (
         result.ctdb[0].kind == ReadPass.TEST
@@ -172,7 +167,7 @@ def test_cd_extra_uses_audio_session_leadout(tmp_path: Path) -> None:
     plan = make_plan(
         source.info, layout, [1, 2], {}, tmp_path, ExtractionSettings(use_ctdb=True)
     )
-    result = start_job(plan, source, CancellationToken(), ctdb=snapshot(source))
+    result = run_extraction(plan, source, CancellationToken(), ctdb=snapshot(source))
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.ctdb[0].status == VerificationStatus.VERIFIED
 
@@ -190,7 +185,7 @@ def test_test_only_ctdb_has_no_audio_files(
         ExtractionSettings(use_ctdb=True),
         operation=ExtractionOperation.TEST,
     )
-    result = start_job(plan, source, CancellationToken(), ctdb=snapshot(source))
+    result = run_extraction(plan, source, CancellationToken(), ctdb=snapshot(source))
     assert result.phase == JobPhase.COMPLETED
     assert result.ctdb[0].status == VerificationStatus.VERIFIED
     assert not result.outputs
@@ -215,7 +210,7 @@ def test_malformed_local_data_does_not_turn_into_an_audio_mismatch(
         ExtractionSettings(use_ctdb=True),
         ctdb_file=path,
     )
-    result = start_job(plan, source, CancellationToken())
+    result = run_extraction(plan, source, CancellationToken())
     assert result.phase == JobPhase.COMPLETED
     assert result.ctdb[0].status == VerificationStatus.UNAVAILABLE
     assert result.outputs

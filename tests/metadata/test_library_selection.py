@@ -4,7 +4,8 @@ import sqlite3
 from dataclasses import replace
 from pathlib import Path
 
-from outputs.helpers import image_drive
+from support.musicbrainz import RECORDING, png, response
+from support.outputs import image_drive
 
 from openaudiocopy.application.metadata import MetadataService
 from openaudiocopy.core.control import CancellationToken
@@ -16,8 +17,6 @@ from openaudiocopy.library.repository import Library
 from openaudiocopy.library.schema import VERSION
 from openaudiocopy.metadata.artwork import inspect_artwork
 from openaudiocopy.metadata.selection import changes, select_changes
-
-from .helpers import RECORDING, png, response
 
 
 def test_release_replacement_keeps_saved_tag_and_artwork_identity_consistent(

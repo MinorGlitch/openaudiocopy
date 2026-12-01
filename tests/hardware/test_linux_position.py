@@ -3,14 +3,13 @@
 import ctypes
 
 import pytest
+from support.native_harness import position_response
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.units import SectorAddress
 from openaudiocopy.devices.hardware import mmc_position as mmc
 from openaudiocopy.devices.hardware.linux.native import SG_IO, NativeCd, SgRequest
-
-from .position_fakes import position_response
 
 
 @pytest.mark.parametrize("play", [False, True])

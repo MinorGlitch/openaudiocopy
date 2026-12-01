@@ -1,20 +1,18 @@
 from pathlib import Path
 
 import pytest
-from core.test_selected_extraction import PCM
 from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
-from splitting.test_split import fixture
-from test_selected_extraction_ui import make_window
+from support.codecs import ALAC, OPUS, decode
+from support.indexed_disc import PCM
+from support.splitting import fixture
+from support.windows import make_window
 
 from openaudiocopy.core.cue.model import SplitMode
 from openaudiocopy.core.models.encoding import OutputPreset
 from openaudiocopy.ui.workflows.copy_range import CopyRangeDialog
 from openaudiocopy.ui.workflows.engine_extraction import EngineExtractionDialog
 from openaudiocopy.ui.workflows.split_audio import SplitAudioDialog
-
-from .helpers import decode
-from .test_adapters import ALAC, OPUS
 
 
 @pytest.mark.parametrize("preset", [ALAC, OPUS], ids=["alac", "opus"])

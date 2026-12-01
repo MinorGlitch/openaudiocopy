@@ -3,8 +3,8 @@
 from dataclasses import replace
 
 import pytest
+from support.subchannel import track
 
-from layout.fakes import track
 from openaudiocopy.core.layout.interfaces import InconclusiveLayout
 from openaudiocopy.core.layout.intervals import playback_bounds
 from openaudiocopy.core.layout.requirements import (

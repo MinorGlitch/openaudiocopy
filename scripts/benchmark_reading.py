@@ -42,7 +42,7 @@ def main() -> None:
     if args.reference:
         # Test-only scalar algorithms never enter an application runtime path.
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-        from silence_reference import SilenceMeter
+        from support.oracles.silence_meter import SilenceMeter
 
         reference_meter = SilenceMeter
 

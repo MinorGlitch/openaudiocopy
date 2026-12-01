@@ -4,8 +4,8 @@ import wave
 from pathlib import Path
 
 import pytest
+from support.extraction_jobs import run_extraction
 
-from openaudiocopy.application.extraction import extract
 from openaudiocopy.application.gaps import analyze_drive_gaps
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.core.control import CancellationToken
@@ -42,9 +42,8 @@ from openaudiocopy.ui.reading_settings import reading_settings
     ],
 )
 def test_demo_edge_scenarios_use_real_pipeline(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: Scenario
+    tmp_path: Path, scenario: Scenario
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     workspace = open_workspace(tmp_path / "workspace", ALBUMS[1], scenario)
     token = CancellationToken()
     discovery = discover_drive_layout(workspace.drive, token)
@@ -72,13 +71,13 @@ def test_demo_edge_scenarios_use_real_pipeline(
         output_mode=OutputMode.IMAGE,
         create_cue=True,
     )
-    result = extract(
+    result = run_extraction(
         plan,
         drive,
         token,
         lambda _: None,
-        AccurateRipProvider(workspace.resources),
-        FetchMode.OFFLINE,
+        provider=AccurateRipProvider(workspace.resources),
+        mode=FetchMode.OFFLINE,
         ctdb_provider=CTDBProvider(workspace.resources),
     )
     assert result.phase == JobPhase.COMPLETED, result.failure
@@ -103,10 +102,7 @@ def test_demo_edge_scenarios_use_real_pipeline(
         assert result.ctdb[0].status == VerificationStatus.VERIFIED
 
 
-def test_gap_measurement_and_audition_use_the_same_edge_policy(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
+def test_gap_measurement_and_audition_use_the_same_edge_policy(tmp_path: Path) -> None:
     workspace = open_workspace(tmp_path, ALBUMS[1], Scenario.LEAD_IN)
     token = CancellationToken()
     drive = workspace.drive.with_layout(

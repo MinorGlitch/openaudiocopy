@@ -1,6 +1,7 @@
 """A displacement rule must work when some of its window is already cached."""
 
 import pytest
+from support.scripted_drive import DetectionBackend
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
@@ -9,8 +10,6 @@ from openaudiocopy.devices.hardware.cache import CachePlanner, SectorRead
 from openaudiocopy.devices.hardware.detection.model import DriveRecord
 from openaudiocopy.devices.hardware.detection.run import detect
 from openaudiocopy.devices.hardware.detection.strategy import configure
-
-from .fakes import DetectionBackend
 
 
 class FifoDetectionBackend(DetectionBackend):

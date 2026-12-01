@@ -3,9 +3,9 @@
 from pathlib import Path
 
 import pytest
-from splitting.test_split import read_audio
+from support.audio import read_audio
+from support.extraction_jobs import run_extraction
 
-from openaudiocopy.application.extraction import extract
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.application.splitting.job import run_split
 from openaudiocopy.application.splitting.model import MetadataPreference, SplitOptions
@@ -42,12 +42,10 @@ from openaudiocopy.external.resources import FetchMode
 )
 def test_virtual_image_round_trip(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     key: str,
     mode: SplitMode,
     compressed: bool,
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     album = album_by_key(key)
     workspace = open_workspace(tmp_path / "workspace", album, Scenario.CLEAN)
     token = CancellationToken()
@@ -66,13 +64,13 @@ def test_virtual_image_round_trip(
         output_mode=OutputMode.IMAGE,
         encodings=(OutputPreset(),) if compressed else (),
     )
-    extracted = extract(
+    extracted = run_extraction(
         plan,
         drive,
         token,
         lambda _: None,
-        AccurateRipProvider(workspace.resources),
-        FetchMode.OFFLINE,
+        provider=AccurateRipProvider(workspace.resources),
+        mode=FetchMode.OFFLINE,
         ctdb_provider=CTDBProvider(workspace.resources),
     )
     assert extracted.phase == JobPhase.COMPLETED, extracted.failure
@@ -108,10 +106,8 @@ def test_virtual_image_round_trip(
 @pytest.mark.parametrize("preference", list(MetadataPreference))
 def test_virtual_image_metadata_choice_is_used_by_naming_and_encoding(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     preference: MetadataPreference,
 ) -> None:
-    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
     workspace = open_workspace(
         tmp_path / "workspace", album_by_key("quick"), Scenario.CLEAN
     )
@@ -130,7 +126,9 @@ def test_virtual_image_metadata_choice_is_used_by_naming_and_encoding(
         album=AlbumMetadata(title="Embedded album", performer="Virtual artist"),
         tags=AudioTags((("GENRE", "Original One"), ("GENRE", "Original Two"))),
     )
-    extracted = extract(plan, drive, token, lambda _: None, None, FetchMode.OFFLINE)
+    extracted = run_extraction(
+        plan, drive, token, lambda _: None, provider=None, mode=FetchMode.OFFLINE
+    )
     assert extracted.phase == JobPhase.COMPLETED, extracted.failure
     cue = extracted.cue_sheets[0]
     text = cue.read_text().replace('TITLE "Embedded album"', 'TITLE "Edited album"')

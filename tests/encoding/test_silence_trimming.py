@@ -3,11 +3,14 @@
 from pathlib import Path
 
 import pytest
-from core.test_selected_extraction import interval, read_wave
-from core.test_silence_trimming import PCM, reference_trim, trim_drive
-from external.test_accuraterip_provider import Transport
-from extraction_jobs import start_job
-from fixtures.ctdb.repair.helpers import ORIGINAL, RECOVERY, damage, drive, response
+from support.audio import read_wave
+from support.ctdb_repair import ORIGINAL, RECOVERY, damage, drive, response
+from support.encoding import decode
+from support.extraction_jobs import run_extraction
+from support.http import ScriptedTransport
+from support.indexed_disc import interval
+from support.oracles.processing import reference_trim
+from support.silence_trimming import PCM, trim_drive
 
 from openaudiocopy.application.repair_apply import apply_repair
 from openaudiocopy.application.repair_prepare import assess_repair, prepare_repair
@@ -26,8 +29,6 @@ from openaudiocopy.external.ctdb.provider import CTDBProvider
 from openaudiocopy.external.http import Response
 from openaudiocopy.external.resources import FetchMode, ResourceClient
 from openaudiocopy.outputs.logfile import read_report
-
-from .helpers import decode
 
 
 @pytest.mark.parametrize("mode", list(OutputMode))
@@ -57,14 +58,15 @@ def test_trimmed_extraction_and_repair_preserve_source_checksums(
         selection=interval(0, 133) if mode == OutputMode.RANGE else None,
         encodings=(OutputPreset(),) if compressed else (),
     )
-    original = start_job(plan, source, CancellationToken())
+    original = run_extraction(plan, source, CancellationToken())
     assert original.phase == JobPhase.COMPLETED, original.failure
     assert original.repair_audio and original.log_path
     prefix = read_report(original.log_path)
     reads = tuple(t.passes for t in original.tracks)
     provider = CTDBProvider(
         ResourceClient(
-            Transport(Response(200, RECOVERY)), ResponseCache(tmp_path / "cache.sqlite")
+            ScriptedTransport(Response(200, RECOVERY)),
+            ResponseCache(tmp_path / "cache.sqlite"),
         )
     )
     token = CancellationToken()

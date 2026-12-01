@@ -7,8 +7,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.accuraterip_service import offset_bytes, provider
+from support.extraction_jobs import run_extraction
+from support.http import Answer, ScriptedTransport
 
-from openaudiocopy.application.extraction import extract
 from openaudiocopy.application.offsets import lookup_offset
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.jobs.model import JobPhase
@@ -25,39 +27,11 @@ from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
 from openaudiocopy.external.accuraterip.offsets import find_offset, parse_offsets
 from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
 from openaudiocopy.external.cache import ResponseCache
-from openaudiocopy.external.http import Request, Response, TransportError
+from openaudiocopy.external.http import Response, TransportError
 from openaudiocopy.external.resources import FetchMode, ResourceClient
 
 DISC = AccurateRipDiscId(2, 1, 2, 3)
 BODY = struct.pack("<BIII", 2, 1, 2, 3) + struct.pack("<BII", 9, 123, 456) * 2
-
-
-class Transport:
-    def __init__(self, response: Response | Exception) -> None:
-        self.response = response
-        self.requests: list[Request] = []
-
-    def send(self, request: Request, cancel: CancellationToken) -> Response:
-        cancel.check()
-        self.requests.append(request)
-        if isinstance(self.response, Exception):
-            raise self.response
-        return self.response
-
-
-def provider(tmp_path: Path, transport: Transport) -> AccurateRipProvider:
-    return AccurateRipProvider(
-        ResourceClient(transport, ResponseCache(tmp_path / "cache.sqlite3"))
-    )
-
-
-def offset_bytes(offset: int, name: str = "ACME - CDROM", confidence: int = 9) -> bytes:
-    return (
-        struct.pack("<h", offset)
-        + name.encode().ljust(33, b"\0")
-        + bytes((confidence,))
-        + bytes(33)
-    )
 
 
 @pytest.mark.parametrize(
@@ -79,7 +53,7 @@ def offset_bytes(offset: int, name: str = "ACME - CDROM", confidence: int = 9) -
 def test_statuses_are_distinct(
     tmp_path: Path, response: Response | Exception, status: LookupStatus
 ) -> None:
-    transport = Transport(response)
+    transport = ScriptedTransport(response)
     assert (
         provider(tmp_path, transport).lookup(DISC, CancellationToken()).status == status
     )
@@ -89,7 +63,7 @@ def test_statuses_are_distinct(
 def test_offline_expiry_refresh_and_invalid_response_keeps_good_cache(
     tmp_path: Path,
 ) -> None:
-    transport = Transport(Response(200, BODY))
+    transport: ScriptedTransport[Answer] = ScriptedTransport(Response(200, BODY))
     now = [100.0]
     client = ResourceClient(
         transport, ResponseCache(tmp_path / "cache.sqlite3"), lambda: now[0]
@@ -97,12 +71,12 @@ def test_offline_expiry_refresh_and_invalid_response_keeps_good_cache(
     service = AccurateRipProvider(client)
     assert service.lookup(DISC, CancellationToken()).status == LookupStatus.AVAILABLE
     now[0] += 86401
-    transport.response = TransportError("offline")
+    transport.answer = TransportError("offline")
     offline = service.lookup(DISC, CancellationToken(), FetchMode.OFFLINE)
     assert offline.status == LookupStatus.AVAILABLE and "expired" in offline.detail
     assert len(transport.requests) == 1
     assert service.lookup(DISC, CancellationToken()).status == LookupStatus.UNAVAILABLE
-    transport.response = Response(200, b"bad")
+    transport.answer = Response(200, b"bad")
     assert (
         service.lookup(DISC, CancellationToken(), FetchMode.REFRESH).status
         == LookupStatus.INVALID
@@ -118,7 +92,7 @@ def test_offline_expiry_refresh_and_invalid_response_keeps_good_cache(
 
 
 def test_absence_cache_expires_and_does_not_cross_namespaces(tmp_path: Path) -> None:
-    transport = Transport(Response(404, b""))
+    transport = ScriptedTransport(Response(404, b""))
     now = [100.0]
     service = AccurateRipProvider(
         ResourceClient(
@@ -126,7 +100,7 @@ def test_absence_cache_expires_and_does_not_cross_namespaces(tmp_path: Path) -> 
         )
     )
     assert service.lookup(DISC, CancellationToken()).status == LookupStatus.ABSENT
-    transport.response = Response(200, BODY)
+    transport.answer = Response(200, BODY)
     assert service.lookup(DISC, CancellationToken()).status == LookupStatus.ABSENT
     now[0] += 3601
     assert service.lookup(DISC, CancellationToken()).status == LookupStatus.AVAILABLE
@@ -152,14 +126,14 @@ def test_drive_names_conflicts_and_lookup_source_locations(tmp_path: Path) -> No
     with pytest.raises(ValueError):
         parse_offsets(offset_bytes(-6)[:-1])
     identity = HardwareIdentity("ACME CDROM", "1.0", "test", "test")
-    transport = Transport(Response(200, offset_bytes(-6)))
+    transport = ScriptedTransport(Response(200, offset_bytes(-6)))
     service = provider(tmp_path, transport)
     record = lookup_offset(
         DriveOffset(identity), service, CancellationToken(), FetchMode.REFRESH
     ).record
     assert record.frames == -6 and record.origin == OffsetOrigin.PUBLISHED
     assert record.published_sha256 is not None
-    transport.response = Response(200, offset_bytes(48))
+    transport.answer = Response(200, offset_bytes(48))
     assert (
         lookup_offset(
             record, service, CancellationToken(), FetchMode.REFRESH
@@ -202,7 +176,7 @@ def test_online_snapshot_reaches_exact_pcm_extraction(
         SectorAddress(72),
     )
     drive = VirtualDrive(layout, MemoryPcm(pcm(-correction, 72 * 588 - correction)))
-    transport = Transport(Response(200, response))
+    transport = ScriptedTransport(Response(200, response))
     plan = make_plan(
         drive.info,
         layout,
@@ -215,13 +189,13 @@ def test_online_snapshot_reaches_exact_pcm_extraction(
             missing_samples=MissingSamples.PAD_SILENCE,
         ),
     )
-    result = extract(
+    result = run_extraction(
         plan,
         drive,
         CancellationToken(),
         lambda event: None,
-        provider(tmp_path, transport),
-        FetchMode.ONLINE,
+        provider=provider(tmp_path, transport),
+        mode=FetchMode.ONLINE,
     )
     assert result.phase == JobPhase.COMPLETED
     track = result.tracks[0]
@@ -240,14 +214,14 @@ def test_lookup_cancellation_creates_no_output(tmp_path: Path) -> None:
     plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
     cancel = CancellationToken()
     cancel.cancel()
-    transport = Transport(Response(404, b""))
-    result = extract(
+    transport = ScriptedTransport(Response(404, b""))
+    result = run_extraction(
         plan,
         drive,
         cancel,
         lambda event: None,
-        provider(tmp_path, transport),
-        FetchMode.ONLINE,
+        provider=provider(tmp_path, transport),
+        mode=FetchMode.ONLINE,
     )
     assert result.phase == JobPhase.CANCELLED and result.directory is None
     assert not transport.requests

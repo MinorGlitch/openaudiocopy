@@ -4,11 +4,11 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from support.http import ScriptedTransport
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.models.disc import DiscLayout, DiscSession, DiscTrack, TrackKind
 from openaudiocopy.core.models.units import SectorAddress
-from openaudiocopy.external.cache import ResponseCache
 from openaudiocopy.external.gnudb.parser import parse_candidate
 from openaudiocopy.external.gnudb.protocol import (
     MAX_FIELD_CHARS,
@@ -18,7 +18,7 @@ from openaudiocopy.external.gnudb.protocol import (
 )
 from openaudiocopy.external.gnudb.provider import GnuDbProvider
 from openaudiocopy.external.http import Request, Response, TransportError
-from openaudiocopy.external.resources import FetchMode, ResourceClient
+from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.metadata.errors import MetadataConfigurationError
 
 RELEASE = "11111111-1111-4111-8111-111111111111"
@@ -76,16 +76,15 @@ def disc(*, data_session: bool = False) -> DiscLayout:
     return DiscLayout(media_id="audio", tracks=tracks, lead_out=SectorAddress(30000))
 
 
-class Transport:
+class GnudbService:
+    """Answer a CDDB query and the read of the one entry it finds."""
+
     def __init__(self, query: bytes = b"200 data abcdef89 Various / Sample\n") -> None:
         self.query = query
         self.entry = ENTRY
-        self.requests: list[Request] = []
         self.cancel_after_query = False
 
-    def send(self, request: Request, cancel: CancellationToken) -> Response:
-        cancel.check()
-        self.requests.append(request)
+    def __call__(self, request: Request, cancel: CancellationToken) -> Response:
         command = parse_qs(urlsplit(request.url).query)["cmd"][0]
         if command.startswith("cddb query "):
             if self.cancel_after_query:
@@ -94,15 +93,12 @@ class Transport:
         assert command == "cddb read data abcdef89"
         return Response(200, self.entry)
 
-    def client(self, path: Path) -> ResourceClient:
-        return ResourceClient(self, ResponseCache(path / "cache.sqlite3"))
-
 
 def test_query_and_read_use_server_identifier_and_cache_without_contact(
     tmp_path: Path,
 ) -> None:
-    transport = Transport()
-    client = transport.client(tmp_path)
+    transport = ScriptedTransport(GnudbService())
+    client = transport.client(tmp_path, "cache.sqlite3")
     provider = GnuDbProvider(client, "developer@example.org")
     result = provider.lookup(disc(), CancellationToken(), mode=FetchMode.ONLINE)
     record = result.candidates[0].record
@@ -201,9 +197,9 @@ def test_invalid_queries_are_rejected(data: bytes) -> None:
 def test_invalid_entries_are_rejected_before_caching(
     tmp_path: Path, data: bytes
 ) -> None:
-    transport = Transport()
-    transport.entry = data
-    client = transport.client(tmp_path)
+    transport = ScriptedTransport(GnudbService())
+    transport.answer.entry = data
+    client = transport.client(tmp_path, "cache.sqlite3")
     with pytest.raises(ValueError):
         GnuDbProvider(client, "test@example.org").lookup(
             disc(), CancellationToken(), mode=FetchMode.ONLINE
@@ -228,12 +224,12 @@ def test_absent_and_removed_records() -> None:
 def test_lookup_requires_contact_and_cancellation_stops_before_read(
     tmp_path: Path,
 ) -> None:
-    transport = Transport()
-    client = transport.client(tmp_path)
+    transport = ScriptedTransport(GnudbService())
+    client = transport.client(tmp_path, "cache.sqlite3")
     with pytest.raises(MetadataConfigurationError):
         GnuDbProvider(client).lookup(disc(), CancellationToken(), mode=FetchMode.ONLINE)
     assert not transport.requests
-    transport.cancel_after_query = True
+    transport.answer.cancel_after_query = True
     with pytest.raises(JobCancelled):
         GnuDbProvider(client, "test@example.org").lookup(
             disc(), CancellationToken(), mode=FetchMode.ONLINE

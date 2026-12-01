@@ -4,6 +4,7 @@ import wave
 from pathlib import Path
 
 import pytest
+from support.editor import MemoryAudio, frames, region
 
 from openaudiocopy.application.editor.files import save_audio
 from openaudiocopy.application.editor.noise_audio import (
@@ -24,8 +25,6 @@ from openaudiocopy.core.editor.filters import (
 from openaudiocopy.core.editor.noise import removed_noise
 from openaudiocopy.core.models.encoding import AudioTags
 from openaudiocopy.demo.editor import example_document
-
-from .effect_helpers import MemoryAudio, frames, region
 
 
 @pytest.mark.parametrize("channels", (1, 2, 3))

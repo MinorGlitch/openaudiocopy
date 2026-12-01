@@ -3,8 +3,9 @@
 from pathlib import Path
 
 import pytest
-from encoding.helpers import pcm_input
 from mutagen.id3 import COMM, ID3
+from support.encoding import pcm_input
+from support.mp3 import MP3
 
 from openaudiocopy.application.conversion.job import run_conversion
 from openaudiocopy.application.conversion.model import ConversionOptions
@@ -15,8 +16,6 @@ from openaudiocopy.encoding.id3 import read_metadata
 from openaudiocopy.encoding.input import prepare_metadata
 from openaudiocopy.encoding.mp3 import Mp3Adapter
 from openaudiocopy.encoding.queue import EncodingQueue
-
-from .test_integration import MP3
 
 
 @pytest.mark.parametrize(

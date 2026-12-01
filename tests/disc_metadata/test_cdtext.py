@@ -1,60 +1,12 @@
 """Authored wire examples with an independent bitwise pack CRC."""
 
+import binascii
 from collections import Counter
 
 import pytest
+from support.cdtext import Spec, _pack, cdtext_block, cdtext_crc, cdtext_response
 
 from openaudiocopy.core.disc_metadata import parse_cd_text
-
-Spec = tuple[int, int, int, bytes]
-
-
-def _crc(data: bytes) -> bytes:
-    register = 0
-    for byte in data:
-        register ^= byte << 8
-        for _ in range(8):
-            register <<= 1
-            if register & 0x10000:
-                register ^= 0x11021
-    return (register ^ 0xFFFF).to_bytes(2, "big")
-
-
-def _pack(kind: int, track: int, sequence: int, flags: int, payload: bytes) -> bytes:
-    assert len(payload) <= 12
-    data = bytes((kind, track, sequence, flags)) + payload.ljust(12, b"\0")
-    return data + _crc(data)
-
-
-def _block(
-    specs: tuple[Spec, ...],
-    *,
-    number: int = 0,
-    code: int = 0,
-    language: int = 9,
-    first: int = 1,
-    last: int = 2,
-) -> bytes:
-    counts = Counter(spec[0] for spec in specs)
-    counts[0x8F] = 3
-    size = bytearray((code, first, last, 0))
-    size.extend(counts[kind] for kind in range(0x80, 0x90))
-    size.extend(bytes(16))
-    size[20 + number] = len(specs) + 2
-    size[28 + number] = language
-
-    all_specs = specs + tuple(
-        (0x8F, part, 0, bytes(size[part * 12 : (part + 1) * 12])) for part in range(3)
-    )
-    return b"".join(
-        _pack(kind, track, sequence, (number << 4) | flags, payload)
-        for sequence, (kind, track, flags, payload) in enumerate(all_specs)
-    )
-
-
-def _response(*blocks: bytes) -> bytes:
-    packs = b"".join(blocks)
-    return (len(packs) + 2).to_bytes(2, "big") + b"\0\0" + packs
 
 
 def _values(
@@ -70,7 +22,7 @@ def test_independent_crc_matches_published_sony_size_pack() -> None:
     # Sony sample reproduced in libburn/doc/cdtext.txt. Its CRC was not computed
     # by OAC or by this test's fixture builder.
     pack = bytes.fromhex("8f 02 2c 00 00 00 00 00 09 00 00 00 00 00 00 00 11 45")
-    assert _crc(pack[:16]) == pack[16:]
+    assert cdtext_crc(pack[:16]) == pack[16:]
 
 
 def test_empty_response_and_unused_transfer_buffer() -> None:
@@ -96,8 +48,8 @@ def test_frozen_complete_response() -> None:
 
 
 def test_split_titles_and_repeated_performers() -> None:
-    response = _response(
-        _block(
+    response = cdtext_response(
+        cdtext_block(
             (
                 (0x80, 0, 0, b"Album\0One\0Tw"),
                 (0x80, 2, 2, b"o\0"),
@@ -117,8 +69,8 @@ def test_split_titles_and_repeated_performers() -> None:
 
 
 def test_latin1_and_track_range_that_starts_after_one() -> None:
-    response = _response(
-        _block(
+    response = cdtext_response(
+        cdtext_block(
             ((0x80, 0, 0, b"Caf\xe9\0Un\0Deux"), (0x80, 4, 4, b"\0")),
             first=3,
             last=4,
@@ -129,8 +81,8 @@ def test_latin1_and_track_range_that_starts_after_one() -> None:
 
 
 def test_ascii_and_ms_jis_language_blocks_stay_separate() -> None:
-    latin = _block(((0x80, 0, 0, b"Album\0One\0"),), code=1)
-    japanese = _block(
+    latin = cdtext_block(((0x80, 0, 0, b"Album\0One\0"),), code=1)
+    japanese = cdtext_block(
         (
             # 日本語日本語 fills a pack; the double null begins the next one.
             (0x80, 0, 0x80, bytes.fromhex("93fa967b8cea93fa967b8cea")),
@@ -140,7 +92,7 @@ def test_ascii_and_ms_jis_language_blocks_stay_separate() -> None:
         code=0x80,
         language=0x69,
     )
-    result = parse_cd_text(_response(latin, japanese), (1, 2))
+    result = parse_cd_text(cdtext_response(latin, japanese), (1, 2))
     assert result.issues == ()
     assert [(block.number, block.language) for block in result.blocks] == [
         (0, 9),
@@ -165,7 +117,7 @@ def test_supported_fields_and_identifiers() -> None:
         (0x8E, 0, 12, b"2\0usabc24000"),
         (0x8E, 1, 10, b"01\0\0"),
     )
-    assert _values(_response(_block(specs))) == {
+    assert _values(cdtext_response(cdtext_block(specs))) == {
         (1, "LYRICIST"): "Writer",
         (1, "COMPOSER"): "Composer",
         (1, "ARRANGER"): "Arranger",
@@ -184,20 +136,20 @@ def test_genre_continuations_support_both_prefix_conventions(
     tail = b"music\0"
     if repeat_prefix:
         tail = b"\0\x0e" + tail
-    response = _response(
-        _block(((0x87, 0, 0, b"\0\x0eVery jazzy"), (0x87, 0, 10, tail)))
+    response = cdtext_response(
+        cdtext_block(((0x87, 0, 0, b"\0\x0eVery jazzy"), (0x87, 0, 10, tail)))
     )
     assert _values(response) == {(0, "GENRE"): "Very jazzymusic"}
 
 
 def test_binary_genre_without_description() -> None:
-    response = _response(_block(((0x87, 0, 0, b"\0\x0e"),)))
+    response = cdtext_response(cdtext_block(((0x87, 0, 0, b"\0\x0e"),)))
     assert _values(response) == {(0, "GENRE"): "Jazz"}
 
 
 def test_long_continuation_uses_saturated_character_position() -> None:
-    response = _response(
-        _block(
+    response = cdtext_response(
+        cdtext_block(
             (
                 (0x80, 1, 0, b"abcdefghijkl"),
                 (0x80, 1, 12, b"mnopqrstuvwx"),
@@ -229,9 +181,9 @@ def test_bad_text_block_does_not_hide_other_language(
     code: int,
     message: str,
 ) -> None:
-    good = _block(((0x80, 0, 0, b"Good\0"),))
-    bad = _block(bad_specs, number=1, code=code)
-    result = parse_cd_text(_response(good, bad), (1, 2))
+    good = cdtext_block(((0x80, 0, 0, b"Good\0"),))
+    bad = cdtext_block(bad_specs, number=1, code=code)
+    result = parse_cd_text(cdtext_response(good, bad), (1, 2))
     assert len(result.blocks) == 1
     assert result.blocks[0].number == 0
     assert len(result.issues) == 1
@@ -239,8 +191,8 @@ def test_bad_text_block_does_not_hide_other_language(
 
 
 def test_bad_identifiers_are_omitted_without_discarding_titles() -> None:
-    response = _response(
-        _block(((0x80, 1, 0, b"Song\0"), (0x8E, 0, 0, b"bogus\0wrong\0")))
+    response = cdtext_response(
+        cdtext_block(((0x80, 1, 0, b"Song\0"), (0x8E, 0, 0, b"bogus\0wrong\0")))
     )
     result = parse_cd_text(response, (1, 2))
     assert [field.value for field in result.blocks[0].fields] == ["Song"]
@@ -248,8 +200,8 @@ def test_bad_identifiers_are_omitted_without_discarding_titles() -> None:
 
 
 def test_identifier_repeat_marker_preserves_the_previous_recording_code() -> None:
-    response = _response(
-        _block(
+    response = cdtext_response(
+        cdtext_block(
             (
                 (0x8E, 1, 0, b"USABC2400001"),
                 (0x8E, 1, 12, b"\0\t\0"),
@@ -263,8 +215,8 @@ def test_identifier_repeat_marker_preserves_the_previous_recording_code() -> Non
 
 
 def test_binary_toc_is_not_metadata_and_private_fields_are_reported() -> None:
-    response = _response(
-        _block(
+    response = cdtext_response(
+        cdtext_block(
             ((0x80, 0, 0, b"Album\0"), (0x88, 0, 0, b"\xff" * 12), (0x8D, 0, 0, b"X"))
         )
     )
@@ -277,8 +229,8 @@ def test_binary_toc_is_not_metadata_and_private_fields_are_reported() -> None:
 def test_nondisplayable_disc_identification_is_omitted_with_an_issue(
     disc_id: bytes,
 ) -> None:
-    response = _response(
-        _block(((0x80, 0, 0, b"Album\0Song\0"), (0x86, 0, 0, disc_id + b"\0")))
+    response = cdtext_response(
+        cdtext_block(((0x80, 0, 0, b"Album\0Song\0"), (0x86, 0, 0, disc_id + b"\0")))
     )
     result = parse_cd_text(response, (1, 2))
     assert len(result.blocks) == 1
@@ -294,8 +246,8 @@ def test_nondisplayable_disc_identification_is_omitted_with_an_issue(
     "damage", ["crc", "sequence", "counts", "last", "parts", "range"]
 )
 def test_integrity_errors_reject_only_affected_block(damage: str) -> None:
-    good = _block(((0x80, 0, 0, b"Good\0"),))
-    bad = bytearray(_block(((0x80, 0, 0, b"Bad\0"),), number=1))
+    good = cdtext_block(((0x80, 0, 0, b"Good\0"),))
+    bad = bytearray(cdtext_block(((0x80, 0, 0, b"Bad\0"),), number=1))
     if damage == "crc":
         bad[4] ^= 1
     else:
@@ -311,11 +263,11 @@ def test_integrity_errors_reject_only_affected_block(damage: str) -> None:
             bad[pack_start + 1] = 1
         else:
             bad[pack_start + 6] = 3
-        bad[pack_start + 16 : pack_start + 18] = _crc(
+        bad[pack_start + 16 : pack_start + 18] = cdtext_crc(
             bytes(bad[pack_start : pack_start + 16])
         )
 
-    result = parse_cd_text(_response(good, bytes(bad)), (1, 2))
+    result = parse_cd_text(cdtext_response(good, bytes(bad)), (1, 2))
     assert [block.number for block in result.blocks] == [0]
     assert any("CD-Text block 1:" in issue for issue in result.issues)
     if damage == "crc":
@@ -326,11 +278,11 @@ def test_integrity_errors_reject_only_affected_block(damage: str) -> None:
 def test_crc_failure_does_not_trust_the_damaged_block_selector(
     target_block: int,
 ) -> None:
-    damaged = bytearray(_block(((0x80, 0, 0, b"Bad\0"),), number=2))
+    damaged = bytearray(cdtext_block(((0x80, 0, 0, b"Bad\0"),), number=2))
     damaged[3] = target_block << 4
-    good = _block(((0x80, 0, 0, b"Good\0"),), number=target_block)
+    good = cdtext_block(((0x80, 0, 0, b"Good\0"),), number=target_block)
 
-    result = parse_cd_text(_response(bytes(damaged), good), (1, 2))
+    result = parse_cd_text(cdtext_response(bytes(damaged), good), (1, 2))
     assert [block.number for block in result.blocks] == [target_block]
     assert [field.value for field in result.blocks[0].fields] == ["Good"]
     assert any("CRC check" in issue for issue in result.issues)
@@ -341,7 +293,7 @@ def test_a_response_containing_only_bad_crc_packs_is_not_reported_as_absent() ->
     damaged = bytearray(_pack(0x80, 0, 0, 0, b"Album\0"))
     damaged[3] ^= 0x10
 
-    result = parse_cd_text(_response(bytes(damaged)), (1, 2))
+    result = parse_cd_text(cdtext_response(bytes(damaged)), (1, 2))
     assert not result.blocks
     assert len(result.issues) == 1
     assert "CRC check" in result.issues[0]
@@ -363,15 +315,15 @@ def test_invalid_outer_framing_raises(response: bytes) -> None:
 
 
 def test_missing_size_information_never_becomes_absent_metadata() -> None:
-    result = parse_cd_text(_response(_pack(0x80, 0, 0, 0, b"Album\0")), (1, 2))
+    result = parse_cd_text(cdtext_response(_pack(0x80, 0, 0, 0, b"Album\0")), (1, 2))
     assert not result.blocks
     assert result.issues
 
 
 def test_all_eight_language_blocks_are_independently_usable() -> None:
-    response = _response(
+    response = cdtext_response(
         *(
-            _block(((0x80, 0, 0, f"Album {number}\0".encode()),), number=number)
+            cdtext_block(((0x80, 0, 0, f"Album {number}\0".encode()),), number=number)
             for number in range(8)
         )
     )
@@ -387,6 +339,56 @@ def test_invalid_toc_track_numbers(tracks: tuple[int, ...]) -> None:
 
 
 def test_response_cannot_exceed_the_cdtext_pack_limit() -> None:
-    response = _response(_pack(0x80, 0, 0, 0, b"Album") * 2049)
+    response = cdtext_response(_pack(0x80, 0, 0, 0, b"Album") * 2049)
     with pytest.raises(ValueError, match="pack limit"):
         parse_cd_text(response, (1, 2))
+
+
+def response(fields: tuple[tuple[int, int, bytes], ...], *, number: int = 0) -> bytes:
+    counts = Counter(kind for kind, _, _ in fields)
+    counts[0x8F] = 3
+    size = bytearray((0, 1, 1, 0))
+    size.extend(counts[kind] for kind in range(0x80, 0x90))
+    size.extend(bytes(16))
+    size[20 + number] = len(fields) + 2
+    size[28 + number] = 9 if number == 0 else 15
+    specs = fields + tuple(
+        (0x8F, part, bytes(size[part * 12 : (part + 1) * 12])) for part in range(3)
+    )
+    packs = []
+    for sequence, (kind, track, data) in enumerate(specs):
+        body = bytes((kind, track, sequence, number << 4)) + data.ljust(12, b"\0")
+        crc = binascii.crc_hqx(body, 0) ^ 0xFFFF
+        packs.append(body + crc.to_bytes(2, "big"))
+    payload = b"\0\0" + b"".join(packs)
+    return len(payload).to_bytes(2, "big") + payload
+
+
+def test_nonprintable_disc_identification_does_not_discard_valid_titles() -> None:
+    # libburn/doc/cdtext.txt: type 0x86 is text-and-binary, ASCII, and may
+    # be non-printable. It must not invalidate ordinary title/performer text.
+    data = response(
+        (
+            (0x80, 0, b"Album\0Song\0"),
+            (0x86, 0, b"ABC\x1fDEF\0"),
+        )
+    )
+    parsed = parse_cd_text(data, (1,))
+    assert parsed.blocks
+    values = {(f.track, f.name): f.value for f in parsed.blocks[0].fields}
+    assert values[0, "TITLE"] == "Album"
+    assert values[1, "TITLE"] == "Song"
+
+
+def test_damaged_block_header_cannot_poison_a_complete_other_language() -> None:
+    english = bytearray(response(((0x80, 0, b"Album\0Song\0"),)))
+    # Use a short title so the second language has no continued strings.
+    french = response(((0x80, 0, b"CD\0Air\0"),), number=1)
+    # The block selector is itself covered by CRC. Its corrupt value must not
+    # make a complete, CRC-valid block appear corrupt as well.
+    english[7] ^= 0x10
+    packs = bytes(english[4:]) + french[4:]
+    wire = (len(packs) + 2).to_bytes(2, "big") + b"\0\0" + packs
+    parsed = parse_cd_text(wire, (1,))
+    assert [block.number for block in parsed.blocks] == [1]
+    assert {f.value for f in parsed.blocks[0].fields} == {"CD", "Air"}

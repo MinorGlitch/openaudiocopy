@@ -5,10 +5,11 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from metadata.test_ui import window_for
-from outputs.helpers import image_drive
 from PIL import Image
 from pytestqt.qtbot import QtBot
+from support.encoding import decode, pcm, pcm_input
+from support.metadata_ui import window_for
+from support.outputs import image_drive
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -21,8 +22,6 @@ from openaudiocopy.encoding.metadata import read_metadata
 from openaudiocopy.encoding.process import EncoderError
 from openaudiocopy.library.model import Artwork
 from openaudiocopy.ui.metadata_records import record_from_disc
-
-from .helpers import decode, pcm, pcm_input
 
 
 def picture_bytes(format: str, mode: str = "RGB") -> bytes:

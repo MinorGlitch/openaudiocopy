@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from openaudiocopy_flac import executable
+from support.encoding import PNG, decode, pcm, pcm_input
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.encoding import (
@@ -20,8 +21,6 @@ from openaudiocopy.encoding.flac import encode_flac, resolve_encoder, verify_fla
 from openaudiocopy.encoding.input import EncoderMetadata, prepare_metadata
 from openaudiocopy.encoding.metadata import read_metadata
 from openaudiocopy.encoding.process import EncoderError
-
-from .helpers import PNG, decode, pcm, pcm_input
 
 
 @pytest.mark.parametrize("level", [0, 5, 8])

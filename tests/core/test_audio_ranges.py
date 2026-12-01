@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from extraction_jobs import saved_manifest, start_job
+from support.extraction_jobs import run_extraction, saved_manifest
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError
@@ -256,7 +256,7 @@ def test_job_writes_corrected_gap_ranges_and_reports_missing_samples(
     )
     plan = make_plan(drive.info, layout, [2, 1], {}, tmp_path, settings)
     events: list[JobProgress] = []
-    result = start_job(plan, drive, CancellationToken(), events.append)
+    result = run_extraction(plan, drive, CancellationToken(), events.append)
 
     assert result.phase == JobPhase.COMPLETED
 

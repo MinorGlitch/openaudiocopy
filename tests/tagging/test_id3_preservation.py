@@ -2,19 +2,17 @@ from pathlib import Path
 
 import pytest
 from mutagen.id3 import COMM, ID3, TIT2, TXXX
+from support.tagging import ID3_INPUT, read_prefix_tags
 
 from openaudiocopy.application.tagging.job import apply_changes
 from openaudiocopy.application.tagging.prepare import prepare_changes, scan_files
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.tagging.model import FieldEdit, TagEdit
 from openaudiocopy.encoding.id3 import grouped_tags, read_metadata
-from tagging.helpers import read_prefix_tags
 
 
 @pytest.fixture
 def mp3(tagged_file: Path) -> Path:
-    if tagged_file.suffix != ".mp3":
-        pytest.skip("ID3 input")
     return tagged_file
 
 
@@ -25,6 +23,7 @@ def apply_edit(path: Path, edit: TagEdit) -> None:
     assert result.status == "Completed", result.error
 
 
+@ID3_INPUT
 def test_title_edit_preserves_access_to_id3v1_only_metadata(mp3: Path) -> None:
     info = read_prefix_tags(mp3)
     audio = mp3.read_bytes()[info.audio_start :]
@@ -50,6 +49,7 @@ def test_title_edit_preserves_access_to_id3v1_only_metadata(mp3: Path) -> None:
     assert mp3.read_bytes()[read_prefix_tags(mp3).audio_start :] == audio + legacy
 
 
+@ID3_INPUT
 def test_unnamed_custom_frame_survives_an_unrelated_edit(mp3: Path) -> None:
     document = ID3(mp3)
     document.add(TXXX(encoding=3, desc="", text=["Private value"]))
@@ -61,6 +61,7 @@ def test_unnamed_custom_frame_survives_an_unrelated_edit(mp3: Path) -> None:
     assert ID3(mp3)["TIT2"].text == ["New title"]
 
 
+@ID3_INPUT
 def test_comment_replacement_preserves_original_language_and_value_groups(
     mp3: Path,
 ) -> None:
@@ -86,6 +87,7 @@ def test_comment_replacement_preserves_original_language_and_value_groups(
             assert actual[key].desc == frame.desc
 
 
+@ID3_INPUT
 @pytest.mark.parametrize("version", (3, 4))
 @pytest.mark.parametrize("padding", (0, 4096))
 def test_chapters_follow_audio_when_tag_size_changes(
@@ -182,6 +184,7 @@ def test_encoded_chapter_is_refused_when_audio_would_move() -> None:
     assert relocate_audio_positions(raw, 4, 300, 300) == raw
 
 
+@ID3_INPUT
 @pytest.mark.parametrize("padding", (0, 4096))
 @pytest.mark.parametrize("bits", (8, 16))
 def test_seek_index_follows_audio_when_tag_size_changes(

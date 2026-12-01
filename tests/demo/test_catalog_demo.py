@@ -3,10 +3,10 @@
 from pathlib import Path
 
 import pytest
-from core.test_catalog_extraction import reference_fade
-from core.test_selected_extraction import read_wave
+from support.audio import read_wave
+from support.extraction_jobs import run_extraction
+from support.oracles.processing import reference_fade
 
-from openaudiocopy.application.extraction import extract
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -41,13 +41,13 @@ def test_catalog_default_settings_in_virtual_albums(tmp_path: Path, key: str) ->
         output_mode=OutputMode.CATALOG,
         catalog=CatalogSettings(),
     )
-    result = extract(
+    result = run_extraction(
         plan,
         drive,
         token,
         lambda _: None,
-        AccurateRipProvider(workspace.resources),
-        FetchMode.OFFLINE,
+        provider=AccurateRipProvider(workspace.resources),
+        mode=FetchMode.OFFLINE,
         ctdb_provider=CTDBProvider(workspace.resources),
     )
     assert result.phase == JobPhase.COMPLETED, result.failure

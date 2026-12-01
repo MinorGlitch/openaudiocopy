@@ -4,8 +4,8 @@ import wave
 from pathlib import Path
 
 import pytest
-from playback.test_playback import Output, region
 from pytestqt.qtbot import QtBot
+from support.playback import Output, region
 
 from openaudiocopy.core.playback.model import PlaybackState, Playlist
 from openaudiocopy.playback.service import PlaybackService

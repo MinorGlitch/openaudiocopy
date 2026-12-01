@@ -1,70 +1,21 @@
-from collections.abc import Iterator
-from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
-from queue import Empty, Queue
 from threading import Event, get_ident
 
 import pytest
-from playback.test_playback import Output
 from PySide6.QtCore import QTimer
 from pytestqt.qtbot import QtBot
+from support.playback import Output
+from support.recording import Input, capture, pcm, read
 
-from openaudiocopy.core.models.pcm import CD_PCM, PcmFormat
+from openaudiocopy.core.models.pcm import CD_PCM
 from openaudiocopy.core.recording.model import RecordingSettings, RecordingState
 from openaudiocopy.demo.recording import VirtualInput
 from openaudiocopy.recording.files import RecordingFile
-from openaudiocopy.recording.service import RecordingService
-
-from .test_session import pcm, read
-
-
-class Input:
-    def __init__(self) -> None:
-        self.blocks: Queue[bytes | Exception] = Queue()
-        self.thread = 0
-        self.closed = False
-
-    def open(self, identifier: str, format: PcmFormat) -> None:
-        self.thread = get_ident()
-
-    def available_bytes(self) -> int:
-        with self.blocks.mutex:
-            if any(isinstance(value, Exception) for value in self.blocks.queue):
-                raise OSError("Input disconnected")
-            return sum(
-                len(value) for value in self.blocks.queue if isinstance(value, bytes)
-            )
-
-    def read(self, maximum: int) -> bytes:
-        assert self.thread == get_ident()
-        try:
-            value = self.blocks.get_nowait()
-        except Empty:
-            return b""
-        if isinstance(value, Exception):
-            raise value
-        assert len(value) <= maximum
-        return value
-
-    def close(self) -> None:
-        assert self.thread == get_ident()
-        self.closed = True
 
 
 def same[T](value: T) -> T:
     return value
-
-
-@contextmanager
-def capture(qtbot: QtBot) -> Iterator[RecordingService]:
-    service = RecordingService()
-    try:
-        yield service
-    finally:
-        service.shutdown()
-        qtbot.waitUntil(lambda: not service.busy, timeout=10000)
-        qtbot.waitUntil(lambda: not service._timer.isActive())
 
 
 def test_partial_input_buffers_pause_resume_and_repeated_runs(

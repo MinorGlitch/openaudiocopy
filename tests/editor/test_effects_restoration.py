@@ -1,9 +1,8 @@
 import pytest
+from support.editor import MemoryAudio, apply, frames, region
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.editor.effects import GlitchRepair, Interpolate, find_pops
-
-from .effect_helpers import MemoryAudio, apply, frames, region
 
 
 @pytest.mark.parametrize("chunk", [1, 7, 16384])

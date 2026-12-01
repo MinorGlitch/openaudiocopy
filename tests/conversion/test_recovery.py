@@ -1,14 +1,13 @@
 """File jobs survive crashes and never claim ownership of original audio."""
 
 import os
-import subprocess
-import sys
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from encoding.helpers import pcm
-from splitting.test_split import read_audio, write_audio
+from support.audio import read_audio, write_audio
+from support.conversion import interrupt, tagged_flac
+from support.encoding import pcm
 
 from openaudiocopy.application.conversion.job import run_conversion
 from openaudiocopy.application.conversion.model import WAVE_OUTPUT, ConversionOptions
@@ -20,25 +19,8 @@ from openaudiocopy.encoding.metadata import read_metadata
 from openaudiocopy.encoding.model import EncodingStatus
 from openaudiocopy.encoding.queue import EncodingQueue
 
-from .test_conversion import tagged_flac
 
-
-def interrupt(root: Path, stage: str, codec: str = "flac") -> Path:
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "tests.conversion.restart_child",
-            str(root),
-            stage,
-            codec,
-        ],
-        timeout=30,
-    )
-    assert result.returncode == 71
-    return Path((root / "result-directory.txt").read_text())
-
-
+@pytest.mark.process
 @pytest.mark.parametrize(
     "stage", ["queued", "decoding", "prepared", "linked", "completed", "state"]
 )
@@ -80,6 +62,7 @@ def test_resume_conversion_after_process_termination(
         queue.close()
 
 
+@pytest.mark.process
 @pytest.mark.parametrize("stage", ["queued", "prepared"])
 @pytest.mark.parametrize("mutation", ["missing", "replaced", "edited"])
 def test_changed_original_refuses_resume_and_restoration_recovers(
@@ -119,6 +102,7 @@ def test_changed_original_refuses_resume_and_restoration_recovers(
         queue.close()
 
 
+@pytest.mark.process
 def test_output_collision_is_preserved_then_resumable(tmp_path: Path) -> None:
     source = tmp_path / "original.flac"
     tagged_flac(source)
@@ -191,6 +175,7 @@ def test_cancel_during_decode_and_resume(
         queue.close()
 
 
+@pytest.mark.process
 def test_discard_interrupted_conversion_keeps_original_and_other_files(
     tmp_path: Path,
 ) -> None:

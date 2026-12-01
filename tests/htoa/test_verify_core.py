@@ -6,9 +6,9 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from hardware.native_fakes import LinuxHarness
-from layout.fakes import QDisc, example, position_q, track
-from overreading.test_native import WindowsEdges
+from support.native_harness import LinuxHarness
+from support.overreading import WindowsEdges
+from support.subchannel import QDisc, example, position_q, track
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode

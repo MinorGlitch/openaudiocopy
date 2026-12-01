@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QCheckBox, QLineEdit, QWizard
 from pytestqt.qtbot import QtBot
-from setup_helpers import make_setup
+from support.setup_service import make_setup
 
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.settings import ConfigurationWizard, SettingsDialog
@@ -311,8 +311,8 @@ def test_drive_summary_shows_c2_support_and_the_users_choice(
 ) -> None:
     from dataclasses import replace
 
-    from hardware.cache_fakes import CachedBackend
-    from hardware.detection.test_store_strategy import record_for
+    from support.detection import record_for
+    from support.scripted_drive import CachedBackend
 
     from openaudiocopy.core.control import CancellationToken
     from openaudiocopy.ui.settings.setup_pages import DrivePage

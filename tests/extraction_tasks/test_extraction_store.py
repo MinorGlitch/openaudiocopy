@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from small_disc import drive
+from support.small_disc import drive
 
 from openaudiocopy.application.extraction_tasks.model import ExtractionTask, TaskStatus
 from openaudiocopy.application.extraction_tasks.store import ExtractionStore
