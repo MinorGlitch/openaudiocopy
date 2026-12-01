@@ -41,8 +41,9 @@ def write_message(result: WriteResult) -> WriteMessage:
                 detail = "The action after writing did not finish."
             return WriteMessage("Disc written with warnings", detail, warning=True)
 
-        detail = "Read-back: Matched" if verification == "Matched" else ""
-        return WriteMessage("Write successfully finished", detail)
+        lines = ["Read-back: Matched"] if verification == "Matched" else []
+        lines.extend(result.notes)
+        return WriteMessage("Write successfully finished", "\n".join(lines))
 
     if result.simulated:
         return WriteMessage(

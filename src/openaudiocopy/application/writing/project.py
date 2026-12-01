@@ -155,16 +155,6 @@ def open_cue_document(
         numbers = tuple(number for number, _ in indices if number >= 1)
         if numbers != tuple(range(1, len(numbers) + 1)):
             raise ValueError("Track indices must be consecutive from INDEX 01")
-        pregap = track.pregap
-        if expected == 1:
-            # CUE PREGAP includes track 1's mandatory -150..-1 prefix.
-            # Our model stores only additional generated silence here.
-            pregap = max(0, pregap - 150)
-            if 0 < track.pregap < 150:
-                notices.append(
-                    "The first track requires a two-second prefix; "
-                    "the shorter CUE PREGAP uses that minimum."
-                )
         performer = track.performer
         if not any(name == "ARTIST" for name, _value in track.tags):
             performer = document.album.performer
@@ -179,7 +169,10 @@ def open_cue_document(
                 ),
                 index_one=next(frame for number, frame in indices if number == 1),
                 indices=tuple(frame for number, frame in indices if number > 1),
-                pregap=pregap,
+                # The first track's PREGAP is silence after the mandatory
+                # -150..-1 prefix, as EAC and our extraction CUE sheets write it:
+                # PREGAP 00:00:32 places INDEX 01 at sector 32.
+                pregap=track.pregap,
                 postgap=track.postgap,
                 title=track.title,
                 performer=performer,

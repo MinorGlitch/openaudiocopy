@@ -6,9 +6,11 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import mkdtemp
+from typing import BinaryIO
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.writing.devices import (
+    DroppedEdgeFrames,
     PreparedDisc,
     Progress,
     WriteProgress,
@@ -22,6 +24,7 @@ from .sources import DiscSource
 
 BLOCK_BYTES = 65536
 MAX_WORKING_BYTES = 8 * 1024**3
+PREFIX_BYTES = 150 * 588 * 4
 
 
 def _decode_source(
@@ -125,9 +128,16 @@ def prepare_disc(
             source.audio.check_identity()
         written = image
         written_hash = digest.hexdigest()
+        dropped = DroppedEdgeFrames()
         if write_offset:
             written = root / "corrected.pcm"
-            _shift(image, written, write_offset, cancel)
+            dropped = _shift(
+                image,
+                written,
+                write_offset,
+                cancel,
+                silent_prefix=not plan.project.prefix,
+            )
             written_hash = file_sha256(written, cancel)
         cancel.check()
         yield PreparedDisc(
@@ -137,6 +147,7 @@ def prepare_disc(
             written_pcm=written,
             written_sha256=written_hash,
             write_offset=write_offset,
+            dropped=dropped,
         )
     finally:
         try:
@@ -145,23 +156,58 @@ def prepare_disc(
             warning(f"Temporary audio could not be removed from {root}: {error}")
 
 
-def _shift(source: Path, target: Path, offset: int, cancel: CancellationToken) -> None:
+def _copy(
+    stream: BinaryIO, output: BinaryIO, count: int, cancel: CancellationToken
+) -> None:
+    while count:
+        cancel.check()
+        block = stream.read(min(count, BLOCK_BYTES))
+        if not block:
+            raise ValueError("Prepared audio changed during offset correction")
+        output.write(block)
+        count -= len(block)
+
+
+def _dropped_is_silent(stream: BinaryIO, count: int, cancel: CancellationToken) -> bool:
+    silent = True
+    while count:
+        cancel.check()
+        block = stream.read(min(count, BLOCK_BYTES))
+        if not block:
+            raise ValueError("Prepared audio changed during offset correction")
+        silent = silent and block.count(0) == len(block)
+        count -= len(block)
+    return silent
+
+
+def _shift(
+    source: Path,
+    target: Path,
+    offset: int,
+    cancel: CancellationToken,
+    *,
+    silent_prefix: bool,
+) -> DroppedEdgeFrames:
+    """Move the audio by the write correction and drop what leaves the disc.
+
+    A positive correction delays the audio, as EAC's splice does. The recorder
+    writes the silent -150..-1 prefix itself, so that prefix stays in place and
+    audio moved earlier cannot enter it.
+    """
     size = source.stat().st_size
-    padding = abs(offset) * 4
-    if padding >= size:
-        raise ValueError("The writing offset exceeds the disc length")
+    fixed = PREFIX_BYTES if silent_prefix else 0
+    padding = min(abs(offset) * 4, size - fixed)
+
     with source.open("rb") as stream, target.open("xb") as output:
+        _copy(stream, output, fixed, cancel)
+
         if offset > 0:
             output.write(bytes(padding))
-        else:
-            stream.seek(padding)
-        remaining = size - padding
-        while remaining:
-            cancel.check()
-            block = stream.read(min(remaining, BLOCK_BYTES))
-            if not block:
-                raise ValueError("Prepared audio changed during offset correction")
-            output.write(block)
-            remaining -= len(block)
-        if offset < 0:
-            output.write(bytes(padding))
+            _copy(stream, output, size - fixed - padding, cancel)
+            silent = _dropped_is_silent(stream, padding, cancel)
+            return DroppedEdgeFrames(trailing=padding // 4, trailing_silent=silent)
+
+        silent = _dropped_is_silent(stream, padding, cancel)
+        _copy(stream, output, size - fixed - padding, cancel)
+        output.write(bytes(padding))
+        return DroppedEdgeFrames(leading=padding // 4, leading_silent=silent)

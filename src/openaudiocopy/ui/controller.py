@@ -22,6 +22,7 @@ from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.identifiers import cddb_id
 from openaudiocopy.core.jobs.model import JobPhase, JobResult
 from openaudiocopy.core.layout.requirements import (
+    assumption_notice,
     unresolved_audio_layout,
     without_undetermined_gaps,
 )
@@ -53,7 +54,10 @@ from openaudiocopy.demo.workspace import DemoWorkspace, open_workspace
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.detection.model import DriveRecord, Outcome
 from openaudiocopy.devices.hardware.detection.store import CapabilityStore
-from openaudiocopy.devices.hardware.detection.strategy import configure
+from openaudiocopy.devices.hardware.detection.strategy import (
+    chosen_options,
+    configure,
+)
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.hardware.gap_settings import GapRecord, GapSettingsStore
 from openaudiocopy.devices.names import DriveNames
@@ -411,7 +415,8 @@ class WindowController(QObject):
                 hardware_offset=self.show_drive_offset,
                 offset_frames=self._hardware_offset_frames(),
                 selectable_speeds=self._selectable_speeds(),
-                prepare_c2_use=self._prepare_c2_use(),
+                prepare_read_features=self._prepare_read_features(),
+                c2_returned=self._c2_returned(),
                 gap_settings=gap_settings,
                 prepare_gap_settings=prepare_gaps if identity is not None else None,
                 writer_calibration=calibrate_writer,
@@ -420,7 +425,7 @@ class WindowController(QObject):
                 prepare_writer_offset=prepare_writer if identity is not None else None,
                 hardware_settings=(
                     self.audio_drive.secure_settings
-                    or SecureSettings(align_reads=True, bypass_cache=False)
+                    or SecureSettings(align_reads=False, bypass_cache=False)
                     if isinstance(self.audio_drive, HardwareDrive)
                     else None
                 ),
@@ -746,28 +751,43 @@ class WindowController(QObject):
         except OSError:
             return None
 
-    def _prepare_c2_use(self) -> Callable[[bool], tuple[Path, bytes]] | None:
-        """Offer the C2 choice once detection found that the drive returns C2."""
+    def _c2_returned(self) -> bool:
+        """Whether the loaded drive's detection found that it returns C2."""
+        record = self._detected_features()
+        drive = self.audio_drive
+        if record is None or not isinstance(drive, HardwareDrive):
+            return False
+        declared = drive.declared_features
+        return record.detection.c2_support.outcome == Outcome.YES or (
+            declared is not None and declared.use_c2
+        )
+
+    def _prepare_read_features(
+        self,
+    ) -> Callable[[bool, bool, bool], tuple[Path, bytes]] | None:
+        """Let Drive Options save the feature boxes of a detected drive."""
         record = self._detected_features()
         drive = self.audio_drive
         if record is None or not isinstance(drive, HardwareDrive):
             return None
         declared = drive.declared_features
-        returned = record.detection.c2_support.outcome == Outcome.YES or (
-            declared is not None and declared.use_c2
-        )
-        if not returned:
-            return None
 
-        def prepare(use_c2: bool) -> tuple[Path, bytes]:
-            return self.drive_capabilities.prepare(
-                replace(record, options=replace(record.options, use_c2=use_c2))
+        def prepare(
+            accurate_stream: bool, caches_audio: bool, use_c2: bool
+        ) -> tuple[Path, bytes]:
+            options = chosen_options(
+                record,
+                accurate_stream=accurate_stream,
+                caches_audio=caches_audio,
+                use_c2=use_c2,
+                declared=declared,
             )
+            return self.drive_capabilities.prepare(replace(record, options=options))
 
         return prepare
 
     def _apply_saved_read_features(self) -> None:
-        """Hand a C2 choice saved in Drive Options to the loaded drive."""
+        """Hand feature choices saved in Drive Options to the loaded drive."""
         record = self._detected_features()
         if record is not None and isinstance(self.audio_drive, HardwareDrive):
             self.audio_drive = configure(self.audio_drive, record)
@@ -1666,8 +1686,8 @@ class WindowController(QObject):
     def _assume_no_gaps(self, layout: DiscLayout, required: tuple[int, ...]) -> bool:
         """Go on without the gaps detection left open; False when that is unsafe.
 
-        Only a data track's pregap stays a reason to stop: it is where the
-        audio before it ends.
+        A data track's pregap stays unknown. The audio before it then ends at
+        the assumed data boundary.
         """
         drive = self.audio_drive
         if not isinstance(drive, HardwareDrive):
@@ -1679,17 +1699,14 @@ class WindowController(QObject):
             for track in assumed.tracks
             if track.number in required
             and not (track.pregap_known and track.indices_complete)
+            and not track.data_boundary_assumed
         }
         if still_open:
             return False
 
         self.audio_drive = drive.with_layout(assumed)
         self._refresh_gaps(assumed)
-        numbers = ", ".join(f"{number:02d}" for number in required)
-        self.window.profiles.notice.setText(
-            f"Gaps of tracks {numbers} could not be determined; "
-            "they are treated as having no gap"
-        )
+        self.window.profiles.notice.setText(assumption_notice(assumed, required))
         return True
 
     def _refresh_gaps(self, layout: DiscLayout) -> None:

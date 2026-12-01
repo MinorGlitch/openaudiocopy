@@ -60,6 +60,9 @@ class RecorderJobWindow(TaskDialog):
         ] = lambda *_: RecorderCorrections()
         self._pending: Callable[[object], None] = lambda _: None
         self._show_write_result = False
+        # Closing was asked for while a disc was recording; it waits for the
+        # answer to the stop-writing question.
+        self._close_after_cancel = False
 
         self.content_widget = QWidget()
         self.content = QVBoxLayout(self.content_widget)
@@ -112,7 +115,8 @@ class RecorderJobWindow(TaskDialog):
 
         self.refresh.clicked.connect(self.discover)
         self.recorder.currentIndexChanged.connect(self.inspect)
-        self.job_progress.cancel_requested.connect(self.runner.cancel)
+        self.job_progress.cancel_requested.connect(self._cancel_job)
+        self.job_progress.cancel_declined.connect(self._cancel_declined)
         self.close_button.clicked.connect(self.reject)
         self.progress_changed.connect(self._progress)
         self.message_changed.connect(self._message)
@@ -139,8 +143,36 @@ class RecorderJobWindow(TaskDialog):
         self.runner.start(operation)
         self._controls()
 
+    def reject(self) -> None:
+        # Closing this window stops its job. While a disc is recording, that
+        # needs the same confirmation as the Cancel button.
+        if self.busy and self.job_progress.recording:
+            self._close_after_cancel = True
+            self.job_progress.request_cancel()
+            return
+        super().reject()
+
+    def _cancel_job(self) -> None:
+        if self._close_after_cancel:
+            self._close_after_cancel = False
+            super().reject()
+        else:
+            self.runner.cancel()
+
+    def _cancel_declined(self) -> None:
+        if not self._close_after_cancel:
+            return
+        self._close_after_cancel = False
+
+        # The application may be closing its document windows. Writing goes on,
+        # so that close must stop asking this window to end.
+        keep_open = getattr(self.parentWidget(), "show_cleanup_problem", None)
+        if callable(keep_open):
+            keep_open(self)
+
     def task_finished(self, result: TaskResult) -> None:
         accept, self._pending = self._pending, lambda _: None
+        self._close_after_cancel = False
         show_result, self._show_write_result = self._show_write_result, False
         self.progress.setRange(0, 1000)
         success = not result.error and not result.cancelled
@@ -288,6 +320,7 @@ class RecorderJobWindow(TaskDialog):
         if value.error:
             lines.append(value.error)
         lines.extend(value.warnings)
+        lines.extend(value.notes)
         if value.report:
             lines.append(f"Report: {value.report}")
         self.status.setText("\n".join(lines))

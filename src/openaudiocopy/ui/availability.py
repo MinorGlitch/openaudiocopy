@@ -120,7 +120,6 @@ IMPLEMENTED_SETTINGS = frozenset(
         "write/uppercase",
         "write/include_artist",
         "write/disable_copy_flag",
-        "drive/writer/offset",
         "drive/writer/eject_mode",
         "drive/writer/write_codes",
         "drive/writer/write_cd_text",

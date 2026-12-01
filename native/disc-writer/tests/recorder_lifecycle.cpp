@@ -34,18 +34,25 @@ void run(const Json& request, bool abortable) {
                 throw std::runtime_error("Test parent did not release recorder");
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-        if (request.at("wait_cancel").get<bool>()) {
-            while (!cancelled.load()) {
-                progress(stage);
-                if (std::chrono::steady_clock::now() >= deadline)
-                    throw std::runtime_error("Recorder did not receive cancellation");
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
-            recorder.record(abortable ? "abort requested" : "erase continues");
-        }
 
-        // Progress must remain safe while an abort or non-abortable erase
-        // settles. Returning or throwing at the first failed emit skips this.
+        // Keep reporting progress, as a burn does, until cancellation arrives.
+        // Where the parent sent none, a grace period passes instead: a closed
+        // pipe must not turn into a cancellation within it.
+        const bool expect_cancel = request.at("expect_cancel").get<bool>();
+        const auto grace = expect_cancel ? deadline
+            : std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+        while (!cancelled.load() && std::chrono::steady_clock::now() < grace) {
+            progress(stage);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (expect_cancel && !cancelled.load())
+            throw std::runtime_error("Recorder did not receive cancellation");
+        if (cancelled.load())
+            recorder.record(abortable ? "abort requested" : "erase continues");
+
+        // Progress must remain safe while a burn completes, an abort settles or
+        // a non-abortable erase finishes. Returning or throwing at the first
+        // failed emit skips this.
         for (int step = 1; step <= 3; ++step) {
             progress(abortable && cancelled.load() ? "Cancelling" : stage, step, 3);
             recorder.record("settling");
@@ -56,6 +63,9 @@ void run(const Json& request, bool abortable) {
 }
 } // namespace
 
+#ifdef __linux__
+Json platform_text_packs(const Plan&) { return Json::array(); }
+#endif
 Json platform_discover() { return Json::array(); }
 Json platform_inspect(const std::string&) { return Json::object(); }
 void platform_validate(const Plan&) {}

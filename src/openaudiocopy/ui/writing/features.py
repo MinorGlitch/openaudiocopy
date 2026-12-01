@@ -46,4 +46,10 @@ class RecorderFeaturesWindow(RecorderJobWindow):
         assert self.media is not None
         for name, label in self.values.items():
             available = getattr(self.media.capabilities, name)
-            label.setText("Available" if available else "Unavailable")
+            if available is None:
+                # The recorder gave no answer; that is not a detected feature.
+                label.setText("Not determined")
+            elif available:
+                label.setText("Available")
+            else:
+                label.setText("Unavailable")

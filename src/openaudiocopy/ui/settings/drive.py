@@ -3,7 +3,7 @@
 Hardware detection and settings are bound by the owning dialog.
 """
 
-from PySide6.QtWidgets import QComboBox, QPushButton
+from PySide6.QtWidgets import QComboBox, QPushButton, QSpinBox
 
 from openaudiocopy.core.models.drive_speed import CD_RATE_KBPS
 from openaudiocopy.preferences import Preferences
@@ -95,9 +95,7 @@ def extraction_method(settings: Preferences) -> SettingsPage:
 
     detect = QPushButton("Detect Read Features...")
     detect.setObjectName("detect_read_features")
-    examine = QPushButton("Examine C2 Feature...")
-    examine.setObjectName("examine_c2")
-    page.row(detect, examine)
+    page.row(detect)
     return page.finish()
 
 
@@ -180,7 +178,13 @@ def gaps(settings: Preferences) -> SettingsPage:
 
 def writer(settings: Preferences) -> SettingsPage:
     page = SettingsPage(settings, "drive/writer")
-    page.row("Write samples offset", page.number("offset", 0, -999999, 999999))
+    # Not a preference: the dialog fills and saves it for the selected drive.
+    offset = QSpinBox()
+    offset.setObjectName("writer_offset")
+    offset.setRange(-999999, 999999)
+    offset.setMaximumWidth(100)
+    page.row("Write samples offset", offset)
+
     calibrate = QPushButton("Create / Measure Offset Test CD…")
     calibrate.setObjectName("writer_calibration")
     calibrate.setEnabled(False)

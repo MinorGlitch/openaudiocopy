@@ -23,9 +23,33 @@ from PySide6.QtWidgets import (
 )
 
 from openaudiocopy.application.writing.service import WriteResult
-from openaudiocopy.core.writing.devices import WritableMedia, WriteProgress
+from openaudiocopy.core.writing.devices import (
+    WritableMedia,
+    WriteProgress,
+    WriteStage,
+)
 
 from .results import write_message
+
+# From these stages on the recorder owns the disc: stopping leaves it unusable.
+RECORDING_STAGES = (WriteStage.CHECKING, WriteStage.WRITING, WriteStage.FINALIZING)
+
+
+def dropped_samples_note(write_offset: int) -> str:
+    """Say before writing which samples a write correction moves off the disc."""
+    if not write_offset:
+        return ""
+
+    count = abs(write_offset)
+    if write_offset > 0:
+        return (
+            f"This correction writes the audio {count} samples later. "
+            f"The last {count} samples of the disc are not written."
+        )
+    return (
+        f"This correction writes the audio {count} samples earlier. "
+        f"The first {count} samples of the disc are not written."
+    )
 
 
 def cd_time(sectors: int) -> str:
@@ -84,6 +108,9 @@ class WriteOptionsDialog(QDialog):
         self.write_offset = QSpinBox()
         self.write_offset.setRange(-999999, 999999)
         self.write_offset.setSuffix(" samples")
+        self.offset_note = QLabel()
+        self.offset_note.setTextFormat(Qt.TextFormat.PlainText)
+        self.offset_note.setWordWrap(True)
         self.read_offset = QSpinBox()
         self.read_offset.setRange(-999999, 999999)
         self.read_offset.setSuffix(" samples")
@@ -112,6 +139,7 @@ class WriteOptionsDialog(QDialog):
             QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
         )
         correction_form.addRow("Write correction", self.write_offset)
+        correction_form.addRow(self.offset_note)
         correction_form.addRow("Read correction", self.read_offset)
         correction_form.addRow(self.overread)
         layout.addWidget(corrections)
@@ -119,6 +147,14 @@ class WriteOptionsDialog(QDialog):
         layout.addWidget(buttons)
 
         buttons.rejected.connect(self.reject)
+        self.write_offset.valueChanged.connect(self._describe_offset)
+
+        self._describe_offset(self.write_offset.value())
+
+    def _describe_offset(self, write_offset: int) -> None:
+        note = dropped_samples_note(write_offset)
+        self.offset_note.setText(note)
+        self.offset_note.setVisible(bool(note))
 
     def describe(self, media: WritableMedia | None, sectors: int) -> None:
         self.available.setText(cd_time(media.capacity) if media else "No writable disc")
@@ -128,6 +164,7 @@ class WriteOptionsDialog(QDialog):
 
 class WriteProgressDialog(QDialog):
     cancel_requested = Signal()
+    cancel_declined = Signal()
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -137,6 +174,8 @@ class WriteProgressDialog(QDialog):
         self.running = False
         self.compact = False
         self.stopping = False
+        self.simulated = False
+        self.stage: WriteStage | None = None
         self.clock = QElapsedTimer()
         self.track = QLabel("—")
         self.status = QLabel()
@@ -158,6 +197,24 @@ class WriteProgressDialog(QDialog):
         self.result_prompt.setWindowModality(Qt.WindowModality.WindowModal)
         self.result_prompt.setTextFormat(Qt.TextFormat.PlainText)
         self.result_prompt.setStandardButtons(QMessageBox.StandardButton.Ok)
+        self.cancel_confirmation = QMessageBox(self)
+        self.cancel_confirmation.setWindowModality(Qt.WindowModality.WindowModal)
+        self.cancel_confirmation.setWindowTitle("Stop Writing")
+        self.cancel_confirmation.setIcon(QMessageBox.Icon.Warning)
+        self.cancel_confirmation.setTextFormat(Qt.TextFormat.PlainText)
+        self.cancel_confirmation.setText("Stop writing this disc?")
+        self.cancel_confirmation.setInformativeText(
+            "A disc that is only partly written cannot be used. "
+            "A CD-RW can be erased and written again."
+        )
+        self.stop_writing = self.cancel_confirmation.addButton(
+            "Stop Writing", QMessageBox.ButtonRole.DestructiveRole
+        )
+        continue_writing = self.cancel_confirmation.addButton(
+            "Continue Writing", QMessageBox.ButtonRole.RejectRole
+        )
+        self.cancel_confirmation.setDefaultButton(continue_writing)
+        self.cancel_confirmation.setEscapeButton(continue_writing)
         buttons = QDialogButtonBox()
         buttons.addButton(self.cancel, QDialogButtonBox.ButtonRole.ActionRole)
         buttons.setCenterButtons(True)
@@ -189,6 +246,7 @@ class WriteProgressDialog(QDialog):
         layout.addWidget(buttons)
 
         self.cancel.clicked.connect(self.request_cancel)
+        self.cancel_confirmation.finished.connect(self._cancel_answered)
         self.set_compact(False)
 
     def set_compact(self, compact: bool) -> None:
@@ -203,10 +261,12 @@ class WriteProgressDialog(QDialog):
         self._field_labels["Est. Remaining"].setVisible(compact)
         self.remaining.setVisible(compact)
 
-    def begin(self, title: str = "CD Write") -> None:
+    def begin(self, title: str = "CD Write", *, simulated: bool = False) -> None:
         self.setWindowTitle(title)
         self.running = True
         self.stopping = False
+        self.simulated = simulated
+        self.stage = None
         self.set_compact(self.compact)
         self.clock.start()
         self.track.setText("—")
@@ -219,6 +279,7 @@ class WriteProgressDialog(QDialog):
         self.show()
 
     def update_progress(self, value: WriteProgress) -> None:
+        self.stage = value.stage
         self.track.setText(f"{value.track:02d}" if value.track is not None else "—")
         if not self.stopping:
             self.status.setText(value.stage.value)
@@ -239,6 +300,7 @@ class WriteProgressDialog(QDialog):
         write_result: WriteResult | None = None,
     ) -> None:
         self.running = False
+        self.cancel_confirmation.hide()
         self.progress.setRange(0, 1000)
         self.progress.setValue(1000 if success else 0)
         lines = message.splitlines()
@@ -267,15 +329,50 @@ class WriteProgressDialog(QDialog):
         self.result_prompt.setDetailedText(message if len(lines) > len(summary) else "")
         self.result_prompt.open()
 
+    @property
+    def recording(self) -> bool:
+        """A real disc is with the recorder: cancelling now would ruin it."""
+        return (
+            self.running
+            and not self.stopping
+            and not self.simulated
+            and self.stage in RECORDING_STAGES
+        )
+
     def request_cancel(self) -> None:
-        if self.running:
-            self.stopping = True
-            self.cancel.setEnabled(False)
+        if not self.running or self.stopping:
+            return
+        if self.cancel_confirmation.isVisible():
+            return
+
+        # Escape and the close button arrive here too. None of them may ruin
+        # a disc without the same question EAC asks before stopping a write.
+        if self.recording:
+            self.cancel_confirmation.open()
+            return
+        self._stop()
+
+    def _cancel_answered(self) -> None:
+        if not self.running or self.stopping:
+            return
+        if self.cancel_confirmation.clickedButton() is self.stop_writing:
+            self._stop()
+        else:
+            self.cancel_declined.emit()
+
+    def _stop(self) -> None:
+        self.stopping = True
+        self.cancel.setEnabled(False)
+        if self.stage == WriteStage.ERASING:
+            self.status.setText(
+                "Erasing cannot be interrupted. Waiting for the recorder to finish…"
+            )
+        else:
             self.status.setText("Stopping…")
-            self._field_labels["Status"].show()
-            self.status.show()
-            self.adjustSize()
-            self.cancel_requested.emit()
+        self._field_labels["Status"].show()
+        self.status.show()
+        self.adjustSize()
+        self.cancel_requested.emit()
 
     def reject(self) -> None:
         if self.running:

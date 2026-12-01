@@ -17,7 +17,24 @@ from openaudiocopy.core.writing.devices import (
 )
 from openaudiocopy.outputs.replacement import file_sha256
 
-from .protocol import run_helper
+from .protocol import MAX_DIAGNOSTICS, run_helper
+
+
+def uppercase_cd_text(value: str) -> str:
+    """Uppercase within ISO-8859-1, the only character set CD-Text is written in.
+
+    Unicode uppercasing leaves that set for a few letters ("ÿ" becomes "Ÿ", "µ"
+    becomes Greek "Μ") or changes the length ("ß" becomes "SS"). Those letters
+    keep their original form.
+    """
+    result = []
+    for character in value:
+        upper = character.upper()
+        if len(upper) == 1 and ord(upper) < 256:
+            result.append(upper)
+        else:
+            result.append(character)
+    return "".join(result)
 
 
 def plan_message(disc: PreparedDisc, options: WriteOptions) -> dict[str, object]:
@@ -28,7 +45,7 @@ def plan_message(disc: PreparedDisc, options: WriteOptions) -> dict[str, object]
     def text(value: str) -> str:
         if not options.cd_text:
             return ""
-        return value.upper() if options.uppercase else value
+        return uppercase_cd_text(value) if options.uppercase else value
 
     def title(value: str, artist: str) -> str:
         if options.include_artist and artist:
@@ -84,6 +101,17 @@ def _boolean(value: object) -> bool:
     return value
 
 
+def _capability(capabilities: dict[str, object], name: str) -> bool | None:
+    if name not in capabilities:
+        raise ValueError("Invalid native recorder capability")
+
+    # null: the recorder gave no answer for this feature.
+    value = capabilities[name]
+    if value is None:
+        return None
+    return _boolean(value)
+
+
 def _recorder(value: object) -> Recorder:
     record = _object(value)
     return Recorder(_text(record.get("identifier")), _text(record.get("name")))
@@ -124,7 +152,7 @@ class NativeWriter:
             speeds=tuple(sorted({_number(value) for value in speeds} - {0})),
             capabilities=WriteCapabilities(
                 **{
-                    name: _boolean(capabilities.get(name))
+                    name: _capability(capabilities, name)
                     for name in WriteCapabilities.__dataclass_fields__
                 }
             ),
@@ -152,6 +180,7 @@ class NativeWriter:
         check_media(media, disc.plan, options)
         self.validate(disc, options, cancel)
         warnings: list[str] = []
+        diagnostics: list[str] = []
         result = run_helper(
             {
                 "command": "write",
@@ -163,6 +192,9 @@ class NativeWriter:
             cancel,
             progress,
             warning=warnings.append,
+            diagnostic=diagnostics.append,
+            # A simulation cannot ruin a disc, so it does not hold off sleep.
+            prevent_sleep=not options.simulate,
         )
         completed = _object(result)
         if completed.get("complete") is not True:
@@ -170,7 +202,11 @@ class NativeWriter:
         generation = completed.get("generation")
         if not isinstance(generation, str) or not generation or len(generation) > 32768:
             generation = None
-        return WriteCompletion(generation=generation, warnings=tuple(warnings))
+        return WriteCompletion(
+            generation=generation,
+            warnings=tuple(warnings),
+            diagnostics=tuple(diagnostics[-MAX_DIAGNOSTICS:]),
+        )
 
     def erase(
         self, media: WritableMedia, cancel: CancellationToken, progress: Progress

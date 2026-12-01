@@ -12,7 +12,7 @@ from openaudiocopy.demo.writing import VirtualWriter
 
 
 @pytest.mark.parametrize("correction", [-47, 47])
-def test_corrected_readback_uses_actual_disc_edges(
+def test_corrected_readback_leaves_unreachable_edge_samples_uncompared(
     tmp_path: Path, correction: int
 ) -> None:
     path = tmp_path / "edges.wav"
@@ -37,9 +37,47 @@ def test_corrected_readback_uses_actual_disc_edges(
             read_correction=correction,
         )
         assert result.written, result.error
-        assert result.verification is not None, result.error
-        assert result.verification.missing_frames == (0 if overread else 47)
-        assert result.verification.matched == overread
+        verification = result.verification
+        assert verification is not None, result.error
+
+        # The write correction dropped 47 samples at one end, and without
+        # reading past the disc's edge the read correction cannot reach them
+        # either. They are counted, not compared: neither missing nor wrong.
+        assert verification.missing_frames == 0
+        assert verification.matched
+        assert result.verification_status == "Matched"
+        assert (
+            verification.uncompared_leading_frames,
+            verification.uncompared_trailing_frames,
+        ) == ((47, 0) if correction < 0 else (0, 47))
+        assert verification.comparison.compared_frames == 300 * 588 - 47
+        end = "first" if correction < 0 else "last"
+        assert any(f"did not compare the {end} 47" in note for note in result.notes)
+        assert not result.warnings
+
+
+def test_read_correction_alone_leaves_only_unreachable_samples_uncompared(
+    tmp_path: Path,
+) -> None:
+    from .test_preparation import wave_file
+
+    path = tmp_path / "source.wav"
+    wave_file(path, 300 * 588)
+    cancel = CancellationToken()
+    backend = VirtualWriter(tmp_path / "recorder", read_correction=47)
+    service = WritingService(backend, tmp_path / "jobs", backend.load, backend.reserve)
+    result = service.write(
+        open_files((path,), cancel),
+        backend.media,
+        WriteOptions(),
+        cancel,
+        lambda _: None,
+        read_correction=47,
+    )
+    assert result.verification is not None, result.error
+    assert result.verification_status == "Matched"
+    assert result.verification.uncompared_trailing_frames == 47
+    assert result.verification.missing_frames == 0
 
 
 def test_readback_waits_for_mount_without_restarting_write(tmp_path: Path) -> None:

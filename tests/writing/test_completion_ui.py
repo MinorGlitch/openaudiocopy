@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from hardware.fakes import FakeBackend
 from playback.test_ui import close, window_for
-from PySide6.QtWidgets import QApplication, QPushButton, QSpinBox
+from PySide6.QtWidgets import QApplication, QPushButton
 from pytestqt.qtbot import QtBot
 
 from openaudiocopy.application.writing.project import open_files
@@ -12,7 +12,7 @@ from openaudiocopy.application.writing.service import WritingService
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.writing.devices import WriteCompletionAction
-from openaudiocopy.demo.writing import VirtualWriter
+from openaudiocopy.demo.writing import FEATURES_UNDETERMINED, VirtualWriter
 from openaudiocopy.devices.hardware.service import HardwareService
 from openaudiocopy.devices.writing.completion import WriterTray
 from openaudiocopy.ui.settings import SettingsDialog
@@ -93,6 +93,25 @@ def test_recorder_features_show_adapter_results_and_clear_on_failure(
     window.reject()
 
 
+def test_recorder_features_do_not_present_an_unanswered_feature_as_detected(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    backend = VirtualWriter(tmp_path / "recorder")
+    backend.insert(FEATURES_UNDETERMINED, CancellationToken())
+    service = WritingService(backend, tmp_path / "jobs", backend.load, backend.reserve)
+    window = RecorderFeaturesWindow(service)
+    qtbot.addWidget(window)
+    window.show()
+    window.discover()
+    qtbot.waitUntil(lambda: not window.busy and window.media is not None)
+
+    assert window.values["cd_text"].text() == "Not determined"
+    assert window.values["codes"].text() == "Not determined"
+    assert window.values["indices"].text() == "Available"
+    assert window.values["negative_prefix"].text() == "Unavailable"
+    window.reject()
+
+
 def test_feature_workflow_uses_virtual_recorder(qtbot: QtBot, tmp_path: Path) -> None:
     main, _ = window_for(qtbot, tmp_path)
     try:
@@ -116,8 +135,8 @@ def test_feature_inspection_preserves_pending_drive_settings(
         settings = main.active_dialog
         assert isinstance(settings, SettingsDialog)
         page = settings.pages["Writer"]
-        correction = page.controls["offset"]
-        assert isinstance(correction, QSpinBox)
+        correction = settings.writer_offset
+        assert correction is not None
         correction.setValue(113)
         button = page.findChild(QPushButton, "writer_features")
         assert button is not None

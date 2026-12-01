@@ -43,6 +43,11 @@ from .disc_format import (
     subchannel,
 )
 from .disc_metadata import cd_text, identifier
+from .mixed_mode import (
+    audio_coded_regions,
+    data_pregap_sectors,
+    with_data_after_audio,
+)
 from .sector_damage import (
     LOST_POSITION_FRAMES,
     NO_C2_POINTERS,
@@ -54,6 +59,7 @@ from .sector_damage import (
     scratched_sector,
     skips_turn,
 )
+from .stream_position import start_shift_frames
 from .timing import ReadTiming
 
 # Subchannel sectors the simulated drive buffers in the stale-position condition.
@@ -97,6 +103,8 @@ class DemoBackend:
                 + tuple(index for index in first.indices if index.number != 0),
             )
             self.layout = replace(self.layout, tracks=(first, *self.layout.tracks[1:]))
+        if scenario == Scenario.DATA_PREGAP_UNREADABLE:
+            self.layout = with_data_after_audio(self.layout)
         self.subchannel_layout = self.layout
         if scenario == Scenario.EMPHASIS_CONFLICT:
             self.subchannel_layout = replace(
@@ -110,12 +118,15 @@ class DemoBackend:
             )
         self.scenario = scenario
         self.subchannel_reads: dict[int, int] = {}
-        self.stale_displacement = 0
+        self.stale_displacement: dict[int, int] = {}
         self.fast = fast
         cached = scenario in (Scenario.CACHED, Scenario.SLOW_REGION)
         variant = "cached" if cached else "direct"
         if scenario.read_correction:
             variant = scenario.name.lower()
+        accurate_stream = scenario != Scenario.NO_ACCURATE_STREAM
+        if not accurate_stream:
+            variant = "no-accurate-stream"
         self.info = DriveInfo(
             identifier=f"virtual:openaudiocopy:{variant}",
             name=f"Virtual CD drive · {album.title}",
@@ -128,10 +139,11 @@ class DemoBackend:
         )
         # These are guarantees of this simulator's addressed reads, C2 payloads
         # and explicit cache bypass, not results from running drive detection.
+        # C2 information is not used together with aligned reads.
         self.read_features = SecureSettings(
-            align_reads=False,
+            align_reads=not accurate_stream,
             bypass_cache=cached,
-            use_c2=True,
+            use_c2=accurate_stream,
         )
         self.hardware_identity = HardwareIdentity(
             model="OpenAudioCopy Virtual CD",
@@ -380,7 +392,7 @@ class DemoConnection:
             self.backend.removed = True
             self.media(cancel)
         layout = self.backend.layout
-        regions = edge_regions(layout) if edge else layout.audio_regions()
+        regions = edge_regions(layout) if edge else audio_coded_regions(layout)
         if count <= 0 or not any(
             first <= start and start + count <= last for first, last in regions
         ):
@@ -425,6 +437,8 @@ class DemoConnection:
                 # The whole transfer is displaced, as after a seek that settled
                 # on the wrong place. Its sectors still agree with each other.
                 shift = LOST_POSITION_FRAMES
+            elif self.backend.scenario == Scenario.NO_ACCURATE_STREAM:
+                shift = start_shift_frames(self.reads)
             source = self.backend.source.read(
                 SampleFramePosition(
                     start * 588 - self.backend.scenario.read_correction + shift
@@ -519,6 +533,12 @@ class DemoConnection:
             raise DeviceError(
                 DeviceErrorCode.UNSUPPORTED, "Earlier subchannel is unavailable"
             )
+        first_pregap = self.backend.subchannel_layout.tracks[0].pregap_start
+        if start < first_pregap:
+            raise DeviceError(
+                DeviceErrorCode.OUT_OF_RANGE,
+                f"The drive returns no positions before sector {first_pregap}",
+            )
         result = bytearray()
         try:
             for sector in range(start, start + count):
@@ -532,35 +552,66 @@ class DemoConnection:
                         changed = bytearray(packet)
                         changed[79] ^= 0x40  # Q absolute-frame bit; CRC unchanged.
                         packet = bytes(changed)
-                    elif len(tracks) >= 3 and self._stale_position(
+                    elif len(tracks) >= 3 and self._answered_from_buffer(
                         sector, tracks[-1].pregap_start - 2
                     ):
                         packet = subchannel(self.backend.subchannel_layout, sector - 8)
+                    elif len(tracks) >= 4 and self._answered_from_buffer(
+                        sector, tracks[3].pregap_start
+                    ):
+                        changed = bytearray(packet)
+                        changed[95] ^= 0x40  # Last bit of the Q checksum.
+                        packet = bytes(changed)
                 elif (
                     self.backend.scenario == Scenario.GAP_NO_POSITION
                     and sector
                     in frames_without_position(self.backend.subchannel_layout)
                 ):
                     packet = catalog_subchannel(sector)
+                elif self._position_unreadable(sector):
+                    # The drive delivers no subchannel for these sectors.
+                    packet = bytes(len(packet))
                 result.extend(packet)
         except ValueError as error:
             raise DeviceError(DeviceErrorCode.OUT_OF_RANGE, str(error)) from error
         return bytes(result)
 
-    def _stale_position(self, sector: int, stale: int) -> bool:
-        """Report an earlier sector's Q for one sector until the drive reads elsewhere.
+    def _answered_from_buffer(self, sector: int, faulty: int) -> bool:
+        """Whether one sector's first, faulty Q is still what the drive returns.
 
-        A drive that settled in the wrong place after a seek answers repeats
-        of the request from its buffer. Only reading other sectors, more than
-        the buffer holds, makes it read the place again.
+        A drive that settled in the wrong place after a seek, or read a frame
+        badly, answers repeats of the request from its buffer. Only reading
+        other sectors, more than the buffer holds, makes it read the place
+        again. Each faulty sector counts those from its own first read.
         """
-        if not self.backend.subchannel_reads.get(stale):
+        if not self.backend.subchannel_reads.get(faulty):
             return False
-        if sector != stale:
-            if abs(sector - stale) > STALE_BUFFER_SECTORS:
-                self.backend.stale_displacement += 1
+        if sector != faulty:
+            if abs(sector - faulty) > STALE_BUFFER_SECTORS:
+                displaced = self.backend.stale_displacement
+                displaced[faulty] = displaced.get(faulty, 0) + 1
             return False
-        return self.backend.stale_displacement < STALE_BUFFER_SECTORS
+        return self.backend.stale_displacement.get(faulty, 0) < STALE_BUFFER_SECTORS
+
+    def _reported_sector(self, sector: int) -> int:
+        """The sector whose position the drive reports while it is on this one.
+
+        A current-position report comes from a position frame. On a sector
+        that holds a catalog frame the drive repeats the last one it read.
+        """
+        if self.backend.scenario != Scenario.GAP_NO_POSITION:
+            return sector
+
+        without_position = frames_without_position(self.backend.subchannel_layout)
+        while sector in without_position:
+            sector -= 1
+        return sector
+
+    def _position_unreadable(self, sector: int) -> bool:
+        """Whether the drive cannot report where it is on this sector."""
+        if self.backend.scenario != Scenario.DATA_PREGAP_UNREADABLE:
+            return False
+        return sector in data_pregap_sectors(self.backend.subchannel_layout)
 
     def close(self) -> None:
         if self._tray_locked:
@@ -578,7 +629,10 @@ class DemoConnection:
         play: bool,
     ) -> tuple[QPosition, ...]:
         self.media(cancel)
-        if self.backend.scenario == Scenario.EMPHASIS_UNAVAILABLE:
+        if self.backend.scenario in (
+            Scenario.EMPHASIS_UNAVAILABLE,
+            Scenario.DATA_PREGAP_UNREADABLE,
+        ):
             raise DeviceError(
                 DeviceErrorCode.UNSUPPORTED, "Position reports unavailable"
             )
@@ -586,7 +640,9 @@ class DemoConnection:
         for address in range(start, end if play else start + 1):
             cancel.check()
             position = decode_position(
-                subchannel(self.backend.subchannel_layout, address)
+                subchannel(
+                    self.backend.subchannel_layout, self._reported_sector(address)
+                )
             )
             if position is not None:
                 positions.append(position)

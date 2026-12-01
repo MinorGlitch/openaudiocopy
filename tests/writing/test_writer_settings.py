@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 from playback.test_ui import close, window_for
-from PySide6.QtWidgets import QPushButton, QSpinBox
+from PySide6.QtWidgets import QPushButton
 from pytestqt.qtbot import QtBot
 
 from openaudiocopy.application.writing.project import open_files
@@ -12,7 +12,6 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.demo.writing import VirtualWriter
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.writing.offsets import WriterOffset, WriterOffsetOrigin
-from openaudiocopy.preferences.model import DrivePreset, Profile, SettingsSnapshot
 from openaudiocopy.ui.settings.dialog import SettingsDialog
 from openaudiocopy.ui.workflows.recorders import recording_context, writer_offsets
 from openaudiocopy.ui.writing.calibration import CalibrationWindow
@@ -34,14 +33,13 @@ def test_writer_settings_load_and_replace_selected_drive_correction(
         controller.execute("settings_drive")
         dialog = window.active_dialog
         assert isinstance(dialog, SettingsDialog)
-        control = dialog.pages["Writer"].controls["offset"]
-        assert isinstance(control, QSpinBox)
+        control = dialog.writer_offset
+        assert control is not None and control.isEnabled()
         assert control.value() == 113
         control.setValue(-47)
         dialog.accept()
         record = store.load(drive.identity)
         assert record is not None and record.frames == -47
-        assert controller.settings.get("drive/writer/offset") == 0
     finally:
         close(qtbot, window)
 
@@ -68,24 +66,22 @@ def test_accepting_calibration_unchanged_does_not_copy_it_to_shared_preferences(
         controller.execute("settings_drive")
         dialog = window.active_dialog
         assert isinstance(dialog, SettingsDialog)
-        control = dialog.pages["Writer"].controls["offset"]
-        assert isinstance(control, QSpinBox) and control.value() == -113
+        control = dialog.writer_offset
+        assert control is not None and control.value() == -113
+        # The correction is saved per drive, not as a preference.
+        assert "drive/writer/offset" not in dialog.values()
         dialog.accept()
         assert store.load(drive.identity) == record
-        assert controller.settings.get("drive/writer/offset") == 0
-        assert "drive/writer/offset" not in dialog.values()
     finally:
         close(qtbot, window)
 
 
 @pytest.mark.parametrize("change", ["firmware", "replacement", "unidentified"])
-@pytest.mark.parametrize("assigned_profile", [False, True])
-def test_changed_recorder_never_reuses_unbound_profile_correction(
+def test_changed_recorder_never_reuses_another_drives_correction(
     qtbot: QtBot,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     change: str,
-    assigned_profile: bool,
 ) -> None:
     window, _ = window_for(qtbot, tmp_path)
     controller = window.controller
@@ -97,14 +93,6 @@ def test_changed_recorder_never_reuses_unbound_profile_correction(
         device = workspace.backend.info.identifier
         store = writer_offsets(controller)
         store.save(WriterOffset(identity=original, frames=-113))
-        values = SettingsSnapshot({"drive/writer/offset": -113})
-        profiles = (
-            (DrivePreset("Old recorder", values, device_id=device),)
-            if assigned_profile
-            else ()
-        )
-        # Previously saved profiles remain valid files, but cannot identify firmware.
-        controller.settings.replace(Profile("Old", values, drives=profiles))
         context = recording_context(controller)
         backend = VirtualWriter(tmp_path / "recorder", identifier=device)
         service = WritingService(
@@ -134,8 +122,8 @@ def test_changed_recorder_never_reuses_unbound_profile_correction(
         controller.execute("settings_drive")
         dialog = window.active_dialog
         assert isinstance(dialog, SettingsDialog)
-        control = dialog.pages["Writer"].controls["offset"]
-        assert isinstance(control, QSpinBox) and control.value() == 0
+        control = dialog.writer_offset
+        assert control is not None and control.value() == 0
         assert control.isEnabled() == (changed is not None)
         dialog.accept()
         assert store.load(changed) is None

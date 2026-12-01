@@ -85,7 +85,10 @@ std::vector<TextPack> text_packs(const Plan& plan) {
     for (const auto& pack : packs) ++size[4 + pack[0] - 0x80];
     size[4 + 15] = 3;
     size[20] = static_cast<unsigned char>(packs.size() + 2);
-    // Block zero's language is unspecified. Unused blocks remain zero.
+    // Block zero is English (EBU code 0x09), as EAC's cdrdao TOC declares it
+    // with LANGUAGE_MAP { 0: 9 } and libburn does by default on Linux. The
+    // language codes of unused blocks remain zero.
+    size[28] = 0x09;
     for (int i = 0; i < 3; ++i) {
         TextPack pack{};
         pack[0] = 0x8f;

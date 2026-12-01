@@ -13,10 +13,18 @@ int serve(int argc, Character** argv) {
     using namespace oac;
     try {
 #ifdef SIGPIPE
-        // A vanished parent must not terminate an active recorder. Failed writes
-        // request cancellation in emit(); the backend still owns finalization.
+        // A vanished parent must not terminate an active recorder. emit() then
+        // drops the events nobody reads, and the operation runs to its end.
         if (std::signal(SIGPIPE, SIG_IGN) == SIG_ERR)
             throw std::runtime_error("Cannot configure recorder pipe handling");
+#endif
+#ifndef _WIN32
+        // An interrupt or a session ending must not kill a helper that owns a
+        // recorder: the drive would keep its tray locked. Treat these like the
+        // parent's request, so the backend settles and releases the drive.
+        for (int number : {SIGINT, SIGTERM, SIGHUP})
+            if (std::signal(number, [](int) { cancelled.store(true); }) == SIG_ERR)
+                throw std::runtime_error("Cannot configure recorder signal handling");
 #endif
         if (argc == 2 && std::filesystem::path(argv[1]) == "--version") {
             emit({{"event", "version"}, {"protocol", 1}});
@@ -34,15 +42,15 @@ int serve(int argc, Character** argv) {
         if (integer(request, "protocol", 1, 1) != 1) return 1;
         auto command = text(request, "command", 32);
 
-        // The helper owns this thread until process exit. EOF means the parent
-        // disappeared, so a running operation must begin cooperative cancellation.
+        // The helper owns this thread until process exit. Only an explicit
+        // "cancel" line cancels. EOF means the parent is gone: a CD-R aborted
+        // mid-write is ruined, so the operation finishes and closes the disc.
         std::thread([] {
             char buffer[65];
             while (std::cin.getline(buffer, sizeof(buffer))) {
                 std::string line(buffer);
                 if (line == "cancel") { cancelled.store(true); return; }
             }
-            cancelled.store(true);
         }).detach();
         if (command == "discover") {
             emit({{"event", "result"}, {"value", platform_discover()}});
@@ -67,6 +75,12 @@ int serve(int argc, Character** argv) {
                 result.push_back(bytes);
             }
             emit({{"event", "result"}, {"value", result}});
+#ifdef __linux__
+        } else if (command == "cd-text-packs") {
+            auto plan = parse_plan(request.at("plan"));
+            validate_pcm(plan);
+            emit({{"event", "result"}, {"value", platform_text_packs(plan)}});
+#endif
         } else if (command == "write" || command == "validate") {
             auto plan = parse_plan(request.at("plan"));
             validate_pcm(plan);

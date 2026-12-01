@@ -54,7 +54,10 @@ def test_file_tracks_roundtrip_metadata_flags_and_generated_gaps(
     path = folder / "disc.cue"
     text = render_project_cue(opened, path, token)
     assert 'FILE "../one.wav" WAVE' in text
-    assert "PREGAP 00:03:00" in text
+    # Both tracks declare one second: the first track's PREGAP does not count
+    # the mandatory two-second prefix.
+    assert text.count("PREGAP 00:01:00") == 2
+    assert "PREGAP 00:03:00" not in text
     assert 'PERFORMER ""' in text
     assert save_project_cue(opened, path, token) == path
     assert path.read_bytes().startswith(b"\xef\xbb\xbf")

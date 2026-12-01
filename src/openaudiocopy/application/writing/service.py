@@ -15,6 +15,7 @@ from openaudiocopy.core.writing.devices import (
     MediaGenerationDrive,
     Progress,
     Recorder,
+    RecorderFailure,
     WritableMedia,
     WriteCompletionAction,
     WriteOptions,
@@ -39,6 +40,37 @@ class WriteResult:
     warnings: tuple[str, ...] = ()
     report: Path | None = None
     completion_status: str = "Not requested"
+    # Facts about the finished job that are not problems, such as silent samples
+    # a write correction dropped or edge samples read-back could not compare.
+    notes: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        # A saved result returns its lists; keep the record's own tuple type.
+        object.__setattr__(self, "warnings", tuple(self.warnings))
+        object.__setattr__(self, "notes", tuple(self.notes))
+
+
+@dataclass(frozen=True, slots=True)
+class CopySourceRead:
+    """What reading the source disc of a CD copy left for the write report."""
+
+    read_problems: tuple[str, ...]
+    warnings: tuple[str, ...]
+    # The user chose to write the copy despite its read problems.
+    read_problems_accepted: bool
+
+
+def _uncompared_note(verified: WriteVerification) -> str:
+    ends = []
+    if verified.uncompared_leading_frames:
+        ends.append(f"the first {verified.uncompared_leading_frames}")
+    if verified.uncompared_trailing_frames:
+        ends.append(f"the last {verified.uncompared_trailing_frames}")
+
+    return (
+        f"Read-back did not compare {' and '.join(ends)} samples of the disc: "
+        "the sample corrections place them outside what was written or can be read."
+    )
 
 
 Reserve = Callable[[str, CancellationToken], AbstractContextManager[None]]
@@ -89,8 +121,10 @@ class WritingService:
         progress: Progress,
         *,
         read_correction: int = 0,
+        copy_source: CopySourceRead | None = None,
     ) -> WriteResult:
         warnings: list[str] = []
+        notes: list[str] = []
         generation: str | None = None
         result = WriteResult("Preparing", media.recorder.name)
         self.root.mkdir(parents=True, exist_ok=True)
@@ -107,6 +141,10 @@ class WritingService:
                 "and subchannel codes are not read back by this comparison."
             ),
         }
+        if copy_source is not None:
+            # Read-back compares the burn with the image only, so the faults
+            # of the source read stay with the burn in its report.
+            details["copy_source"] = asdict(copy_source)
         # Confirm report storage before issuing any irreversible recorder command.
         self._save(report, result, details)
         try:
@@ -122,14 +160,22 @@ class WritingService:
             ) as prepared:
                 details["prepared_sha256"] = prepared.sha256
                 details["written_sha256"] = prepared.written_sha256
+                details["dropped_edge_frames"] = asdict(prepared.dropped)
+                if prepared.dropped.audio_lost:
+                    warnings.extend(prepared.dropped.messages())
+                else:
+                    notes.extend(prepared.dropped.messages())
                 result = replace(result, status="Writing")
+                # The report states what the correction drops before the burn.
                 self._save(report, result, details)
+
                 with self.reserve(media.recorder.identifier, cancel):
                     completed = self.backend.write(
                         media, prepared, options, cancel, progress
                     )
                     generation = completed.generation
                     details["written_generation"] = generation
+                    details["recorder_diagnostics"] = list(completed.diagnostics)
                     warnings.extend(completed.warnings)
                 result = replace(
                     result,
@@ -158,6 +204,8 @@ class WritingService:
                         status = "Matched" if verified.matched else "Mismatched"
                         if verified.missing_frames:
                             status = "Incomplete"
+                        if verified.uncompared_frames:
+                            notes.append(_uncompared_note(verified))
                         result = replace(
                             result, verification=verified, verification_status=status
                         )
@@ -170,6 +218,8 @@ class WritingService:
         except JobCancelled:
             result = replace(result, status="Cancelled")
         except Exception as error:
+            if isinstance(error, RecorderFailure):
+                details["recorder_diagnostics"] = list(error.diagnostics)
             result = replace(
                 result,
                 status="Written" if result.written else "Failed",
@@ -178,6 +228,7 @@ class WritingService:
         result = replace(
             result,
             warnings=(*result.warnings, *warnings),
+            notes=tuple(notes),
             report=report,
         )
         result = self._finish_disc(result, media, generation, options, cancel)

@@ -1,5 +1,6 @@
 """Decode native output through the independent reading-side subchannel parsers."""
 
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -109,12 +110,55 @@ def test_raw_image_audio_indices_codes_and_cdtext(tmp_path: Path) -> None:
             (len(payload) + 2).to_bytes(2, "big") + b"\0\0" + payload, (1, 2)
         )
         assert not decoded.issues
+        # English, as EAC's cdrdao TOC declares it and libburn writes it.
+        assert decoded.blocks[0].language == 0x09
         fields = {
             (field.track, field.name): field.value for field in decoded.blocks[0].fields
         }
         assert fields[1, "TITLE"] == first.title
         assert fields[2, "TITLE"] == "Second"
         assert fields[0, "TITLE"] == "Album"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="libburn renders these packs")
+def test_libburn_cd_text_names_only_the_fields_the_disc_has(tmp_path: Path) -> None:
+    path = tmp_path / "audio.wav"
+    wave_file(path, 300 * 588)
+    token = CancellationToken()
+    opened = open_files((path, path), token)
+    first = replace(opened.project.tracks[0], title="One", isrc="USABC2400123")
+    second = replace(opened.project.tracks[1], title="Two")
+    opened = replace(
+        opened,
+        project=replace(opened.project, tracks=(first, second), title="Album"),
+    )
+
+    def packs(options: WriteOptions) -> list[bytes]:
+        with prepare_disc(opened, token, lambda _: None, directory=tmp_path) as disc:
+            values = run_helper(
+                {"command": "cd-text-packs", "plan": plan_message(disc, options)},
+                token,
+                lambda _: None,
+            )
+        assert isinstance(values, list)
+        return [bytes.fromhex(value) for value in values]
+
+    def pack_types(options: WriteOptions) -> set[int]:
+        return {pack[0] for pack in packs(options)}
+
+    # No performer or composer anywhere: those pack types must be absent, not
+    # written as runs of empty strings. 0x8f is the block size information.
+    assert pack_types(WriteOptions()) == {0x80, 0x8E, 0x8F}
+    assert pack_types(WriteOptions(codes=False)) == {0x80, 0x8F}
+    assert pack_types(WriteOptions(cd_text=False)) == set()
+
+    # Block zero is English, as in the Windows raw image.
+    payload = b"".join(packs(WriteOptions()))
+    decoded = parse_cd_text(
+        (len(payload) + 2).to_bytes(2, "big") + b"\0\0" + payload, (1, 2)
+    )
+    assert not decoded.issues
+    assert decoded.blocks[0].language == 0x09
 
 
 def test_unrepresentable_cdtext_fails_without_recorder_commands(tmp_path: Path) -> None:

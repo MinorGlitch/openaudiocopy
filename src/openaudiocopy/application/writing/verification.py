@@ -34,6 +34,16 @@ class WriteVerification:
     missing_frames: int
     read_correction: int
     layout_matches: bool
+    # Frames at the disc's edges that no read can show as written: dropped by the
+    # write correction, or outside what the read correction reaches. They are
+    # left out of the comparison, whose positions count from the first compared
+    # frame.
+    uncompared_leading_frames: int = 0
+    uncompared_trailing_frames: int = 0
+
+    @property
+    def uncompared_frames(self) -> int:
+        return self.uncompared_leading_frames + self.uncompared_trailing_frames
 
     @property
     def matched(self) -> bool:
@@ -101,33 +111,52 @@ def verify_written_disc(
     drive = _pregap_for_readback(drive, cancel)
     layout = drive.layout
     frames = plan.lead_out * 588
-    requested = SampleRange(SampleFramePosition(0), SampleFramePosition(frames))
+    program = SampleRange(SampleFramePosition(0), SampleFramePosition(frames))
+    correction = SampleFrameOffset(read_correction)
     missing_frames = 0
 
-    def expected() -> Iterator[bytes]:
-        with disc.pcm.open("rb") as stream:
-            stream.seek(150 * 2352)
-            while block := stream.read(32768):
-                cancel.check()
-                yield block
-
     with drive.open(layout.media_id, cancel=cancel) as session:
-        boundary = BoundaryReader(session, requested)
+        boundary = BoundaryReader(session, program)
         if overread:
-            boundary.prepare(
-                requested.shifted(SampleFrameOffset(read_correction)), cancel
-            )
+            boundary.prepare(program.shifted(correction), cancel)
+
+        # The same bounds read_samples applies: corrected positions outside the
+        # readable audio cannot be observed on this drive.
+        source = program.shifted(correction)
+        available = boundary.available
+        unread_leading = max(0, min(source.end, available.start) - source.start)
+        unread_trailing = max(0, source.end - max(source.start, available.end))
+
+        leading = max(disc.dropped.leading, unread_leading)
+        trailing = max(disc.dropped.trailing, unread_trailing)
+        if leading + trailing >= frames:
+            raise ValueError("The sample corrections leave no written audio to compare")
+        compared = SampleRange(
+            SampleFramePosition(leading), SampleFramePosition(frames - trailing)
+        )
+
+        def expected() -> Iterator[bytes]:
+            remaining = compared.frames * 4
+            with disc.pcm.open("rb") as stream:
+                stream.seek((150 * 588 + compared.start) * 4)
+                while remaining:
+                    cancel.check()
+                    block = stream.read(min(remaining, 32768))
+                    if not block:
+                        raise ValueError("Prepared disc audio is truncated")
+                    remaining -= len(block)
+                    yield block
 
         def actual() -> Iterator[bytes]:
             nonlocal missing_frames
             for block in read_samples(
                 boundary,
-                requested,
-                boundary.available,
+                compared,
+                available,
                 layout.media_id,
                 SectorCount(min(32, drive.info.max_read_sectors)),
                 cancel,
-                correction=SampleFrameOffset(read_correction),
+                correction=correction,
                 missing=MissingSamples.PAD_SILENCE,
             ):
                 if not block.observed:
@@ -137,8 +166,8 @@ def verify_written_disc(
         comparison = compare_pcm(
             expected(),
             actual(),
-            frames,
-            frames,
+            compared.frames,
+            compared.frames,
             CompareOptions(detect_offset=False),
             cancel,
             progress=lambda done, total: progress(
@@ -146,5 +175,10 @@ def verify_written_disc(
             ),
         )
     return WriteVerification(
-        comparison, missing_frames, read_correction, layout_matches
+        comparison=comparison,
+        missing_frames=missing_frames,
+        read_correction=read_correction,
+        layout_matches=layout_matches,
+        uncompared_leading_frames=leading,
+        uncompared_trailing_frames=trailing,
     )

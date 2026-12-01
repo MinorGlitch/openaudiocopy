@@ -9,11 +9,13 @@
 #include <algorithm>
 #include <chrono>
 #include <climits>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <set>
 #include <thread>
+#include <vector>
 
 namespace oac {
 using namespace burn;
@@ -24,9 +26,65 @@ void require(int result, const char* operation) {
 struct Library {
     Library() {
         require(burn_initialize(), "Cannot initialize");
+        // Queue every message and print none. libburn records each refused SCSI
+        // command and its sense data at DEBUG severity.
         burn_msgs_set_severities(const_cast<char*>("ALL"), const_cast<char*>("NEVER"), const_cast<char*>("OAC"));
     }
     ~Library() { burn_finish(); }
+};
+
+struct Message {
+    std::string severity, text;
+    int code;
+    bool problem() const {
+        return severity == "SORRY" || severity == "MISHAP" || severity == "FAILURE" ||
+            severity == "FATAL" || severity == "ABORT";
+    }
+    // 0x0002010f is libburn's report of a command the drive answered with sense.
+    bool refused_command() const {
+        return code == 0x0002010f && text.rfind("SCSI error condition", 0) == 0;
+    }
+};
+
+// Forwards libburn's queued messages as diagnostic events for the saved report.
+// Without them a failed write or erase cannot say what the drive refused.
+class Journal {
+    std::vector<std::string> problems_;
+public:
+    std::vector<Message> forward() {
+        std::vector<Message> messages;
+        std::vector<char> text(BURN_MSGS_MESSAGE_LEN);
+        char severity[80];
+        int code = 0, os_error = 0;
+
+        // Bounded per call, so a flood cannot stall the loop that polls the drive.
+        while (messages.size() < 256 && burn_msgs_obtain(const_cast<char*>("ALL"),
+                &code, text.data(), &os_error, severity) > 0) {
+            Message message{severity, text.data(), code};
+            char number[16];
+            std::snprintf(number, sizeof(number), "0x%08x", static_cast<unsigned>(code));
+            emit({{"event", "diagnostic"}, {"severity", message.severity},
+                {"code", number}, {"message", message.text}});
+
+            if (message.problem()) {
+                if (problems_.size() == 6) problems_.erase(problems_.begin());
+                problems_.push_back(message.severity + ": " + message.text);
+            }
+            messages.push_back(std::move(message));
+        }
+        return messages;
+    }
+
+    // The most recent problems libburn reported, for the error shown to the user.
+    std::string reasons() const {
+        if (problems_.empty()) return "libburn reported no reason";
+        std::string joined;
+        for (const auto& problem : problems_) joined += (joined.empty() ? "" : "; ") + problem;
+        return joined;
+    }
+
+    // An exception may be unwinding: the messages explaining it must still leave.
+    ~Journal() { try { forward(); } catch (...) {} }
 };
 struct Drive {
     burn_drive_info* info = nullptr;
@@ -83,6 +141,36 @@ Json describe(const burn_drive_info& drive) {
     return {{"identifier", identity(path)}, {"name", std::string(drive.vendor) + " " + drive.product}};
 }
 
+// Report what the drive says; null where it gives no answer. A constant here
+// would present our expectation as a detected feature. libburn's own
+// sao_block_types is such a constant: it is attributed to every burner unprobed.
+Json capabilities(Drive& drive) {
+    // Feature 002Eh (CD Mastering), byte 4: bit 5 is session-at-once, bit 0 is
+    // recording of R-W subchannel data supplied with it, which is how CD-Text
+    // reaches the lead-in. The feature is listed whether or not it is current
+    // for the inserted disc.
+    Json session_at_once = nullptr, cd_text = nullptr;
+    unsigned char flags = 0, length = 0;
+    unsigned char* data = nullptr;
+    if (burn_drive_get_feature(drive.get(), 0x2e, &flags, &length, &data, nullptr) > 0 &&
+            data && length >= 1) {
+        session_at_once = (data[0] & 0x20) != 0;
+
+        // A clear R-W bit has not been shown to rule CD-Text out, so only a
+        // set bit is reported.
+        if (data[0] & 1) cd_text = true;
+    }
+    std::free(data);
+
+    // The cue sheet of a session-at-once write carries every index and pregap,
+    // so both follow that mode. MMC has no capability bit for writing MCN or
+    // ISRC through the cue sheet.
+    Json codes = nullptr;
+    return {{"cd_text", cd_text}, {"codes", codes},
+        {"indices", session_at_once}, {"recorded_pregaps", session_at_once},
+        {"negative_prefix", false}, {"simulation", drive.info[0].write_simulate != 0}};
+}
+
 Json inspect(Drive& drive, const std::string& path) {
     int profile = 0, start = 0, end = 0;
     char name[80];
@@ -102,9 +190,7 @@ Json inspect(Drive& drive, const std::string& path) {
     return {{"recorder", describe(drive.info[0])}, {"generation", generation(path)},
         {"kind", kind}, {"blank", burn_disc_get_status(drive.get()) == BURN_DISC_BLANK},
         {"erasable", burn_disc_erasable(drive.get()) != 0}, {"capacity", std::max(end, 0)},
-        {"speeds", speeds}, {"capabilities", {{"cd_text", true}, {"codes", true},
-            {"indices", true}, {"recorded_pregaps", true}, {"negative_prefix", false},
-            {"simulation", drive.info[0].write_simulate != 0}}}};
+        {"speeds", speeds}, {"capabilities", capabilities(drive)}};
 }
 
 struct Audio {
@@ -151,17 +237,35 @@ void text_value(burn_session* session, burn_track* track, int type, const std::s
     require(ok, "Cannot preserve CD-Text");
 }
 
+const std::string& album_text(const Plan& plan, int type) {
+    return type == 0x80 ? plan.title : type == 0x81 ? plan.performer :
+        type == 0x83 ? plan.composer : plan.catalog;
+}
+const std::string& track_text(const Track& track, int type) {
+    return type == 0x80 ? track.title : type == 0x81 ? track.performer :
+        type == 0x83 ? track.composer : track.isrc;
+}
+
+// libburn writes packs for every type that has a payload, even an empty one.
+// Name only the types this disc has text for, as the raw image writer does.
+std::vector<int> text_types(const Plan& plan) {
+    std::vector<int> types;
+    if (!plan.has_text()) return types;
+    for (int type : {0x80, 0x81, 0x83, 0x8e}) {
+        bool used = !album_text(plan, type).empty();
+        for (const auto& track : plan.tracks) used = used || !track_text(track, type).empty();
+        if (used) types.push_back(type);
+    }
+    return types;
+}
+
 Disc layout(const Plan& plan) {
     Disc disc(burn_disc_create(), burn_disc_free);
     Session session(burn_session_create(), burn_session_free);
     if (!disc || !session) throw std::bad_alloc();
     require(burn_disc_add_session(disc.get(), session.get(), BURN_POS_END), "Cannot add session");
-    if (plan.has_text()) {
-        text_value(session.get(), nullptr, 0x80, plan.title);
-        text_value(session.get(), nullptr, 0x81, plan.performer);
-        text_value(session.get(), nullptr, 0x83, plan.composer);
-        text_value(session.get(), nullptr, 0x8e, plan.catalog);
-    }
+    const auto types = text_types(plan);
+    for (int type : types) text_value(session.get(), nullptr, type, album_text(plan, type));
     for (const auto& item : plan.tracks) {
         NativeTrack track(burn_track_create(), burn_track_free);
         if (!track) throw std::bad_alloc();
@@ -182,12 +286,7 @@ Disc layout(const Plan& plan) {
             auto isrc = item.isrc;
             require(burn_track_set_isrc_string(track.get(), isrc.data(), 0), "Cannot set ISRC");
         }
-        if (plan.has_text()) {
-            text_value(session.get(), track.get(), 0x80, item.title);
-            text_value(session.get(), track.get(), 0x81, item.performer);
-            text_value(session.get(), track.get(), 0x83, item.composer);
-            text_value(session.get(), track.get(), 0x8e, item.isrc);
-        }
+        for (int type : types) text_value(session.get(), track.get(), type, track_text(item, type));
         require(burn_session_add_track(session.get(), track.get(), BURN_POS_END), "Cannot add track");
     }
     if (plan.has_text()) {
@@ -200,22 +299,87 @@ Disc layout(const Plan& plan) {
     return disc;
 }
 
-void wait(Drive& drive, bool erasing) {
-    bool abort_sent = false;
+void wait_write(Drive& drive, Journal& journal, const Plan& plan) {
+    const int last_track = static_cast<int>(plan.tracks.size()) - 1;
+    bool abort_sent = false, last_track_started = false, late_cancel_reported = false;
+
+    // Consecutive polls in which libburn had accepted the last track's final
+    // sector. The progress fields are read without a lock, so one sample alone
+    // is not trusted.
+    int accepted_polls = 0;
+
     for (;;) {
         burn_progress state{};
         auto phase = burn_drive_get_status(drive.get(), &state);
+        journal.forward();
         if (phase == BURN_DRIVE_IDLE) break;
-        if (cancelled.load() && !abort_sent) { burn_drive_cancel(drive.get()); abort_sent = true; }
-        progress(abort_sent ? "Cancelling" : erasing ? "Erasing" :
-            phase == BURN_DRIVE_WRITING ? "Writing" : "Finishing disc",
-            std::max(0, state.sector), std::max(0, state.sectors), state.track + 1);
+
+        if (state.track == last_track && state.sectors > 0) last_track_started = true;
+        if (last_track_started && state.sector >= state.sectors) ++accepted_polls;
+        else accepted_polls = 0;
+
+        // Once all audio is with libburn, only the drive's own closing work
+        // remains. Aborting then would discard a disc that is being completed,
+        // and libburn would call the finished write a failure.
+        bool closing = accepted_polls >= 2;
+        if (cancelled.load() && !abort_sent) {
+            if (!closing) {
+                burn_drive_cancel(drive.get());
+                abort_sent = true;
+            } else if (!late_cancel_reported) {
+                emit({{"event", "warning"}, {"message",
+                    "Cancellation arrived after all audio had been written; the recorder is finishing the disc."}});
+                late_cancel_reported = true;
+            }
+        }
+
+        bool writing = phase == BURN_DRIVE_WRITING || phase == BURN_DRIVE_WRITING_LEADIN ||
+            phase == BURN_DRIVE_WRITING_PREGAP;
+        bool finishing = closing || phase == BURN_DRIVE_CLOSING_TRACK ||
+            phase == BURN_DRIVE_CLOSING_SESSION || phase == BURN_DRIVE_WRITING_LEADOUT;
+        const char* stage = abort_sent ? "Cancelling" : finishing ? "Finishing disc" :
+            writing ? "Writing" : "Checking recorder";
+
+        // libburn counts sectors within the current track, from that track's
+        // first address. Report the position on the whole disc.
+        std::int64_t done = 0;
+        if (finishing) done = plan.lead_out;
+        else if (phase == BURN_DRIVE_WRITING && state.sectors > 0)
+            done = std::clamp<std::int64_t>(
+                static_cast<std::int64_t>(state.start_sector) + state.sector, 0, plan.lead_out);
+        progress(stage, done, plan.lead_out, std::max(0, state.track) + 1);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
+
+    journal.forward();
     if (!burn_drive_wrote_well(drive.get())) {
         if (abort_sent) throw Cancelled();
-        throw std::runtime_error("libburn did not complete the disc operation");
+        throw std::runtime_error("The recorder did not complete writing: " + journal.reasons());
     }
+}
+
+void wait_erase(Drive& drive, Journal& journal) {
+    bool cancel_reported = false;
+    for (;;) {
+        burn_progress state{};
+        auto phase = burn_drive_get_status(drive.get(), &state);
+        journal.forward();
+        if (phase == BURN_DRIVE_IDLE) break;
+
+        // A blank command cannot be interrupted, and libburn does not try.
+        // Marking it cancelled would only mislabel an erase that completes.
+        if (cancelled.load() && !cancel_reported) {
+            emit({{"event", "warning"}, {"message",
+                "Erasing cannot be interrupted; the recorder is completing it."}});
+            cancel_reported = true;
+        }
+        progress("Erasing", std::max(0, state.sector), std::max(0, state.sectors));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+
+    journal.forward();
+    if (!burn_drive_wrote_well(drive.get()))
+        throw std::runtime_error("The recorder did not complete erasing: " + journal.reasons());
 }
 } // namespace
 
@@ -248,8 +412,35 @@ void platform_validate(const Plan& plan) {
     layout(plan);
 }
 
+Json platform_text_packs(const Plan& plan) {
+    Library library;
+    auto disc = layout(plan);
+    int sessions = 0;
+    auto** session = burn_disc_get_sessions(disc.get(), &sessions);
+    if (!session || sessions != 1) throw std::runtime_error("Cannot read the authored session");
+
+    unsigned char* packs = nullptr;
+    int count = 0;
+    require(burn_cdtext_from_session(session[0], &packs, &count, 0), "Cannot render CD-Text");
+    std::unique_ptr<unsigned char, decltype(&std::free)> owner(packs, std::free);
+
+    Json result = Json::array();
+    constexpr char hex[] = "0123456789abcdef";
+    for (int pack = 0; pack < count; ++pack) {
+        std::string bytes;
+        for (int i = 0; i < 18; ++i) {
+            auto value = packs[pack * 18 + i];
+            bytes += hex[value >> 4];
+            bytes += hex[value & 15];
+        }
+        result.push_back(bytes);
+    }
+    return result;
+}
+
 std::string platform_write(const Json& request, const Plan& plan) {
     Library library;
+    Journal journal;
     auto disc = layout(plan);
     auto path = device_path(text(request, "device"));
     Drive drive(path);
@@ -266,24 +457,34 @@ std::string platform_write(const Json& request, const Plan& plan) {
         burn_write_opts_set_mediacatalog(options.get(), reinterpret_cast<unsigned char*>(catalog.data()));
         burn_write_opts_set_has_mediacatalog(options.get(), 1);
     }
+    // Plain SET CD SPEED, as cdrskin sends it. Reading stays at the drive's
+    // maximum so the read-back that follows is not left at 1x; a write rate of
+    // zero selects the maximum. A drive that refuses the command chooses its
+    // own speed: that is reported, and is no reason to abandon the burn.
     auto speed = integer(request, "speed_kbps", 0, 1000000);
-    require(burn_drive_set_speed_exact(drive.get(), -1, speed ? speed : 0), "Cannot set writing speed");
+    journal.forward();
+    burn_drive_set_speed(drive.get(), 0, static_cast<int>(speed));
+    for (const auto& message : journal.forward())
+        if (message.refused_command())
+            emit({{"event", "warning"}, {"message",
+                "The recorder did not accept the writing speed and will choose its own. " + message.text}});
     char reasons[BURN_REASONS_LEN]{};
     if (burn_precheck_write(options.get(), disc.get(), reasons, 0) <= 0)
         throw std::runtime_error(std::string("Recorder cannot write this layout: ") + reasons);
     check_cancel();
     burn_disc_write(options.get(), disc.get());
-    wait(drive, false);
+    wait_write(drive, journal, plan);
     return completed_generation([&] { return generation(path); });
 }
 
 void platform_erase(const Json& request) {
     Library library;
+    Journal journal;
     auto path = device_path(text(request, "device"));
     Drive drive(path);
     check_media(inspect(drive, path), request, nullptr);
     check_cancel();
     burn_disc_erase(drive.get(), 0);
-    wait(drive, true);
+    wait_erase(drive, journal);
 }
 } // namespace oac

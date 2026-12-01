@@ -80,7 +80,10 @@ class SettingsDialog(QDialog):
         hardware_offset: Callable[[], None] | None = None,
         offset_frames: int | None = None,
         selectable_speeds: tuple[int, ...] | None = None,
-        prepare_c2_use: Callable[[bool], tuple[Path, bytes]] | None = None,
+        prepare_read_features: (
+            Callable[[bool, bool, bool], tuple[Path, bytes]] | None
+        ) = None,
+        c2_returned: bool = False,
         gap_settings: GapSettings | None = None,
         prepare_gap_settings: Callable[[GapSettings], tuple[Path, bytes]] | None = None,
         writer_calibration: Callable[[], None] | None = None,
@@ -98,11 +101,13 @@ class SettingsDialog(QDialog):
         self.pages: dict[str, SettingsPage] = {}
         self._prepare_gap_settings = prepare_gap_settings
         self._prepare_writer_offset = prepare_writer_offset
-        self._prepare_c2_use = prepare_c2_use
-        self._c2_use = hardware_settings is not None and hardware_settings.use_c2
+        self._prepare_read_features = prepare_read_features
+        self._read_features: tuple[bool, bool, bool] | None = None
         self._writer_offset_frames = (
             writer_offset_frames if writer_offset_frames is not None else 0
         )
+        # The Writer page's correction for the selected drive, on Drive Options.
+        self.writer_offset: QSpinBox | None = None
 
         self.setWindowTitle(TITLES[self.category])
         self.setModal(True)
@@ -147,20 +152,15 @@ class SettingsDialog(QDialog):
             writer_button.setEnabled(writer_calibration is not None)
             if writer_calibration is not None:
                 writer_button.clicked.connect(writer_calibration)
-            writer_control = writer_page.controls["offset"]
-            assert isinstance(writer_control, QSpinBox)
-            writer_control.setValue(self._writer_offset_frames)
-            writer_control.setEnabled(prepare_writer_offset is not None)
-            writer_control.setToolTip(
+            self.writer_offset = writer_page.findChild(QSpinBox, "writer_offset")
+            assert self.writer_offset is not None
+            self.writer_offset.setValue(self._writer_offset_frames)
+            self.writer_offset.setEnabled(prepare_writer_offset is not None)
+            self.writer_offset.setToolTip(
                 "Saved for this drive and firmware only."
                 if prepare_writer_offset is not None
                 else "Select an identified drive to save its writer correction."
             )
-            writer_page.bindings = [
-                binding
-                for binding in writer_page.bindings
-                if binding.key != "drive/writer/offset"
-            ]
             if gap_settings is not None:
                 gap_page = self.pages["Gap Detection"]
                 for key, value, choices in (
@@ -181,51 +181,53 @@ class SettingsDialog(QDialog):
             if selectable_speeds is not None:
                 drive.show_selectable_speeds(offset_page, selectable_speeds)
             page = self.pages["Extraction Method"]
-            for name in ("detect_read_features", "examine_c2"):
-                button = page.findChild(QPushButton, name)
-                assert button is not None
-                button.setEnabled(hardware_features is not None)
-                if hardware_features is not None:
-                    button.clicked.connect(hardware_features)
+            button = page.findChild(QPushButton, "detect_read_features")
+            assert button is not None
+            button.setEnabled(hardware_features is not None)
+            if hardware_features is not None:
+                button.clicked.connect(hardware_features)
             if hardware_settings is not None:
                 values = {
                     "accurate_stream": not hardware_settings.align_reads,
                     "audio_cache": hardware_settings.bypass_cache,
                     "c2_errors": hardware_settings.use_c2,
                 }
-                # Accurate stream and caching show what was detected. Using C2
-                # is the user's choice once the drive is known to return it.
-                detected = [key for key in values if key != "c2_errors"]
-                if prepare_c2_use is None:
-                    detected.append("c2_errors")
+                self._read_features = (
+                    values["accurate_stream"],
+                    values["audio_cache"],
+                    values["c2_errors"],
+                )
+                # As in EAC, detection fills the boxes in and the user may
+                # change them, once the drive has a detection to save them
+                # with. C2 is offered only where the drive returns it.
+                locked = list(values)
+                if prepare_read_features is not None:
+                    locked = [] if c2_returned else ["c2_errors"]
 
                 for key, value in values.items():
                     control = page.controls[key]
                     assert isinstance(control, QCheckBox)
                     control.setChecked(value)
-                    if key in detected:
+                    if key in locked:
                         control.setEnabled(False)
                         control.setToolTip(
-                            "Hardware features use the saved per-drive results "
-                            "and settings. Open Detect Read Features to change them."
+                            "Run Detect Read Features for this drive to set "
+                            "its features."
                         )
                     else:
-                        control.setToolTip(
-                            "Saved for this drive. One read without C2 errors "
-                            "delivers a block; without this, two matching reads do."
-                        )
+                        control.setToolTip("Saved for this drive.")
                 page.bindings = [
                     binding
                     for binding in page.bindings
                     if binding.key.rsplit("/", 1)[-1] not in values
                 ]
 
-                def keep_detected_features_readonly() -> None:
-                    for key in detected:
+                def keep_locked_features_readonly() -> None:
+                    for key in locked:
                         page.controls[key].setEnabled(False)
 
                 for radio in page.findChildren(QRadioButton):
-                    radio.toggled.connect(keep_detected_features_readonly)
+                    radio.toggled.connect(keep_locked_features_readonly)
 
     def _set_hardware_offset(self, frames: int) -> None:
         from PySide6.QtWidgets import QSpinBox
@@ -275,17 +277,26 @@ class SettingsDialog(QDialog):
             additional_files = ()
             if gap_settings is not None and self._prepare_gap_settings is not None:
                 additional_files = (self._prepare_gap_settings(gap_settings),)
-            if self.category == "drive" and self._prepare_writer_offset is not None:
-                writer_control = self.pages["Writer"].controls["offset"]
-                assert isinstance(writer_control, QSpinBox)
-                writer_frames = writer_control.value()
+            if (
+                self.writer_offset is not None
+                and self._prepare_writer_offset is not None
+            ):
+                writer_frames = self.writer_offset.value()
                 if writer_frames != self._writer_offset_frames:
                     additional_files += (self._prepare_writer_offset(writer_frames),)
-            if self.category == "drive" and self._prepare_c2_use is not None:
-                c2_control = self.pages["Extraction Method"].controls["c2_errors"]
-                assert isinstance(c2_control, QCheckBox)
-                if c2_control.isChecked() != self._c2_use:
-                    additional_files += (self._prepare_c2_use(c2_control.isChecked()),)
+            if (
+                self.category == "drive"
+                and self._prepare_read_features is not None
+                and self._read_features is not None
+            ):
+                controls = self.pages["Extraction Method"].controls
+                chosen = []
+                for key in ("accurate_stream", "audio_cache", "c2_errors"):
+                    control = controls[key]
+                    assert isinstance(control, QCheckBox)
+                    chosen.append(control.isChecked())
+                if tuple(chosen) != self._read_features:
+                    additional_files += (self._prepare_read_features(*chosen),)
             self.settings.update(
                 values,
                 additional_files=additional_files,

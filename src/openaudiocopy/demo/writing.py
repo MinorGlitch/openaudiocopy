@@ -29,6 +29,7 @@ from openaudiocopy.core.writing.devices import (
     PreparedDisc,
     Progress,
     Recorder,
+    RecorderFailure,
     WritableMedia,
     WriteCapabilities,
     WriteCompletion,
@@ -44,11 +45,31 @@ from openaudiocopy.devices.writing.native import NativeWriter
 from .audio import AlbumPcm
 from .catalog import TITLES, Album
 
+SPEED_REFUSED = "Writing speed refused"
+FEATURES_UNDETERMINED = "Features not determined"
 CONDITIONS = (
     "Blank CD-RW",
     "Read-back mismatch",
     "Write failure",
     "Insufficient capacity",
+    SPEED_REFUSED,
+    FEATURES_UNDETERMINED,
+)
+
+REPORTED_FEATURES = WriteCapabilities(
+    cd_text=True,
+    codes=True,
+    indices=True,
+    recorded_pregaps=True,
+    negative_prefix=False,
+    simulation=True,
+)
+# A recorder that reports its write mode but nothing about CD-Text or codes.
+UNDETERMINED_FEATURES = replace(REPORTED_FEATURES, cd_text=None, codes=None)
+
+LATE_CANCEL = (
+    "Cancellation arrived after all audio had been written; "
+    "the recorder finished the disc."
 )
 
 
@@ -225,7 +246,7 @@ class VirtualWriter:
             True,
             360000,
             (706, 1411, 2822),
-            WriteCapabilities(True, True, True, True, False, True),
+            REPORTED_FEATURES,
         )
         self.condition = CONDITIONS[0]
         self.plan: WritePlan | None = None
@@ -252,11 +273,15 @@ class VirtualWriter:
             self.plan = None
             self.tray_open = False
             self.condition = condition
+            capabilities = REPORTED_FEATURES
+            if condition == FEATURES_UNDETERMINED:
+                capabilities = UNDETERMINED_FEATURES
             self.media = replace(
                 self.media,
                 generation=uuid4().hex,
                 blank=True,
                 capacity=1 if condition == CONDITIONS[3] else 360000,
+                capabilities=capabilities,
             )
 
     def discover(self, cancel: CancellationToken) -> tuple[Recorder, ...]:
@@ -285,6 +310,18 @@ class VirtualWriter:
         NativeWriter().validate(disc, options, cancel)
         self.root.mkdir(parents=True, exist_ok=True)
         working = self.path.with_name("pending-disc.pcm")
+        warnings = []
+        diagnostics = [f"NOTE virtual: writing {disc.plan.lead_out + 150} sectors"]
+        if self.condition == SPEED_REFUSED and options.speed_kbps:
+            refusal = (
+                "SCSI error condition on command BBh SET CD SPEED: "
+                "[5 24 00] Illegal request. Invalid field in cdb."
+            )
+            diagnostics.append(f"DEBUG virtual: {refusal}")
+            warnings.append(
+                "The recorder did not accept the writing speed and will choose "
+                f"its own. {refusal}"
+            )
         try:
             with disc.written_pcm.open("rb") as source, working.open("wb") as output:
                 done = 0
@@ -303,7 +340,13 @@ class VirtualWriter:
                             raise ValueError("Prepared virtual disc audio is truncated")
                         block += bytes(count - available)
                     if self.condition == CONDITIONS[2] and done:
-                        raise OSError("Virtual recorder write failed")
+                        diagnostics.append(
+                            "FATAL virtual: SCSI error on write: "
+                            "[3 0C 00] Medium error. Write error."
+                        )
+                        raise RecorderFailure(
+                            "Virtual recorder write failed", tuple(diagnostics)
+                        )
                     output.write(block)
                     done += len(block)
                     progress(
@@ -311,6 +354,11 @@ class VirtualWriter:
                     )
             cancel.check()
             progress(WriteProgress(WriteStage.FINALIZING))
+
+            # As with a real recorder, closing a disc whose audio is all written
+            # is not interrupted: the disc is complete, and the result says so.
+            if cancel.cancelled:
+                warnings.append(LATE_CANCEL)
             if not options.simulate:
                 if self.condition == CONDITIONS[1]:
                     with working.open("r+b") as output:
@@ -321,7 +369,11 @@ class VirtualWriter:
                 working.replace(self.path)
                 self.plan = disc.plan
                 self.media = replace(self.media, generation=uuid4().hex, blank=False)
-            return WriteCompletion(generation=self.media.generation)
+            return WriteCompletion(
+                generation=self.media.generation,
+                warnings=tuple(warnings),
+                diagnostics=tuple(diagnostics),
+            )
         finally:
             working.unlink(missing_ok=True)
 
@@ -331,6 +383,8 @@ class VirtualWriter:
         cancel.check()
         if media != self.media or not media.erasable:
             raise ValueError("The virtual medium changed or cannot be erased")
+
+        # Once started, an erase runs to its end; a later cancel does not stop it.
         progress(WriteProgress(WriteStage.ERASING))
         self.path.unlink(missing_ok=True)
         self.plan = None

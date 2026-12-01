@@ -53,12 +53,18 @@ class RecorderCorrections:
 
 @dataclass(frozen=True, slots=True)
 class WriteCapabilities:
-    cd_text: bool
-    codes: bool
-    indices: bool
-    recorded_pregaps: bool
-    negative_prefix: bool
-    simulation: bool
+    """What the recorder reports. None means it gave no answer for that feature.
+
+    An undetermined feature may be attempted; test writing and audio before
+    sector zero are used only when the recorder positively reports them.
+    """
+
+    cd_text: bool | None
+    codes: bool | None
+    indices: bool | None
+    recorded_pregaps: bool | None
+    negative_prefix: bool | None
+    simulation: bool | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +119,54 @@ class WriteOptions:
 
 
 @dataclass(frozen=True, slots=True)
+class DroppedEdgeFrames:
+    """Sample frames a write correction shifts off the ends of the written disc.
+
+    A negative correction moves the audio earlier, so its first frames have no
+    writable position before sector zero. A positive correction moves it later,
+    so its last frames would lie in the lead-out. Both are dropped, as EAC does.
+    """
+
+    leading: int = 0
+    leading_silent: bool = True
+    trailing: int = 0
+    trailing_silent: bool = True
+
+    def __post_init__(self) -> None:
+        if any(type(n) is not int or n < 0 for n in (self.leading, self.trailing)):
+            raise ValueError("Invalid dropped sample count")
+        if any(
+            type(value) is not bool
+            for value in (self.leading_silent, self.trailing_silent)
+        ):
+            raise ValueError("Invalid dropped sample content")
+
+    @property
+    def audio_lost(self) -> bool:
+        return bool(
+            (self.leading and not self.leading_silent)
+            or (self.trailing and not self.trailing_silent)
+        )
+
+    def messages(self) -> tuple[str, ...]:
+        """One sentence per affected end, for the write window and the report."""
+        lines = []
+        for position, count, silent in (
+            ("first", self.leading, self.leading_silent),
+            ("last", self.trailing, self.trailing_silent),
+        ):
+            if not count:
+                continue
+
+            content = "digital silence" if silent else "audio"
+            lines.append(
+                f"The write correction drops the {position} {count} samples of "
+                f"the disc; they contain {content}."
+            )
+        return tuple(lines)
+
+
+@dataclass(frozen=True, slots=True)
 class PreparedDisc:
     plan: WritePlan
     pcm: Path
@@ -122,6 +176,7 @@ class PreparedDisc:
     written_pcm: Path
     written_sha256: str
     write_offset: int = 0
+    dropped: DroppedEdgeFrames = DroppedEdgeFrames()
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +184,16 @@ class WriteCompletion:
     # Captured after finalization while the native backend still owns the drive.
     generation: str | None
     warnings: tuple[str, ...] = ()
+    # The backend's own messages, including refused commands and sense data.
+    diagnostics: tuple[str, ...] = ()
+
+
+class RecorderFailure(ValueError):
+    """A recorder operation failed; diagnostics are the backend's own messages."""
+
+    def __init__(self, message: str, diagnostics: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.diagnostics = diagnostics
 
 
 @runtime_checkable
@@ -173,9 +238,12 @@ def check_media(media: WritableMedia, plan: WritePlan, options: WriteOptions) ->
         raise ValueError("The selected writing speed is unavailable")
     if plan.project.prefix and not caps.negative_prefix:
         raise ValueError("This recorder cannot preserve audio before sector zero")
-    if any(t.indices for t in plan.tracks) and not caps.indices:
+    if any(t.indices for t in plan.tracks) and caps.indices is False:
         raise ValueError("This recorder cannot write additional track indices")
-    if any(t.metadata.index_one for t in plan.tracks) and not caps.recorded_pregaps:
+    if (
+        any(t.metadata.index_one for t in plan.tracks)
+        and caps.recorded_pregaps is False
+    ):
         raise ValueError("This recorder cannot preserve recorded pregap audio")
     if (
         (
@@ -188,12 +256,12 @@ def check_media(media: WritableMedia, plan: WritePlan, options: WriteOptions) ->
             )
         )
         and options.cd_text
-        and not caps.cd_text
+        and caps.cd_text is False
     ):
         raise ValueError("This recorder cannot write the project's CD-Text")
     if (
         (plan.project.catalog or any(t.metadata.isrc for t in plan.tracks))
         and options.codes
-        and not caps.codes
+        and caps.codes is False
     ):
         raise ValueError("This recorder cannot write the project's MCN or ISRC")

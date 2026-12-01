@@ -58,6 +58,11 @@ public:
     void read(std::int64_t position, char* destination, std::size_t bytes);
 };
 
+#ifdef __linux__
+// Offline format probe: the CD-Text packs libburn would write to the lead-in.
+Json platform_text_packs(const Plan& plan);
+#endif
+
 Json platform_discover();
 void platform_validate(const Plan& plan);
 Json platform_inspect(const std::string& device);

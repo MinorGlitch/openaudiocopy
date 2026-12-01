@@ -87,6 +87,9 @@ class WritingWindow(TaskDialog):
         self.uppercase = False
         self.include_artist = False
         self._pending: Callable[[object], None] = lambda _: None
+        # Closing was asked for while a disc was recording; it waits for the
+        # answer to the stop-writing question.
+        self._close_after_cancel = False
 
         self.cue_path: Path | None = None
         self.cue_editor: CueEditorDialog | None = None
@@ -244,9 +247,19 @@ class WritingWindow(TaskDialog):
         self.write.clicked.connect(self.start_write)
         self.erase.clicked.connect(self._erase)
         self.write_progress.cancel_requested.connect(self._cancel)
+        self.write_progress.cancel_declined.connect(self._cancel_declined)
         self.close_button.clicked.connect(self.reject)
         self.progress_changed.connect(self._progress)
         self._controls()
+
+    def reject(self) -> None:
+        # Closing this window stops its job. While a disc is recording, that
+        # needs the same confirmation as the Cancel button.
+        if self.busy and self.write_progress.recording:
+            self._close_after_cancel = True
+            self.write_progress.request_cancel()
+            return
+        super().reject()
 
     def done(self, result: int) -> None:
         if self.busy:
@@ -331,6 +344,7 @@ class WritingWindow(TaskDialog):
     def task_finished(self, result: TaskResult) -> None:
         accept = self._pending
         self._pending = lambda _: None
+        self._close_after_cancel = False
         success = not result.error and not result.cancelled
         if result.error:
             self.status.setText(result.error)
@@ -422,11 +436,26 @@ class WritingWindow(TaskDialog):
             action.setEnabled(enabled)
 
     def _cancel(self) -> None:
-        self.runner.cancel()
+        if self._close_after_cancel:
+            self._close_after_cancel = False
+            super().reject()
+        else:
+            self.runner.cancel()
         self.status.setText(
             "Stopping after the recorder finishes its current operation…"
         )
         self.cancel.setEnabled(False)
+
+    def _cancel_declined(self) -> None:
+        if not self._close_after_cancel:
+            return
+        self._close_after_cancel = False
+
+        # The application may be closing its document windows. Writing goes on,
+        # so that close must stop asking this window to end.
+        keep_open = getattr(self.parentWidget(), "show_cleanup_problem", None)
+        if callable(keep_open):
+            keep_open(self)
 
     def _progress(self, value: WriteProgress) -> None:
         self.write_progress.update_progress(value)
@@ -924,7 +953,7 @@ class WritingWindow(TaskDialog):
             return
         self.write_options.accept()
         self.last_result = None
-        self.write_progress.begin()
+        self.write_progress.begin(simulated=options.simulate)
         media = self.media
         correction = self.read_offset.value()
         progress = ProgressThrottle(self.progress_changed.emit)
@@ -955,6 +984,7 @@ class WritingWindow(TaskDialog):
         if value.error:
             lines.append(value.error)
         lines.extend(value.warnings)
+        lines.extend(value.notes)
         if value.report:
             lines.append(f"Report: {value.report}")
         self.status.setText("\n".join(lines))

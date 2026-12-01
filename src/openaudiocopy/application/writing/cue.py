@@ -147,9 +147,6 @@ def render_project_cue(
     names = _source_names(opened, path)
     tracks = []
     for number, track in enumerate(opened.project.tracks, 1):
-        pregap = track.pregap
-        if number == 1 and pregap:
-            pregap += 150
         flags = tuple(
             flag
             for flag, enabled in (
@@ -164,7 +161,7 @@ def render_project_cue(
                 title=track.title,
                 performer=track.performer,
                 indices=_indices(track, names),
-                silence_pregap_sectors=pregap,
+                silence_pregap_sectors=track.pregap,
                 silence_postgap_sectors=track.postgap,
                 flags=flags,
                 tags=(

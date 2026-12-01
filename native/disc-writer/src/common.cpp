@@ -7,6 +7,8 @@
 
 namespace oac {
 std::atomic<bool> cancelled{false};
+// Signal handlers set this flag, which is only safe for a lock-free atomic.
+static_assert(std::atomic<bool>::is_always_lock_free, "cancellation flag must be lock-free");
 static std::mutex output_mutex;
 
 void check_cancel() {
@@ -15,11 +17,13 @@ void check_cancel() {
 
 void emit(const Json& event) {
     std::lock_guard<std::mutex> guard(output_mutex);
-    if (std::cout) std::cout << event.dump() << '\n' << std::flush;
-
-    // Do not unwind an active write/erase loop on a broken progress pipe.
-    // The backend must stop cooperatively or finish before releasing the drive.
-    if (!std::cout) cancelled.store(true);
+    // Device and library text is not guaranteed to be UTF-8. Replace what is
+    // not, rather than throw from a status loop that still owns the recorder.
+    // Events are best-effort once the parent is gone. A failed write leaves the
+    // stream failed, so later events are dropped; it neither throws out of a
+    // recorder loop nor cancels the burn that loop is completing.
+    if (std::cout)
+        std::cout << event.dump(-1, ' ', false, Json::error_handler_t::replace) << '\n' << std::flush;
 }
 
 void progress(const std::string& stage, std::int64_t done,
@@ -157,6 +161,17 @@ void validate_pcm(const Plan& plan) {
         throw std::runtime_error("Exact writing of non-silent negative-sector audio is unavailable");
 }
 
+namespace {
+// A capability is boolean when the recorder answered and null when it did not.
+// Only a reported absence refuses a layout; an unanswered feature is attempted.
+bool reported(const Json& capabilities, const char* name, bool expected) {
+    const auto& value = capabilities.at(name);
+    if (!value.is_boolean() && !value.is_null())
+        throw std::runtime_error("Invalid recorder capability");
+    return value.is_boolean() && value.get<bool>() == expected;
+}
+} // namespace
+
 void check_media(const Json& media, const Json& request, const Plan* plan) {
     check_cancel();
     if (media.at("generation") != request.at("generation"))
@@ -172,14 +187,16 @@ void check_media(const Json& media, const Json& request, const Plan* plan) {
     if (integer(media, "capacity", 0, 1000000) < plan->lead_out)
         throw std::runtime_error("The project exceeds this disc's capacity");
     const auto& caps = media.at("capabilities");
-    if (request.at("simulate").get<bool>() && !caps.at("simulation").get<bool>())
+    // A test write runs only on a recorder that positively reports it; anything
+    // less could fall through to a real burn.
+    if (request.at("simulate").get<bool>() && !reported(caps, "simulation", true))
         throw std::runtime_error("This recorder cannot simulate this write");
-    if (plan->has_text() && !caps.at("cd_text").get<bool>())
+    if (plan->has_text() && reported(caps, "cd_text", false))
         throw std::runtime_error("This recorder cannot write the project's CD-Text");
-    if (plan->has_codes() && !caps.at("codes").get<bool>())
+    if (plan->has_codes() && reported(caps, "codes", false))
         throw std::runtime_error("This recorder cannot write the project's MCN or ISRC");
     for (const auto& track : plan->tracks)
-        if (!track.indices.empty() && !caps.at("indices").get<bool>())
+        if (!track.indices.empty() && reported(caps, "indices", false))
             throw std::runtime_error("This recorder cannot write additional indices");
     auto speed = integer(request, "speed_kbps", 0, 1000000);
     if (speed && std::find(media.at("speeds").begin(), media.at("speeds").end(), speed)

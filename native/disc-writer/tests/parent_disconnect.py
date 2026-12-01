@@ -1,6 +1,8 @@
 """Exercise the real helper entry point without opening an optical drive."""
 
 import json
+import os
+import signal
 import subprocess
 import sys
 import unittest
@@ -8,6 +10,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 HELPER = Path(sys.argv.pop(1)).resolve()
+
+# A termination signal must request the same cooperative stop as the parent.
+DISCONNECTS = ("none", "cancel", "stdin", "stdout", "both")
+if os.name == "posix":
+    DISCONNECTS += ("signal",)
+
+# Only an explicit request cancels. A parent that is gone, whichever pipe shows
+# it, leaves the operation to finish: an aborted CD-R is ruined.
+CANCELLING = ("cancel", "signal")
 
 
 class RecorderLifecycleTests(unittest.TestCase):
@@ -28,7 +39,7 @@ class RecorderLifecycleTests(unittest.TestCase):
                         "command": command,
                         "journal": str(journal),
                         "release": str(release),
-                        "wait_cancel": disconnect != "none",
+                        "expect_cancel": disconnect in CANCELLING,
                         "generation_failure": generation_failure,
                         "plan": {
                             "pcm": str(pcm),
@@ -77,6 +88,8 @@ class RecorderLifecycleTests(unittest.TestCase):
                     if disconnect == "cancel":
                         process.stdin.write(b"cancel\n")
                         process.stdin.flush()
+                    if disconnect == "signal":
+                        process.send_signal(signal.SIGTERM)
                     release.touch()
 
                     # No communicate(): it closes stdin and would mask failure
@@ -84,11 +97,11 @@ class RecorderLifecycleTests(unittest.TestCase):
                     code = process.wait(timeout=10)
                     errors = process.stderr.read().decode(errors="replace")
                     expected_code = 0
-                    if command == "write" and disconnect != "none":
+                    if command == "write" and disconnect in CANCELLING:
                         expected_code = 2
                     self.assertEqual(code, expected_code, errors)
                     expected = ["active"]
-                    if disconnect != "none":
+                    if disconnect in CANCELLING:
                         if command == "write":
                             expected.append("abort requested")
                         else:
@@ -115,12 +128,12 @@ class RecorderLifecycleTests(unittest.TestCase):
                         process.wait()
 
     def test_write(self) -> None:
-        for disconnect in ("none", "cancel", "stdin", "stdout", "both"):
+        for disconnect in DISCONNECTS:
             with self.subTest(disconnect=disconnect):
                 self.run_recorder("write", disconnect)
 
     def test_non_abortable_erase(self) -> None:
-        for disconnect in ("none", "cancel", "stdin", "stdout", "both"):
+        for disconnect in DISCONNECTS:
             with self.subTest(disconnect=disconnect):
                 self.run_recorder("erase", disconnect)
 
