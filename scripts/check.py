@@ -16,8 +16,10 @@ LINT = (
     ("pyrefly", "check"),
 )
 TEST = (
-    # Work stealing balances the few long virtual-disc scenarios across workers.
-    ("pytest", "-n", "auto", "--dist", "worksteal", "--durations=15"),
+    # One worker per logical CPU: "auto" counts physical cores, which hosted CI
+    # runners report as one. Work stealing balances the few long virtual-disc
+    # scenarios across workers.
+    ("pytest", "-n", "logical", "--dist", "worksteal", "--durations=15"),
 )
 PARTS = {"lint": LINT, "test": TEST, "all": LINT + TEST}
 
