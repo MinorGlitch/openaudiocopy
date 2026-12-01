@@ -346,6 +346,26 @@ def test_each_troubled_block_lengthens_the_clean_interval_once() -> None:
     assert policy.clean_interval == FIRST_INTERVAL + 2 * BACKOFF
 
 
+def test_sectors_of_a_block_share_its_one_addition_to_the_clean_interval() -> None:
+    policy = RecoverySpeedPolicy(4224, RATES)
+
+    # The block's read fails, and one of its sectors fails again on its own.
+    apply(policy, damaged(0))
+    assert policy.current == 1408
+    assert policy.clean_interval == FIRST_INTERVAL + BACKOFF
+    apply(policy, damaged(4, count=1))
+    assert policy.current == 704
+    apply(policy, reread(4, count=1, round_number=1, open_frames=0))
+    # As in EAC, one failed block lengthens the interval once.
+    assert policy.clean_interval == FIRST_INTERVAL + BACKOFF
+
+    # The block is then reported as a whole, and the next one counts anew.
+    apply(policy, reread(0, round_number=1, open_frames=0))
+    apply(policy, damaged(20))
+    assert policy.current == 176
+    assert policy.clean_interval == FIRST_INTERVAL + 2 * BACKOFF
+
+
 def test_a_later_pass_over_a_troubled_block_is_a_troubled_block_again() -> None:
     policy = RecoverySpeedPolicy(4224, RATES)
 

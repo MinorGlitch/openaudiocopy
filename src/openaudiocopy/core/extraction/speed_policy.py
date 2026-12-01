@@ -106,6 +106,9 @@ class RecoverySpeedPolicy:
         self._last_end: int | None = None
 
         self._source: SampleRange | None = None
+        # The block the current observation belongs to: itself, or the block
+        # whose sectors are being read one by one.
+        self._block: SampleRange | None = None
         self._troubled = False
         self._backoff_applied = False
         self._trial: _Trial | None = None
@@ -152,7 +155,16 @@ class RecoverySpeedPolicy:
 
         self._source = value.source
         self._troubled = False
-        self._backoff_applied = False
+        block = self._block
+        if (
+            block is None
+            or value.source.start < block.start
+            or block.end < value.source.end
+        ):
+            # The sectors of a block that is read one by one share its single
+            # backoff, as a failed block has one in EAC.
+            self._block = value.source
+            self._backoff_applied = False
 
     def _record_trouble(self, *, at_current_speed: bool) -> None:
         if self._troubled:
@@ -198,6 +210,9 @@ class RecoverySpeedPolicy:
         self._last_end = value.source.end
         # The next observation begins a block, even one that reads this audio again.
         self._source = None
+        if value.source == self._block:
+            # Its sectors, if it was read one by one, settled before it.
+            self._block = None
 
         if self._troubled or value.problem or not value.at_current_speed:
             # Only clean audio read at the current rate earns a higher one.

@@ -679,12 +679,10 @@ def test_gap_damage_reaches_an_image_that_starts_with_the_first_pregap(
         (Scenario.SPEED_RECOVERY, (1,), (24, 12, 6)),
         # This drive confirms 32x, 24x, 8x and lower; 12x is not among them.
         (Scenario.SPEED_ROUNDED, (1,), (24, 8)),
-        # Every track has such a sector. Each troubled block, and each sector
-        # that is reread on its own, lengthens the clean audio the next
-        # accelerations need. After the fourth track the drive has only
-        # returned to 8x when it reaches the fifth track's sector, which then
-        # reads without an error.
-        (Scenario.SPEED_RECURRING, (1, 2, 3, 4, 6), (24, 12, 6)),
+        # Every track has such a sector. A troubled block lengthens the clean
+        # audio the next accelerations need once, its sectors included, so the
+        # drive is above 8x again each time it reaches the next track's sector.
+        (Scenario.SPEED_RECURRING, (1, 2, 3, 4, 5, 6), (24, 12, 6)),
     ],
     ids=lambda value: value.name if isinstance(value, Scenario) else None,
 )

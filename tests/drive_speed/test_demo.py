@@ -33,32 +33,31 @@ from openaudiocopy.ui.main_window import MainWindow
 # that starts at 380. The drive starts in automatic mode at 48x.
 # A reduction takes the highest confirmed rate at most half the current one.
 # The first acceleration after a troubled block needs the clean interval that
-# applied before it; the block's reduction adds 70 sectors to the next ones.
-# The block's read fails and its sectors are read one at a time. The sector
-# that fails again is reread on its own and counts as a troubled block too.
+# applied before it. A block's first reduction adds 70 sectors to the next
+# ones, once: its sectors, read one at a time when its own read fails, share
+# that addition.
 SPEED_CHANGES = {
     # The drive has 1x, 2x, 4x, 6x, 8x, 12x, 16x, 24x, 32x, 40x and 48x.
     # Test: the block fails at the automatic rate and the sector at 4224. Its
-    # round at 2112 fails; the second reads it at 1056. The interval has grown
-    # twice, to 240 sectors. 170 sectors on (the interval before the sector)
-    # the rate rises to 1408, and after 240 more each to 2112 and 2816.
-    # Copy: met at 2816, the block fails there and its sectors read at 1408.
-    # 240 sectors on the rate rises to 2112, and every 310 sectors from there
-    # to 2816, 4224, 5632, 7040 and the automatic mode.
+    # round at 2112 fails; the second reads it at 1056. The interval is 170
+    # sectors, and every 170 sectors the rate rises: to 1408, 2112, 2816 and
+    # 4224.
+    # Copy: met at 4224, the block fails there and the sector at 2112; its
+    # first round reads it at 1056. The interval is now 240 sectors, and every
+    # 240 sectors the rate rises, up to the automatic mode.
     Scenario.SPEED_RECOVERY: (
-        [4224, 2112, 1056, 1408],
-        [1408, 2112, 2816, 2112, 2816, 4224, 5632, 7040, None],
+        [4224, 2112, 1056, 2112, 1056],
+        [1408, 2112, 2816, 4224, 1408, 2112, 2816, 4224, 5632, 7040, None],
     ),
     # The drive rounds down to 1x, 2x, 4x, 8x, 16x, 24x, 32x and 48x.
     # Test: the block fails at the automatic rate and the sector at 4224; its
-    # first round reads it at 1408. 170 sectors on the rate rises to 2816, and
-    # after 240 more each to 4224 and 5632.
-    # Copy: met at 5632, the block fails there and the sector at 2816; its
-    # first round reads it at 1408. 310 sectors on the rate rises to 2816, and
-    # every 380 sectors from there to 4224, 5632 and the automatic mode.
+    # first round reads it at 1408. Every 170 sectors the rate rises: to 2816,
+    # 4224, 5632 and the automatic mode.
+    # Copy: the same reductions from the automatic rate, then a rise every 240
+    # sectors.
     Scenario.SPEED_ROUNDED: (
-        [4224, 1408, 2816, 1408],
-        [2816, 4224, 5632, 2816, 4224, 5632, None],
+        [4224, 1408, 4224, 1408],
+        [2816, 4224, 5632, None, 2816, 4224, 5632, None],
     ),
 }
 
