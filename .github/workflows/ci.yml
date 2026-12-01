@@ -1,0 +1,140 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request replaces the run in progress; runs on
+# master always finish, so every commit there has a result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  QT_QPA_PLATFORM: offscreen
+  UV_VERSION: "0.11.31"
+
+jobs:
+  lint:
+    name: Lint and types
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run --locked python scripts/check.py lint
+
+  test:
+    name: Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Install Qt system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libfontconfig1 libfreetype6 libpulse0
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - run: uv sync --locked
+      - run: uv run --locked python scripts/check.py test
+
+  native:
+    name: Native (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - run: uv sync --locked
+      - name: Check native kernels with address and undefined behavior sanitizers
+        if: runner.os != 'Windows'
+        run: uv run --locked python scripts/check_native.py
+      - name: Check Linux optical ioctl ABI
+        if: runner.os == 'Linux'
+        run: uv run --locked python scripts/check_linux_abi.py
+      - name: Check Darwin CD ioctl ABI
+        if: runner.os == 'macOS'
+        run: uv run --locked python scripts/check_macos_abi.py
+      - name: Check Windows optical API ABI
+        if: runner.os == 'Windows'
+        run: uv run --locked python scripts/check_windows_abi.py
+      - name: Check native optical contracts, ownership and volumes
+        if: runner.os == 'macOS'
+        run: |
+          flags="-std=c++20 -Wall -Wextra -Wconversion -Werror -Inative/optical-access/src"
+          frameworks="-framework CoreFoundation -framework IOKit"
+          clang++ $flags native/optical-access/tests/contract.cpp -o "$RUNNER_TEMP/oac-optical-contract"
+          clang++ $flags native/optical-access/tests/ownership.cpp native/optical-access/src/ownership.cpp $frameworks -o "$RUNNER_TEMP/oac-optical-ownership"
+          clang++ $flags native/optical-access/tests/volumes.cpp native/optical-access/src/volumes.cpp $frameworks -o "$RUNNER_TEMP/oac-optical-volumes"
+          "$RUNNER_TEMP/oac-optical-contract"
+          "$RUNNER_TEMP/oac-optical-ownership"
+          "$RUNNER_TEMP/oac-optical-volumes"
+      - name: Configure native writer contract tests
+        run: cmake -S native/disc-writer -B build/writer-tests -DOAC_WRITER_TESTS=ON
+      - name: Build writer lifecycle tests
+        run: cmake --build build/writer-tests --config Release --target writer-lifecycle-tests
+      - name: Build Windows writer COM tests
+        if: runner.os == 'Windows'
+        run: cmake --build build/writer-tests --config Release --target writer-windows-tests
+      - name: Build macOS writer production callback tests
+        if: runner.os == 'macOS'
+        run: cmake --build build/writer-tests --config Release --target writer-macos-tests
+      - name: Check native writer contracts
+        run: ctest --test-dir build/writer-tests -C Release --output-on-failure
+
+  package:
+    name: Packages (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Install Qt system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libfontconfig1 libfreetype6 libpulse0
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - run: uv sync --locked
+      - run: uv run --locked python scripts/build_packages.py
+      - run: uv run --locked python scripts/check_package.py

@@ -111,7 +111,10 @@ Run the formatting, lint, type and test checks with:
 uv run --locked python scripts/check.py
 ```
 
-GitHub Actions runs these checks on Windows, macOS and Linux.
+`scripts/check.py lint` and `scripts/check.py test` run one part. GitHub Actions
+runs the lint and type checks once, and the tests, native checks and packages
+on Windows, macOS and Linux. Installers are built for version tags, on request,
+and for changes to packaging, native code or dependencies.
 
 - [Core architecture](docs/CORE.md) and [drive access](docs/HARDWARE.md).
 - [Secure extraction](docs/SECURE_EXTRACTION.md).

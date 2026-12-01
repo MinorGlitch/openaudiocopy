@@ -1,16 +1,31 @@
 name: Installers
 
+# Installers are built for releases, on request, and when a change can affect
+# what goes into them. Ordinary code changes are covered by CI.
 on:
   push:
+    tags: ["v*"]
+    branches: [master]
+    paths: &packaging
+      - ".github/workflows/installers.yml"
+      - "packaging/**"
+      - "native/**"
+      - "vendor/**"
+      - "scripts/build_installers.py"
+      - "scripts/check_installers.py"
+      - "scripts/build_packages.py"
+      - "pyproject.toml"
+      - "uv.lock"
   pull_request:
+    paths: *packaging
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: installers-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -37,10 +52,10 @@ jobs:
       QT_QPA_PLATFORM: offscreen
       MACOSX_DEPLOYMENT_TARGET: "14.4"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v10
         with:
           version: "0.11.31"
           enable-cache: true
@@ -71,7 +86,7 @@ jobs:
         run: uv run --locked --no-sync python scripts/build_installers.py --linux-formats tar appimage
       - name: Verify installed artifacts
         run: uv run --locked --no-sync python scripts/check_installers.py dist/installers
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: OpenAudioCopy-${{ matrix.artifact }}-${{ github.sha }}
           path: dist/installers/
@@ -88,8 +103,8 @@ jobs:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
       options: --privileged
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: OpenAudioCopy-linux-x86_64-${{ github.sha }}
           path: build/linux-artifacts
@@ -111,7 +126,7 @@ jobs:
       - name: Record Flatpak checksum
         working-directory: dist/installers
         run: sha256sum *.flatpak > SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: OpenAudioCopy-flatpak-x86_64-${{ github.sha }}
           path: dist/installers/
