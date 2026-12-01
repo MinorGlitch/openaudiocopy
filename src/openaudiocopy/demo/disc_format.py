@@ -84,10 +84,16 @@ def frames_without_position(layout: DiscLayout) -> frozenset[int]:
     """Sectors that hold catalog frames in the gap-boundary condition.
 
     One lies on the second track's pregap boundary, which places that index
-    within one sector. Two lie across the fourth track's boundary, which
-    leaves its gap undetermined.
+    within one sector. One is the last sector before the third track, which
+    follows on without a gap and must not get a one-sector pregap. Two lie
+    across the fourth track's boundary, which leaves its gap undetermined.
     """
-    second, fourth = layout.tracks[1], layout.tracks[3]
+    second, third, fourth = layout.tracks[1:4]
     return frozenset(
-        (second.pregap_start, fourth.pregap_start - 1, fourth.pregap_start)
+        (
+            second.pregap_start,
+            third.start - 1,
+            fourth.pregap_start - 1,
+            fourth.pregap_start,
+        )
     )

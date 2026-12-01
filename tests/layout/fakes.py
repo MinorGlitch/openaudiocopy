@@ -41,6 +41,15 @@ def position_q(
     )
 
 
+def catalog_q(address: int, *, isrc: bool = False) -> bytes:
+    """A catalog-number or ISRC frame: no track, index or address.
+
+    Its last byte continues the frame count of the absolute time.
+    """
+    frame = (address + 150) % 75
+    return raw_packet(bytes((3 if isrc else 2,)) + bytes(8) + bytes((bcd(frame),)))
+
+
 def track(
     number: int, start: int, end: int, *indices: tuple[int, int], data: bool = False
 ) -> DiscTrack:

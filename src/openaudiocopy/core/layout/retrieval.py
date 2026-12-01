@@ -18,11 +18,13 @@ from .edges import MIN_CD_LBA
 from .interfaces import (
     DiscoveryPolicy,
     InconclusiveLayout,
+    NoPositionFrame,
     PositionSession,
     SubchannelSession,
     WorkLimitReached,
 )
 from .intervals import playback_bounds, session_bounds
+from .observations import holds_catalog_or_isrc_frame
 from .raw_positions import AddressCorrection, decode_window
 from .settings import GapMethod
 from .subchannel import QPosition
@@ -60,11 +62,13 @@ class Retrieval:
         self.correction = 0
         self.calibrated = False
         self._samples: dict[int, QPosition] = {}
+        self._coordinates_without_position: set[int] = set()
         self._address_corrections: dict[int, AddressCorrection] = {}
         self._seek_hints: dict[tuple[int, int], tuple[int, int]] = {}
 
     def reset(self) -> None:
         self._samples.clear()
+        self._coordinates_without_position.clear()
         self._address_corrections.clear()
 
     def bounds(self, address: int) -> tuple[int, int]:
@@ -135,6 +139,8 @@ class Retrieval:
                 self.correction if self.calibrated else None,
             )
             observations = list(positions.items())
+            if self.calibrated:
+                self._note_catalog_and_isrc_frames(raw, start)
         else:
             if not isinstance(self.session, PositionSession):
                 raise DeviceError(
@@ -169,6 +175,18 @@ class Retrieval:
                 )
             self._samples[coordinate] = position
         return dict(observations)
+
+    def _note_catalog_and_isrc_frames(self, raw: bytes, start: int) -> None:
+        """Remember which coordinates of a window hold no position frame.
+
+        Only a calibrated window says which sector a coordinate is, and so
+        which frame count its catalog-number or ISRC frame must carry.
+        """
+        for offset in range(len(raw) // 96):
+            coordinate = start + offset
+            sector = raw[offset * 96 : (offset + 1) * 96]
+            if holds_catalog_or_isrc_frame(sector, coordinate - self.correction):
+                self._coordinates_without_position.add(coordinate)
 
     def _displace(self, center: int) -> None:
         """Read subchannel away from a window, so that a retry is a new read."""
@@ -217,7 +235,12 @@ class Retrieval:
         return candidate.position
 
     def coordinate(
-        self, address: int, *, requested: int, fresh: bool = False
+        self,
+        address: int,
+        *,
+        requested: int,
+        fresh: bool = False,
+        displace_first: bool = False,
     ) -> QPosition:
         if fresh:
             self.reset()
@@ -233,8 +256,11 @@ class Retrieval:
             position = self._samples.get(address)
             if position is not None:
                 return position
+            if address in self._coordinates_without_position:
+                raise NoPositionFrame(address - self.correction)
+
             try:
-                if attempt and self.method == GapMethod.A:
+                if (attempt or displace_first) and self.method == GapMethod.A:
                     self._displace(requested)
                 observations = self._collect(requested)
                 corrected = self._confirm_address(address, requested)
@@ -270,12 +296,31 @@ class Retrieval:
                 requested = max(lower, min(upper - 1, requested + address - nearest))
         if address in self._samples:
             return self._samples[address]
+        if address in self._coordinates_without_position:
+            raise NoPositionFrame(address - self.correction)
         raise InconclusiveLayout(reason)
 
     def read(self, address: int, *, fresh: bool) -> QPosition:
+        return self._read(address, fresh=fresh, displace_first=False)
+
+    def reread(self, address: int) -> QPosition:
+        """Read a sector again from the disc, not from what the drive buffered.
+
+        Method A reads elsewhere before every attempt, the first included.
+        B and C seek or play anew for each acquisition, so theirs are new
+        reads already.
+        """
+        return self._read(address, fresh=True, displace_first=True)
+
+    def _read(self, address: int, *, fresh: bool, displace_first: bool) -> QPosition:
         coordinate = address + self.correction
         requested = coordinate if self.method == GapMethod.A else address
-        position = self.coordinate(coordinate, requested=requested, fresh=fresh)
+        position = self.coordinate(
+            coordinate,
+            requested=requested,
+            fresh=fresh,
+            displace_first=displace_first,
+        )
         if self.method == GapMethod.A and position.absolute != address:
             raise InconclusiveLayout("Calibrated Q addresses a different sector")
         return replace(position, absolute=SectorAddress(address))

@@ -15,10 +15,11 @@ from openaudiocopy.core.layout.requirements import (
     unresolved_audio_layout,
     without_undetermined_gaps,
 )
-from openaudiocopy.core.layout.settings import GapMethod, GapSettings
+from openaudiocopy.core.layout.settings import GapAccuracy, GapMethod, GapSettings
 from openaudiocopy.core.models.disc import TrackIndex
 from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.models.recovery import ReadMode
+from openaudiocopy.core.models.units import SectorAddress
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.demo.audio import AlbumPcm
 from openaudiocopy.demo.catalog import Scenario, album_by_key
@@ -41,25 +42,51 @@ def fast_offline_virtual_drive(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(HttpxTransport, "send", forbidden)
 
 
+@pytest.mark.parametrize("method", [GapMethod.A, GapMethod.B, GapMethod.C])
+@pytest.mark.parametrize("accuracy", tuple(GapAccuracy))
 def test_catalog_frames_on_boundaries_give_one_approximate_and_one_open_gap(
-    tmp_path: Path,
+    tmp_path: Path, method: GapMethod, accuracy: GapAccuracy
 ) -> None:
     workspace = open_workspace(tmp_path, ALBUM, Scenario.GAP_NO_POSITION)
 
     result = discover_drive_layout(
-        workspace.drive, CancellationToken(), settings=GapSettings(GapMethod.A)
+        workspace.drive, CancellationToken(), settings=GapSettings(method, accuracy)
     )
 
     found = {track.number: track for track in result.layout.tracks}
-    # One frame without a position lies on the second track's boundary.
-    assert found[2].indices[0] == TrackIndex(0, SECOND.pregap_start, approximate=True)
+    # One frame without a position lies on the second track's boundary. That
+    # sector is counted to the first track, so the pregap starts after it.
+    assert found[2].indices[0] == TrackIndex(
+        0, SectorAddress(SECOND.pregap_start + 1), approximate=True
+    )
     assert found[2].indices[1:] == SECOND.indices[1:]
     # Two lie across the fourth track's boundary, so its gap stays open. The
     # third track's indices are still found in the audio before them.
     assert not found[4].pregap_known
     assert [issue.track_number for issue in result.issues] == [4]
+    # The third track follows on without a gap. The frame without a position
+    # just before it does not become a one-sector pregap.
     for number in (1, 3, 5, 6):
         assert found[number] == ALBUM.layout.tracks[number - 1]
+
+
+def test_a_damaged_frame_on_a_boundary_is_read_anew_before_the_gap_is_placed(
+    tmp_path: Path,
+) -> None:
+    workspace = open_workspace(tmp_path, ALBUM, Scenario.GAP_Q_ERRORS)
+
+    # Inaccurate asks for each sector once, so only the reread at the
+    # boundary makes the drive read the damaged frame from the disc again.
+    result = discover_drive_layout(
+        workspace.drive,
+        CancellationToken(),
+        settings=GapSettings(GapMethod.A, GapAccuracy.INACCURATE),
+    )
+
+    assert result.complete, result.issues
+    # Without that reread the gap would start one sector late, marked as
+    # known to within one sector.
+    assert result.layout.tracks[3] == FOURTH
 
 
 def test_an_open_gap_is_extracted_as_none_and_reported(tmp_path: Path) -> None:

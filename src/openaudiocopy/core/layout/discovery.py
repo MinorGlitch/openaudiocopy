@@ -3,8 +3,9 @@
 Search uses the CD position-Q ordering rule: track and index numbers do not
 decrease through a session. A sector without a position frame, which holds
 the catalog number or an ISRC, is placed by the frames around it. Only when
-such a sector lies on a transition is the index marked approximate. Corrupt or
-unsupported position reports leave explicit per-track unknowns.
+such a sector lies on a transition is the index marked approximate: a pregap
+then starts after that sector, a higher index at it. Corrupt or unsupported
+position reports leave explicit per-track unknowns.
 """
 
 import time
@@ -81,7 +82,9 @@ def _measure_boundary(
     The caller knows that `high` is at or beyond the ordinal and that no
     sector below `low` is. Track and index numbers never decrease along the
     disc, so the search only has to narrow those two sides. Returns the
-    sector and whether it is exact.
+    sector and whether it is exact. A sector that is not exact gave no
+    position: the ordinal begins at it or at the next sector, and the caller
+    decides which.
     """
     lower = low
     while low < high:
@@ -100,9 +103,15 @@ def _measure_boundary(
     if high - low > 1:
         raise UnplacedBoundary(low, high)
     if high - low == 1:
-        # One sector without a position frame lies on the boundary. Like EAC,
-        # count it to the index that begins here.
-        return low, False
+        # One sector on the transition gave no position. A damaged frame is
+        # read again before the search settles for "within one sector".
+        position = reader.reread(low)
+        if position is None:
+            return low, False
+        if position.ordinal < ordinal:
+            low = high
+        else:
+            high = low
 
     below = _reconfirm(reader, low - 1) if low > lower else None
     at = _reconfirm(reader, low)
@@ -158,11 +167,14 @@ def discover_pregap(reader: PositionReader, track: DiscTrack) -> DiscTrack:
         boundary, exact = _boundary(reader, lower, track.start, track.number * 100)
     else:
         boundary, exact = _first_pregap_start(reader, track), True
-    if not exact and boundary == track.start - 1:
-        # The one sector before INDEX 01 has no position frame. Tracks that
-        # follow on without a gap are common and one-sector pregaps are not,
-        # so this is not taken for a pregap.
-        boundary = track.start
+    if not exact:
+        # The sector at the boundary gave no position, so the pregap starts
+        # at it or at the next sector. It is counted to the track that ends.
+        # EAC's method A usually does so, and its B and C return the first
+        # position the drive reports for the new track. When nothing is then
+        # left before INDEX 01, no pregap is recorded: a track that follows
+        # on without a gap is common and a one-sector pregap is not.
+        boundary += 1
 
     indices = [TrackIndex(1, track.start), *(i for i in track.indices if i.number >= 2)]
     if boundary < track.start:
@@ -171,15 +183,21 @@ def discover_pregap(reader: PositionReader, track: DiscTrack) -> DiscTrack:
         except WorkLimitReached:
             raise
         except InconclusiveLayout:
-            # A first pregap, or a single doubtful sector, may have no
-            # readable frame at all.
-            if exact and index:
+            # A first pregap may have no readable frame at all.
+            if index:
                 raise
         else:
             if position.index != 0 or position.track != track.number:
                 raise InconclusiveLayout("Pregap transition is not INDEX 00")
         indices.insert(0, TrackIndex(0, SectorAddress(boundary), approximate=not exact))
-    return replace(track, indices=tuple(indices), pregap_known=True)
+    # A measured pregap replaces an end that was assumed for the audio before
+    # a data track.
+    return replace(
+        track,
+        indices=tuple(indices),
+        pregap_known=True,
+        data_boundary_assumed=False,
+    )
 
 
 def _known_program_end(
@@ -228,6 +246,8 @@ def _indices(
         _, actual = reader.nearest(boundary, last_address)
         if actual.track != track.number or actual.index < number:
             raise InconclusiveLayout("Higher index boundary belongs to another track")
+        # A sector that gave no position is counted to the index that begins,
+        # which is what EAC's method A usually does for a higher index.
         indices.append(
             TrackIndex(actual.index, SectorAddress(boundary), approximate=not exact)
         )

@@ -36,6 +36,10 @@ class PositionSession(Protocol):
 class PositionSource(Protocol):
     def read(self, address: int, *, fresh: bool) -> QPosition: ...
 
+    def reread(self, address: int) -> QPosition:
+        """Read a sector again from the disc, not from what the drive buffered."""
+        ...
+
     def reset(self) -> None: ...
 
 
@@ -102,6 +106,17 @@ class UnplacedBoundary(InconclusiveLayout):
         super().__init__(f"No usable position Q inside sectors {first}–{end}")
         # Every sector before this one is known to precede the transition.
         self.first = first
+
+
+class NoPositionFrame(InconclusiveLayout):
+    """The sector holds a catalog-number or ISRC frame, which has no position.
+
+    That is what the disc holds there, so reading the sector again returns
+    the same frame.
+    """
+
+    def __init__(self, address: int) -> None:
+        super().__init__(f"Sector {address} holds no position frame")
 
 
 class WorkLimitReached(InconclusiveLayout):

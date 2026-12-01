@@ -17,7 +17,7 @@ from openaudiocopy.core.models.disc import (
 )
 from openaudiocopy.core.models.units import SectorAddress
 
-from .fakes import QDisc, example, position_q, raw_packet, track
+from .fakes import QDisc, catalog_q, example, position_q, raw_packet, track
 
 
 def test_raw_position_decoder_uses_q_crc_bcd_and_track_relative_time() -> None:
@@ -98,7 +98,7 @@ def test_one_unusable_sector_on_a_boundary_places_it_within_a_sector(
         if fault == "timing":
             return position_q(95, 2, 0, 0)
         if fault == "catalog":
-            return raw_packet(bytes((3,)) + bytes(9))
+            return catalog_q(95, isrc=True)
         broken = bytearray(packet)
         broken[95] ^= 0x40
         return bytes(broken)
@@ -107,11 +107,11 @@ def test_one_unusable_sector_on_a_boundary_places_it_within_a_sector(
     result = discover_layout(source, CancellationToken())
 
     # Sector 94 is still track 1 and sector 96 already the pregap, so the
-    # pregap begins at sector 95 or 96.
+    # pregap begins at sector 95 or 96. Sector 95 is counted to track 1.
     assert result.complete
     assert result.layout.tracks[0] == source.truth.tracks[0]
     assert result.layout.tracks[1].indices == (
-        TrackIndex(0, SectorAddress(95), approximate=True),
+        TrackIndex(0, SectorAddress(96), approximate=True),
         TrackIndex(1, SectorAddress(100)),
         TrackIndex(2, SectorAddress(140)),
     )

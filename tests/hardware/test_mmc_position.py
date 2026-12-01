@@ -232,3 +232,34 @@ def test_seek_polling_cancellation_does_not_reseek_or_start_playback() -> None:
             command, SectorAddress(900), SectorAddress(950), token, play=False
         )
     assert calls == [0x2B, 0x42]
+
+
+@pytest.mark.parametrize("adr", [2, 3])
+@pytest.mark.parametrize("play", [False, True])
+def test_a_poll_answered_from_a_catalog_or_isrc_frame_is_left_out(
+    monkeypatch: pytest.MonkeyPatch, adr: int, play: bool
+) -> None:
+    monkeypatch.setattr(mmc, "POSITION_POLL_SECONDS", 0)
+    polls = 0
+
+    def command(cdb: bytes, capacity: int, cancel: CancellationToken) -> bytes:
+        nonlocal polls
+        cancel.check()
+        if not capacity:
+            return b""
+        polls += 1
+        response = bytearray(position_response(897))
+        if polls % 2:
+            # Such a frame carries no address; the other fields mean nothing.
+            response[5] = adr << 4
+            response[6] = 0
+        return bytes(response)
+
+    samples = mmc.position_samples(
+        command, SectorAddress(900), SectorAddress(950), CancellationToken(), play=play
+    )
+
+    # The search goes on with the polls that reported a position.
+    assert polls > 1
+    assert len(samples) == polls // 2
+    assert all(sample.absolute == 897 for sample in samples)

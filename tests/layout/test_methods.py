@@ -9,6 +9,7 @@ from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.layout.detection import detect_layout
 from openaudiocopy.core.layout.settings import GapAccuracy, GapMethod, GapSettings
 from openaudiocopy.core.layout.subchannel import QPosition, decode_position
+from openaudiocopy.core.models.disc import DiscLayout
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
 from .fakes import QDisc, example
@@ -17,8 +18,8 @@ from .fakes import QDisc, example
 class MethodDisc(QDisc):
     subchannel_batch_size = 25
 
-    def __init__(self) -> None:
-        super().__init__(example())
+    def __init__(self, truth: DiscLayout | None = None) -> None:
+        super().__init__(truth or example())
         self.supported = {GapMethod.A, GapMethod.B, GapMethod.C}
         self.calls: list[tuple[GapMethod, int, int]] = []
         self.reported_shift = 0

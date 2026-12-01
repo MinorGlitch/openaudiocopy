@@ -64,6 +64,17 @@ class CurrentPosition:
     audio_status: int
 
 
+def reports_no_position(data: bytes) -> bool:
+    """Whether the drive answered from a catalog-number or ISRC frame.
+
+    About one frame in ten holds one of those in place of an address, and a
+    drive may report it as the current position. That is no fault of the
+    response: the poll has nothing to offer, and the search places the sector
+    from its neighbours.
+    """
+    return len(data) == POSITION_BYTES and data[4] == 1 and data[5] >> 4 in (2, 3)
+
+
 def decode_current_position(data: bytes) -> CurrentPosition:
     """Validate the packet while preserving playback status as separate data."""
     if (
@@ -113,16 +124,18 @@ def _poll_positions(
     samples: list[QPosition] = []
     for attempt in range(polls):
         cancel.check()
-        response = decode_current_position(
-            command(position_command(), POSITION_BYTES, cancel)
-        )
-        # Only C starts playback. For B this status can remain latched from an
-        # earlier failed PLAY even when SEEK and READ SUB-CHANNEL both succeed.
-        if play and response.audio_status == 0x14:
-            raise DeviceError(
-                DeviceErrorCode.READ_FAILED, "Drive reports an audio play error"
-            )
-        samples.append(response.position)
+        data = command(position_command(), POSITION_BYTES, cancel)
+        if not reports_no_position(data):
+            response = decode_current_position(data)
+            # Only C starts playback. For B this status can remain latched
+            # from an earlier failed PLAY even when SEEK and READ SUB-CHANNEL
+            # both succeed.
+            if play and response.audio_status == 0x14:
+                raise DeviceError(
+                    DeviceErrorCode.READ_FAILED, "Drive reports an audio play error"
+                )
+            samples.append(response.position)
+
         # Completion may describe the previous PLAY, even after a new command.
         # Collect within the fixed budget instead of treating status as confirmation
         # that the current position window has finished.
