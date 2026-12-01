@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialogButtonBox,
     QLineEdit,
+    QPushButton,
     QRadioButton,
     QSpinBox,
 )
@@ -363,51 +364,60 @@ def test_speed_selection_lists_the_speeds_the_drive_reported(
     assert len(speed_choices(reopened)) == 4
 
 
-def c2_checkbox(dialog: SettingsDialog) -> QCheckBox:
-    control = dialog.pages["Extraction Method"].controls["c2_errors"]
-    assert isinstance(control, QCheckBox)
-    return control
+def feature_boxes(dialog: SettingsDialog) -> dict[str, QCheckBox]:
+    controls = dialog.pages["Extraction Method"].controls
+    boxes = {}
+    for key in ("accurate_stream", "audio_cache", "c2_errors"):
+        control = controls[key]
+        assert isinstance(control, QCheckBox)
+        boxes[key] = control
+    return boxes
 
 
-def test_c2_use_is_the_users_choice_for_a_drive_that_returns_c2(
+def test_feature_boxes_of_a_detected_drive_are_the_users_to_change(
     qtbot: QtBot, preferences: Preferences, tmp_path: Path
 ) -> None:
     preferences.update({"drive/extraction/mode": "secure"})
     record = tmp_path / "drive.cfg"
-    chosen: list[bool] = []
+    chosen: list[tuple[bool, bool, bool]] = []
 
-    def prepare(use_c2: bool) -> tuple[Path, bytes]:
-        chosen.append(use_c2)
-        return record, b"use_c2 = True\n"
+    def prepare(
+        accurate_stream: bool, caches_audio: bool, use_c2: bool
+    ) -> tuple[Path, bytes]:
+        chosen.append((accurate_stream, caches_audio, use_c2))
+        return record, b"saved with the drive\n"
 
     dialog = SettingsDialog(
         "drive",
         settings=preferences,
         hardware_settings=SecureSettings(align_reads=False, bypass_cache=True),
-        prepare_c2_use=prepare,
+        prepare_read_features=prepare,
+        c2_returned=True,
     )
     qtbot.addWidget(dialog)
-    controls = dialog.pages["Extraction Method"].controls
+    boxes = feature_boxes(dialog)
 
-    # Accurate stream and caching show what detection found; C2 is a choice.
-    assert not controls["accurate_stream"].isEnabled()
-    assert not controls["audio_cache"].isEnabled()
-    c2 = c2_checkbox(dialog)
-    assert c2.isEnabled() and not c2.isChecked()
+    # Detection filled the boxes in; as in EAC all three can be changed.
+    assert all(box.isEnabled() for box in boxes.values())
+    assert boxes["accurate_stream"].isChecked()
+    assert boxes["audio_cache"].isChecked()
+    assert not boxes["c2_errors"].isChecked()
+    assert dialog.findChild(QPushButton, "examine_c2") is None
 
-    c2.setChecked(True)
+    boxes["audio_cache"].setChecked(False)
+    boxes["c2_errors"].setChecked(True)
     dialog.accept()
 
-    assert chosen == [True]
-    assert record.read_bytes() == b"use_c2 = True\n"
-    # The choice belongs to the drive, not to the shared profile.
+    assert chosen == [(True, False, True)]
+    assert record.read_bytes() == b"saved with the drive\n"
+    # The choices belong to the drive, not to the shared profile.
     assert preferences.get("drive/extraction/c2_errors") is False
 
 
-def test_an_unchanged_c2_choice_writes_nothing(
+def test_unchanged_feature_boxes_write_nothing(
     qtbot: QtBot, preferences: Preferences
 ) -> None:
-    def prepare(_use_c2: bool) -> tuple[Path, bytes]:
+    def prepare(*_boxes: bool) -> tuple[Path, bytes]:
         pytest.fail("Nothing was changed")
 
     dialog = SettingsDialog(
@@ -416,15 +426,34 @@ def test_an_unchanged_c2_choice_writes_nothing(
         hardware_settings=SecureSettings(
             align_reads=False, bypass_cache=True, use_c2=True
         ),
-        prepare_c2_use=prepare,
+        prepare_read_features=prepare,
+        c2_returned=True,
     )
     qtbot.addWidget(dialog)
-    assert c2_checkbox(dialog).isChecked()
+    assert feature_boxes(dialog)["c2_errors"].isChecked()
 
     dialog.accept()
 
 
-def test_c2_cannot_be_chosen_before_the_drive_is_known_to_return_it(
+def test_c2_cannot_be_chosen_on_a_drive_that_does_not_return_it(
+    qtbot: QtBot, preferences: Preferences, tmp_path: Path
+) -> None:
+    preferences.update({"drive/extraction/mode": "secure"})
+    dialog = SettingsDialog(
+        "drive",
+        settings=preferences,
+        hardware_settings=SecureSettings(align_reads=False, bypass_cache=True),
+        prepare_read_features=lambda *_boxes: (tmp_path / "drive.cfg", b""),
+    )
+    qtbot.addWidget(dialog)
+    boxes = feature_boxes(dialog)
+
+    assert boxes["accurate_stream"].isEnabled() and boxes["audio_cache"].isEnabled()
+    assert not boxes["c2_errors"].isEnabled()
+    assert not boxes["c2_errors"].isChecked()
+
+
+def test_feature_boxes_are_locked_until_the_drive_has_a_detection(
     qtbot: QtBot, preferences: Preferences
 ) -> None:
     preferences.update({"drive/extraction/mode": "secure"})
@@ -435,6 +464,6 @@ def test_c2_cannot_be_chosen_before_the_drive_is_known_to_return_it(
     )
     qtbot.addWidget(dialog)
 
-    c2 = c2_checkbox(dialog)
-    assert not c2.isEnabled() and not c2.isChecked()
-    assert "Detect Read Features" in c2.toolTip()
+    for box in feature_boxes(dialog).values():
+        assert not box.isEnabled()
+        assert "Detect Read Features" in box.toolTip()

@@ -8,7 +8,6 @@ from pytestqt.qtbot import QtBot
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.detection.model import (
-    CacheChoice,
     CacheDetection,
     DriveDetection,
     DriveOptions,
@@ -130,8 +129,8 @@ def test_cancelled_dialog_does_not_replace_saved_settings(
     qtbot.addWidget(dialog)
     details = dialog.show_details()
     assert details is not None
-    details.cache.setCurrentIndex(details.cache.findData("uncached"))
-    assert "Assumption" in details.assumptions.text()
+    details.cache.setChecked(False)
+    assert "Your choice" in details.assumptions.text()
     details.accept()
     dialog.reject()
     assert store.load(drive.identity) == original
@@ -149,11 +148,12 @@ def test_manual_cache_choice_survives_restart_without_changing_detection(
     qtbot.addWidget(dialog)
     details = dialog.show_details()
     assert details is not None
-    details.cache.setCurrentIndex(details.cache.findData("uncached"))
+    assert details.stream.isChecked() and details.cache.isChecked()
+    details.cache.setChecked(False)
     details.accept()
     assert store.load(drive.identity) == measured
     dialog.save()
-    expected = replace(measured, options=DriveOptions(cache=CacheChoice.UNCACHED))
+    expected = replace(measured, options=DriveOptions(caches_audio=False))
     assert CapabilityStore(tmp_path).load(drive.identity) == expected
     assert dialog.configured_drive is not None
     assert not dialog.configured_drive.info.requires_cache_bypass
@@ -171,7 +171,7 @@ def test_details_cancel_discards_choices_and_keeps_findings(
     qtbot.addWidget(dialog)
     details = dialog.show_details()
     assert details is not None
-    details.cache.setCurrentIndex(details.cache.findData("uncached"))
+    details.cache.setChecked(False)
     details.reject()
     dialog.save()
     assert store.load(drive.identity) == measured

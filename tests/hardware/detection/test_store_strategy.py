@@ -9,9 +9,7 @@ from openaudiocopy.core.models.units import SectorCount
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
 from openaudiocopy.devices.hardware.detection.model import (
-    CacheChoice,
     CacheDetection,
-    Choice,
     DriveDetection,
     DriveOptions,
     DriveRecord,
@@ -29,7 +27,9 @@ from openaudiocopy.devices.hardware.detection.strategy import (
     ASSUMED_CACHE_RULE,
     MIN_EVICTION_SECTORS,
     CacheRuleOrigin,
+    chosen_options,
     configure,
+    detected_features,
     select_strategy,
 )
 
@@ -59,25 +59,25 @@ def test_native_cfg_roundtrip_keeps_facts_and_assumptions_separate(
     backend = CachedBackend()
     record = replace(
         record_for(backend),
-        options=DriveOptions(
-            cache=CacheChoice.UNCACHED, accurate_stream=Choice.OFF, use_c2=True
-        ),
+        options=DriveOptions(accurate_stream=False, caches_audio=False, use_c2=True),
     )
     store = CapabilityStore(tmp_path)
     store.save(record)
     assert store.load(backend.identity) == record
     assert decode(encode(record)) == record
     text = next(tmp_path.glob("*.cfg")).read_text()
-    assert "[cache]" in text and "[settings]" in text and "cache = uncached" in text
+    assert "[cache]" in text and "[settings]" in text and "caches_audio = False" in text
     strategy = select_strategy(record)
     assert (
         strategy.cache_rule is not None
         and strategy.cache_rule.method == CacheMethod.UNCACHED
     )
-    assert strategy.secure.align_reads and strategy.secure.use_c2
+    # As in EAC, reading without accurate stream has no C2 mode.
+    assert strategy.secure.align_reads and not strategy.secure.use_c2
     assert strategy.notes == (
-        "Assumption: this read path does not cache audio",
-        "Assumption: accurate stream is disabled",
+        "Your choice: accurate stream is off",
+        "C2 is not used: the drive has no accurate stream",
+        "Your choice: the drive does not cache audio",
     )
     assert record.detection.cache.caching.outcome == Outcome.YES
 
@@ -193,29 +193,77 @@ def test_eviction_floor_reaches_the_configured_drive() -> None:
     assert configured.info.fresh_sweep_sectors == 2 * 512 + 3 * 8
 
 
-def test_explicit_displacement_and_measured_uncached_rules_have_no_floor() -> None:
+def test_the_caching_box_overrides_what_detection_found() -> None:
     record = measured_rule_record(32)
-    explicit = replace(
-        record,
-        options=DriveOptions(
-            cache=CacheChoice.DISPLACE, eviction_sectors=100, read_ahead_sectors=4
-        ),
-    )
-
-    strategy = select_strategy(explicit)
-
-    assert strategy.cache_rule == CacheRule(
-        CacheMethod.DISPLACE, SectorCount(100), SectorCount(4)
-    )
-    assert strategy.cache_rule_origin == CacheRuleOrigin.USER_CHOICE
-
     uncached = CacheDetection(
         Finding(Outcome.NO, "Uncached fixture"), CacheRule(CacheMethod.UNCACHED)
     )
-    record = replace(record, detection=replace(record.detection, cache=uncached))
-    strategy = select_strategy(record)
+    measured_uncached = replace(
+        record, detection=replace(record.detection, cache=uncached)
+    )
+
+    # Detected as not caching: nothing is cleared, and no floor applies.
+    strategy = select_strategy(measured_uncached)
     assert strategy.cache_rule == CacheRule(CacheMethod.UNCACHED)
     assert strategy.notes == ()
+
+    # Ticked by the user: there is no measured window, so the assumed one is used.
+    ticked = replace(measured_uncached, options=DriveOptions(caches_audio=True))
+    strategy = select_strategy(ticked)
+    assert strategy.cache_rule == ASSUMED_CACHE_RULE
+    assert strategy.cache_rule_origin == CacheRuleOrigin.USER_CHOICE
+    assert strategy.secure.bypass_cache
+
+    # Ticking a box detection already ticked changes nothing.
+    same = replace(record, options=DriveOptions(caches_audio=True))
+    assert select_strategy(same) == select_strategy(record)
+
+    # Unticked by the user on a caching drive.
+    unticked = replace(record, options=DriveOptions(caches_audio=False))
+    strategy = select_strategy(unticked)
+    assert strategy.cache_rule == CacheRule(CacheMethod.UNCACHED)
+    assert strategy.cache_rule_origin == CacheRuleOrigin.USER_CHOICE
+    assert strategy.notes == ("Your choice: the drive does not cache audio",)
+
+
+def test_boxes_left_as_detected_stay_undecided() -> None:
+    record = record_for(CachedBackend())
+    assert detected_features(record) == (True, True)
+
+    unchanged = chosen_options(
+        record, accurate_stream=True, caches_audio=True, use_c2=False
+    )
+    assert unchanged == DriveOptions()
+
+    changed = chosen_options(
+        record, accurate_stream=False, caches_audio=True, use_c2=True
+    )
+    assert changed == DriveOptions(accurate_stream=False, use_c2=True)
+
+    inconclusive = replace(
+        record,
+        detection=replace(
+            record.detection,
+            cache=CacheDetection(unknown()),
+            accurate_stream=unknown(),
+        ),
+    )
+    # An unmeasured cache is treated as a cache, and an untested accurate
+    # stream as present, as reading treats them.
+    assert detected_features(inconclusive) == (True, True)
+    shifted = replace(
+        record,
+        detection=replace(
+            record.detection,
+            accurate_stream=Finding(Outcome.NO, "Observed shifted reads"),
+        ),
+    )
+    assert detected_features(shifted) == (False, True)
+    # Reading then synchronises its reads and, as in EAC, uses no C2.
+    with_c2 = replace(shifted, options=DriveOptions(use_c2=True))
+    strategy = select_strategy(with_c2)
+    assert strategy.secure.align_reads and not strategy.secure.use_c2
+    assert "C2 is not used: the drive has no accurate stream" in strategy.notes
 
 
 def test_declared_features_only_fill_inconclusive_auto_settings() -> None:
@@ -240,15 +288,13 @@ def test_declared_features_only_fill_inconclusive_auto_settings() -> None:
 
     explicit = replace(
         record,
-        options=DriveOptions(
-            cache=CacheChoice.UNCACHED, accurate_stream=Choice.OFF, use_c2=False
-        ),
+        options=DriveOptions(accurate_stream=False, caches_audio=False),
     )
     changed = configure(source, explicit)
     assert changed.secure_settings == SecureSettings(
         align_reads=True, bypass_cache=False, use_c2=False
     )
-    # Changing choices back to Auto retains the adapter's original guarantees.
+    # Leaving the boxes as detected retains the adapter's original guarantees.
     assert configure(changed, record).secure_settings == declared
 
     conclusive = replace(
@@ -303,7 +349,7 @@ def test_failed_atomic_save_preserves_previous_record(
 def test_invalid_or_stale_records_cannot_enable_features(mutation: str) -> None:
     data = encode(record_for(CachedBackend()))
     if mutation == "version":
-        data = data.replace(b"version = 4", b"version = 3")
+        data = data.replace(b"version = 5", b"version = 4")
     elif mutation == "extra":
         data += b"\n[extra]\nx = y\n"
     elif mutation == "bound":
@@ -331,9 +377,12 @@ def test_unmeasured_cache_selects_a_labelled_assumed_rule() -> None:
         CacheMethod.DISPLACE, SectorCount(512), SectorCount(0)
     )
     assert strategy.cache_rule_origin == CacheRuleOrigin.ASSUMED
-    assert strategy.secure.align_reads and strategy.secure.bypass_cache
+    # The alignment comparison could not run either; as in EAC that leaves
+    # accurate stream assumed.
+    assert not strategy.secure.align_reads and strategy.secure.bypass_cache
     assert not strategy.secure.use_c2
     assert strategy.notes == (
+        "Accurate stream could not be tested and is assumed, as in EAC",
         "Cache behavior could not be measured; assuming the drive caches "
         "and clearing with 512 sectors",
     )
@@ -363,8 +412,8 @@ def test_observed_caching_without_a_rule_is_not_covered_by_the_assumption() -> N
     assert strategy.cache_rule_origin is None
     assert not strategy.secure.use_c2
     assert (
-        "Secure extraction needs a usable cache result or explicit cache settings"
-        in strategy.notes
+        "Secure extraction needs a usable cache result: run detection again, "
+        "or untick 'Drive caches audio data' to read without clearing" in strategy.notes
     )
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
     assert not configure(drive, DriveRecord(result)).info.supports_fresh_reads
@@ -373,7 +422,7 @@ def test_observed_caching_without_a_rule_is_not_covered_by_the_assumption() -> N
 def test_explicit_cache_choice_replaces_the_assumed_rule() -> None:
     record = record_for(CachedBackend())
     result = replace(record.detection, cache=CacheDetection(unknown()))
-    uncached = DriveRecord(result, DriveOptions(cache=CacheChoice.UNCACHED))
+    uncached = DriveRecord(result, DriveOptions(caches_audio=False))
 
     strategy = select_strategy(uncached)
 
@@ -413,7 +462,7 @@ def test_invalid_saved_detection_does_not_block_retesting(
     store = CapabilityStore(tmp_path)
     data = encode(record_for(backend))
     if obsolete:
-        data = data.replace(b"version = 4", b"version = 3")
+        data = data.replace(b"version = 5", b"version = 4")
     else:
         data = b"not a drive detection record"
     path = store.path(backend.identity)

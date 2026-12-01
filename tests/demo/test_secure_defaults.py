@@ -12,9 +12,7 @@ from openaudiocopy.core.models.verification import VerificationStatus
 from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.demo.workspace import DemoWorkspace, open_workspace
 from openaudiocopy.devices.hardware.detection.model import (
-    CacheChoice,
     CacheDetection,
-    Choice,
     DriveDetection,
     DriveOptions,
     DriveRecord,
@@ -142,11 +140,7 @@ def test_saved_virtual_settings_override_known_backend_defaults(tmp_path: Path) 
     assert not workspace.drive.secure_settings.align_reads
     record = DriveRecord(
         detection=inconclusive_record(workspace).detection,
-        options=DriveOptions(
-            cache=CacheChoice.UNCACHED,
-            accurate_stream=Choice.OFF,
-            use_c2=False,
-        ),
+        options=DriveOptions(accurate_stream=False, caches_audio=False),
     )
     workspace.capabilities.save(record)
 
@@ -158,7 +152,7 @@ def test_saved_virtual_settings_override_known_backend_defaults(tmp_path: Path) 
     assert restored.capabilities.load(restored.drive.identity) == record
 
 
-def test_c2_choice_from_drive_options_reaches_the_loaded_virtual_drive(
+def test_feature_choices_from_drive_options_reach_the_loaded_virtual_drive(
     qtbot: QtBot, tmp_path: Path
 ) -> None:
     window = MainWindow(
@@ -170,13 +164,15 @@ def test_c2_choice_from_drive_options_reaches_the_loaded_virtual_drive(
     controller.load_virtual("quick", Scenario.CLEAN)
     workspace = controller.virtual_workspace
     assert workspace is not None
-    # Until detection has shown that the drive returns C2, there is no choice.
-    assert controller._prepare_c2_use() is None
+    # Until the drive has a detection to save them with, there is no choice.
+    assert controller._prepare_read_features() is None
+    assert not controller._c2_returned()
 
     workspace.capabilities.save(inconclusive_record(workspace))
-    prepare = controller._prepare_c2_use()
+    prepare = controller._prepare_read_features()
     assert prepare is not None
-    path, data = prepare(False)
+    assert controller._c2_returned()
+    path, data = prepare(True, False, False)
     path.write_bytes(data)
     controller._apply_saved_read_features()
 
@@ -184,5 +180,8 @@ def test_c2_choice_from_drive_options_reaches_the_loaded_virtual_drive(
     assert isinstance(drive, HardwareDrive)
     assert drive.secure_settings is not None
     assert not drive.secure_settings.use_c2
+    assert not drive.secure_settings.align_reads
     saved = workspace.capabilities.load(drive.identity)
-    assert saved is not None and not saved.options.use_c2
+    # The boxes left as the source guarantees them stay undecided.
+    assert saved is not None
+    assert saved.options == DriveOptions()

@@ -8,7 +8,7 @@ from openaudiocopy.core.models.units import SectorCount
 
 from ..capabilities import CacheMethod, CacheRule
 from ..drive import HardwareDrive
-from .model import CacheChoice, Choice, DriveRecord, Outcome
+from .model import DriveOptions, DriveRecord, Outcome
 
 # EAC clears a caching drive's buffer with a fixed 500-sector read. A measured
 # bound below that rests on a few timing comparisons from one disc. A bound that
@@ -47,6 +47,20 @@ def _supported(outcome: Outcome, declared: bool) -> bool:
     return outcome == Outcome.YES
 
 
+def _accurate_stream(outcome: Outcome, declared: SecureSettings | None) -> bool:
+    """Whether reads are taken to start at exact sample positions.
+
+    As in EAC, whose test starts from "accurate" and changes only when it
+    sees a shift, an inconclusive comparison counts as accurate. Reading
+    without it synchronises every read, uses no C2 and never reads a failed
+    block sector by sector, which is the wrong default for nearly every drive.
+    """
+    if outcome == Outcome.INCONCLUSIVE:
+        return declared is None or not declared.align_reads
+
+    return outcome == Outcome.YES
+
+
 def with_eviction_floor(rule: CacheRule) -> CacheRule:
     """The rule handed to reading; the measured rule itself is left unchanged."""
     if (
@@ -61,9 +75,21 @@ def with_eviction_floor(rule: CacheRule) -> CacheRule:
 def select_strategy(
     record: DriveRecord, *, declared: SecureSettings | None = None
 ) -> ReadingStrategy:
-    """Explicit choices, then conclusive findings, then adapter guarantees."""
+    """The user's choices, then conclusive findings, then adapter guarantees."""
     result, options = record.detection, record.options
     notes: list[str] = []
+
+    accurate = _accurate_stream(result.accurate_stream.outcome, declared)
+    if options.accurate_stream is not None:
+        accurate = options.accurate_stream
+        notes.append(f"Your choice: accurate stream is {'on' if accurate else 'off'}")
+    elif result.accurate_stream.outcome == Outcome.INCONCLUSIVE:
+        if declared is not None:
+            notes.append("Using sample positioning guaranteed by the source adapter")
+        else:
+            notes.append(
+                "Accurate stream could not be tested and is assumed, as in EAC"
+            )
 
     # C2 is the user's choice wherever the read path delivers the pointers.
     # With it, one unflagged read delivers a block without a second read.
@@ -73,6 +99,11 @@ def select_strategy(
     use_c2 = options.use_c2 and c2_supported
     if options.use_c2 and not c2_supported:
         notes.append("C2 is not used: the drive did not return C2 error pointers")
+    elif use_c2 and not accurate:
+        # As in EAC, reading without accurate stream has no C2 mode: reads
+        # are synchronised to each other and compared in pairs.
+        use_c2 = False
+        notes.append("C2 is not used: the drive has no accurate stream")
 
     cache = result.cache
     rule = cache.rule
@@ -80,19 +111,22 @@ def select_strategy(
     declared_cache = (
         declared is not None and cache.caching.outcome == Outcome.INCONCLUSIVE
     )
-    if options.cache == CacheChoice.UNCACHED:
+    if options.caches_audio is False:
         rule = CacheRule(CacheMethod.UNCACHED)
         origin = CacheRuleOrigin.USER_CHOICE
-        notes.append("Assumption: this read path does not cache audio")
-    elif options.cache == CacheChoice.DISPLACE:
-        rule = CacheRule(
-            CacheMethod.DISPLACE,
-            SectorCount(options.eviction_sectors),
-            SectorCount(options.read_ahead_sectors),
-        )
+        notes.append("Your choice: the drive does not cache audio")
+    elif (
+        options.caches_audio is True
+        and rule is not None
+        and rule.method == CacheMethod.UNCACHED
+    ):
+        # Detection found no cache, so there is no measured window to clear
+        # with and the assumed one stands in.
+        rule = ASSUMED_CACHE_RULE
         origin = CacheRuleOrigin.USER_CHOICE
         notes.append(
-            "Assumption: the chosen displacement and read-ahead bounds suffice"
+            "Your choice: the drive caches audio; clearing with "
+            f"{ASSUMED_CACHE_RULE.eviction_sectors} sectors"
         )
 
     if rule is None and declared_cache:
@@ -108,7 +142,8 @@ def select_strategy(
         # Caching was observed but no tested window cleared it, so the
         # assumed window would contradict what was measured.
         notes.append(
-            "Secure extraction needs a usable cache result or explicit cache settings"
+            "Secure extraction needs a usable cache result: run detection "
+            "again, or untick 'Drive caches audio data' to read without clearing"
         )
     elif origin == CacheRuleOrigin.MEASURED:
         measured = rule
@@ -118,20 +153,6 @@ def select_strategy(
                 f"Measured cache clearing of {measured.eviction_sectors} sectors "
                 f"raised to the {MIN_EVICTION_SECTORS}-sector minimum for reading"
             )
-
-    accurate = _supported(
-        result.accurate_stream.outcome,
-        declared is not None and not declared.align_reads,
-    )
-    if options.accurate_stream != Choice.AUTO:
-        accurate = options.accurate_stream == Choice.ON
-        notes.append(
-            f"Assumption: accurate stream is {'enabled' if accurate else 'disabled'}"
-        )
-    elif (
-        declared is not None and result.accurate_stream.outcome == Outcome.INCONCLUSIVE
-    ):
-        notes.append("Using sample positioning guaranteed by the source adapter")
 
     return ReadingStrategy(
         cache_rule=rule,
@@ -146,6 +167,46 @@ def select_strategy(
             use_c2=use_c2,
         ),
         notes=tuple(notes),
+    )
+
+
+def detected_features(
+    record: DriveRecord, *, declared: SecureSettings | None = None
+) -> tuple[bool, bool]:
+    """Accurate stream and caching as detection alone found them.
+
+    These are what the two checkboxes show until the user changes them. An
+    inconclusive cache test counts as a caching drive, as reading treats it,
+    unless the source adapter guarantees otherwise.
+    """
+    result = record.detection
+    accurate = _accurate_stream(result.accurate_stream.outcome, declared)
+
+    caches = result.cache.caching.outcome == Outcome.YES
+    if result.cache.caching.outcome == Outcome.INCONCLUSIVE:
+        caches = declared.bypass_cache if declared is not None else True
+
+    return accurate, caches
+
+
+def chosen_options(
+    record: DriveRecord,
+    *,
+    accurate_stream: bool,
+    caches_audio: bool,
+    use_c2: bool,
+    declared: SecureSettings | None = None,
+) -> DriveOptions:
+    """Turn the three checkboxes into saved choices.
+
+    A box left as detection found it stays undecided, so that a later
+    detection with another result is followed.
+    """
+    detected_stream, detected_cache = detected_features(record, declared=declared)
+    return DriveOptions(
+        accurate_stream=None if accurate_stream == detected_stream else accurate_stream,
+        caches_audio=None if caches_audio == detected_cache else caches_audio,
+        use_c2=use_c2,
     )
 
 

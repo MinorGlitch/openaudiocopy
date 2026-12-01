@@ -76,7 +76,7 @@ class DetectionConnection(CachedConnection):
         backend.elapsed += backend.command_seconds
         backend.elapsed += seek if fresh or backend.slow_cache else 0.0003
         pcm = bytearray(plain.data)
-        if backend.shift and count == 4 and len(backend.log) % 2:
+        if backend.shift and count == 5 and len(backend.log) % 2:
             offset = start * 2352 + 4
             pcm[:] = backend.raw[offset : offset + count * 2352]
         if not c2:

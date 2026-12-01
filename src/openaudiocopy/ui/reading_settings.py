@@ -43,11 +43,13 @@ def reading_settings(
         else "drive/offset/combined_samples"
     )
     correction = SampleFrameOffset(int(preferences.get(key)))
+    accurate_stream = bool(preferences.get("drive/extraction/accurate_stream"))
     secure = SecureSettings(
         quality=RecoveryQuality(str(preferences.get("extraction/recovery_quality"))),
-        align_reads=not bool(preferences.get("drive/extraction/accurate_stream")),
+        align_reads=not accurate_stream,
         bypass_cache=bool(preferences.get("drive/extraction/audio_cache")),
-        use_c2=bool(preferences.get("drive/extraction/c2_errors")),
+        # As in EAC, reading without accurate stream has no C2 mode.
+        use_c2=accurate_stream and bool(preferences.get("drive/extraction/c2_errors")),
     )
     description = "Manual extraction setting"
     if isinstance(drive, HardwareDrive):
@@ -61,7 +63,7 @@ def reading_settings(
             else "Unconfigured drive; zero correction applied"
         )
         features = drive.secure_settings or SecureSettings(
-            align_reads=True, bypass_cache=False
+            align_reads=False, bypass_cache=False
         )
         secure = replace(features, quality=secure.quality)
 

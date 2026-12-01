@@ -70,7 +70,7 @@ def test_slow_cache_is_inconclusive_rather_than_falsely_uncached() -> None:
     strategy = select_strategy(DriveRecord(result))
     assert strategy.cache_rule == ASSUMED_CACHE_RULE
     assert strategy.cache_rule_origin == CacheRuleOrigin.ASSUMED
-    assert strategy.secure.align_reads and not strategy.secure.use_c2
+    assert not strategy.secure.align_reads and not strategy.secure.use_c2
     configured = configure(drive, DriveRecord(result))
     assert configured.info.supports_fresh_reads
     assert configured.info.requires_cache_bypass

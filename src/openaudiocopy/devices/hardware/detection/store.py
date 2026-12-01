@@ -15,10 +15,8 @@ from openaudiocopy.persistence.records import RecordCodec
 
 from ..capabilities import CacheMethod, CacheRule, HardwareIdentity
 from .model import (
-    CacheChoice,
     CacheDetection,
     CacheTiming,
-    Choice,
     DriveDetection,
     DriveOptions,
     DriveRecord,
@@ -175,22 +173,18 @@ def decode(data: bytes) -> DriveRecord:
             selectable_speeds=selectable,
             version=int(header["version"]),
         )
-        settings = section(
-            "settings",
-            (
-                "cache",
-                "eviction_sectors",
-                "read_ahead_sectors",
-                "accurate_stream",
-                "use_c2",
-            ),
-        )
+        settings = section("settings", ("accurate_stream", "caches_audio", "use_c2"))
+
+        def choice(name: str) -> bool | None:
+            return {"None": None, "False": False, "True": True}[settings[name]]
+
+        use_c2 = choice("use_c2")
+        if use_c2 is None:
+            raise ValueError("The C2 choice must be yes or no")
         options = DriveOptions(
-            cache=CacheChoice(settings["cache"]),
-            eviction_sectors=int(settings["eviction_sectors"]),
-            read_ahead_sectors=int(settings["read_ahead_sectors"]),
-            accurate_stream=Choice(settings["accurate_stream"]),
-            use_c2={"True": True, "False": False}[settings["use_c2"]],
+            accurate_stream=choice("accurate_stream"),
+            caches_audio=choice("caches_audio"),
+            use_c2=use_c2,
         )
         return DriveRecord(result, options)
     except (configparser.Error, KeyError, UnicodeError, TypeError) as error:

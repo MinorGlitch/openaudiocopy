@@ -7,7 +7,6 @@ import pytest
 from openaudiocopy.core.models.units import SectorCount
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
 from openaudiocopy.devices.hardware.detection.model import (
-    CacheChoice,
     CacheDetection,
     DriveOptions,
     DriveRecord,
@@ -32,7 +31,7 @@ def test_forced_features_do_not_change_reported_measurements() -> None:
             record.detection,
             cache=CacheDetection(unknown()),
         ),
-        options=DriveOptions(cache=CacheChoice.UNCACHED, use_c2=True),
+        options=DriveOptions(caches_audio=False, use_c2=True),
     )
     report = detection_document(record)
     assert record.detection.identity is not None
@@ -53,7 +52,7 @@ def test_forced_features_do_not_change_reported_measurements() -> None:
     assert strategy["cache_rule_origin"] == "user_choice"
     assert strategy["cache_rule"]["method"] == CacheMethod.UNCACHED
     assert strategy["use_c2"] is True
-    assert "Assumption: this read path does not cache audio" in strategy["notes"]
+    assert "Your choice: the drive does not cache audio" in strategy["notes"]
 
 
 @pytest.mark.parametrize("support", list(Outcome))

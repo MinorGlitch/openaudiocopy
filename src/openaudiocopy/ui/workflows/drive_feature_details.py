@@ -4,25 +4,24 @@ from dataclasses import replace
 
 from PySide6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QDialog,
     QDialogButtonBox,
-    QFormLayout,
     QLabel,
     QPlainTextEdit,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
 from openaudiocopy.devices.hardware.detection.model import (
-    CacheChoice,
-    Choice,
     DriveOptions,
     DriveRecord,
     Outcome,
 )
-from openaudiocopy.devices.hardware.detection.strategy import select_strategy
+from openaudiocopy.devices.hardware.detection.strategy import (
+    chosen_options,
+    detected_features,
+    select_strategy,
+)
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.ui.drive_speeds import speed_label, speed_multiple
 
@@ -41,25 +40,28 @@ class DriveFeatureDetailsDialog(QDialog):
         self.results.setReadOnly(True)
         self.results.setPlainText(self._report())
         self.results.setMinimumHeight(180)
-        self.cache = QComboBox()
-        for label, value in (
-            ("Automatic", "auto"),
-            ("Assume no caching", "uncached"),
-            ("Use displacement settings", "displace"),
-        ):
-            self.cache.addItem(label, value)
-        self.eviction = QSpinBox()
-        self.eviction.setRange(1, 8192)
-        self.ahead = QSpinBox()
-        self.ahead.setRange(0, 8192)
-        self.stream = self._choice()
-        # The user's choice, as in EAC. Detection shows only that the drive
-        # returns the pointers, so it is offered where they arrive.
-        self.c2 = QCheckBox("Use C2 error information")
+        # EAC's three feature boxes. Detection fills in the first two; using
+        # C2 is offered where the drive returns the pointers and is off until
+        # chosen, because detection does not show that they mark every error.
+        declared = drive.declared_features
+        detected_stream, detected_cache = detected_features(record, declared=declared)
+        options = record.options
+        self.stream = QCheckBox("Drive has 'Accurate Stream' feature")
+        self.stream.setChecked(
+            detected_stream
+            if options.accurate_stream is None
+            else options.accurate_stream
+        )
+        self.cache = QCheckBox("Drive caches audio data")
+        self.cache.setChecked(
+            detected_cache if options.caches_audio is None else options.caches_audio
+        )
+        self.c2 = QCheckBox("Drive is capable of retrieving C2 error information")
         c2_returned = record.detection.c2_support.outcome == Outcome.YES or (
-            drive.declared_features is not None and drive.declared_features.use_c2
+            declared is not None and declared.use_c2
         )
         self.c2.setEnabled(c2_returned)
+        self.c2.setChecked(options.use_c2 and c2_returned)
         self.c2.setToolTip(
             "One read without C2 errors delivers a block; without this, two "
             "matching reads do. Faster, but a drive that misses errors then "
@@ -67,24 +69,12 @@ class DriveFeatureDetailsDialog(QDialog):
         )
         self.assumptions = QLabel()
         self.assumptions.setWordWrap(True)
-        options = record.options
-        self.cache.setCurrentIndex(self.cache.findData(options.cache.value))
-        self.eviction.setValue(options.eviction_sectors)
-        self.ahead.setValue(options.read_ahead_sectors)
-        self.stream.setCurrentIndex(self.stream.findData(options.accurate_stream.value))
-        self.c2.setChecked(options.use_c2 and c2_returned)
 
-        form = QFormLayout()
-        form.addRow("Cache handling", self.cache)
-        form.addRow("Displacement sectors", self.eviction)
-        form.addRow("Read-ahead margin", self.ahead)
-        form.addRow("Accurate Stream", self.stream)
-        form.addRow(self.c2)
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
         explanation = QLabel(
-            "Manual choices override automatic settings. They are applied only "
+            "The boxes show what detection found. A change is applied only "
             "when you choose Apply in the detection window."
         )
         explanation.setWordWrap(True)
@@ -92,48 +82,33 @@ class DriveFeatureDetailsDialog(QDialog):
         layout.addWidget(QLabel(drive.info.name))
         layout.addWidget(self.results, 1)
         layout.addWidget(explanation)
-        layout.addLayout(form)
+        for control in (self.stream, self.cache, self.c2):
+            layout.addWidget(control)
         layout.addWidget(self.assumptions)
         layout.addWidget(self.buttons)
 
-        for control in (self.cache, self.stream):
-            control.currentIndexChanged.connect(self._controls)
-        self.c2.toggled.connect(self._controls)
-        self.eviction.valueChanged.connect(self._controls)
-        self.ahead.valueChanged.connect(self._controls)
+        for control in (self.stream, self.cache, self.c2):
+            control.toggled.connect(self._controls)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         self._controls()
 
-    @staticmethod
-    def _choice() -> QComboBox:
-        control = QComboBox()
-        for label, value in (
-            ("Automatic", "auto"),
-            ("Assume enabled", "on"),
-            ("Disabled", "off"),
-        ):
-            control.addItem(label, value)
-        return control
-
     def options(self) -> DriveOptions:
-        return DriveOptions(
-            cache=CacheChoice(self.cache.currentData()),
-            eviction_sectors=self.eviction.value(),
-            read_ahead_sectors=self.ahead.value(),
-            accurate_stream=Choice(self.stream.currentData()),
+        return chosen_options(
+            self.record,
+            accurate_stream=self.stream.isChecked(),
+            caches_audio=self.cache.isChecked(),
             use_c2=self.c2.isChecked(),
+            declared=self.drive.declared_features,
         )
 
     def _controls(self) -> None:
-        self.eviction.setEnabled(self.cache.currentData() == "displace")
-        self.ahead.setEnabled(self.eviction.isEnabled())
         strategy = select_strategy(
             replace(self.record, options=self.options()),
             declared=self.drive.declared_features,
         )
         self.assumptions.setText(
-            "\n".join(strategy.notes) or "Automatic settings use the detected results."
+            "\n".join(strategy.notes) or "Reading uses the detected results."
         )
 
     def _report(self) -> str:

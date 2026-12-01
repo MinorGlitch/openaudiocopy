@@ -118,5 +118,5 @@ def test_a_transport_with_short_commands_is_still_detected(
     assert result.c2_support.outcome == Outcome.YES
     assert result.cache.rule is not None
     assert result.cache.rule.max_read_sectors == maximum
-    # The alignment comparison needs four sectors in one command.
+    # The alignment comparison needs five sectors in one command.
     assert result.accurate_stream.outcome == Outcome.INCONCLUSIVE

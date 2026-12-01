@@ -98,7 +98,7 @@ def detect(
             )
             stream = attempt(
                 "Comparing read alignment",
-                lambda: detect_stream(samples, cache.rule),
+                lambda: detect_stream(samples, cache),
                 unknown,
             )
             session.check_media(cancel)

@@ -9,7 +9,7 @@ from openaudiocopy.core.models.drive_speed import validate_rate
 from ..cache import CacheDirection
 from ..capabilities import CacheMethod, CacheRule, HardwareIdentity
 
-DETECTOR_VERSION = 4
+DETECTOR_VERSION = 5
 
 # Speed probing issues at most this many commands (`MAX_PROBES`).
 MAX_SELECTABLE_SPEEDS = 96
@@ -30,18 +30,6 @@ class Outcome(StrEnum):
     YES = "yes"
     NO = "no"
     INCONCLUSIVE = "inconclusive"
-
-
-class Choice(StrEnum):
-    AUTO = "auto"
-    ON = "on"
-    OFF = "off"
-
-
-class CacheChoice(StrEnum):
-    AUTO = "auto"
-    UNCACHED = "uncached"
-    DISPLACE = "displace"
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,31 +184,24 @@ class DriveDetection:
 
 @dataclass(frozen=True, slots=True)
 class DriveOptions:
-    cache: CacheChoice = CacheChoice.AUTO
-    eviction_sectors: int = 500
-    read_ahead_sectors: int = 0
-    accurate_stream: Choice = Choice.AUTO
-    # The user's choice, as in EAC: detection shows only that the drive returns
-    # C2 pointers, not that they mark every error.
+    """The user's choices for a drive: EAC's three feature checkboxes.
+
+    None leaves accurate stream or caching as detection found it. Using C2
+    is always a choice: detection shows only that the drive returns C2
+    pointers, not that they mark every error.
+    """
+
+    accurate_stream: bool | None = None
+    caches_audio: bool | None = None
     use_c2: bool = False
 
     def __post_init__(self) -> None:
         if (
-            not isinstance(self.cache, CacheChoice)
-            or not isinstance(self.accurate_stream, Choice)
+            self.accurate_stream not in (None, False, True)
+            or self.caches_audio not in (None, False, True)
             or type(self.use_c2) is not bool
         ):
             raise ValueError("Invalid drive setting")
-        if any(
-            type(value) is not int
-            for value in (self.eviction_sectors, self.read_ahead_sectors)
-        ):
-            raise ValueError("Cache settings require integer sector counts")
-        if (
-            not 1 <= self.eviction_sectors <= 8192
-            or not 0 <= self.read_ahead_sectors <= 8192
-        ):
-            raise ValueError("Cache settings exceed the supported bounds")
 
 
 @dataclass(frozen=True, slots=True)

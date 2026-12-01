@@ -159,12 +159,19 @@ class DrivePage(SetupForm):
             ):
                 lines.append(f"{title}: {finding.outcome.value.capitalize()}")
                 details.append(f"{title}: {finding.reason}")
-            c2_use = "used" if item.features.options.use_c2 else "not used"
-            details.append(
-                f"Reading choices: cache {item.features.options.cache.value}, "
-                f"accurate stream {item.features.options.accurate_stream.value}, "
-                f"C2 {c2_use}"
-            )
+            options = item.features.options
+            changed = [
+                name
+                for name, value in (
+                    ("accurate stream", options.accurate_stream),
+                    ("audio caching", options.caches_audio),
+                )
+                if value is not None
+            ]
+            choices = "C2 used" if options.use_c2 else "C2 not used"
+            if changed:
+                choices += "; changed by you: " + ", ".join(changed)
+            details.append(f"Reading choices: {choices}")
             self.test_details.setText("\n".join(details))
         lines.append(
             "Offset: " + (item.offset.description if item.offset else "not configured")
