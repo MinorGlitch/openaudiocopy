@@ -461,7 +461,7 @@ def test_secure_preferences_drive_real_recovery_and_frozen_ui_results(
             "extraction/recovery_quality": "low",
             "drive/extraction/c2_errors": True,
             "drive/extraction/audio_cache": True,
-            "drive/extraction/accurate_stream": False,
+            "drive/extraction/accurate_stream": True,
         }
     )
     window.controller.load_drive(
@@ -493,7 +493,7 @@ def test_secure_preferences_drive_real_recovery_and_frozen_ui_results(
 
     assert dialog.plan.settings.read_mode == ReadMode.SECURE
     assert dialog.plan.settings.secure.quality == RecoveryQuality.LOW
-    assert dialog.plan.settings.secure.align_reads
+    assert not dialog.plan.settings.secure.align_reads
     assert (
         dialog.plan.settings.secure.bypass_cache and dialog.plan.settings.secure.use_c2
     )

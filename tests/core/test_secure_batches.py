@@ -90,15 +90,14 @@ def read_fixture(
     # one command carries beside the two repeated sectors.
     [(64, 64, 20), (16, 64, 16), (64, 16, 14), (20, 21, 19)],
 )
-@pytest.mark.parametrize("align", [False, True])
 def test_stream_batches_leave_room_for_the_preceding_overlap(
-    tmp_path: Path, requested: int, maximum: int, payload: int, align: bool
+    tmp_path: Path, requested: int, maximum: int, payload: int
 ) -> None:
     settings = ExtractionSettings(
         read_sectors=SectorCount(requested),
         use_accuraterip=False,
         read_mode=ReadMode.SECURE,
-        secure=SecureSettings(align_reads=align),
+        secure=SecureSettings(align_reads=False),
     )
     audio, result, requests = read_fixture(tmp_path, settings, maximum=maximum)
 
@@ -109,6 +108,39 @@ def test_stream_batches_leave_room_for_the_preceding_overlap(
         count = min(payload, 134 - start)
         lead = 0 if start == 10 else 2
         expected += [(start - lead, count + lead)] * 2
+
+    assert audio == PCM[10 * 2352 : 134 * 2352]
+    assert requests == expected
+    assert result.read_commands == result.recovery.read_commands == len(expected)
+    assert result.recovery.status == RecoveryStatus.CONSISTENT
+    assert all(count <= maximum for _, count in requests)
+
+
+@pytest.mark.parametrize(
+    ("requested", "maximum", "payload"),
+    # An aligned command also carries two guard sectors before its audio and
+    # up to three after it.
+    [(64, 64, 20), (16, 64, 16), (64, 16, 9), (20, 21, 14)],
+)
+def test_aligned_batches_leave_room_for_guard_sectors(
+    tmp_path: Path, requested: int, maximum: int, payload: int
+) -> None:
+    settings = ExtractionSettings(
+        read_sectors=SectorCount(requested),
+        use_accuraterip=False,
+        read_mode=ReadMode.SECURE,
+        secure=SecureSettings(align_reads=True),
+    )
+    audio, result, requests = read_fixture(tmp_path, settings, maximum=maximum)
+
+    # Track 2 holds sectors 10 to 134. Its first block takes a position from
+    # seventeen commands that read three sectors beyond it. Every block is
+    # then read twice, with two guard sectors at either end; each block
+    # after the first also repeats the two sectors delivered before it.
+    expected = [(8, payload + 5)] * 17 + [(8, payload + 4)] * 2
+    for start in range(10 + payload, 134, payload):
+        count = min(payload, 134 - start)
+        expected += [(start - 4, count + 6)] * 2
 
     assert audio == PCM[10 * 2352 : 134 * 2352]
     assert requests == expected

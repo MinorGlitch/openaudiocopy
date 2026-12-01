@@ -2,6 +2,7 @@
 
 import struct
 import wave
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -11,8 +12,10 @@ from extraction_jobs import saved_manifest, start_job
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.models.audio import GapPolicy
+from openaudiocopy.core.models.disc import DriveInfo
 from openaudiocopy.core.models.operation import ExtractionOperation
 from openaudiocopy.core.models.output import OutputMode
+from openaudiocopy.core.models.recovery import ReadMode, RecoveryQuality, SecureSettings
 from openaudiocopy.core.models.units import (
     SampleFramePosition,
     SampleRange,
@@ -21,6 +24,7 @@ from openaudiocopy.core.models.units import (
 from openaudiocopy.core.models.verification import VerificationStatus
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.core.verification.accuraterip.disc import disc_id
+from openaudiocopy.devices.virtual import FaultKind, MemoryPcm, ReadFault, VirtualDrive
 from openaudiocopy.outputs.report import result_text
 
 
@@ -123,3 +127,96 @@ def test_search_does_not_accept_outside_bound(tmp_path: Path, offset: int) -> No
     assert verification.status == VerificationStatus.MISMATCH
     assert verification.pressings is not None and verification.pressings.complete
     assert not verification.pressing_verified
+
+
+# Stereo frames from a command's address to where a drive without accurate
+# stream begins its audio, for successive commands. Sixteen in a row add up to
+# zero, so a position taken from their mean is the address itself.
+START_SHIFTS = (0, 23, -17, 5, -31, 12, 40, -8, -26, 19, -3, 33, -38, 9, -14, -4)
+
+
+@pytest.mark.parametrize("operation", list(ExtractionOperation))
+def test_context_of_aligned_reads_is_aligned_to_the_delivered_audio(
+    tmp_path: Path, operation: ExtractionOperation
+) -> None:
+    # Every command begins some frames from its address, the plain reads of
+    # the context around the track included.
+    shifts = tuple(
+        ReadFault(call, FaultKind.SHIFT, shift_frames=START_SHIFTS[call % 16])
+        for call in range(1, 2000)
+    )
+    drive = disc(faults=shifts)
+    database = tmp_path / "other-pressings.bin"
+    offsets = (-2939, -47, 113, 2939)
+    database.write_bytes(response(offsets))
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [2],
+        {},
+        tmp_path,
+        ExtractionSettings(
+            read_mode=ReadMode.SECURE,
+            secure=SecureSettings(quality=RecoveryQuality.LOW, align_reads=True),
+            use_ctdb=False,
+        ),
+        accuraterip_file=database,
+        operation=operation,
+    )
+
+    result = start_job(plan, drive, CancellationToken())
+
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    for read in result.tracks[0].passes:
+        assert read.recovery.alignment is not None
+        assert read.recovery.alignment.shifted_reads > 0
+        pressings = read.accuraterip.pressings
+        assert pressings is not None and pressings.complete
+        assert tuple(match.offset_frames for match in pressings.matches) == offsets
+
+
+class ShortCommandDrive(VirtualDrive):
+    """A drive that reads at most twelve sectors in one command."""
+
+    @property
+    def info(self) -> DriveInfo:
+        return replace(super().info, max_read_sectors=SectorCount(12))
+
+
+def test_context_beyond_silence_is_not_checked_rather_than_misplaced(
+    tmp_path: Path,
+) -> None:
+    # The second track begins with more silence than one command of twelve
+    # sectors can read together with the context before it. Nothing in the
+    # silence shows where a shifted read of that context lies.
+    silent = range(FRAMES, FRAMES + 3000)
+    source = bytearray(pcm(0, TOTAL))
+    source[silent.start * 4 : silent.stop * 4] = bytes(len(silent) * 4)
+    shifts = tuple(
+        ReadFault(call, FaultKind.SHIFT, shift_frames=START_SHIFTS[call % 16])
+        for call in range(1, 2000)
+    )
+    drive = ShortCommandDrive(disc().layout, MemoryPcm(bytes(source)), faults=shifts)
+    database = tmp_path / "other-pressings.bin"
+    database.write_bytes(response((47,)))
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [2],
+        {},
+        tmp_path,
+        ExtractionSettings(
+            read_mode=ReadMode.SECURE,
+            secure=SecureSettings(quality=RecoveryQuality.LOW, align_reads=True),
+            use_ctdb=False,
+        ),
+        accuraterip_file=database,
+    )
+
+    result = start_job(plan, drive, CancellationToken())
+
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    pressings = result.tracks[0].accuraterip.pressings
+    assert pressings is not None and not pressings.complete
+    # Only the later offsets, which need no audio before the track, are checked.
+    assert pressings.checked_offsets == pressings.radius

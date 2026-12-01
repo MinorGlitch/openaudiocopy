@@ -1,6 +1,7 @@
 """Run one read pass through the shared correction and checksum pipeline."""
 
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import replace
 
@@ -14,7 +15,11 @@ from openaudiocopy.core.devices import (
 )
 from openaudiocopy.core.extraction.edges import BoundaryReader
 from openaudiocopy.core.extraction.samples import PcmBlock
-from openaudiocopy.core.extraction.secure.reader import SecureReader
+from openaudiocopy.core.extraction.secure.reader import (
+    DeliveredTail,
+    SecureReader,
+    TakenPosition,
+)
 from openaudiocopy.core.extraction.sequential import ShortReadError, validate_read
 from openaudiocopy.core.extraction.stream import PcmSink, read_track_audio
 from openaudiocopy.core.models.disc import DiscLayout
@@ -45,6 +50,11 @@ from .checksums import checksum_results
 from .control import TrackReadAborted, TrackSkipped
 from .model import PassResult, PassStatus
 from .scheduling import ReadingSchedule
+
+# Passes whose last delivered audio a later pass can go on from. In Test &
+# Copy the pass before a track's copy is its test, which ended elsewhere; the
+# one before that ended where the track begins.
+REMEMBERED_PASSES = 2
 
 
 class DiscardAudio:
@@ -86,6 +96,13 @@ class AcquisitionSession:
         self.force_bypass = False
         self.reads = 0
         self.nonfresh_reads = 0
+        # What the secure readers of the latest passes delivered last. On a
+        # drive without accurate stream the next pass is aligned to it.
+        self.delivered_tails: deque[DeliveredTail] = deque(maxlen=REMEMBERED_PASSES)
+        # Positions the secure readers took from trial reads, by the first
+        # sector the trials read. A later pass over the same audio uses them
+        # again, so that Test and Copy deliver the same samples.
+        self.taken_positions: dict[SectorAddress, TakenPosition] = {}
 
     @property
     def layout(self) -> DiscLayout:
@@ -247,6 +264,8 @@ def read_pass(
                 planned=plan.read_range(track).shifted(
                     plan.settings.read_offset_frames
                 ),
+                earlier=tuple(session.delivered_tails),
+                earlier_positions=tuple(session.taken_positions.values()),
             )
         progress(SampleFrameCount(0))
 
@@ -275,6 +294,8 @@ def read_pass(
             else None,
             pressings=pressings,
             context_session=context_reader,
+            # Burst reads are not aligned, so neither is their context.
+            align_context=secure and plan.settings.secure.align_reads,
         )
         cancel.check()
         if audio.output.frames != track.frames:
@@ -333,6 +354,11 @@ def read_pass(
         raise
     finally:
         schedule.finish_pass()
+        if isinstance(reader, SecureReader):
+            if reader.delivered_tail is not None:
+                session.delivered_tails.append(reader.delivered_tail)
+            for position in reader.taken_positions:
+                session.taken_positions[position.first] = position
         result = replace(
             result,
             recovery=reader.report if isinstance(reader, SecureReader) else NO_RECOVERY,

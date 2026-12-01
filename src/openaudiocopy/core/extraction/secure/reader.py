@@ -10,6 +10,10 @@ The ordinary reads are made in sweeps: a stretch of blocks is read once from
 end to end, then again. On a drive that caches audio the stretch is long
 enough to push its own beginning out of the cache, so the second reading is a
 new one without any reads spent on clearing.
+
+On a drive without accurate stream every command also reads guard sectors,
+and its audio is aligned to audio whose position is known: the audio before
+the block, or a position taken from trial reads where there is none.
 """
 
 from collections import deque
@@ -37,14 +41,18 @@ from openaudiocopy.core.models.measurements import ReadEffort
 from openaudiocopy.core.models.recovery import (
     RECOVERY_ROUND,
     DisplacedReads,
+    PositionSource,
+    ReadAlignment,
     ReadObservation,
     RecoveryPhase,
     RecoveryProgress,
     RecoveryReport,
     RecoveryStatus,
     SecureSettings,
+    StartSynchronisation,
 )
 from openaudiocopy.core.models.units import (
+    FRAME_BYTES,
     FRAMES_PER_SECTOR,
     SECTOR_BYTES,
     SampleFramePosition,
@@ -54,6 +62,17 @@ from openaudiocopy.core.models.units import (
     sector_position,
 )
 
+from .alignment import (
+    GUARD_SECTORS,
+    POSITION_GUARD_SECTORS,
+    POSITION_TRIALS,
+    Alignment,
+    audio_from,
+    holds_position,
+    locate,
+    position_probe,
+    start_position,
+)
 from .displacement import displacement_frames
 from .vote import select_audio
 
@@ -72,6 +91,66 @@ UNREADABLE_READS = 3
 # before the sweep goes on, so that the drive can be slowed down for the
 # rest of it. A single failure is often a stray one.
 SWEEP_FAILURES = 2
+# Sectors an aligned command may read beside its block and the repeated ones.
+ALIGNED_GUARD_ROOM = GUARD_SECTORS + POSITION_GUARD_SECTORS
+# A command whose audio does not hold dependable known audio exactly is
+# issued this often before its nearest match is accepted.
+ALIGNMENT_ATTEMPTS = 3
+# Delivered audio kept for the reader of a later pass. A pass can begin one
+# sector before the pass before it ended: a sample offset divides that sector
+# between two tracks.
+HANDED_SECTORS = OVERLAP_SECTORS + 1
+
+
+@dataclass(frozen=True, slots=True)
+class DeliveredTail:
+    """The audio a reader delivered last, for the reader of a later pass."""
+
+    # The sector after it.
+    end: SectorAddress
+    pcm: bytes
+    # Its last sectors are confirmed, so the audio after them can be compared
+    # with them.
+    confirmed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class TakenPosition:
+    """A position a reader took from trial reads, for the readers of later passes.
+
+    A later pass that needs a position for the same sectors aligns its
+    commands to this audio instead of taking its own. Both passes then
+    deliver the same samples, where two means of trial reads could lie a few
+    frames apart.
+    """
+
+    # The sectors the trial reads read.
+    first: SectorAddress
+    count: SectorCount
+    # The audio at the position from `first` on, and the byte of it from which
+    # it is looked for in a command.
+    pcm: bytes
+    search_from: int
+    synchronisation: StartSynchronisation
+
+
+@dataclass(frozen=True, slots=True)
+class _Reference:
+    """Audio at a known position, by which a command's audio is aligned."""
+
+    # The sector at which `pcm` begins.
+    sector: SectorAddress
+    pcm: bytes
+    # The byte of `pcm` from which it is looked for. What lies before it only
+    # restores the beginning of a command that began late.
+    search_from: int = 0
+    # Confirmed audio, or a position taken from trial reads. A command that
+    # does not hold it exactly is worth repeating.
+    dependable: bool = True
+
+    @property
+    def end(self) -> int:
+        return self.sector + len(self.pcm) // SECTOR_BYTES
 
 
 @dataclass(slots=True)
@@ -86,6 +165,14 @@ class _Statistics:
     reread: list[SampleRange] = field(default_factory=list)
     suspicious: list[SampleRange] = field(default_factory=list)
     displaced: list[DisplacedReads] = field(default_factory=list)
+    # What aligning the commands found; see ReadAlignment.
+    shifted_reads: int = 0
+    minimum_shift_frames: int = 0
+    maximum_shift_frames: int = 0
+    unmatched_reads: int = 0
+    incomplete_reads: int = 0
+    synchronisations: list[StartSynchronisation] = field(default_factory=list)
+    out_of_step: list[SampleRange] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -97,12 +184,19 @@ class _SweptBlock:
     # Sectors of the block before it that its command repeats.
     lead: SectorCount
     reads: list[ReadBlock | None] = field(default_factory=list)
+    # Commands its ordinary reads took: more than one for a read that took a
+    # position or was repeated to align it.
+    commands: int = 0
     read_errors: int = 0
     # Ordinary commands of the block that the drive itself failed.
     failed_commands: int = 0
     # The ordinal of its first ordinary command.
     first_command: int = 0
     reread: _Reread | None = None
+    # The position trial reads gave its audio when no usable audio preceded it.
+    position: _Reference | None = None
+    # Its audio shows no position, so its commands are not aligned.
+    unplaced: bool = False
 
 
 @dataclass(slots=True)
@@ -191,12 +285,19 @@ class SecureReader:
         observe: Callable[[ReadObservation], bool] | None = None,
         block_sectors: SectorCount | None = None,
         planned: SampleRange | None = None,
+        earlier: tuple[DeliveredTail, ...] = (),
+        earlier_positions: tuple[TakenPosition, ...] = (),
     ) -> None:
         """Prepare to read within `available`.
 
         `planned` is the audio the caller is going to ask for. A sweep reads
         ahead no farther than that; without it, no farther than one call.
-        `observe` returns whether it changed the drive's speed.
+        `observe` returns whether it changed the drive's speed. `earlier` is
+        what readers of earlier passes delivered last, oldest first. Aligned
+        reading goes on from it where it ends at the sector a read begins.
+        `earlier_positions` are positions readers of earlier passes took.
+        Aligned reading uses one again where it needs a position for the same
+        sectors.
         """
         if not drive.supports_fresh_reads:
             raise DeviceError(
@@ -223,6 +324,15 @@ class SecureReader:
             )
         if block_sectors is not None and block_sectors < 1:
             raise ValueError("Secure block size must be positive")
+        if settings.align_reads and settings.use_c2:
+            raise ValueError("Aligned reads cannot be combined with C2 information")
+        if settings.align_reads and (
+            drive.max_read_sectors <= OVERLAP_SECTORS + ALIGNED_GUARD_ROOM
+        ):
+            raise DeviceError(
+                DeviceErrorCode.UNSUPPORTED,
+                "Aligned reading needs longer commands than this drive accepts",
+            )
 
         self._session = session
         self._drive = drive
@@ -233,8 +343,15 @@ class SecureReader:
         self._effort = effort
         self._observe = observe
 
+        # The ordinary reads are aligned on a drive without accurate stream.
+        self._align_sweeps = settings.align_reads
+        # Exact Audio Copy aligns its rereads on every drive. Setting this
+        # alone would do the same here.
+        self._align_rereads = settings.align_reads
+        self._guard_room = ALIGNED_GUARD_ROOM if self._align_rereads else 0
+
         wanted = BLOCK_SECTORS if block_sectors is None else block_sectors
-        room = drive.max_read_sectors - OVERLAP_SECTORS
+        room = drive.max_read_sectors - OVERLAP_SECTORS - self._guard_room
         self._block_limit = SectorCount(max(1, min(BLOCK_SECTORS, wanted, room)))
         self._bypass_cache = settings.bypass_cache and drive.supports_cache_bypass
         self._attempt_limit = (
@@ -259,6 +376,15 @@ class SecureReader:
         self._tail = b""
         self._tail_end: SectorAddress | None = None
         self._tail_source: SampleRange | None = None
+        # The audio delivered last whatever its state, at most HANDED_SECTORS
+        # of it. Commands are aligned to its end even when it is suspicious.
+        self._position_tail = b""
+        self._earlier = earlier
+        self._earlier_positions = {
+            position.first: position for position in earlier_positions
+        }
+        # Positions this reader took from its own trial reads.
+        self._taken_positions: list[TakenPosition] = []
         # Delivered audio ending there, kept while it lies where it was addressed.
         self._recent = b""
         # Commands issued before the latest speed change.
@@ -271,6 +397,23 @@ class SecureReader:
     @property
     def delivery_limit(self) -> SectorCount:
         return self._block_limit
+
+    @property
+    def delivered_tail(self) -> DeliveredTail | None:
+        """The audio delivered last, for the reader of a later pass."""
+        if self._tail_end is None or not self._position_tail:
+            return None
+
+        return DeliveredTail(
+            end=self._tail_end,
+            pcm=self._position_tail,
+            confirmed=len(self._tail) == OVERLAP_SECTORS * SECTOR_BYTES,
+        )
+
+    @property
+    def taken_positions(self) -> tuple[TakenPosition, ...]:
+        """The positions this reader took from trial reads, for later passes."""
+        return tuple(self._taken_positions)
 
     @property
     def report(self) -> RecoveryReport:
@@ -296,6 +439,22 @@ class SecureReader:
             reread_ranges=_merged(statistics.reread),
             suspicious_ranges=_merged(statistics.suspicious),
             displaced_reads=tuple(statistics.displaced),
+            alignment=self._alignment_report(),
+        )
+
+    def _alignment_report(self) -> ReadAlignment | None:
+        if not self._align_rereads:
+            return None
+
+        statistics = self._statistics
+        return ReadAlignment(
+            shifted_reads=statistics.shifted_reads,
+            minimum_shift_frames=statistics.minimum_shift_frames,
+            maximum_shift_frames=statistics.maximum_shift_frames,
+            unmatched_reads=statistics.unmatched_reads,
+            incomplete_reads=statistics.incomplete_reads,
+            synchronisations=tuple(statistics.synchronisations),
+            out_of_step_ranges=_merged(statistics.out_of_step),
         )
 
     def read(
@@ -321,8 +480,11 @@ class SecureReader:
         if self._tail_end != start:
             self._tail = b""
             self._tail_source = None
+            self._position_tail = b""
             self._recent = b""
             self._swept.clear()
+            if self._align_sweeps:
+                self._continue_earlier_pass(start)
 
         parts = []
         position = start
@@ -333,6 +495,30 @@ class SecureReader:
             position = SectorAddress(position + size)
 
         return ReadBlock(self._layout.media_id, start, b"".join(parts))
+
+    def _continue_earlier_pass(self, start: SectorAddress) -> None:
+        """Go on from the audio an earlier pass delivered up to a sector.
+
+        Its commands then are aligned to that audio, so both passes place
+        their audio alike without a position taken from trial reads.
+        """
+        for tail in reversed(self._earlier):
+            beyond = (tail.end - start) * SECTOR_BYTES
+            if not 0 <= beyond < len(tail.pcm):
+                continue
+
+            before = tail.pcm[: len(tail.pcm) - beyond]
+            before = before[-OVERLAP_SECTORS * SECTOR_BYTES :]
+            if not holds_position(before):
+                continue
+
+            self._position_tail = before
+            if tail.confirmed and not beyond:
+                self._tail = before
+            self._statistics.synchronisations.append(
+                StartSynchronisation(sector=start, source=PositionSource.EARLIER_AUDIO)
+            )
+            return
 
     def _read_block(
         self,
@@ -348,7 +534,6 @@ class SecureReader:
             # The block before ended without confirmed audio to compare with.
             reads = [_without_lead(read, swept.lead - lead) for read in reads]
 
-        total = SectorCount(count + lead)
         preceding = self._tail[len(self._tail) - lead * SECTOR_BYTES :]
         source = SampleRange(
             sector_position(start), sector_position(SectorAddress(start + count))
@@ -374,7 +559,7 @@ class SecureReader:
             in_step = True
             confirmed_tail = True
             sectors: _SectorAudio | None = None
-            if pcm is None and _failed_outright(swept):
+            if pcm is None and self._splits_at_once(swept):
                 # The same command would fail again. Its sectors are read
                 # one at a time straight away.
                 self._statistics.reread.append(source)
@@ -390,7 +575,8 @@ class SecureReader:
                 confirmed_tail = reread.confirmed_tail
 
                 state = swept.reread
-                if state is not None and state.unreadable and count > 1:
+                unreadable = state is not None and state.unreadable and count > 1
+                if unreadable and not self._align_sweeps:
                     # What the block was reported for is found out sector by
                     # sector instead.
                     del self._statistics.suspicious[marked:]
@@ -406,9 +592,10 @@ class SecureReader:
             if self._effort is not None:
                 # The ordinary reads were made during the sweep, and rereads
                 # may have been made while an earlier block was reread.
-                commands = len(reads) + split_commands
+                commands = swept.commands + split_commands
                 if swept.reread is not None:
                     commands += swept.reread.commands
+                total = self._command_sectors(swept, lead)
                 self._effort(
                     ReadEffort(
                         source=source,
@@ -420,6 +607,9 @@ class SecureReader:
         delivered = pcm[lead * SECTOR_BYTES :]
         self._tail_end = SectorAddress(start + count)
         self._tail_source = source
+        self._position_tail = (self._position_tail + delivered)[
+            -HANDED_SECTORS * SECTOR_BYTES :
+        ]
         if in_step and confirmed_tail:
             self._tail = (self._tail + delivered)[-OVERLAP_SECTORS * SECTOR_BYTES :]
         else:
@@ -430,6 +620,23 @@ class SecureReader:
         else:
             self._recent = b""
         return delivered
+
+    def _command_sectors(self, block: _SweptBlock, lead: SectorCount) -> SectorCount:
+        """Return the sectors one command of a block asks for."""
+        if not self._align_sweeps:
+            return SectorCount(block.count + lead)
+
+        first = SectorAddress(block.start - block.lead)
+        total = SectorCount(block.count + block.lead)
+        return self._window(first, total, GUARD_SECTORS)[1]
+
+    def _splits_at_once(self, block: _SweptBlock) -> bool:
+        """Tell whether a block is read by sector without being reread first.
+
+        Aligned reading never splits a block: a sector on its own has no
+        audio before it to be aligned to.
+        """
+        return not self._align_sweeps and _failed_outright(block)
 
     def _read_by_sector(
         self, start: SectorAddress, count: SectorCount, cancel: CancellationToken
@@ -463,6 +670,7 @@ class SecureReader:
                     sector.first_command = self._statistics.read_commands + 1
                 errors_before = self._statistics.read_errors
                 sector.reads.append(self._acquire(sector.start, sector.count, cancel))
+                sector.commands += 1
                 failed = self._statistics.read_errors - errors_before
                 sector.read_errors += failed
 
@@ -584,10 +792,11 @@ class SecureReader:
         blocks = []
         position = start
         size = count
-        tail_sectors = len(self._tail) // SECTOR_BYTES
+        tail = self._position_tail if self._align_sweeps else self._tail
+        tail_sectors = min(OVERLAP_SECTORS, len(tail) // SECTOR_BYTES)
 
         while position < end:
-            room = self._drive.max_read_sectors - size
+            room = self._drive.max_read_sectors - size - self._guard_room
             lead = SectorCount(max(0, min(tail_sectors, room)))
             blocks.append(_SweptBlock(start=position, count=size, lead=lead))
 
@@ -604,16 +813,16 @@ class SecureReader:
         failures = _SweepFailures(first_command=commands_before + 1)
 
         for _ in range(self._settings.clean_reads):
+            preceding: _SweptBlock | None = None
             for block in blocks:
                 if not block.reads:
                     block.first_command = self._statistics.read_commands + 1
+                issued_before = self._statistics.read_commands
                 errors_before = self._statistics.read_errors
                 clearing_before = self._statistics.clearing_failures
-                read = self._acquire(
-                    SectorAddress(block.start - block.lead),
-                    SectorCount(block.count + block.lead),
-                    cancel,
-                )
+                read = self._ordinary_read(block, preceding, cancel)
+                preceding = block
+                block.commands += self._statistics.read_commands - issued_before
                 errors = self._statistics.read_errors - errors_before
                 failed = errors - (self._statistics.clearing_failures - clearing_before)
                 block.read_errors += errors
@@ -639,6 +848,235 @@ class SecureReader:
             # What the reads after the last report found.
             self._report_sweep(source, failures, planned, planned, settled=True)
         return blocks
+
+    def _ordinary_read(
+        self,
+        block: _SweptBlock,
+        preceding: _SweptBlock | None,
+        cancel: CancellationToken,
+    ) -> ReadBlock | None:
+        """Make one ordinary read of a block during a sweep.
+
+        `preceding` is the block the sweep read just before it, if any.
+        """
+        first = SectorAddress(block.start - block.lead)
+        total = SectorCount(block.count + block.lead)
+        if not self._align_sweeps or block.unplaced:
+            return self._acquire(first, total, cancel)
+
+        # A position an earlier pass took serves every pass of the block.
+        reference = block.position
+        if reference is None:
+            reference = self._chained_reference(block, preceding)
+        if reference is None:
+            first_read = self._take_position(block, cancel)
+            reference = block.position
+            if reference is None:
+                # The block needs no position, or the read failed. Either
+                # way it was this pass's read of the block.
+                return first_read
+
+        return self._acquire_aligned(first, total, reference, cancel)
+
+    def _chained_reference(
+        self, block: _SweptBlock, preceding: _SweptBlock | None
+    ) -> _Reference | None:
+        """Return the audio before a block that a sweep's command is aligned by.
+
+        For the first block that is the audio delivered last. For every other
+        block it is the end of the same pass's read of the block before, so
+        each pass places its audio on its own, as the two readings of Exact
+        Audio Copy do. None when that audio is missing or shows no position.
+        """
+        size = block.lead * SECTOR_BYTES
+        if not size:
+            return None
+
+        if preceding is None:
+            tail = self._position_tail[-size:]
+            dependable = len(self._tail) >= size
+        else:
+            read = None
+            if len(preceding.reads) > len(block.reads):
+                read = preceding.reads[len(block.reads)]
+            if read is None:
+                read = next(
+                    (item for item in preceding.reads if item is not None), None
+                )
+            if read is None:
+                return None
+            tail = read.pcm[-size:]
+            dependable = True
+
+        if len(tail) != size or not holds_position(tail):
+            return None
+        return _Reference(
+            sector=SectorAddress(block.start - block.lead),
+            pcm=tail,
+            dependable=dependable,
+        )
+
+    def _take_position(
+        self, block: _SweptBlock, cancel: CancellationToken
+    ) -> ReadBlock | None:
+        """Settle where a block's audio lies when no usable audio precedes it.
+
+        One read of the block is compared with trial reads of the same
+        sectors, and the mean of where they began is taken as the position.
+
+        A position an earlier pass took for the same sectors is used again
+        without any read.
+
+        Returns that first read when the block gets no position: its audio
+        changes nowhere that a shifted read would show, so it is compared as
+        it was read, or the read failed.
+        """
+        first = SectorAddress(block.start - block.lead)
+        total = SectorCount(block.count + block.lead)
+        window_first, window_total = self._window(first, total, POSITION_GUARD_SECTORS)
+
+        earlier = self._earlier_positions.get(window_first)
+        if earlier is not None and earlier.count == window_total:
+            block.position = _Reference(
+                sector=window_first,
+                pcm=earlier.pcm,
+                search_from=earlier.search_from,
+            )
+            self._statistics.synchronisations.append(
+                replace(earlier.synchronisation, source=PositionSource.EARLIER_POSITION)
+            )
+            return None
+
+        first_read = self._acquire(window_first, window_total, cancel)
+        if first_read is None:
+            return None
+
+        probe = position_probe(first_read.pcm)
+        if probe is None:
+            block.unplaced = True
+            lead_bytes = (first - window_first) * SECTOR_BYTES
+            return replace(
+                first_read,
+                start=first,
+                pcm=first_read.pcm[lead_bytes : lead_bytes + total * SECTOR_BYTES],
+            )
+
+        trials = []
+        for _ in range(POSITION_TRIALS):
+            trial = self._acquire(window_first, window_total, cancel)
+            trials.append(None if trial is None else trial.pcm)
+
+        position = start_position(first_read.pcm, trials, probe)
+        block.position = _Reference(
+            sector=window_first,
+            pcm=position.pcm[: probe.stop],
+            search_from=probe.start,
+        )
+        synchronisation = StartSynchronisation(
+            sector=window_first + probe.start // SECTOR_BYTES,
+            trial_offsets=position.trial_offsets,
+            offset_frames=position.offset_frames,
+        )
+        self._statistics.synchronisations.append(synchronisation)
+        self._taken_positions.append(
+            TakenPosition(
+                first=window_first,
+                count=window_total,
+                pcm=block.position.pcm,
+                search_from=probe.start,
+                synchronisation=synchronisation,
+            )
+        )
+        return None
+
+    def _window(
+        self, first: SectorAddress, total: SectorCount, after: int
+    ) -> tuple[SectorAddress, SectorCount]:
+        """Return the sectors an aligned command reads around its audio.
+
+        `after` is how many sectors it reads beyond that audio where the
+        readable audio allows.
+        """
+        lower = self._available.start // FRAMES_PER_SECTOR
+        upper = self._available.end // FRAMES_PER_SECTOR
+        begin = max(lower, first - GUARD_SECTORS)
+        end = min(upper, first + total + after)
+        return SectorAddress(begin), SectorCount(end - begin)
+
+    def _acquire_aligned(
+        self,
+        first: SectorAddress,
+        total: SectorCount,
+        reference: _Reference,
+        cancel: CancellationToken,
+    ) -> ReadBlock | None:
+        """Issue a command with guard sectors and return the audio at its address.
+
+        A command that does not hold dependable known audio exactly is
+        repeated; after ALIGNMENT_ATTEMPTS its audio is placed at the nearest
+        match. A command that failed, or that began too far off to hold all
+        its audio, is no read.
+        """
+        # The known audio must be there even when the command begins early.
+        after = max(GUARD_SECTORS, reference.end + 1 - (first + total))
+        window_first, window_total = self._window(first, total, after)
+        attempts = ALIGNMENT_ATTEMPTS if reference.dependable else 1
+
+        placed = None
+        for _ in range(attempts):
+            read = self._acquire(window_first, window_total, cancel)
+            if read is None:
+                return None
+
+            found = self._locate(read, reference)
+            placed = self._placed(read, first, total, reference, found)
+            if placed is not None and found.exact:
+                break
+
+        return placed
+
+    def _placed(
+        self,
+        read: ReadBlock,
+        first: SectorAddress,
+        total: SectorCount,
+        reference: _Reference,
+        found: Alignment,
+    ) -> ReadBlock | None:
+        """Cut the audio at a command's address out of what the command read."""
+        begin = (first - read.start) * SECTOR_BYTES
+        begin -= found.shift_frames * FRAME_BYTES
+        # A command that began late lacks its first frames. They are known.
+        known = reference.pcm[(first - reference.sector) * SECTOR_BYTES :]
+
+        pcm = audio_from(read.pcm, begin, total * SECTOR_BYTES, known)
+        if pcm is None:
+            self._statistics.incomplete_reads += 1
+            return None
+        return replace(read, start=first, pcm=pcm)
+
+    def _locate(self, read: ReadBlock, reference: _Reference) -> Alignment:
+        """Find a reference in a command's audio and count what was found."""
+        expected = (
+            reference.sector - read.start
+        ) * SECTOR_BYTES + reference.search_from
+        found = locate(read.pcm, reference.pcm[reference.search_from :], expected)
+
+        statistics = self._statistics
+        if not found.exact:
+            statistics.unmatched_reads += 1
+        elif found.shift_frames:
+            shifts = [found.shift_frames]
+            if statistics.shifted_reads:
+                shifts += [
+                    statistics.minimum_shift_frames,
+                    statistics.maximum_shift_frames,
+                ]
+            statistics.minimum_shift_frames = min(shifts)
+            statistics.maximum_shift_frames = max(shifts)
+            statistics.shifted_reads += 1
+
+        return found
 
     def _report_sweep(
         self,
@@ -811,7 +1249,7 @@ class SecureReader:
                 # its turn comes, not reread.
                 if self._agreed(block.reads, b"") is not None:
                     continue
-                if _failed_outright(block):
+                if self._splits_at_once(block):
                     continue
                 self._reread_state(block)
             state = block.reread
@@ -839,6 +1277,8 @@ class SecureReader:
             member.reread.unreadable = False
             member.reread.round_first_command = 0
 
+        references = self._round_references(members, current)
+
         for _ in range(RECOVERY_ROUND):
             for member in members:
                 if failed_in_a_row[id(member)] >= UNREADABLE_READS:
@@ -849,11 +1289,7 @@ class SecureReader:
                 if not state.round_first_command:
                     state.round_first_command = self._statistics.read_commands + 1
                 errors_before = self._statistics.read_errors
-                block = self._acquire(
-                    SectorAddress(member.start - member.lead),
-                    SectorCount(member.count + member.lead),
-                    cancel,
-                )
+                block = self._reread_read(member, references.get(id(member)), cancel)
                 state.commands += 1
                 failed = self._statistics.read_errors - errors_before
                 state.read_errors += failed
@@ -875,6 +1311,54 @@ class SecureReader:
                     )
 
         return reads
+
+    def _reread_read(
+        self,
+        member: _SweptBlock,
+        reference: _Reference | None,
+        cancel: CancellationToken,
+    ) -> ReadBlock | None:
+        first = SectorAddress(member.start - member.lead)
+        total = SectorCount(member.count + member.lead)
+        if reference is None:
+            return self._acquire(first, total, cancel)
+        return self._acquire_aligned(first, total, reference, cancel)
+
+    def _round_references(
+        self, members: list[_SweptBlock], current: _SweptBlock
+    ) -> dict[int, _Reference]:
+        """Give each member of a round the audio its rereads are aligned by.
+
+        That is the end of the audio known before it: what was delivered, or
+        what a block ahead holds so far. Where that shows no position, it is
+        the position the block took during the sweep. A member without either
+        is reread as the drive addresses it.
+        """
+        references: dict[int, _Reference] = {}
+        if not self._align_rereads:
+            return references
+
+        known = self._position_tail
+        for block in (current, *self._swept):
+            if any(block is member for member in members):
+                size = block.lead * SECTOR_BYTES
+                tail = known[len(known) - size :]
+                if size and len(tail) == size and holds_position(tail):
+                    references[id(block)] = _Reference(
+                        sector=SectorAddress(block.start - block.lead),
+                        pcm=tail,
+                        dependable=False,
+                    )
+                elif block.position is not None:
+                    references[id(block)] = replace(block.position, dependable=False)
+
+            body = _body(block)
+            if body is None:
+                known = b""
+            else:
+                known = (known + body)[-OVERLAP_SECTORS * SECTOR_BYTES :]
+
+        return references
 
     def _vote_round(
         self,
@@ -977,6 +1461,8 @@ class SecureReader:
             # the drive read from the wrong position.
             if self._tail_source is not None:
                 self._statistics.suspicious.append(self._tail_source)
+                self._statistics.out_of_step.append(self._tail_source)
+            self._statistics.out_of_step.append(source)
         else:
             # The repeated sectors were delivered with the preceding block.
             suspicious[:lead_frames] = False

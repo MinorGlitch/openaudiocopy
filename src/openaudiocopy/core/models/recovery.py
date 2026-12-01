@@ -29,8 +29,9 @@ class RecoveryQuality(StrEnum):
 @dataclass(frozen=True, slots=True)
 class SecureSettings:
     quality: RecoveryQuality = RecoveryQuality.MEDIUM
-    # The drive lacks accurate stream. Recorded for the log; reads from such a
-    # drive are checked against the preceding audio like any other.
+    # The drive lacks accurate stream: its commands begin some frames from
+    # their address. Each command then reads guard sectors as well and its
+    # audio is aligned to audio already known. Not available together with C2.
     align_reads: bool = False
     bypass_cache: bool = True
     use_c2: bool = False
@@ -68,6 +69,53 @@ class DisplacedReads:
     displacements: tuple[int, ...]
 
 
+class PositionSource(StrEnum):
+    """What gave reading its sample position where no usable audio preceded it."""
+
+    # Trial reads made in this pass.
+    TRIAL_READS = "trial_reads"
+    # The audio a pass before delivered up to the sector. No trial reads.
+    EARLIER_AUDIO = "earlier_audio"
+    # The position a pass before took from trial reads of the same sectors.
+    # No trial reads in this pass; the trial distances are that pass's.
+    EARLIER_POSITION = "earlier_position"
+
+
+@dataclass(frozen=True, slots=True)
+class StartSynchronisation:
+    """How reading took its sample position where no usable audio preceded it."""
+
+    # The first sector of the audio that the commands after it were aligned to.
+    sector: int
+    # Stereo frames from where the first read of that audio began to where
+    # each trial read began. None for a trial that failed or was not found.
+    trial_offsets: tuple[int | None, ...] = ()
+    # Their rounded mean, taken as the position.
+    offset_frames: int = 0
+    source: PositionSource = PositionSource.TRIAL_READS
+
+
+@dataclass(frozen=True, slots=True)
+class ReadAlignment:
+    """What aligning a pass's commands found on a drive without accurate stream."""
+
+    # Commands whose audio began away from their address, and the range of
+    # those distances in stereo frames. Negative is earlier on the disc.
+    shifted_reads: int = 0
+    minimum_shift_frames: int = 0
+    maximum_shift_frames: int = 0
+    # Commands in which the known audio was found nowhere. Their audio was
+    # placed at its nearest match.
+    unmatched_reads: int = 0
+    # Commands that began too early or late to hold all their audio at an
+    # edge of the readable audio. They count as no read.
+    incomplete_reads: int = 0
+    synchronisations: tuple[StartSynchronisation, ...] = ()
+    # Suspicious audio that was reported because it stayed out of step with
+    # the audio before it.
+    out_of_step_ranges: tuple[SampleRange, ...] = ()
+
+
 @dataclass(frozen=True, slots=True)
 class RecoveryReport:
     """Ranges are source disc frames before fixed sample correction.
@@ -87,6 +135,8 @@ class RecoveryReport:
     # audio before them.
     suspicious_ranges: tuple[SampleRange, ...] = ()
     displaced_reads: tuple[DisplacedReads, ...] = ()
+    # None when the pass's commands were not aligned.
+    alignment: ReadAlignment | None = None
 
 
 class RecoveryPhase(StrEnum):

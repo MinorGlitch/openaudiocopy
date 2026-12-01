@@ -38,7 +38,7 @@ def test_secure_aligned_edges_match_independent_pcm(
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
     drive = drive.with_declared_features(
-        SecureSettings(align_reads=True, bypass_cache=True, use_c2=True)
+        SecureSettings(align_reads=False, bypass_cache=True, use_c2=True)
     )
     settings = ExtractionSettings(
         read_sectors=SectorCount(block_sectors),
@@ -46,7 +46,7 @@ def test_secure_aligned_edges_match_independent_pcm(
         overread=True,
         use_accuraterip=False,
         read_mode=ReadMode.SECURE,
-        secure=SecureSettings(align_reads=True, bypass_cache=True, use_c2=True),
+        secure=SecureSettings(align_reads=False, bypass_cache=True, use_c2=True),
     )
     plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path, settings)
     result = ExtractionJob(plan, drive, token).run()

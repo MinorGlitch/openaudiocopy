@@ -20,7 +20,7 @@ from openaudiocopy.core.planning.plan import ExtractionPlan, PlannedTrack
 from openaudiocopy.core.verification.accuraterip.pressings import PressingChecksums
 
 from .samples import PcmBlock, read_samples
-from .verification_context import read_verification_context
+from .verification_context import AlignedContext, read_verification_context
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,7 +50,13 @@ def read_track_audio(
     read_limit: SectorCount | None = None,
     pressings: PressingChecksums | None = None,
     context_session: ReadSession | None = None,
+    align_context: bool = False,
 ) -> ExtractedAudio:
+    """Read a track's required audio and route it to output and checksums.
+
+    With `align_context`, the reads were aligned on a drive without accurate
+    stream, and the pressing-offset context is aligned to the delivered audio.
+    """
     checksums = PcmChecksums()
     missing_ranges: list[SampleRange] = []
     received = 0
@@ -80,7 +86,20 @@ def read_track_audio(
             cancel,
         )
 
-    if pressings is not None:
+    aligned: AlignedContext | None = None
+    if pressings is not None and align_context:
+        aligned = AlignedContext(
+            context_session,
+            pressings,
+            required,
+            readable,
+            plan.layout.media_id,
+            plan.drive.max_read_sectors,
+            plan.settings.read_offset_frames,
+            cancel,
+        )
+        aligned.read_before()
+    elif pressings is not None:
         context(pressings.extent.start, required.start)
 
     started = time.monotonic()
@@ -97,7 +116,9 @@ def read_track_audio(
             # The output's own missing-sample policy is enforced below.
             missing=MissingSamples.PAD_SILENCE,
         ):
-            if pressings is not None:
+            if aligned is not None:
+                aligned.update(block)
+            elif pressings is not None:
                 pressings.update(block.start, block.pcm, observed=block.observed)
             if source_observer is not None:
                 source_observer(block)
@@ -154,7 +175,9 @@ def read_track_audio(
             timing(plan.read_range(track), time.monotonic() - started)
         raise
 
-    if pressings is not None:
+    if aligned is not None:
+        aligned.read_after()
+    elif pressings is not None:
         context(required.end, pressings.extent.end)
 
     return ExtractedAudio(

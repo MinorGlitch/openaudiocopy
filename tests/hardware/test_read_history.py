@@ -299,3 +299,35 @@ def test_a_sweep_read_twice_is_cleared_only_when_the_session_starts() -> None:
     )
     # One clearing window of three sectors, then nothing but the two sweeps.
     assert len(backend.log) == 1 + 2 * len(commands)
+
+
+def test_a_sweep_of_commands_with_guard_sectors_needs_no_more_clearing() -> None:
+    backend = LabelledBackend(capacity=3, read_ahead=1)
+    token = CancellationToken()
+    drive = HardwareService(backend).load(backend.info.identifier, token)
+    drive = drive.with_cache_rule(backend.cache_rule())
+    sweep = drive.info.fresh_sweep_sectors
+    # Aligned reading: each command of a one-sector block also reads the two
+    # sectors delivered before it and two guard sectors at either end.
+    commands = [(start - 4, start + 3) for start in range(4, 4 + sweep)]
+    readings = []
+
+    with drive.open(drive.layout.media_id) as session:
+        for _ in range(2):
+            reading = []
+            for first, end in commands:
+                block = session.read(
+                    SectorAddress(first),
+                    SectorCount(end - first),
+                    token,
+                    bypass_cache=True,
+                )
+                assert block.fresh
+                reading.append(labels(block.pcm)[4])
+            readings.append(reading)
+
+    assert all(end - first <= drive.info.max_read_sectors for first, end in commands)
+    # Every block came from a different physical read in the two readings.
+    assert all(label != repeated for label, repeated in zip(*readings, strict=True))
+    # One clearing window, then nothing but the two sweeps.
+    assert len(backend.log) == 1 + 2 * len(commands)
