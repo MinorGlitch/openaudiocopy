@@ -4,6 +4,7 @@ import random
 from dataclasses import replace
 
 import pytest
+from support.builders import disc_layout
 from support.drives import CommandLog
 
 from openaudiocopy.core.control import CancellationToken
@@ -12,7 +13,6 @@ from openaudiocopy.core.devices import (
     DeviceErrorCode,
 )
 from openaudiocopy.core.extraction.secure.reader import DeliveredTail, SecureReader
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.recovery import (
     PositionSource,
     RecoveryQuality,
@@ -77,11 +77,7 @@ def drive(
         for call in range(1, SCRIPTED_COMMANDS)
     }
     scripted.update({fault.call: fault for fault in faults})
-    layout = DiscLayout(
-        "aligned-reading-fixture",
-        (DiscTrack(1, SectorAddress(0), SectorAddress(SECTORS)),),
-        SectorAddress(SECTORS),
-    )
+    layout = disc_layout("aligned-reading-fixture", 0, SECTORS)
     return VirtualDrive(
         layout,
         MemoryPcm(audio, origin=SampleFramePosition(-MARGIN_SECTORS * FRAMES)),

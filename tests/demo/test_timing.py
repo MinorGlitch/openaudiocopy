@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import Timer
 
 import pytest
+from support.builders import plan_for
 from support.drives import WaitRecordingToken
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
@@ -26,7 +27,7 @@ from openaudiocopy.core.models.recovery import (
     RecoveryStatus,
 )
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
-from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
+from openaudiocopy.core.planning.plan import ExtractionSettings
 from openaudiocopy.demo.backend import DemoBackend, DemoConnection
 from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.devices.hardware.service import HardwareService
@@ -140,11 +141,9 @@ def test_timed_recovery_keeps_exact_audio_and_emits_visible_retry_progress(
     backend = DemoBackend(album_by_key("quick"), Scenario.SPEED_RECOVERY)
     token = WaitRecordingToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
-    plan = make_plan(
-        drive.info,
-        drive.layout,
+    plan = plan_for(
+        drive,
         [1],
-        {},
         tmp_path,
         ExtractionSettings(
             read_mode=ReadMode.SECURE,

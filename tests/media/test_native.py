@@ -7,6 +7,7 @@ from threading import Thread
 from unittest.mock import Mock
 
 import pytest
+from support.builders import plan_for
 from support.media import TrayBackend, TrayConnection
 from support.native_harness import LinuxHarness, WindowsHarness
 
@@ -22,7 +23,7 @@ from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.drive_speed import SpeedSettings
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
-from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
+from openaudiocopy.core.planning.plan import ExtractionSettings
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.hardware.linux.native import NativeCd as LinuxCd
 from openaudiocopy.devices.hardware.macos.backend import MacOSBackend
@@ -299,11 +300,9 @@ def test_background_refresh_does_not_discard_requested_automatic_eject(
     hardware = HardwareService(backend)
     token = CancellationToken()
     drive = hardware.load(backend.info.identifier, token)
-    plan = make_plan(
-        drive.info,
-        drive.layout,
+    plan = plan_for(
+        drive,
         [1, 2],
-        {},
         tmp_path,
         ExtractionSettings(
             lock_tray=True,

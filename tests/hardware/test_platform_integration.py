@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.builders import plan_for
 from support.native_harness import LinuxHarness, WindowsHarness
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
@@ -14,7 +15,7 @@ from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.read_policy import ReadPolicy
 from openaudiocopy.core.models.recovery import ReadMode
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
-from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
+from openaudiocopy.core.planning.plan import ExtractionSettings
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.service import platform_backend
 
@@ -30,13 +31,8 @@ def test_native_adapter_extracts_exact_audio(
     assert not listing.info.supports_fresh_reads
     assert not listing.info.supports_c2 and not listing.info.supports_cache_bypass
     drive = HardwareService(harness.backend).load(listing.info.identifier, token)
-    plan = make_plan(
-        drive.info,
-        drive.layout,
-        [1, 2],
-        {},
-        tmp_path,
-        ExtractionSettings(read_mode=ReadMode.SEQUENTIAL),
+    plan = plan_for(
+        drive, [1, 2], tmp_path, ExtractionSettings(read_mode=ReadMode.SEQUENTIAL)
     )
     result = ExtractionJob(plan, drive, token).run()
     assert result.phase == JobPhase.COMPLETED
@@ -98,11 +94,9 @@ def test_native_short_audio_can_skip_track_and_continue(
     original = harness.raw
     harness.raw = original[:2351]
     harness.after_read = lambda: setattr(harness, "raw", original)
-    plan = make_plan(
-        drive.info,
-        drive.layout,
+    plan = plan_for(
+        drive,
         [1, 2],
-        {},
         tmp_path,
         ExtractionSettings(
             read_mode=ReadMode.SEQUENTIAL,

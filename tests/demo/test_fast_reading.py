@@ -18,8 +18,30 @@ from openaudiocopy.demo.backend import DemoBackend
 from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 
+# One scenario for each distinct read behaviour at the probed sectors. The 47
+# scenarios fall into 14 such groups; the other scenarios only change metadata,
+# services or speed handling, and read like one of these. SLOW_REGION reads like
+# CACHED but is what fast mode must not slow down, so it stays too.
+READ_BEHAVIOURS = (
+    Scenario.CLEAN,
+    Scenario.RECOVERABLE,
+    Scenario.REPEATED_ERRORS,
+    Scenario.CORRELATED_ERRORS,
+    Scenario.DAMAGED,
+    Scenario.LOST_POSITION,
+    Scenario.SKIPPED_TURN,
+    Scenario.UNREADABLE,
+    Scenario.MEDIA_CHANGE,
+    Scenario.NO_ACCURATE_STREAM,
+    Scenario.CACHED,
+    Scenario.SLOW_REGION,
+    Scenario.GAP_RECOVERABLE,
+    Scenario.LEAD_IN,
+    Scenario.LEAD_OUT,
+)
 
-@pytest.mark.parametrize("scenario", list(Scenario))
+
+@pytest.mark.parametrize("scenario", READ_BEHAVIOURS)
 @pytest.mark.parametrize("c2", [False, True])
 def test_fast_mode_preserves_transfers_and_fault_sequence(
     scenario: Scenario, c2: bool

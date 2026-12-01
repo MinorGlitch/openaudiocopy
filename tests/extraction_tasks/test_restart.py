@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.builders import plan_for
 from support.small_disc import LOW, PCM, drive
 
 from openaudiocopy.application.extraction_tasks.model import TaskStatus
@@ -53,7 +54,7 @@ def test_pending_cleanup_finishes_on_resume(
     source = drive()
     output = tmp_path / "outputs"
     output.mkdir()
-    plan = make_plan(source.info, source.layout, [1], {}, output)
+    plan = plan_for(source, [1], output)
     tasks = ExtractionTasks(tmp_path / "state")
 
     def refuse_cleanup(*_args: object) -> None:
@@ -204,7 +205,7 @@ def test_unavailable_working_folder_does_not_hide_other_saved_jobs(
     output = tmp_path / "output"
     output.mkdir()
     tasks = ExtractionTasks(tmp_path / "state")
-    plans = [make_plan(source.info, source.layout, [1], {}, output) for _ in range(2)]
+    plans = [plan_for(source, [1], output) for _ in range(2)]
     try:
         for plan in plans:
             token = CancellationToken()
@@ -246,7 +247,7 @@ def test_library_write_failure_does_not_hide_published_audio(
     source = image_drive()
     output = tmp_path / "output"
     output.mkdir()
-    plan = make_plan(source.info, source.layout, [1], {}, output)
+    plan = plan_for(source, [1], output)
     record = DiscRecord(
         tracks=tuple(
             TrackRecord(t.number, start=t.start, duration=t.sectors)
@@ -318,7 +319,7 @@ def test_saved_extractions_offers_resume_only_for_unfinished_encoding(
     source = image_drive()
     for name in ("stopped", "encoding"):
         (tmp_path / name).mkdir()
-    stopped = make_plan(source.info, source.layout, [1], {}, tmp_path / "stopped")
+    stopped = plan_for(source, [1], tmp_path / "stopped")
     encoding = make_plan(
         source.info,
         source.layout,

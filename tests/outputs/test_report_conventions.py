@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.builders import plan_for
 from support.eac_log import reference_job
 from support.extraction_jobs import run_extraction
 from support.indexed_disc import indexed_drive, interval
@@ -34,9 +35,18 @@ from openaudiocopy.outputs.report import result_text
 from openaudiocopy.outputs.report_ctdb import ctdb_lines
 from openaudiocopy.outputs.report_header import header_lines, pregap_time
 
+# Every operation with track files, then each other arrangement once, alternating
+# between a test-only operation, which writes no audio, and operations that do.
+OPERATIONS_AND_ARRANGEMENTS = (
+    *((operation, OutputMode.TRACKS) for operation in ExtractionOperation),
+    (ExtractionOperation.COPY, OutputMode.IMAGE),
+    (ExtractionOperation.TEST, OutputMode.RANGE),
+    (ExtractionOperation.TEST_COPY, OutputMode.INDICES),
+    (ExtractionOperation.TEST, OutputMode.CATALOG),
+)
 
-@pytest.mark.parametrize("mode", list(OutputMode))
-@pytest.mark.parametrize("operation", list(ExtractionOperation))
+
+@pytest.mark.parametrize(("operation", "mode"), OPERATIONS_AND_ARRANGEMENTS)
 def test_optional_autosave_keeps_manual_report_and_manifest(
     tmp_path: Path, mode: OutputMode, operation: ExtractionOperation
 ) -> None:
@@ -74,8 +84,7 @@ def test_optional_autosave_keeps_manual_report_and_manifest(
     assert read_report(path) == text
 
 
-@pytest.mark.parametrize("mode", list(OutputMode))
-@pytest.mark.parametrize("operation", list(ExtractionOperation))
+@pytest.mark.parametrize(("operation", "mode"), OPERATIONS_AND_ARRANGEMENTS)
 def test_settings_sections_follow_operation_and_read_mode(
     mode: OutputMode, operation: ExtractionOperation
 ) -> None:
@@ -205,7 +214,7 @@ def test_read_contract_errors_keep_specific_log_labels(
 
     monkeypatch.setattr(_VirtualSession, "read", read)
     drive = indexed_drive()
-    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    plan = plan_for(drive, [1], tmp_path)
     result = run_extraction(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.FAILED

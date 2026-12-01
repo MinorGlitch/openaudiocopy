@@ -5,7 +5,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from support.scripted_drive import FakeBackend, FakeConnection, full_toc
+from support.builders import plan_for
+from support.scripted_drive import ScriptedBackend, ScriptedConnection, full_toc
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -14,13 +15,13 @@ from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import GapPolicy
 from openaudiocopy.core.models.recovery import ReadMode, SecureSettings
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
-from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
+from openaudiocopy.core.planning.plan import ExtractionSettings
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 
 
 def test_loading_and_duplicate_views_share_a_session_lock() -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     service = HardwareService(backend)
     token = CancellationToken()
     first = service.load(backend.info.identifier, token)
@@ -55,7 +56,7 @@ def test_loading_and_duplicate_views_share_a_session_lock() -> None:
 def test_change_during_read_discards_payload_and_invalidates_session(
     change: str,
 ) -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
     original = backend.snapshot
@@ -86,7 +87,7 @@ def test_change_during_read_discards_payload_and_invalidates_session(
 def test_cancellation_after_native_read_discards_payload_and_releases_resources() -> (
     None
 ):
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
     backend.after_read = token.cancel
@@ -99,7 +100,7 @@ def test_cancellation_after_native_read_discards_payload_and_releases_resources(
     ("start", "count"), [(-1, 1), (7, 2), (0, 0), (0, 5), (3, 2), (4, 1)]
 )
 def test_invalid_ranges_never_reach_hardware(start: int, count: int) -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     backend.snapshot = replace(
         backend.snapshot, toc=full_toc(((1, 0, False), (2, 4, True)))
     )
@@ -118,11 +119,11 @@ def test_invalid_ranges_never_reach_hardware(start: int, count: int) -> None:
 def test_hardware_contract_feeds_existing_extraction(
     tmp_path: Path, mode: ReadMode
 ) -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
     settings = ExtractionSettings(read_mode=mode, secure=SecureSettings(use_c2=True))
-    plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path, settings)
+    plan = plan_for(drive, [1, 2], tmp_path, settings)
     result = ExtractionJob(plan, drive, token).run()
     assert result.phase == JobPhase.COMPLETED
     files = sorted(tmp_path.rglob("*.wav"))
@@ -138,7 +139,7 @@ def test_hardware_contract_feeds_existing_extraction(
 def test_unknown_cache_freshness_never_becomes_an_independent_vote(
     tmp_path: Path,
 ) -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     backend.info = replace(
         backend.info, supports_fresh_reads=False, supports_cache_bypass=False
     )
@@ -154,39 +155,27 @@ def test_unknown_cache_freshness_never_becomes_an_independent_vote(
         assert caught.value.code == DeviceErrorCode.INVALID_RESPONSE
 
     with pytest.raises(ValueError, match="confirmed cache handling"):
-        make_plan(
-            drive.info,
-            drive.layout,
-            [1],
-            {},
-            tmp_path,
-            ExtractionSettings(read_mode=ReadMode.SECURE),
-        )
+        plan_for(drive, [1], tmp_path, ExtractionSettings(read_mode=ReadMode.SECURE))
 
 
 @pytest.mark.parametrize("policy", [GapPolicy.NEXT, GapPolicy.LEAVE_OUT])
 def test_unknown_hardware_gaps_are_not_silently_treated_as_zero(
     tmp_path: Path, policy: GapPolicy
 ) -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
     assert not drive.layout.gaps_known
     with pytest.raises(ValueError, match="pregap has not been determined"):
-        make_plan(
-            drive.info,
-            drive.layout,
-            [1],
-            {},
-            tmp_path,
-            ExtractionSettings(gap_policy=policy),
-        )
+        plan_for(drive, [1], tmp_path, ExtractionSettings(gap_policy=policy))
 
 
 def test_cancellation_during_session_open_closes_connection_and_releases_lock() -> None:
-    class CancellingBackend(FakeBackend):
+    class CancellingBackend(ScriptedBackend):
         cancel_on_connect = False
 
-        def connect(self, identifier: str, cancel: CancellationToken) -> FakeConnection:
+        def connect(
+            self, identifier: str, cancel: CancellationToken
+        ) -> ScriptedConnection:
             connection = super().connect(identifier, cancel)
             if self.cancel_on_connect:
                 cancel.cancel()
@@ -215,7 +204,7 @@ def test_cancellation_during_session_open_closes_connection_and_releases_lock() 
 
 
 def test_failed_open_after_connect_releases_handle_and_lock() -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
     original = backend.snapshot

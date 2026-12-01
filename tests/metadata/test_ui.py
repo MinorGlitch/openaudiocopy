@@ -10,6 +10,7 @@ from support.metadata_ui import window_for
 from support.musicbrainz import RECORDING, png
 from support.outputs import image_drive
 from support.setup_service import make_setup
+from support.windows import table_item
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -106,7 +107,9 @@ def test_review_preserves_edits_then_encodes_selected_metadata_and_artwork(
         for i, row in enumerate(dialog.review.rows)
         if not row.track and row.field == "title"
     )
-    assert dialog.review._cell(title_row, 0).checkState() == Qt.CheckState.Unchecked
+    assert (
+        table_item(dialog.review, title_row, 0).checkState() == Qt.CheckState.Unchecked
+    )
     dialog._find_covers()
     qtbot.waitUntil(lambda: not dialog.busy)
     assert len(transport.requests) == 2

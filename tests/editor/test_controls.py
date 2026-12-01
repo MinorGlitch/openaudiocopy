@@ -11,6 +11,7 @@ from pytestqt.qtbot import QtBot
 from support.editor import editor as editor_fixture
 from support.editor import sound_file as sound_file
 from support.playback import Output
+from support.windows import record_finished
 
 from openaudiocopy.application.editor.files import open_document, save_audio
 from openaudiocopy.core.control import CancellationToken
@@ -172,6 +173,7 @@ def test_editor_playback_keeps_quiet_and_loud_pcm_exact(
     service = PlaybackService(output_factory=lambda: output)
     service.set_volume(gain)
     dialog = EditorWindow(path, service)
+    dialog_finished = record_finished(dialog)
     qtbot.addWidget(dialog)
     dialog.show()
     try:
@@ -186,7 +188,7 @@ def test_editor_playback_keeps_quiet_and_loud_pcm_exact(
         assert dialog.transport.volume.slider.value() == (0 if gain == 1 else -120)
     finally:
         dialog.reject()
-        qtbot.waitUntil(lambda: dialog._dismissed)
+        qtbot.waitUntil(lambda: bool(dialog_finished))
         qtbot.waitUntil(service.shutdown)
 
 

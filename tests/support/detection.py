@@ -17,22 +17,6 @@ from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 from support.scripted_drive import CachedBackend, DetectionBackend, DetectionConnection
 
 
-class BufferedBackend(DetectionBackend):
-    """A command buffer can retain overlapping, already cached sectors."""
-
-    def __init__(self, prefetch: int) -> None:
-        super().__init__()
-        self.info = replace(self.info, max_read_sectors=SectorCount(64))
-        self.prefetch = prefetch
-
-    def connect(self, identifier: str, cancel: CancellationToken) -> BufferedConnection:
-        assert identifier == self.info.identifier
-        cancel.check()
-        connection = BufferedConnection(self)
-        self.connections.append(connection)
-        return connection
-
-
 class BufferedConnection(DetectionConnection):
     def __init__(self, backend: BufferedBackend) -> None:
         super().__init__(backend)
@@ -88,6 +72,17 @@ class BufferedConnection(DetectionConnection):
                 for offset in range(0, len(data), 2352)
             )
         return AudioTransfer(data, c2_pointers=c2)
+
+
+class BufferedBackend(DetectionBackend):
+    """A command buffer can retain overlapping, already cached sectors."""
+
+    connection_class = BufferedConnection
+
+    def __init__(self, prefetch: int) -> None:
+        super().__init__()
+        self.info = replace(self.info, max_read_sectors=SectorCount(64))
+        self.prefetch = prefetch
 
 
 def record_for(backend: CachedBackend) -> DriveRecord:

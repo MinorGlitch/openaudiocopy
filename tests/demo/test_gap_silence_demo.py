@@ -11,19 +11,33 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError
 from openaudiocopy.core.models.units import SampleFrameCount, SampleFramePosition
 from openaudiocopy.demo.audio import AlbumPcm
-from openaudiocopy.demo.catalog import ALBUMS, Album, Scenario
+from openaudiocopy.demo.catalog import ALBUMS, Album, Scenario, album_by_key
 from openaudiocopy.demo.workspace import open_workspace
 
+GAP_SCENARIOS = (
+    Scenario.CLEAN,
+    Scenario.GAP_AUDIO,
+    Scenario.GAP_RECOVERABLE,
+    Scenario.GAP_UNREADABLE,
+)
 
-@pytest.mark.parametrize("album", ALBUMS, ids=lambda a: a.key)
+# The gap scenarios only change the first track's pregap. Every scenario runs
+# on the short album and on the album without a first pregap, where the branch
+# taken depends on both. The other albums differ in length, track count or a
+# data session, which the scenario does not touch, so one scenario each.
+GAP_MEASUREMENTS = (
+    *((album_by_key("quick"), scenario) for scenario in GAP_SCENARIOS),
+    *((album_by_key("zero"), scenario) for scenario in GAP_SCENARIOS),
+    (album_by_key("horizons"), Scenario.CLEAN),
+    (album_by_key("night"), Scenario.GAP_AUDIO),
+    (album_by_key("extra"), Scenario.GAP_UNREADABLE),
+)
+
+
 @pytest.mark.parametrize(
-    "scenario",
-    [
-        Scenario.CLEAN,
-        Scenario.GAP_AUDIO,
-        Scenario.GAP_RECOVERABLE,
-        Scenario.GAP_UNREADABLE,
-    ],
+    ("album", "scenario"),
+    GAP_MEASUREMENTS,
+    ids=[f"{album.key}-{scenario.name}" for album, scenario in GAP_MEASUREMENTS],
 )
 def test_virtual_albums_gap_measurements(
     tmp_path: Path, album: Album, scenario: Scenario

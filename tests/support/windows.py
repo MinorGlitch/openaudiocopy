@@ -6,6 +6,7 @@ from threading import Event
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtWidgets import QDialog, QTableWidget, QTableWidgetItem
 from pytestqt.qtbot import QtBot
 from shiboken6 import isValid
 
@@ -68,3 +69,17 @@ class BlockingAudio:
         self.entered.set()
         assert self.released.wait(5)
         return PCM[start * 4 : (start + count) * 4]
+
+
+def record_finished(dialog: QDialog) -> list[int]:
+    """Collect the results a dialog finishes with, from its public signal."""
+    results: list[int] = []
+    dialog.finished.connect(results.append)
+    return results
+
+
+def table_item(table: QTableWidget, row: int, column: int) -> QTableWidgetItem:
+    """Return a table cell through the public Qt API, failing if it is empty."""
+    item = table.item(row, column)
+    assert item is not None
+    return item

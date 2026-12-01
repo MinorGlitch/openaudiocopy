@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.builders import disc_layout
 
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.operation import ExtractionOperation
 from openaudiocopy.core.models.recovery import (
     ReadMode,
@@ -21,7 +21,6 @@ from openaudiocopy.core.models.recovery import (
 from openaudiocopy.core.models.units import (
     SampleFramePosition,
     SampleRange,
-    SectorAddress,
 )
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.devices.virtual import (
@@ -55,11 +54,7 @@ def run_dialog(
     latency: float = 0,
     cancel: bool = False,
 ) -> tuple[EngineExtractionDialog, list[DisplayState]]:
-    layout = DiscLayout(
-        "indicator-fixture",
-        (DiscTrack(1, SectorAddress(0), SectorAddress(sectors)),),
-        SectorAddress(sectors),
-    )
+    layout = disc_layout("indicator-fixture", 0, sectors)
     drive = VirtualDrive(layout, GeneratedPcm(), faults=faults, read_latency=latency)
     plan = make_plan(
         drive.info,

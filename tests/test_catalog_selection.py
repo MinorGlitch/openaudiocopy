@@ -11,7 +11,7 @@ from pytestqt.qtbot import QtBot
 from support.audio import read_wave
 from support.encoding import decode
 from support.oracles.processing import reference_fade
-from support.scripted_drive import FakeBackend, full_toc
+from support.scripted_drive import ScriptedBackend, full_toc
 from support.windows import library_window
 
 from openaudiocopy.core.control import CancellationToken
@@ -31,10 +31,10 @@ DISC_SECTORS = 162
 @pytest.fixture
 def catalog_source(
     qtbot: QtBot, tmp_path: Path
-) -> Iterator[tuple[MainWindow, FakeBackend]]:
+) -> Iterator[tuple[MainWindow, ScriptedBackend]]:
     # The data track lies more than two seconds after the second track begins,
     # so audio remains of that track when the data boundary is assumed.
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     backend.raw = random.Random(93474).randbytes(DISC_SECTORS * 2352)
     backend.snapshot = replace(
         backend.snapshot,
@@ -77,7 +77,7 @@ def test_unselected_audio_data_boundary_does_not_start_discovery(
     qtbot: QtBot,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    catalog_source: tuple[MainWindow, FakeBackend],
+    catalog_source: tuple[MainWindow, ScriptedBackend],
     compressed: bool,
     policy: GapHandling,
 ) -> None:
@@ -109,7 +109,7 @@ def test_discovery_continuation_retains_the_selected_track_scope(
     qtbot: QtBot,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    catalog_source: tuple[MainWindow, FakeBackend],
+    catalog_source: tuple[MainWindow, ScriptedBackend],
     compressed: bool,
     selected: int,
 ) -> None:

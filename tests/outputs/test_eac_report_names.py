@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from support.builders import plan_for
 from support.extraction_jobs import run_extraction
 from support.outputs import image_drive
 
@@ -75,7 +76,7 @@ def test_an_image_is_logged_under_its_own_name(tmp_path: Path) -> None:
 
 def test_no_folder_is_made_when_no_folder_template_is_set(tmp_path: Path) -> None:
     drive = image_drive()
-    plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path)
+    plan = plan_for(drive, [1, 2], tmp_path)
 
     result = run_extraction(plan, drive, CancellationToken())
 

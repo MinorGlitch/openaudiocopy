@@ -5,13 +5,13 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.builders import disc_layout
 from support.drives import CommandLog
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import PassResult, PassStatus
 from openaudiocopy.core.jobs.reading import AcquisitionSession, read_pass
 from openaudiocopy.core.models.audio import MissingSamples
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.operation import ReadPass
 from openaudiocopy.core.models.recovery import (
     ReadMode,
@@ -20,7 +20,6 @@ from openaudiocopy.core.models.recovery import (
 )
 from openaudiocopy.core.models.units import (
     SampleFrameOffset,
-    SectorAddress,
     SectorCount,
 )
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
@@ -31,15 +30,7 @@ PCM = b"".join(
     struct.pack("<I", ((index + 1) * 0x9E3779B9) & 0xFFFFFFFF)
     for index in range(150 * 588)
 )
-LAYOUT = DiscLayout(
-    "secure-batch-fixture",
-    (
-        DiscTrack(1, SectorAddress(0), SectorAddress(10)),
-        DiscTrack(2, SectorAddress(10), SectorAddress(134)),
-        DiscTrack(3, SectorAddress(134), SectorAddress(150)),
-    ),
-    SectorAddress(150),
-)
+LAYOUT = disc_layout("secure-batch-fixture", 0, 10, 134, 150)
 
 
 class CollectedAudio:

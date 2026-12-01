@@ -14,7 +14,7 @@ from openaudiocopy.devices.hardware.windows.scsi import (
     ScsiPassThrough,
 )
 from support.native_harness import LinuxHarness, WindowsHarness
-from support.scripted_drive import FakeBackend, FakeConnection
+from support.scripted_drive import ScriptedBackend, ScriptedConnection
 
 
 def audio_payload(start: int, count: int, c2: bool) -> bytes:
@@ -96,27 +96,7 @@ class WindowsEdges(WindowsHarness):
         return bytes(response)
 
 
-class EdgeBackend(FakeBackend):
-    def __init__(self, correction: int = 0) -> None:
-        super().__init__()
-        self.correction = correction
-        self.literal = random.Random(1747).randbytes(12 * 2352)
-        self.raw = self.literal[2 * 2352 : 10 * 2352]
-        self.edge_error: DeviceErrorCode | None = None
-        self.edge_reads: list[tuple[int, int]] = []
-        # Every native transfer in order, including the one behind an edge read.
-        self.transfers: list[tuple[int, int]] = []
-        self.after_edge: Callable[[], None] = lambda: None
-        self.available_edges = (-2, 10)
-        self.corrupt_once = False
-
-    def connect(self, identifier: str, cancel: CancellationToken) -> EdgeConnection:
-        connection = EdgeConnection(self)
-        self.connections.append(connection)
-        return connection
-
-
-class EdgeConnection(FakeConnection):
+class EdgeConnection(ScriptedConnection):
     def __init__(self, backend: EdgeBackend) -> None:
         super().__init__(backend)
         self.edge_backend = backend
@@ -166,3 +146,20 @@ class EdgeConnection(FakeConnection):
         result = self.read_audio(start, count, cancel, bypass_cache=bypass_cache, c2=c2)
         self.edge_backend.after_edge()
         return result
+
+
+class EdgeBackend(ScriptedBackend):
+    connection_class = EdgeConnection
+
+    def __init__(self, correction: int = 0) -> None:
+        super().__init__()
+        self.correction = correction
+        self.literal = random.Random(1747).randbytes(12 * 2352)
+        self.raw = self.literal[2 * 2352 : 10 * 2352]
+        self.edge_error: DeviceErrorCode | None = None
+        self.edge_reads: list[tuple[int, int]] = []
+        # Every native transfer in order, including the one behind an edge read.
+        self.transfers: list[tuple[int, int]] = []
+        self.after_edge: Callable[[], None] = lambda: None
+        self.available_edges = (-2, 10)
+        self.corrupt_once = False

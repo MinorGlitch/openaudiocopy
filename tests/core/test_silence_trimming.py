@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from support.audio import read_wave
+from support.builders import disc_layout
 from support.ctdb import drive as ctdb_drive
 from support.ctdb import pcm as ctdb_pcm
 from support.ctdb import snapshot
@@ -334,11 +335,7 @@ class MovingSilence:
 
 def test_identical_retained_output_cannot_hide_different_reads(tmp_path: Path) -> None:
     source = MovingSilence()
-    layout = DiscLayout(
-        "moving-silence",
-        (DiscTrack(1, SectorAddress(0), SectorAddress(4)),),
-        SectorAddress(4),
-    )
+    layout = disc_layout("moving-silence", 0, 4)
     drive = VirtualDrive(layout, source)
     plan = make_plan(
         drive.info,

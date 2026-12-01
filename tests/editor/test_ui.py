@@ -15,6 +15,7 @@ from pytestqt.qtbot import QtBot
 from support.ctdb_repair import setup_repair
 from support.editor import action
 from support.playback import Output
+from support.windows import record_finished
 
 from openaudiocopy.application.editor import files as editor_files
 from openaudiocopy.application.editor.document import AudioDocument
@@ -46,6 +47,7 @@ def test_pop_settings_run_in_worker_and_results_do_not_move_the_canvas(
     qtbot: QtBot,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    editor_finished = record_finished(editor)
     from support.editor import region
 
     from openaudiocopy.core.editor.effects import Pop
@@ -91,7 +93,7 @@ def test_pop_settings_run_in_worker_and_results_do_not_move_the_canvas(
     assert editor.pop_model.results == pops
 
     editor.reject()
-    qtbot.waitUntil(lambda: editor._dismissed)
+    qtbot.waitUntil(lambda: bool(editor_finished))
     assert not results.isVisible()
 
 
@@ -349,6 +351,7 @@ def test_published_save_survives_temporary_cleanup_failure(
     monkeypatch: pytest.MonkeyPatch,
     close_after_save: bool,
 ) -> None:
+    editor_finished = record_finished(editor)
     doc = editor.document
     assert doc is not None and doc.path is not None
     old_hash = doc.source_sha256
@@ -374,7 +377,7 @@ def test_published_save_survives_temporary_cleanup_failure(
         qtbot.waitUntil(lambda: not editor.runner.busy)
 
     assert not doc.modified
-    assert not editor._dismissed
+    assert not editor_finished
     assert not editor._close_after_save
     assert doc.source_sha256 != old_hash
     assert doc.source_sha256 == file_sha256(doc.path, CancellationToken())
@@ -399,6 +402,7 @@ def test_published_save_survives_temporary_cleanup_failure(
 def test_close_releases_auditioned_temporary_audio(
     editor: EditorWindow, qtbot: QtBot, finish: str
 ) -> None:
+    editor_finished = record_finished(editor)
     assert editor.document is not None
     working_audio = editor.document.storage.path
     editor.play()
@@ -416,7 +420,7 @@ def test_close_releases_auditioned_temporary_audio(
 
     assert working_audio.is_file()
     editor.reject()
-    qtbot.waitUntil(lambda: editor._dismissed)
+    qtbot.waitUntil(lambda: bool(editor_finished))
     assert editor.playback.source is None
     assert editor.playback.playlist is None
     assert not working_audio.exists()
@@ -498,6 +502,7 @@ def test_copy_view_renders_selected_mode_in_worker_and_sets_clipboard_on_ui(
 def test_closing_during_copy_does_not_replace_clipboard(
     editor: EditorWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    editor_finished = record_finished(editor)
     started = Event()
     release = Event()
 
@@ -516,7 +521,7 @@ def test_closing_during_copy_does_not_replace_clipboard(
     qtbot.waitUntil(started.is_set)
     editor.reject()
     release.set()
-    qtbot.waitUntil(lambda: editor._dismissed)
+    qtbot.waitUntil(lambda: bool(editor_finished))
 
 
 def test_selection_zoom_and_stale_analysis(editor: EditorWindow, qtbot: QtBot) -> None:
@@ -556,6 +561,7 @@ def test_cut_paste_and_playback_use_current_audio(
 def test_readonly_inspector_has_no_edit_path(qtbot: QtBot, sound_file: Path) -> None:
     service = PlaybackService(output_factory=Output)
     dialog = EditorWindow(sound_file, service, read_only=True)
+    dialog_finished = record_finished(dialog)
     qtbot.addWidget(dialog)
     dialog.show()
     qtbot.waitUntil(
@@ -569,7 +575,7 @@ def test_readonly_inspector_has_no_edit_path(qtbot: QtBot, sound_file: Path) -> 
     dialog.commands.effect("Reverse")
     assert dialog.document.snapshot is original
     dialog.reject()
-    qtbot.waitUntil(lambda: dialog._dismissed, timeout=10000)
+    qtbot.waitUntil(lambda: bool(dialog_finished), timeout=10000)
     qtbot.waitUntil(service.shutdown, timeout=10000)
 
 
@@ -593,12 +599,13 @@ def editor(
     )
     service = PlaybackService(output_factory=Output)
     dialog = EditorWindow(source, service)
+    dialog_finished = record_finished(dialog)
     qtbot.addWidget(dialog)
     dialog.show()
     qtbot.waitUntil(lambda: dialog.document is not None and not dialog.busy)
     yield dialog
     dialog.reject()
-    qtbot.waitUntil(lambda: dialog._dismissed)
+    qtbot.waitUntil(lambda: bool(dialog_finished))
     qtbot.waitUntil(service.shutdown)
 
 

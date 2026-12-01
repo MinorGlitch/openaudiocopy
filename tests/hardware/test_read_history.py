@@ -8,7 +8,12 @@ whether audio a session calls new was returned to it before.
 import random
 
 import pytest
-from support.scripted_drive import CachedBackend
+from support.scripted_drive import (
+    CachedBackend,
+    ReadBehaviour,
+    ReadSector,
+    ScriptedBackend,
+)
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError
@@ -185,20 +190,19 @@ def test_a_pass_over_several_blocks_is_cleared_once() -> None:
     assert history.needs_clearing(blocks[0])
 
 
-class LabelledBackend(CachedBackend):
+class PhysicalReadLabels(ReadBehaviour):
     """Return, as each sector's audio, the count of its physical reads."""
 
-    def sector(self, position: int) -> bytes:
-        if position in self.cache:
-            self.cache.move_to_end(position)
-            return self.cache[position]
+    def sector(
+        self, backend: ScriptedBackend, position: int, inner: ReadSector
+    ) -> bytes:
+        return backend.physical_reads[position].to_bytes(4, "little") * 588
 
-        self.physical_reads[position] += 1
-        data = self.physical_reads[position].to_bytes(4, "little") * 588
-        self.cache[position] = data
-        while len(self.cache) > self.capacity:
-            self.cache.popitem(last=False)
-        return data
+
+def labelled_reader(capacity: int, read_ahead: int) -> CachedBackend:
+    backend = CachedBackend(capacity=capacity, read_ahead=read_ahead)
+    backend.behaviours.append(PhysicalReadLabels())
+    return backend
 
 
 def labels(pcm: bytes) -> list[int]:
@@ -214,7 +218,7 @@ def labels(pcm: bytes) -> list[int]:
 def test_no_fresh_read_returns_audio_the_session_returned_before(
     capacity: int, read_ahead: int
 ) -> None:
-    backend = LabelledBackend(capacity=capacity, read_ahead=read_ahead)
+    backend = labelled_reader(capacity, read_ahead)
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
     drive = drive.with_cache_rule(backend.cache_rule())
@@ -267,7 +271,7 @@ def test_no_fresh_read_returns_audio_the_session_returned_before(
 
 
 def test_a_sweep_read_twice_is_cleared_only_when_the_session_starts() -> None:
-    backend = LabelledBackend(capacity=3, read_ahead=1)
+    backend = labelled_reader(3, 1)
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
     drive = drive.with_cache_rule(backend.cache_rule())
@@ -301,7 +305,7 @@ def test_a_sweep_read_twice_is_cleared_only_when_the_session_starts() -> None:
 
 
 def test_a_sweep_of_commands_with_guard_sectors_needs_no_more_clearing() -> None:
-    backend = LabelledBackend(capacity=3, read_ahead=1)
+    backend = labelled_reader(3, 1)
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
     drive = drive.with_cache_rule(backend.cache_rule())

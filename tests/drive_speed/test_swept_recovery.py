@@ -3,6 +3,8 @@
 import random
 from dataclasses import replace
 
+from support.builders import disc_layout
+
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import (
     DeviceError,
@@ -12,7 +14,7 @@ from openaudiocopy.core.devices import (
 )
 from openaudiocopy.core.extraction.drive_control import DriveControl
 from openaudiocopy.core.extraction.secure.reader import SecureReader
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
+from openaudiocopy.core.models.disc import DiscLayout
 from openaudiocopy.core.models.drive_speed import (
     DriveSpeed,
     ProgressEffect,
@@ -121,11 +123,7 @@ def read_with_reduction(
     sweep: SectorCount = SWEEP,
 ) -> tuple[DriveControl, SpeedSensitiveSession, bytes]:
     """Read a disc of `sectors` in blocks, as a track pass with reduction does."""
-    layout = DiscLayout(
-        "swept-recovery-fixture",
-        (DiscTrack(1, SectorAddress(0), SectorAddress(sectors)),),
-        SectorAddress(sectors),
-    )
+    layout = disc_layout("swept-recovery-fixture", 0, sectors)
     audio = LONG_AUDIO[: sectors * SECTOR_BYTES]
     source = VirtualDrive(layout, MemoryPcm(audio), fresh_sweep_sectors=sweep)
     available = SampleRange(

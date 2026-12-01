@@ -384,12 +384,7 @@ class DifferentScratchConnection(SpeedConnection):
 
 
 class DifferentScratchBackend(SpeedBackend):
-    def connect(
-        self, identifier: str, cancel: CancellationToken
-    ) -> DifferentScratchConnection:
-        connection = DifferentScratchConnection(self)
-        self.connections.append(connection)
-        return connection
+    connection_class = DifferentScratchConnection
 
 
 def test_warm_up_audio_never_enters_test_or_copy_results(tmp_path: Path) -> None:

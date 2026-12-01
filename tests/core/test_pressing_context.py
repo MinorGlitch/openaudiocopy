@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from support.accuraterip import RESPONSE, TOTAL, disc, pcm
+from support.builders import plan_for
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import (
@@ -92,7 +93,7 @@ def test_no_database_needs_no_extra_reads(tmp_path: Path) -> None:
     token = CancellationToken()
     source = ContextFailure(DeviceErrorCode.READ_FAILED, token)
     drive = VirtualDrive(disc().layout, source)
-    plan = make_plan(drive.info, drive.layout, [2], {}, tmp_path)
+    plan = plan_for(drive, [2], tmp_path)
     result = ExtractionJob(plan, drive, token).run()
     assert result.phase == JobPhase.COMPLETED
     assert all(

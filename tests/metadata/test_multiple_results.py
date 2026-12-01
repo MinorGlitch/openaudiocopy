@@ -11,6 +11,7 @@ from pytestqt.qtbot import QtBot
 from support.http import ScriptedTransport
 from support.metadata_ui import choose, field_row, window_for
 from support.musicbrainz import RELEASE, MusicBrainzService, png
+from support.windows import table_item
 
 from openaudiocopy.external.musicbrainz.parser import parse_candidates
 from openaudiocopy.library.repository import Library
@@ -123,10 +124,10 @@ def test_switching_results_preserves_each_draft_and_artwork(
     title = field_row(dialog, "title")
     artist = field_row(dialog, "artist")
     disc_number = field_row(dialog, "disc_number")
-    dialog.review._cell(title, 3).setText("My first draft")
-    dialog.review._cell(title, 0).setCheckState(Qt.CheckState.Checked)
-    dialog.review._cell(artist, 0).setCheckState(Qt.CheckState.Unchecked)
-    dialog.review._cell(disc_number, 3).setText("unfinished number")
+    table_item(dialog.review, title, 3).setText("My first draft")
+    table_item(dialog.review, title, 0).setCheckState(Qt.CheckState.Checked)
+    table_item(dialog.review, artist, 0).setCheckState(Qt.CheckState.Unchecked)
+    table_item(dialog.review, disc_number, 3).setText("unfinished number")
     dialog.find_covers.click()
     qtbot.waitUntil(lambda: not dialog.busy)
     dialog.preview_cover.click()
@@ -137,9 +138,12 @@ def test_switching_results_preserves_each_draft_and_artwork(
     dialog.use_cover.setChecked(False)
 
     choose(qtbot, dialog, 1)
-    assert dialog.review._cell(field_row(dialog, "title"), 3).text() == "Lookup album"
+    assert (
+        table_item(dialog.review, field_row(dialog, "title"), 3).text()
+        == "Lookup album"
+    )
     assert dialog.selected_artwork is None and not dialog.cover_choices
-    dialog.review._cell(field_row(dialog, "title"), 3).setText("My second draft")
+    table_item(dialog.review, field_row(dialog, "title"), 3).setText("My second draft")
     dialog.review.select_all()
     # The same release's two discs share cover URLs; each draft still owns its choice.
     transport.answer.image = png("blue")
@@ -153,9 +157,9 @@ def test_switching_results_preserves_each_draft_and_artwork(
     request_count = len(transport.requests)
 
     choose(qtbot, dialog, 0)
-    assert dialog.review._cell(title, 3).text() == "My first draft"
-    assert dialog.review._cell(artist, 0).checkState() == Qt.CheckState.Unchecked
-    assert dialog.review._cell(disc_number, 3).text() == "unfinished number"
+    assert table_item(dialog.review, title, 3).text() == "My first draft"
+    assert table_item(dialog.review, artist, 0).checkState() == Qt.CheckState.Unchecked
+    assert table_item(dialog.review, disc_number, 3).text() == "unfinished number"
     assert (
         dialog.selected_artwork == first_art and dialog.cover_choices == first_choices
     )
@@ -167,7 +171,8 @@ def test_switching_results_preserves_each_draft_and_artwork(
 
     choose(qtbot, dialog, 1)
     assert (
-        dialog.review._cell(field_row(dialog, "title"), 3).text() == "My second draft"
+        table_item(dialog.review, field_row(dialog, "title"), 3).text()
+        == "My second draft"
     )
     assert dialog.selected_artwork == second_art and dialog.use_cover.isChecked()
     assert len(transport.requests) == request_count
@@ -187,7 +192,7 @@ def test_reopening_or_changing_toolbar_provider_does_not_reuse_old_drafts(
 ) -> None:
     dialog, transport = start_lookup(qtbot, tmp_path)
     choose(qtbot, dialog, 0)
-    dialog.review._cell(field_row(dialog, "title"), 3).setText("Old draft")
+    table_item(dialog.review, field_row(dialog, "title"), 3).setText("Old draft")
     window = dialog.parent()
     assert isinstance(window, MainWindow)
     dialog.reject()
@@ -197,7 +202,10 @@ def test_reopening_or_changing_toolbar_provider_does_not_reuse_old_drafts(
     qtbot.waitUntil(lambda: not dialog.busy)
     assert dialog.selected_candidate is None
     choose(qtbot, dialog, 0)
-    assert dialog.review._cell(field_row(dialog, "title"), 3).text() == "Lookup album"
+    assert (
+        table_item(dialog.review, field_row(dialog, "title"), 3).text()
+        == "Lookup album"
+    )
     dialog.reject()
     window.drive.provider_actions["local"].trigger()
     window.drive.buttons["metadata"].click()

@@ -22,6 +22,7 @@ from support.metadata_ui import (
 )
 from support.musicbrainz import png
 from support.outputs import image_drive
+from support.windows import table_item
 
 from openaudiocopy.application.metadata import MetadataService
 from openaudiocopy.application.metadata_artwork import metadata_artwork
@@ -114,14 +115,14 @@ def test_gd3_soloist_sort_values_follow_only_the_accepted_credit(
             change.field == "title"
             or (change.field == "tag:SOLOIST" and action != "title_only")
         )
-        dialog.review._cell(row, 0).setCheckState(
+        table_item(dialog.review, row, 0).setCheckState(
             Qt.CheckState.Checked if selected else Qt.CheckState.Unchecked
         )
         if selected and change.field == "tag:SOLOIST":
             if action == "edit":
-                dialog.review._cell(row, 3).setText("Edited soloist")
+                table_item(dialog.review, row, 3).setText("Edited soloist")
             elif action == "clear":
-                dialog.review._cell(row, 3).setText("")
+                table_item(dialog.review, row, 3).setText("")
 
     expected = {
         "title_only": (("SOLOIST", "My soloist"), ("SOLOISTSORT", "Soloist, My")),
@@ -275,7 +276,7 @@ def test_ar_review_does_not_replace_unchecked_artist_values(
     assert isinstance(dialog, MetadataDialog)
     qtbot.waitUntil(lambda: not dialog.busy)
     for row, change in enumerate(dialog.review.rows):
-        dialog.review._cell(row, 0).setCheckState(
+        table_item(dialog.review, row, 0).setCheckState(
             Qt.CheckState.Checked
             if change.field == "title"
             else Qt.CheckState.Unchecked
@@ -354,13 +355,13 @@ def test_deferred_details_retry_drafts_and_apply_stay_on_the_selected_release(
     assert album_cell is not None and album_cell.text() == "Detailed album"
     assert date_cell is not None and date_cell.text() == "2020"
     title = field_row(dialog, "title")
-    dialog.review._cell(title, 3).setText("My second edition")
+    table_item(dialog.review, title, 3).setText("My second edition")
     dialog.review.select_all()
     choose(qtbot, dialog, 0)
     qtbot.waitUntil(lambda: not dialog.busy)
     request_count = len(transport.requests)
     choose(qtbot, dialog, 1)
-    assert dialog.review._cell(title, 3).text() == "My second edition"
+    assert table_item(dialog.review, title, 3).text() == "My second edition"
     assert len(transport.requests) == request_count
     dialog.apply()
     qtbot.waitUntil(lambda: window.active_dialog is None)

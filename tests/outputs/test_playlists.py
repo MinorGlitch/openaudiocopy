@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.builders import disc_layout, plan_for
 from support.outputs import image_drive
 
 from openaudiocopy.core.control import CancellationToken
@@ -11,7 +12,6 @@ from openaudiocopy.core.jobs.model import JobPhase, JobProgress
 from openaudiocopy.core.jobs.progress import ExtractionProgress
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.catalog import CatalogSettings
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.operation import ExtractionOperation
 from openaudiocopy.core.models.output import AlbumMetadata, OutputMode
 from openaudiocopy.core.models.playlist import PlaylistEntry, PlaylistSettings
@@ -19,7 +19,6 @@ from openaudiocopy.core.models.units import (
     SAMPLE_RATE,
     SampleFramePosition,
     SampleRange,
-    SectorAddress,
 )
 from openaudiocopy.core.planning.plan import make_plan
 from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
@@ -119,11 +118,7 @@ def test_every_extraction_arrangement_lists_each_actual_file_once(
 
 
 def test_trimmed_duration_comes_from_rendered_audio(tmp_path: Path) -> None:
-    layout = DiscLayout(
-        "playlist-trim",
-        (DiscTrack(1, SectorAddress(0), SectorAddress(225)),),
-        SectorAddress(225),
-    )
+    layout = disc_layout("playlist-trim", 0, 225)
     audio = bytes(SAMPLE_RATE * 4) + b"\x01\x00\x02\x00" * SAMPLE_RATE
     audio += bytes(SAMPLE_RATE * 4)
     drive = VirtualDrive(layout, MemoryPcm(audio))
@@ -189,7 +184,7 @@ def test_wave_playlist_requires_present_unchanged_checked_outputs(
     tmp_path: Path, damage: str
 ) -> None:
     drive = image_drive()
-    plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path)
+    plan = plan_for(drive, [1, 2], tmp_path)
     result = ExtractionJob(plan, drive, CancellationToken()).run()
     assert result.phase == JobPhase.COMPLETED
     configured = replace(plan, playlist=PlaylistSettings(enabled=True))

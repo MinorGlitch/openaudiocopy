@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QLineEdit
 from pytestqt.qtbot import QtBot
 from support.media import poll, window_for
 from support.playback import Output, Source, region
-from support.scripted_drive import FakeBackend
+from support.scripted_drive import ScriptedBackend
 
 from openaudiocopy.application.metadata import MetadataService
 from openaudiocopy.core.control import CancellationToken
@@ -201,7 +201,7 @@ def test_unreadable_disc_still_has_an_eject_command(
         window.close()
 
 
-class AppearingBackend(FakeBackend):
+class AppearingBackend(ScriptedBackend):
     def __init__(self) -> None:
         super().__init__()
         self.present = False

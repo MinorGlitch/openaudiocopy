@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from support.builders import plan_for
 from support.ctdb import drive, pcm, response
 from support.extraction_jobs import run_extraction
 from support.http import ScriptedTransport
@@ -149,11 +150,9 @@ def test_service_failures_never_become_audio_mismatches(
     tmp_path: Path, http: Response, expected: VerificationStatus
 ) -> None:
     source = drive()
-    plan = make_plan(
-        source.info,
-        source.layout,
+    plan = plan_for(
+        source,
         [1, 2],
-        {},
         tmp_path,
         ExtractionSettings(use_accuraterip=False, use_ctdb=True),
     )
@@ -187,11 +186,9 @@ def test_cancellation_during_ctdb_lookup_never_starts_audio(
         return Response(200, response())
 
     source = drive()
-    plan = make_plan(
-        source.info,
-        source.layout,
+    plan = plan_for(
+        source,
         [1, 2],
-        {},
         tmp_path,
         ExtractionSettings(use_accuraterip=False, use_ctdb=True),
     )

@@ -14,7 +14,7 @@ from support.native_harness import (
     WindowsMetadataHarness,
     identifier_response,
 )
-from support.scripted_drive import FakeBackend
+from support.scripted_drive import ScriptedBackend
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -177,7 +177,7 @@ def test_metadata_respects_thread_ownership_read_lock_and_closed_session(
 
 
 def test_missing_metadata_interface_is_unsupported() -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
     with drive.inspect(token) as session:

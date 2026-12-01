@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.builders import plan_for
 from support.native_harness import LinuxHarness, WindowsHarness
 from support.scripted_drive import CachedBackend
 
@@ -80,11 +81,9 @@ def test_required_cache_handling_is_checked_before_extraction(tmp_path: Path) ->
         .with_cache_rule(backend.cache_rule())
     )
     with pytest.raises(ValueError, match="requires cache displacement"):
-        make_plan(
-            drive.info,
-            drive.layout,
+        plan_for(
+            drive,
             [1],
-            {},
             tmp_path,
             ExtractionSettings(
                 read_mode=ReadMode.SECURE, secure=SecureSettings(bypass_cache=False)
@@ -126,13 +125,8 @@ def test_native_adapters_use_shared_policy_without_native_cache_commands(
             CacheMethod.DISPLACE, SectorCount(1), max_read_sectors=SectorCount(4)
         ),
     )
-    plan = make_plan(
-        drive.info,
-        drive.layout,
-        [1, 2],
-        {},
-        tmp_path,
-        ExtractionSettings(read_mode=ReadMode.SECURE),
+    plan = plan_for(
+        drive, [1, 2], tmp_path, ExtractionSettings(read_mode=ReadMode.SECURE)
     )
     result = ExtractionJob(plan, drive, token).run()
     assert result.phase == JobPhase.COMPLETED

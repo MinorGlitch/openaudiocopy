@@ -4,6 +4,7 @@ import wave
 from pathlib import Path
 
 import pytest
+from support.builders import plan_for
 from support.ctdb import drive, pcm, snapshot
 from support.extraction_jobs import run_extraction, saved_manifest
 from support.grids import all_pairs
@@ -89,11 +90,9 @@ def test_ctdb_comparison_offset_never_changes_drive_correction(
     tmp_path: Path, correction: int
 ) -> None:
     source = drive()
-    plan = make_plan(
-        source.info,
-        source.layout,
+    plan = plan_for(
+        source,
         [1, 2],
-        {},
         tmp_path,
         ExtractionSettings(
             use_ctdb=True,
@@ -110,9 +109,7 @@ def test_ctdb_comparison_offset_never_changes_drive_correction(
 
 def test_partial_disc_and_cancelled_pass_do_not_verify(tmp_path: Path) -> None:
     source = drive()
-    plan = make_plan(
-        source.info, source.layout, [2], {}, tmp_path, ExtractionSettings(use_ctdb=True)
-    )
+    plan = plan_for(source, [2], tmp_path, ExtractionSettings(use_ctdb=True))
     result = run_extraction(plan, source, CancellationToken(), ctdb=snapshot(source))
     assert result.phase == JobPhase.COMPLETED
     assert result.ctdb[0].status == VerificationStatus.INCOMPLETE

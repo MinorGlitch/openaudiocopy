@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
 from support.audio import read_wave
 from support.encoding import decode
-from support.scripted_drive import FakeBackend, full_toc
+from support.scripted_drive import ScriptedBackend, full_toc
 from support.windows import library_window
 
 from openaudiocopy.core.control import CancellationToken
@@ -37,7 +37,7 @@ def test_catalog_discovers_offset_context_before_reading(
     offset: int,
     outcome: str,
 ) -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     backend.identity = HardwareIdentity("Offset fixture", "1", "fake", "test")
     start = 2 if offset < 0 else 0
     backend.snapshot = replace(

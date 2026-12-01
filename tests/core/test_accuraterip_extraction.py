@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from support.accuraterip import FIXTURES, FRAMES, REFERENCE, RESPONSE, TOTAL, disc, pcm
+from support.builders import disc_layout, plan_for
 from support.extraction_jobs import run_extraction, saved_manifest
 from support.grids import all_pairs
 
@@ -15,7 +16,6 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress
 from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
 from openaudiocopy.core.models.checksums import ChecksumAlgorithm, ChecksumPurpose
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.recovery import (
     ReadMode,
     RecoveryQuality,
@@ -310,11 +310,7 @@ def test_nonsilent_zero_result_and_later_confirmation_work_through_extraction(
     assert words[2939] > 0 and words[2940] > 0
 
     audio = struct.pack(f"<{frames}I", *words)
-    layout = DiscLayout(
-        "zero-but-nonsilent",
-        (DiscTrack(1, SectorAddress(0), SectorAddress(12)),),
-        SectorAddress(12),
-    )
+    layout = disc_layout("zero-but-nonsilent", 0, 12)
     drive = VirtualDrive(layout, MemoryPcm(audio))
     # Literal descriptor for one track at LBA 0, lead-out 12; no app ID helper.
     header = struct.pack("<BIII", 1, 12, 25, 0x02000001)
@@ -356,7 +352,7 @@ def test_supplied_virtual_disc_response_verifies_the_demo(tmp_path: Path) -> Non
 def test_disabled_verification_does_not_read_excluded_gaps(tmp_path: Path) -> None:
     drive = disc()
     settings = ExtractionSettings(gap_policy=GapPolicy.NEXT, use_accuraterip=False)
-    plan = make_plan(drive.info, drive.layout, [2], {}, tmp_path, settings)
+    plan = plan_for(drive, [2], tmp_path, settings)
 
     assert plan.read_range(plan.tracks[0]) == plan.tracks[0].audio.output
 

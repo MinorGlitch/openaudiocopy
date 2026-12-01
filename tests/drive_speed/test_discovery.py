@@ -98,12 +98,7 @@ class VaryingRateConnection(SpeedConnection):
 
 
 class VaryingRateBackend(SpeedBackend):
-    def connect(
-        self, identifier: str, cancel: CancellationToken
-    ) -> VaryingRateConnection:
-        connection = VaryingRateConnection(self)
-        self.connections.append(connection)
-        return connection
+    connection_class = VaryingRateConnection
 
 
 def with_control(

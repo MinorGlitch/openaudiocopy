@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.builders import plan_for
 from support.extraction_jobs import run_extraction, saved_manifest
 from support.grids import all_pairs
 from support.outputs import image_drive, parse_cue
@@ -377,7 +378,7 @@ def test_image_is_exact_concatenation_of_same_policy_track_outputs(
         missing_samples=MissingSamples.PAD_SILENCE,
         read_mode=mode,
     )
-    tracks_plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path, settings)
+    tracks_plan = plan_for(drive, [1, 2], tmp_path, settings)
     image_plan = make_plan(
         drive.info,
         drive.layout,

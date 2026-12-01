@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.builders import plan_for
 from support.media import TrayBackend
 
 from openaudiocopy.application.media import check_disc
@@ -185,11 +186,9 @@ def test_restoration_reapplies_selection_and_preserves_media_ownership(
     backend = TrayBackend()
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
-    plan = make_plan(
-        drive.info,
-        drive.layout,
+    plan = plan_for(
+        drive,
         [1, 2],
-        {},
         tmp_path,
         ExtractionSettings(
             lock_tray=True,

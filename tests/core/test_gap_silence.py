@@ -185,11 +185,11 @@ def test_cancellation_and_disc_change_propagate_without_returning_results() -> N
 def test_final_hardware_media_check_discards_completed_analysis(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from support.scripted_drive import FakeBackend
+    from support.scripted_drive import ScriptedBackend
 
     from openaudiocopy.devices.hardware.service import HardwareService
 
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
 

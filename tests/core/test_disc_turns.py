@@ -6,6 +6,7 @@ audio displaced by 12,924 to 13,050 frames, and once by 25,908.
 """
 
 import pytest
+from support.builders import disc_layout
 
 from openaudiocopy.core.analysis.disc_turns import (
     SkippedTurns,
@@ -15,7 +16,6 @@ from openaudiocopy.core.analysis.disc_turns import (
 )
 from openaudiocopy.core.jobs.model import PassResult, PassStatus, TrackResult
 from openaudiocopy.core.jobs.read_notices import skipped_turn_notices
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.operation import ReadPass
 from openaudiocopy.core.models.recovery import (
     DisplacedReads,
@@ -175,14 +175,7 @@ def test_a_displaced_block_outside_any_reread_stretch_is_ignored() -> None:
     assert not skipped_turns(stray)
 
 
-LAYOUT = DiscLayout(
-    "skipped-turn-notices",
-    (
-        DiscTrack(1, SectorAddress(0), SectorAddress(326_075)),
-        DiscTrack(2, SectorAddress(326_075), SectorAddress(343_205)),
-    ),
-    SectorAddress(343_205),
-)
+LAYOUT = disc_layout("skipped-turn-notices", 0, 326_075, 343_205)
 
 
 def track(number: int, *reports: RecoveryReport) -> TrackResult:

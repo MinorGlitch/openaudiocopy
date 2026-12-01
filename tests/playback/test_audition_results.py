@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QMessageBox
 from pytestqt.qtbot import QtBot
+from support.builders import plan_for
 from support.drives import UnreadableSectorsDrive
 from support.extraction_jobs import run_extraction
 from support.indexed_disc import interval
@@ -122,11 +123,9 @@ def test_unreadable_block_is_published_and_offered_as_suspicious(
     # succeeds, whether it reads the block or a single sector.
     first_block = range(0, 20)
     drive = UnreadableSectorsDrive(demonstration_drive(read_latency=0), first_block)
-    plan = make_plan(
-        drive.info,
-        drive.layout,
+    plan = plan_for(
+        drive,
         [1],
-        {},
         tmp_path,
         ExtractionSettings(
             read_mode=ReadMode.SECURE,

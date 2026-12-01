@@ -12,6 +12,7 @@ import pytest
 from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QMessageBox
 from pytestqt.qtbot import QtBot
+from support.builders import plan_for
 from support.editor import action
 from support.encoding import pcm_input, request
 from support.encoding_restart import pending_cleanup
@@ -21,7 +22,6 @@ from openaudiocopy.application.extraction_tasks.model import TaskStatus
 from openaudiocopy.application.extraction_tasks.service import ExtractionTasks
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
-from openaudiocopy.core.planning.plan import make_plan
 from openaudiocopy.demo.catalog import Scenario
 from openaudiocopy.encoding.flac import FlacAdapter
 from openaudiocopy.encoding.maintenance import QueueMaintenance
@@ -278,7 +278,7 @@ def _pending_publication(
     output = tmp_path / "output"
     output.mkdir()
     drive = image_drive()
-    plan = make_plan(drive.info, drive.layout, [1], {}, output)
+    plan = plan_for(drive, [1], output)
     tasks = ExtractionTasks(directory)
     try:
         with monkeypatch.context() as patch:
@@ -484,7 +484,7 @@ def test_fast_extraction_notifies_workspace_activity_without_queue_polling(
     qtbot.wait(1)
     services.timer.stop()
     drive = image_drive()
-    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    plan = plan_for(drive, [1], tmp_path)
     activity = []
     results = []
     services.changed.connect(lambda: activity.append(services.busy))

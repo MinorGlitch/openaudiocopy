@@ -6,8 +6,6 @@ import pytest
 from support.cache import large_layout
 from support.scripted_drive import (
     CachedBackend,
-    CachedConnection,
-    FifoBackend,
     cache_planner,
 )
 
@@ -27,42 +25,12 @@ from openaudiocopy.devices.hardware.cache import (
     SectorRead,
 )
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
-from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 from openaudiocopy.devices.hardware.session import HardwareSession
 
 
-class ScatteredDamageConnection(CachedConnection):
-    def read_audio(
-        self,
-        start: SectorAddress,
-        count: SectorCount,
-        cancel: CancellationToken,
-        *,
-        bypass_cache: bool,
-        c2: bool,
-    ) -> AudioTransfer:
-        cancel.check()
-        if any(start <= bad < start + count for bad in (12, 16, 28, 32, 44, 48)):
-            self.source.log.append((start, count))
-            raise DeviceError(DeviceErrorCode.READ_FAILED, "Unreadable clearing audio")
-        return super().read_audio(
-            start, count, cancel, bypass_cache=bypass_cache, c2=c2
-        )
-
-
-class ScatteredDamageBackend(CachedBackend):
-    def connect(
-        self, identifier: str, cancel: CancellationToken
-    ) -> ScatteredDamageConnection:
-        cancel.check()
-        assert identifier == self.info.identifier
-        connection = ScatteredDamageConnection(self)
-        self.connections.append(connection)
-        return connection
-
-
 def test_moving_targets_do_not_rediscover_surrounding_cache_damage() -> None:
-    backend = ScatteredDamageBackend(capacity=3)
+    backend = CachedBackend(capacity=3)
+    backend.unreadable.update((12, 16, 28, 32, 44, 48))
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
     drive = drive.with_cache_rule(backend.cache_rule())
@@ -443,8 +411,7 @@ def test_preferred_window_releases_at_failed_region_boundary() -> None:
 def test_reused_window_evicts_partly_resident_fifo_and_lru_audio(
     fifo: bool, resident: int
 ) -> None:
-    backend_type = FifoBackend if fifo else CachedBackend
-    backend = backend_type(capacity=8, read_ahead=2)
+    backend = CachedBackend(capacity=8, read_ahead=2, fifo=fifo)
     drive, token = prepare(backend)
     with drive.open(drive.layout.media_id) as session:
         assert isinstance(session, HardwareSession)
@@ -494,7 +461,7 @@ def test_reused_window_evicts_partly_resident_fifo_and_lru_audio(
 def test_incomplete_reused_window_never_delivers_audio_or_freshness(
     failure: str,
 ) -> None:
-    backend = FifoBackend(capacity=8, read_ahead=2)
+    backend = CachedBackend(capacity=8, read_ahead=2, fifo=True)
     drive, token = prepare(backend)
     with drive.open(drive.layout.media_id) as session:
         assert isinstance(session, HardwareSession)

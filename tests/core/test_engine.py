@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.builders import disc_layout, plan_for
 from support.extraction_jobs import run_extraction, saved_manifest
 
 from openaudiocopy.core.control import CancellationToken
@@ -19,7 +20,7 @@ from openaudiocopy.core.jobs.model import (
     TrackStatus,
 )
 from openaudiocopy.core.jobs.runner import ExtractionJob
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackKind
+from openaudiocopy.core.models.disc import TrackKind
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.core.pcm.checksums import PcmChecksums
 from openaudiocopy.core.planning.plan import (
@@ -43,14 +44,7 @@ SOURCE_PCM = SECTOR_A + SECTOR_B + SECTOR_C + SECTOR_A + SECTOR_C
 def fixture_drive(
     faults: tuple[ReadFault, ...] = (), *, latency: float = 0
 ) -> VirtualDrive:
-    layout = DiscLayout(
-        "literal-pcm-fixture",
-        (
-            DiscTrack(1, SectorAddress(0), SectorAddress(2)),
-            DiscTrack(2, SectorAddress(2), SectorAddress(5)),
-        ),
-        SectorAddress(5),
-    )
+    layout = disc_layout("literal-pcm-fixture", 0, 2, 5)
     return VirtualDrive(
         layout, MemoryPcm(SOURCE_PCM), faults=faults, read_latency=latency
     )
@@ -154,7 +148,7 @@ def test_read_failures_never_publish_an_incomplete_wave(
     code: str,
 ) -> None:
     drive = fixture_drive((ReadFault(1, fault),))
-    plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path)
+    plan = plan_for(drive, [1, 2], tmp_path)
     result = run_extraction(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.FAILED
@@ -176,7 +170,7 @@ def test_cancellation_cleans_current_track_and_retains_completed_output(
     tmp_path: Path, phase: JobPhase
 ) -> None:
     drive = fixture_drive()
-    plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path)
+    plan = plan_for(drive, [1, 2], tmp_path)
     token = CancellationToken()
     events: list[JobProgress] = []
 
@@ -206,7 +200,7 @@ def test_cancellation_cleans_current_track_and_retains_completed_output(
 
 def test_cancel_before_start_creates_no_files(tmp_path: Path) -> None:
     drive = fixture_drive()
-    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    plan = plan_for(drive, [1], tmp_path)
     token = CancellationToken()
     token.cancel()
     result = run_extraction(plan, drive, token)
@@ -218,7 +212,7 @@ def test_cancel_before_start_creates_no_files(tmp_path: Path) -> None:
 
 def test_job_folder_collision_preserves_existing_content(tmp_path: Path) -> None:
     drive = fixture_drive()
-    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    plan = plan_for(drive, [1], tmp_path)
     # Without a folder template the files go straight into the chosen folder.
     directory = plan.output_directory
     assert directory == tmp_path
@@ -235,7 +229,7 @@ def test_job_folder_collision_preserves_existing_content(tmp_path: Path) -> None
 
 def test_an_existing_job_folder_keeps_its_other_files(tmp_path: Path) -> None:
     drive = fixture_drive()
-    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    plan = plan_for(drive, [1], tmp_path)
     directory = plan.output_directory
     assert directory == tmp_path
     sentinel = directory / "notes.txt"
@@ -251,7 +245,7 @@ def test_an_existing_job_folder_keeps_its_other_files(tmp_path: Path) -> None:
 
 def test_publish_refuses_existing_file_even_inside_owned_folder(tmp_path: Path) -> None:
     drive = fixture_drive()
-    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    plan = plan_for(drive, [1], tmp_path)
     workspace = JobWorkspace(plan)
     workspace.create()
     staged = workspace.staging / "new.wav"
@@ -283,7 +277,7 @@ def test_device_session_is_exclusive_and_cannot_outlive_its_context() -> None:
 
 def test_changed_layout_is_rejected_before_output(tmp_path: Path) -> None:
     drive = fixture_drive()
-    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    plan = plan_for(drive, [1], tmp_path)
     changed = replace(drive.layout, media_id="replacement-disc")
     replacement = VirtualDrive(changed, MemoryPcm(SOURCE_PCM))
     result = run_extraction(plan, replacement, CancellationToken())
@@ -294,7 +288,7 @@ def test_changed_layout_is_rejected_before_output(tmp_path: Path) -> None:
 
 def test_a_corrupt_source_is_not_mislabeled_as_verified(tmp_path: Path) -> None:
     drive = fixture_drive((ReadFault(1, FaultKind.CORRUPT),))
-    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    plan = plan_for(drive, [1], tmp_path)
     result = run_extraction(plan, drive, CancellationToken())
 
     assert result.phase == JobPhase.COMPLETED
@@ -314,7 +308,7 @@ def test_a_corrupt_source_is_not_mislabeled_as_verified(tmp_path: Path) -> None:
 
 def test_payload_corruption_is_detected_on_reopen(tmp_path: Path) -> None:
     drive = fixture_drive()
-    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    plan = plan_for(drive, [1], tmp_path)
     result = run_extraction(plan, drive, CancellationToken())
     track = result.tracks[0]
 
@@ -330,7 +324,7 @@ def test_payload_corruption_is_detected_on_reopen(tmp_path: Path) -> None:
 
 def test_job_cannot_be_executed_twice(tmp_path: Path) -> None:
     drive = fixture_drive()
-    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    plan = plan_for(drive, [1], tmp_path)
     job = ExtractionJob(plan, drive, CancellationToken())
     job.run()
 
@@ -343,7 +337,7 @@ def test_planning_rejects_invalid_selection_and_data_tracks(tmp_path: Path) -> N
 
     for selected in ([], [3], [1, 1]):
         with pytest.raises(ValueError):
-            make_plan(drive.info, drive.layout, selected, {}, tmp_path)
+            plan_for(drive, selected, tmp_path)
 
     data = replace(drive.layout.tracks[1], kind=TrackKind.DATA)
     layout = replace(drive.layout, tracks=(drive.layout.tracks[0], data))
@@ -381,7 +375,7 @@ def test_output_failure_retains_earlier_track_and_records_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     drive = fixture_drive()
-    plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path)
+    plan = plan_for(drive, [1, 2], tmp_path)
     original = publication.place
 
     def fail_second(staged: Path, destination: Path) -> None:

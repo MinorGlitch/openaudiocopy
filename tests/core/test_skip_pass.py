@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from support.builders import plan_for
 from support.copy_passes import drive_for_test
 from support.ctdb_repair import drive, response
 
@@ -172,7 +173,7 @@ def test_skip_cannot_target_a_later_pass_and_cancel_takes_precedence() -> None:
 
 def test_skip_at_final_read_progress_still_discards_the_pass(tmp_path: Path) -> None:
     source = drive_for_test()
-    plan = make_plan(source.info, source.layout, [1, 2], {}, tmp_path)
+    plan = plan_for(source, [1, 2], tmp_path)
     control = ExtractionControl()
     requested = False
     completed_reads = []

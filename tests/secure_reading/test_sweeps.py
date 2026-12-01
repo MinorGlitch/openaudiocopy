@@ -3,6 +3,7 @@
 import random
 from collections.abc import Callable
 
+from support.builders import disc_layout
 from support.drives import CommandLog
 
 from openaudiocopy.core.control import CancellationToken
@@ -14,7 +15,6 @@ from openaudiocopy.core.devices import (
     ReadSession,
 )
 from openaudiocopy.core.extraction.secure.reader import SecureReader
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.measurements import ReadEffort
 from openaudiocopy.core.models.recovery import (
     ReadObservation,
@@ -51,11 +51,7 @@ FIRST_SWEEP = [(0, 20), (18, 22), (38, 22)]
 def drive(
     faults: tuple[ReadFault, ...] = (), sweep: SectorCount = SWEEP
 ) -> VirtualDrive:
-    layout = DiscLayout(
-        "sweep-fixture",
-        (DiscTrack(1, SectorAddress(0), SectorAddress(SECTORS)),),
-        SectorAddress(SECTORS),
-    )
+    layout = disc_layout("sweep-fixture", 0, SECTORS)
     return VirtualDrive(
         layout, MemoryPcm(AUDIO), faults=faults, fresh_sweep_sectors=sweep
     )

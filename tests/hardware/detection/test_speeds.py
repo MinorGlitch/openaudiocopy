@@ -24,27 +24,6 @@ from openaudiocopy.devices.hardware.detection.strategy import configure
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 
 
-class RateBackend(DetectionBackend):
-    def __init__(self, *, large_cache_at_low_rate: bool = False) -> None:
-        super().__init__()
-        self.info = replace(self.info, max_read_sectors=SectorCount(64))
-        self.rate = 704
-        self.supported_rates = (704, 1408, 4224)
-        self.large_cache_at_low_rate = large_cache_at_low_rate
-        self.speed_requests: list[int | None] = []
-        self.first_audio_rate: int | None = None
-        # The speed request in force at each audio read; None is automatic.
-        self.read_requests: list[int | None] = []
-        self.reject_speed = False
-        self.report_rate = True
-        self.after_speed: Callable[[], None] = lambda: None
-
-    def connect(self, identifier: str, cancel: CancellationToken) -> RateConnection:
-        connection = RateConnection(self)
-        self.connections.append(connection)
-        return connection
-
-
 class RateConnection(DetectionConnection):
     def __init__(self, backend: RateBackend) -> None:
         super().__init__(backend)
@@ -89,6 +68,24 @@ class RateConnection(DetectionConnection):
         return super().read_audio(
             start, count, cancel, bypass_cache=bypass_cache, c2=c2
         )
+
+
+class RateBackend(DetectionBackend):
+    connection_class = RateConnection
+
+    def __init__(self, *, large_cache_at_low_rate: bool = False) -> None:
+        super().__init__()
+        self.info = replace(self.info, max_read_sectors=SectorCount(64))
+        self.rate = 704
+        self.supported_rates = (704, 1408, 4224)
+        self.large_cache_at_low_rate = large_cache_at_low_rate
+        self.speed_requests: list[int | None] = []
+        self.first_audio_rate: int | None = None
+        # The speed request in force at each audio read; None is automatic.
+        self.read_requests: list[int | None] = []
+        self.reject_speed = False
+        self.report_rate = True
+        self.after_speed: Callable[[], None] = lambda: None
 
 
 @pytest.mark.parametrize("large_cache_at_low_rate", [False, True])

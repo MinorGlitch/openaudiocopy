@@ -4,6 +4,7 @@ import wave
 from pathlib import Path
 
 import pytest
+from support.builders import plan_for
 from support.drive_speed import UNREADABLE_READS
 
 from openaudiocopy.core.control import CancellationToken
@@ -26,7 +27,7 @@ from openaudiocopy.core.models.units import (
     SampleFramePosition,
     SampleRange,
 )
-from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
+from openaudiocopy.core.planning.plan import ExtractionSettings
 from openaudiocopy.demo.audio import AlbumPcm
 from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.demo.workspace import open_workspace
@@ -49,11 +50,9 @@ def test_virtual_recovery_with_cache_tested_rates_below_automatic(
     )
     destination = tmp_path / "output"
     destination.mkdir()
-    plan = make_plan(
-        drive.info,
-        drive.layout,
+    plan = plan_for(
+        drive,
         [1],
-        {},
         destination,
         ExtractionSettings(
             use_accuraterip=False,

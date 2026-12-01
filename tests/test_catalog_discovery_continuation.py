@@ -10,7 +10,7 @@ from pytestqt.qtbot import QtBot
 from support.audio import read_wave
 from support.encoding import decode
 from support.oracles.processing import reference_fade
-from support.scripted_drive import FakeBackend, full_toc
+from support.scripted_drive import ScriptedBackend, full_toc
 from support.windows import library_window
 
 from openaudiocopy.core.control import CancellationToken
@@ -38,7 +38,7 @@ def test_catalog_continues_when_its_own_layout_requirements_are_met(
     # seconds after the second track begins, so audio remains of that track
     # when the data boundary is assumed.
     data_start = 160 if outcome == "missing-data" else 6
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     backend.raw = random.Random(93474).randbytes((data_start + 2) * 2352)
     backend.snapshot = replace(
         backend.snapshot,

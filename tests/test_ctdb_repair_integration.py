@@ -263,8 +263,18 @@ def test_rollback_failure_preserves_the_originals(
     assert (roots[0] / "rollback" / "0").read_bytes() == before
 
 
-@pytest.mark.parametrize("gap", list(GapPolicy))
-@pytest.mark.parametrize("mode", list(OutputMode))
+# Planning forces the NEXT gap policy for images, ranges and indices, so only
+# track and catalog files are planned differently by each policy.
+@pytest.mark.parametrize(
+    ("gap", "mode"),
+    [
+        *((gap, OutputMode.TRACKS) for gap in GapPolicy),
+        *((gap, OutputMode.CATALOG) for gap in GapPolicy),
+        (GapPolicy.NEXT, OutputMode.IMAGE),
+        (GapPolicy.NEXT, OutputMode.RANGE),
+        (GapPolicy.NEXT, OutputMode.INDICES),
+    ],
+)
 def test_flac_and_wave_repair_preserve_gap_spans_tags_and_cues(
     tmp_path: Path, gap: GapPolicy, mode: OutputMode
 ) -> None:

@@ -10,6 +10,7 @@ from pytestqt.qtbot import QtBot
 from support.codecs import decode, encode, pcm
 from support.encoding import PNG
 from support.playback import Output
+from support.windows import record_finished
 
 from openaudiocopy.application.editor.document import AudioDocument
 from openaudiocopy.application.editor.files import open_document, save_audio
@@ -92,6 +93,7 @@ def test_delete_all_paste_and_save_uses_current_emphasis(
     service = PlaybackService(output_factory=output)
     source = EditorWindow(source_path, service, working_directory=tmp_path)
     destination = EditorWindow(destination_path, service, working_directory=tmp_path)
+    finished = {window: record_finished(window) for window in (source, destination)}
     for window in (source, destination):
         qtbot.addWidget(window)
         window.show()
@@ -171,7 +173,7 @@ def test_delete_all_paste_and_save_uses_current_emphasis(
         qtbot.waitUntil(lambda: not service.busy, timeout=10000)
         for window in (source, destination):
             window.reject()
-            qtbot.waitUntil(lambda window=window: window._dismissed, timeout=10000)
+            qtbot.waitUntil(lambda window=window: bool(finished[window]), timeout=10000)
         qtbot.waitUntil(service.shutdown, timeout=10000)
 
 
@@ -310,6 +312,7 @@ def test_actual_copy_paste_from_untagged_wave_keeps_unknown_audio_unfiltered(
     service = PlaybackService(output_factory=lambda: sink)
     source = EditorWindow(source_path, service, working_directory=tmp_path)
     destination = EditorWindow(destination_path, service, working_directory=tmp_path)
+    finished = {window: record_finished(window) for window in (source, destination)}
     for window in (source, destination):
         qtbot.addWidget(window)
         window.show()
@@ -361,7 +364,7 @@ def test_actual_copy_paste_from_untagged_wave_keeps_unknown_audio_unfiltered(
         qtbot.waitUntil(lambda: not service.busy, timeout=10000)
         for window in (source, destination):
             window.reject()
-            qtbot.waitUntil(lambda window=window: window._dismissed, timeout=10000)
+            qtbot.waitUntil(lambda window=window: bool(finished[window]), timeout=10000)
         qtbot.waitUntil(service.shutdown, timeout=10000)
 
 
@@ -516,6 +519,7 @@ def test_save_as_and_selection_export_do_not_restore_deleted_flags(
     monkeypatch.setattr(commands, "_clipboard", None)
     service = PlaybackService(output_factory=Output)
     editor = EditorWindow(source_path, service, working_directory=tmp_path)
+    editor_finished = record_finished(editor)
     qtbot.addWidget(editor)
     editor.show()
     token = CancellationToken()
@@ -572,5 +576,5 @@ def test_save_as_and_selection_export_do_not_restore_deleted_flags(
         assert actual == expected
     finally:
         editor.reject()
-        qtbot.waitUntil(lambda: editor._dismissed, timeout=10000)
+        qtbot.waitUntil(lambda: bool(editor_finished), timeout=10000)
         qtbot.waitUntil(service.shutdown, timeout=10000)

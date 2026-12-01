@@ -5,6 +5,7 @@ import wave
 from pathlib import Path
 
 import pytest
+from support.builders import disc_layout
 from support.drives import UnreadableSectorsDrive
 
 from openaudiocopy.core.devices import (
@@ -18,7 +19,6 @@ from openaudiocopy.core.jobs.model import (
     TrackStatus,
 )
 from openaudiocopy.core.jobs.runner import ExtractionJob
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.operation import ExtractionOperation
 from openaudiocopy.core.models.read_policy import ReadPolicy
 from openaudiocopy.core.models.recovery import (
@@ -30,7 +30,6 @@ from openaudiocopy.core.models.recovery import (
 from openaudiocopy.core.models.units import (
     SampleFramePosition,
     SampleRange,
-    SectorAddress,
     SectorCount,
 )
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
@@ -40,14 +39,7 @@ from openaudiocopy.outputs.report import result_text
 PCM = b"".join(
     struct.pack("<I", ((i + 1) * 0x9E3779B9) & 0xFFFFFFFF) for i in range(24 * 588)
 )
-LAYOUT = DiscLayout(
-    "suspicious-extraction",
-    (
-        DiscTrack(1, SectorAddress(0), SectorAddress(12)),
-        DiscTrack(2, SectorAddress(12), SectorAddress(24)),
-    ),
-    SectorAddress(24),
-)
+LAYOUT = disc_layout("suspicious-extraction", 0, 12, 24)
 
 # Track 1 is read in four-sector blocks, twice each. No command that covers
 # one of sectors 4 to 7, its second block, succeeds.

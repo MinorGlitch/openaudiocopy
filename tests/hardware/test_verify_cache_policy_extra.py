@@ -3,7 +3,13 @@
 from dataclasses import replace
 
 import pytest
-from support.scripted_drive import CachedBackend, CachedConnection, FakeConnection
+from support.scripted_drive import (
+    AnswerRead,
+    AudioRead,
+    CachedBackend,
+    ReadBehaviour,
+    ScriptedBackend,
+)
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -124,32 +130,19 @@ def test_native_and_configured_command_limits_both_apply(
     assert all(count <= maximum for _, count in backend.log)
 
 
-class BidirectionalCache(CachedBackend):
-    def connect(self, identifier: str, cancel: CancellationToken) -> FakeConnection:
-        cancel.check()
-        assert identifier == self.info.identifier
-        connection = BidirectionalConnection(self)
-        self.connections.append(connection)
-        return connection
+class BackwardReadAhead(ReadBehaviour):
+    """After a successful command, also prefetch the sectors before it.
 
+    An independent fixture variation: it tests the two-sided margin rather than
+    only forward LRU read-ahead.
+    """
 
-class BidirectionalConnection(CachedConnection):
-    def read_audio(
-        self,
-        start: SectorAddress,
-        count: SectorCount,
-        cancel: CancellationToken,
-        *,
-        bypass_cache: bool,
-        c2: bool,
+    def answer(
+        self, backend: ScriptedBackend, read: AudioRead, inner: AnswerRead
     ) -> AudioTransfer:
-        # Independent fixture variation: successful commands also prefetch
-        # backwards, to test the two-sided margin rather than only forward LRU.
-        transfer = super().read_audio(
-            start, count, cancel, bypass_cache=bypass_cache, c2=c2
-        )
-        for position in range(max(0, start - self.source.read_ahead), start):
-            self.source.sector(position)
+        transfer = inner(read)
+        for position in range(max(0, read.start - backend.read_ahead), read.start):
+            backend.sector(position)
         return transfer
 
 
@@ -157,7 +150,7 @@ class BidirectionalConnection(CachedConnection):
 def test_bidirectional_prefetch_cannot_reintroduce_target_during_displacement(
     target: int,
 ) -> None:
-    backend = BidirectionalCache(capacity=7, read_ahead=2)
+    backend = CachedBackend(capacity=7, read_ahead=2, commands=(BackwardReadAhead(),))
     token = CancellationToken()
     drive = (
         HardwareService(backend)

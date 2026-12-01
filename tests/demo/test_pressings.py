@@ -5,13 +5,14 @@ from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.builders import plan_for
 from support.extraction_jobs import run_extraction
 
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.models.units import SampleFrameCount, SampleFramePosition
-from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
+from openaudiocopy.core.planning.plan import ExtractionSettings
 from openaudiocopy.core.verification.accuraterip.disc import disc_id
 from openaudiocopy.demo.audio import AlbumPcm
 from openaudiocopy.demo.catalog import ALBUMS, Album, Scenario
@@ -53,14 +54,7 @@ def test_other_pressings_are_available_for_every_virtual_album(
     if album.key != "quick":
         return
 
-    plan = make_plan(
-        drive.info,
-        drive.layout,
-        [2],
-        {},
-        tmp_path,
-        ExtractionSettings(use_ctdb=False),
-    )
+    plan = plan_for(drive, [2], tmp_path, ExtractionSettings(use_ctdb=False))
     result = run_extraction(
         plan, drive, token, lambda _: None, provider=provider, mode=FetchMode.OFFLINE
     )

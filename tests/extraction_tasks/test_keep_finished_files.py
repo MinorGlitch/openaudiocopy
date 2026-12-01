@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Never
 
 import pytest
+from support.builders import plan_for
 from support.outputs import image_drive
 
 from openaudiocopy.application.extraction_tasks.model import TaskStatus
@@ -68,7 +69,7 @@ def test_kept_wave_files_are_published_and_the_rest_is_given_up(
 
 def test_only_an_extraction_that_awaits_encoding_can_be_kept(tmp_path: Path) -> None:
     drive = image_drive()
-    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    plan = plan_for(drive, [1], tmp_path)
     tasks = ExtractionTasks(tmp_path / "state")
     try:
         completed = tasks.start(plan, drive, CancellationToken(), lambda _: None)

@@ -2,13 +2,18 @@
 
 from dataclasses import replace
 
-from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware.cache import SectorRead
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
-from support.scripted_drive import CachedBackend, CachedConnection
+from support.scripted_drive import (
+    AnswerRead,
+    AudioRead,
+    CachedBackend,
+    PacketLimit,
+    ReadBehaviour,
+    ScriptedBackend,
+)
 
 
 def large_layout() -> DiscLayout:
@@ -19,87 +24,56 @@ def large_layout() -> DiscLayout:
     )
 
 
-class PacketLimitedBackend(CachedBackend):
-    def __init__(self, maximum: int) -> None:
-        super().__init__(capacity=8, read_ahead=2)
-        self.info = replace(self.info, max_read_sectors=SectorCount(64))
-        self.maximum = maximum
-
-    def sector(self, position: int) -> bytes:
-        # FIFO hits leave insertion order unchanged.
-        if position in self.cache:
-            return self.cache[position]
-        return super().sector(position)
-
-    def connect(self, identifier: str, cancel: CancellationToken) -> PacketConnection:
-        assert identifier == self.info.identifier
-        cancel.check()
-        connection = PacketConnection(self)
-        self.connections.append(connection)
-        return connection
-
-
-class PacketConnection(CachedConnection):
-    def __init__(self, backend: PacketLimitedBackend) -> None:
-        super().__init__(backend)
-        self.limited = backend
-
-    def read_audio(
-        self,
-        start: SectorAddress,
-        count: SectorCount,
-        cancel: CancellationToken,
-        *,
-        bypass_cache: bool,
-        c2: bool,
-    ) -> AudioTransfer:
-        if count > self.limited.maximum:
-            self.limited.log.append((start, count))
-            raise DeviceError(DeviceErrorCode.READ_FAILED, "Native packet is too large")
-        return super().read_audio(
-            start, count, cancel, bypass_cache=bypass_cache, c2=c2
-        )
-
-
 def span(start: int, count: int) -> SectorRead:
     return SectorRead(SectorAddress(start), SectorCount(count))
 
 
-class RegionTimedConnection(CachedConnection):
-    def read_audio(
-        self,
-        start: SectorAddress,
-        count: SectorCount,
-        cancel: CancellationToken,
-        *,
-        bypass_cache: bool,
-        c2: bool,
-    ) -> AudioTransfer:
-        transfer = super().read_audio(
-            start, count, cancel, bypass_cache=bypass_cache, c2=c2
+class PacketLimitedBackend(CachedBackend):
+    """A FIFO cache reader that refuses commands longer than its native packet."""
+
+    def __init__(self, maximum: int) -> None:
+        super().__init__(
+            capacity=8, read_ahead=2, fifo=True, commands=(PacketLimit(maximum),)
         )
-        assert isinstance(self.source, RegionTimedBackend)
-        self.source.seconds += sum(
-            self.source.costs[sector] for sector in range(start, start + count)
+        self.info = replace(self.info, max_read_sectors=SectorCount(64))
+
+
+class SectorCosts(ReadBehaviour):
+    """Advance a clock by the scripted cost of each sector a command returns."""
+
+    def __init__(self, costs: list[float]) -> None:
+        self.costs = costs
+        self.seconds = 0.0
+
+    def answer(
+        self, backend: ScriptedBackend, read: AudioRead, inner: AnswerRead
+    ) -> AudioTransfer:
+        transfer = inner(read)
+        self.seconds += sum(
+            self.costs[sector] for sector in range(read.start, read.start + read.count)
         )
         return transfer
 
 
 class RegionTimedBackend(CachedBackend):
+    """A cache reader whose sectors 11 to 27 are a hundred times slower to read."""
+
     def __init__(self) -> None:
-        super().__init__(capacity=8)
-        self.seconds = 0.0
-        self.costs = [0.001] * 72
-        self.costs[11:28] = [0.1] * 17
+        costs = [0.001] * 72
+        costs[11:28] = [0.1] * 17
+        super().__init__(capacity=8, commands=(SectorCosts(costs),))
+
+    @property
+    def costs(self) -> list[float]:
+        return self.behaviour(SectorCosts).costs
+
+    @property
+    def seconds(self) -> float:
+        return self.behaviour(SectorCosts).seconds
+
+    @seconds.setter
+    def seconds(self, value: float) -> None:
+        self.behaviour(SectorCosts).seconds = value
 
     def clock(self) -> float:
         return self.seconds
-
-    def connect(
-        self, identifier: str, cancel: CancellationToken
-    ) -> RegionTimedConnection:
-        cancel.check()
-        assert identifier == self.info.identifier
-        connection = RegionTimedConnection(self)
-        self.connections.append(connection)
-        return connection

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from pytestqt.qtbot import QtBot
 from support.playback import Output, region
+from support.windows import record_finished
 
 from openaudiocopy.core.playback.model import PlaybackState, Playlist
 from openaudiocopy.playback.service import PlaybackService
@@ -29,6 +30,7 @@ def test_position_notifications_do_not_interrupt_playhead_animation(
         dialog = ComparisonInspector(path, path, service)
     else:
         dialog = EditorWindow(path, service, follow_playback=False)
+    dialog_finished = record_finished(dialog)
     qtbot.addWidget(dialog)
     dialog.show()
 
@@ -90,5 +92,5 @@ def test_position_notifications_do_not_interrupt_playhead_animation(
         assert view.canvas.playhead == 4000
     finally:
         dialog.reject()
-        qtbot.waitUntil(lambda: dialog._dismissed)
+        qtbot.waitUntil(lambda: bool(dialog_finished))
         qtbot.waitUntil(service.shutdown)

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QMessageBox
 from pytestqt.qtbot import QtBot
 from support.editor import repair_editor, repair_file
 from support.playback import region
+from support.windows import record_finished
 
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.editor import opening
@@ -127,6 +128,7 @@ def test_hiding_editor_also_closes_conversion_confirmation(
     original = path.read_bytes()
 
     with repair_editor(qtbot, path, region(400, 900)) as editor:
+        editor_finished = record_finished(editor)
         qtbot.waitUntil(lambda: visible_confirmation(editor) is not None)
         prompt = visible_confirmation(editor)
         assert prompt is not None
@@ -134,7 +136,7 @@ def test_hiding_editor_also_closes_conversion_confirmation(
         prompt.destroyed.connect(lambda: closed.append(True))
         editor.reject()
 
-        qtbot.waitUntil(lambda: editor._dismissed and bool(closed))
+        qtbot.waitUntil(lambda: bool(editor_finished) and bool(closed))
         assert editor.document is None
         assert not editor.busy
         assert path.read_bytes() == original

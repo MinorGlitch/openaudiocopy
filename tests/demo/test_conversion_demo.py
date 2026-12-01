@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from support.audio import read_audio
+from support.builders import plan_for
 from support.extraction_jobs import run_extraction
 
 from openaudiocopy.application.conversion.job import run_conversion
@@ -11,7 +12,7 @@ from openaudiocopy.application.conversion.prepare import prepare_conversion
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.models.units import SampleFrameCount, SampleFramePosition
-from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
+from openaudiocopy.core.planning.plan import ExtractionSettings
 from openaudiocopy.demo.audio import AlbumPcm
 from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.demo.workspace import open_workspace
@@ -25,13 +26,8 @@ def test_virtual_extraction_compression_decompression_round_trip(
     album = album_by_key("quick")
     workspace = open_workspace(tmp_path / "workspace", album, Scenario.CLEAN)
     drive, token = workspace.drive, CancellationToken()
-    plan = make_plan(
-        drive.info,
-        drive.layout,
-        [1],
-        {},
-        tmp_path,
-        ExtractionSettings(use_accuraterip=False, use_ctdb=False),
+    plan = plan_for(
+        drive, [1], tmp_path, ExtractionSettings(use_accuraterip=False, use_ctdb=False)
     )
     extracted = run_extraction(
         plan, drive, token, lambda _: None, provider=None, mode=FetchMode.OFFLINE

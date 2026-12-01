@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from support.accuraterip_service import offset_bytes, provider
+from support.builders import plan_for
 from support.extraction_jobs import run_extraction
 from support.http import Answer, ScriptedTransport
 
@@ -149,8 +150,18 @@ def test_drive_names_conflicts_and_lookup_source_locations(tmp_path: Path) -> No
     )
 
 
-@pytest.mark.parametrize("correction", [-589, -1, 0, 1, 589])
-@pytest.mark.parametrize("chunk", [1, 7, 32])
+# Read sizes matter only when the correction moves reads into a neighbouring
+# sector, which only the corrections beyond one sector (588 frames) do. Those
+# run with every size; the others with one size each.
+@pytest.mark.parametrize(
+    ("correction", "chunk"),
+    [
+        *((correction, chunk) for correction in (-589, 589) for chunk in (1, 7, 32)),
+        (-1, 7),
+        (0, 32),
+        (1, 1),
+    ],
+)
 def test_online_snapshot_reaches_exact_pcm_extraction(
     tmp_path: Path, correction: int, chunk: int
 ) -> None:
@@ -211,7 +222,7 @@ def test_lookup_cancellation_creates_no_output(tmp_path: Path) -> None:
     from openaudiocopy.devices.virtual import demonstration_drive
 
     drive = demonstration_drive()
-    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    plan = plan_for(drive, [1], tmp_path)
     cancel = CancellationToken()
     cancel.cancel()
     transport = ScriptedTransport(Response(404, b""))

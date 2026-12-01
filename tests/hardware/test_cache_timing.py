@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import pytest
 from support.cache import RegionTimedBackend, large_layout, span
-from support.scripted_drive import CachedBackend, CachedConnection
+from support.scripted_drive import CachedBackend, ScriptedConnection
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import CachePreparationError, DeviceError, ReadBlock
@@ -415,20 +415,7 @@ def test_only_full_clearing_time_is_recorded_even_when_target_fails(
         assert session._cache_planner.readable_ranges == (window,)
 
 
-class SpeedBackend(CachedBackend):
-    def __init__(self) -> None:
-        super().__init__(capacity=8)
-        self.rate = 1408
-
-    def connect(self, identifier: str, cancel: CancellationToken) -> SpeedConnection:
-        assert identifier == self.info.identifier
-        cancel.check()
-        connection = SpeedConnection(self)
-        self.connections.append(connection)
-        return connection
-
-
-class SpeedConnection(CachedConnection):
+class SpeedConnection(ScriptedConnection):
     def __init__(self, backend: SpeedBackend) -> None:
         super().__init__(backend)
         self.speed_backend = backend
@@ -440,6 +427,14 @@ class SpeedConnection(CachedConnection):
     def set_read_speed(self, kbps: int | None, cancel: CancellationToken) -> None:
         cancel.check()
         self.speed_backend.rate = 1408 if kbps is None else kbps
+
+
+class SpeedBackend(CachedBackend):
+    connection_class = SpeedConnection
+
+    def __init__(self) -> None:
+        super().__init__(capacity=8)
+        self.rate = 1408
 
 
 def test_real_session_speed_change_drops_timing_but_preserves_readable_ranges() -> None:

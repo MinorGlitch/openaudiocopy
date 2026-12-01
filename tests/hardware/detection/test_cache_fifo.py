@@ -12,22 +12,13 @@ from openaudiocopy.devices.hardware.detection.run import detect
 from openaudiocopy.devices.hardware.detection.strategy import configure
 
 
-class FifoDetectionBackend(DetectionBackend):
-    """Cache hits do not change the sector's insertion order."""
-
-    def sector(self, position: int) -> bytes:
-        if position in self.cache:
-            return self.cache[position]
-        return super().sector(position)
-
-
 @pytest.mark.parametrize("preloaded_sectors", [1, 8, 15])
 @pytest.mark.parametrize("target_sector", [0, 1000, 4095])
 def test_detected_displacement_evicts_target_from_prepopulated_fifo(
     preloaded_sectors: int,
     target_sector: int,
 ) -> None:
-    backend = FifoDetectionBackend(capacity=16)
+    backend = DetectionBackend(capacity=16, fifo=True)
     cancel = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, cancel)
     result = detect(drive, cancel, clock=backend.clock)

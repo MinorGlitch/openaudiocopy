@@ -2,8 +2,9 @@
 
 import random
 from collections import Counter, OrderedDict
-from collections.abc import Callable
-from dataclasses import replace
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
+from typing import Any
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -46,42 +47,203 @@ def full_toc(
     return (len(payload) + 2).to_bytes(2, "big") + b"\x01\x01" + payload
 
 
-class FakeBackend:
+@dataclass(frozen=True, slots=True)
+class AudioRead:
+    """One audio read command, as the connection received it."""
+
+    start: SectorAddress
+    count: SectorCount
+    cancel: CancellationToken
+    bypass_cache: bool
+    c2: bool
+
+
+type AnswerRead = Callable[[AudioRead], AudioTransfer]
+type ReadSector = Callable[[int], bytes]
+
+
+class ReadBehaviour:
+    """One stackable effect on how a scripted drive answers audio reads.
+
+    A backend applies its behaviours in order: the first sees each command
+    first, and each sector request first on its way to the disc.
+    """
+
+    def answer(
+        self, backend: ScriptedBackend, read: AudioRead, inner: AnswerRead
+    ) -> AudioTransfer:
+        return inner(read)
+
+    def sector(
+        self, backend: ScriptedBackend, position: int, inner: ReadSector
+    ) -> bytes:
+        return inner(position)
+
+    def finish(
+        self, backend: ScriptedBackend, read: AudioRead, transfer: AudioTransfer
+    ) -> AudioTransfer:
+        """Change the transfer after the backend's after_read hook has run."""
+        return transfer
+
+
+class CommandLog(ReadBehaviour):
+    """Record the start and length of every audio command."""
+
     def __init__(self) -> None:
-        self.info = DriveInfo(
-            "fake:optical-1",
-            "Scripted optical drive",
-            False,
-            max_read_sectors=SectorCount(4),
-            supports_c2=True,
-            supports_cache_bypass=True,
-            supports_fresh_reads=True,
-        )
-        self.snapshot = MediaSnapshot("insertion-1", full_toc())
-        self.raw = random.Random(93474).randbytes(8 * 2352)
-        self.connections: list[FakeConnection] = []
-        self.after_read: Callable[[], None] = lambda: None
-        self.transfer_override: AudioTransfer | None = None
-        self.error: DeviceErrorCode | None = None
-        self.reads = 0
-        self.identity: HardwareIdentity | None = None
+        self.commands: list[tuple[int, int]] = []
 
-    def discover(self, cancel: CancellationToken) -> tuple[DeviceListing, ...]:
-        cancel.check()
-        return (DeviceListing(self.info, True),)
-
-    def connect(self, identifier: str, cancel: CancellationToken) -> FakeConnection:
-        cancel.check()
-        if identifier != self.info.identifier:
-            raise DeviceError(DeviceErrorCode.DISCONNECTED, "Disconnected")
-
-        connection = FakeConnection(self)
-        self.connections.append(connection)
-        return connection
+    def answer(
+        self, backend: ScriptedBackend, read: AudioRead, inner: AnswerRead
+    ) -> AudioTransfer:
+        self.commands.append((read.start, read.count))
+        return inner(read)
 
 
-class FakeConnection:
-    def __init__(self, backend: FakeBackend) -> None:
+class UnreadableSectors(ReadBehaviour):
+    """Fail every command that covers one of these sectors."""
+
+    def __init__(self, code: DeviceErrorCode = DeviceErrorCode.READ_FAILED) -> None:
+        self.sectors: set[int] = set()
+        self.code = code
+
+    def answer(
+        self, backend: ScriptedBackend, read: AudioRead, inner: AnswerRead
+    ) -> AudioTransfer:
+        if not self.sectors.isdisjoint(range(read.start, read.start + read.count)):
+            raise DeviceError(self.code, "Scripted displacement failure")
+        return inner(read)
+
+
+class FailAtCommand(ReadBehaviour):
+    """Fail the n-th logged command, counting from one."""
+
+    def __init__(self, code: DeviceErrorCode = DeviceErrorCode.READ_FAILED) -> None:
+        self.command: int | None = None
+        self.code = code
+
+    def answer(
+        self, backend: ScriptedBackend, read: AudioRead, inner: AnswerRead
+    ) -> AudioTransfer:
+        if len(backend.log) == self.command:
+            raise DeviceError(self.code, "Scripted displacement failure")
+        return inner(read)
+
+
+class ShortTransfer(ReadBehaviour):
+    """Return one byte too few for the n-th logged command."""
+
+    def __init__(self) -> None:
+        self.command: int | None = None
+
+    def finish(
+        self, backend: ScriptedBackend, read: AudioRead, transfer: AudioTransfer
+    ) -> AudioTransfer:
+        if len(backend.log) == self.command:
+            return replace(transfer, data=transfer.data[:-1])
+        return transfer
+
+
+class SectorCache(ReadBehaviour):
+    """A drive cache of whole sectors, with optional read-ahead.
+
+    The native transport has no cache-control command and returns no C2, so
+    reads through it neither bypass the cache nor request C2. A resident
+    sector moves to the back of the eviction order when it is read, unless
+    the cache evicts first in, first out.
+    """
+
+    def __init__(
+        self, capacity: int = 3, read_ahead: int = 0, *, fifo: bool = False
+    ) -> None:
+        self.capacity = capacity
+        self.read_ahead = read_ahead
+        self.fifo = fifo
+        self.resident: OrderedDict[int, bytes] = OrderedDict()
+        self.physical_reads: Counter[int] = Counter()
+
+    def answer(
+        self, backend: ScriptedBackend, read: AudioRead, inner: AnswerRead
+    ) -> AudioTransfer:
+        assert not read.bypass_cache and not read.c2
+        transfer = inner(read)
+        end = read.start + read.count
+        for position in range(
+            end, min(len(backend.raw) // 2352, end + self.read_ahead)
+        ):
+            backend.sector(position)
+        return transfer
+
+    def sector(
+        self, backend: ScriptedBackend, position: int, inner: ReadSector
+    ) -> bytes:
+        if position in self.resident:
+            if not self.fifo:
+                self.resident.move_to_end(position)
+            return self.resident[position]
+        self.physical_reads[position] += 1
+        data = inner(position)
+        if self.capacity:
+            self.resident[position] = data
+            while len(self.resident) > self.capacity:
+                self.resident.popitem(last=False)
+        return data
+
+
+class CorruptFirstRead(ReadBehaviour):
+    """Flip one bit of a sector the first time the disc itself is read there."""
+
+    def __init__(self) -> None:
+        self.sectors: set[int] = set()
+
+    def sector(
+        self, backend: ScriptedBackend, position: int, inner: ReadSector
+    ) -> bytes:
+        data = inner(position)
+        if position in self.sectors and backend.physical_reads[position] == 1:
+            return bytes([data[0] ^ 0x80]) + data[1:]
+        return data
+
+
+class PacketLimit(ReadBehaviour):
+    """Fail every logged command longer than the native packet limit."""
+
+    def __init__(self, maximum: int) -> None:
+        self.maximum = maximum
+
+    def answer(
+        self, backend: ScriptedBackend, read: AudioRead, inner: AnswerRead
+    ) -> AudioTransfer:
+        if read.count > self.maximum:
+            raise DeviceError(DeviceErrorCode.READ_FAILED, "Native packet is too large")
+        return inner(read)
+
+
+def cached_reader_behaviours(
+    capacity: int = 3,
+    read_ahead: int = 0,
+    *,
+    fifo: bool = False,
+    commands: Sequence[ReadBehaviour] = (),
+) -> list[ReadBehaviour]:
+    """The command faults and cache of a reader without cache control.
+
+    Extra command behaviours see each command after it is logged.
+    """
+    return [
+        CommandLog(),
+        *commands,
+        UnreadableSectors(),
+        FailAtCommand(),
+        ShortTransfer(),
+        SectorCache(capacity, read_ahead, fifo=fifo),
+        CorruptFirstRead(),
+    ]
+
+
+class ScriptedConnection[B: ScriptedBackend]:
+    """Answer commands from the backend's scripted disc and behaviours."""
+
+    def __init__(self, backend: B) -> None:
         self.backend = backend
         self.closed = False
 
@@ -111,54 +273,169 @@ class FakeConnection:
     ) -> AudioTransfer:
         cancel.check()
         self.backend.reads += 1
-        data = self.backend.raw[start * 2352 : (start + count) * 2352]
-        if c2:
-            data = b"".join(
-                data[i : i + 2352] + bytes(294) for i in range(0, len(data), 2352)
-            )
-
+        read = AudioRead(start, count, cancel, bypass_cache, c2)
+        transfer = self.backend.answer(read)
         self.backend.after_read()
+        for behaviour in self.backend.behaviours:
+            transfer = behaviour.finish(self.backend, read, transfer)
         if self.backend.transfer_override is not None:
             return self.backend.transfer_override
 
-        return AudioTransfer(data, c2_pointers=c2, fresh=self.info.supports_fresh_reads)
+        return transfer
 
     def close(self) -> None:
         assert not self.closed
         self.closed = True
 
 
-class CachedBackend(FakeBackend):
-    def __init__(self, capacity: int = 3, read_ahead: int = 0) -> None:
-        super().__init__()
-        self.info = replace(
-            self.info,
-            supports_fresh_reads=False,
-            supports_cache_bypass=False,
-            supports_c2=False,
-            max_read_sectors=SectorCount(8),
+class ScriptedBackend:
+    """A drive at the OS-connection boundary whose replies the test scripts.
+
+    Subclasses that change how commands are answered name their connection
+    type in connection_class instead of overriding connect.
+    """
+
+    connection_class: type[ScriptedConnection[Any]] = ScriptedConnection
+
+    def __init__(self, *behaviours: ReadBehaviour) -> None:
+        self.info = DriveInfo(
+            "fake:optical-1",
+            "Scripted optical drive",
+            False,
+            max_read_sectors=SectorCount(4),
+            supports_c2=True,
+            supports_cache_bypass=True,
+            supports_fresh_reads=True,
         )
-        self.identity = HardwareIdentity(
-            "Scripted reader", "1", "test-native-v1", "test-bus"
+        self.snapshot = MediaSnapshot("insertion-1", full_toc())
+        self.raw = random.Random(93474).randbytes(8 * 2352)
+        self.connections: list[ScriptedConnection[Any]] = []
+        self.after_read: Callable[[], None] = lambda: None
+        self.transfer_override: AudioTransfer | None = None
+        self.error: DeviceErrorCode | None = None
+        self.reads = 0
+        self.identity: HardwareIdentity | None = None
+        self.behaviours: list[ReadBehaviour] = list(behaviours)
+
+    def discover(self, cancel: CancellationToken) -> tuple[DeviceListing, ...]:
+        cancel.check()
+        return (DeviceListing(self.info, True),)
+
+    def connect(
+        self, identifier: str, cancel: CancellationToken
+    ) -> ScriptedConnection[Any]:
+        cancel.check()
+        if identifier != self.info.identifier:
+            raise DeviceError(DeviceErrorCode.DISCONNECTED, "Disconnected")
+
+        connection = self.connection_class(self)
+        self.connections.append(connection)
+        return connection
+
+    def answer(self, read: AudioRead) -> AudioTransfer:
+        """Answer a command through every behaviour, then from the disc."""
+
+        def through(index: int, command: AudioRead) -> AudioTransfer:
+            if index == len(self.behaviours):
+                return self.read_disc(command)
+            return self.behaviours[index].answer(
+                self, command, lambda inner: through(index + 1, inner)
+            )
+
+        return through(0, read)
+
+    def read_disc(self, read: AudioRead) -> AudioTransfer:
+        data = b"".join(
+            self.sector(position)
+            for position in range(read.start, read.start + read.count)
         )
-        self.capacity = capacity
-        self.read_ahead = read_ahead
-        self.cache: OrderedDict[int, bytes] = OrderedDict()
-        self.physical_reads: Counter[int] = Counter()
-        self.log: list[tuple[int, int]] = []
-        self.corrupt_first: set[int] = set()
-        self.fail_at: int | None = None
-        self.fail_code = DeviceErrorCode.READ_FAILED
-        self.short_at: int | None = None
-        # Every command that covers one of these sectors fails.
-        self.unreadable: set[int] = set()
-        self.raw = b"".join(
-            (((0x9E3779B9 * (i + 1)) ^ 0x5A5A5A5A) & 0xFFFFFFFF).to_bytes(4, "little")
-            for i in range(72 * 588)
+        if read.c2:
+            data = b"".join(
+                data[i : i + 2352] + bytes(294) for i in range(0, len(data), 2352)
+            )
+        return AudioTransfer(
+            data, c2_pointers=read.c2, fresh=self.info.supports_fresh_reads
         )
-        toc = bytearray(full_toc(((1, 0, False), (2, 24, False), (3, 48, False))))
-        toc[34:37] = msf(72)  # A2's binary PMIN/PSEC/PFRAME.
-        self.snapshot = MediaSnapshot("insertion-1", bytes(toc))
+
+    def sector(self, position: int) -> bytes:
+        """Read one sector through every behaviour, then from the disc."""
+
+        def through(index: int, sector: int) -> bytes:
+            if index == len(self.behaviours):
+                return self.raw[sector * 2352 : (sector + 1) * 2352]
+            return self.behaviours[index].sector(
+                self, sector, lambda inner: through(index + 1, inner)
+            )
+
+        return through(0, position)
+
+    def behaviour[T: ReadBehaviour](self, kind: type[T]) -> T:
+        for behaviour in self.behaviours:
+            if isinstance(behaviour, kind):
+                return behaviour
+        raise LookupError(f"{type(self).__name__} has no {kind.__name__}")
+
+    @property
+    def log(self) -> list[tuple[int, int]]:
+        return self.behaviour(CommandLog).commands
+
+    @property
+    def physical_reads(self) -> Counter[int]:
+        return self.behaviour(SectorCache).physical_reads
+
+    @property
+    def cache(self) -> OrderedDict[int, bytes]:
+        return self.behaviour(SectorCache).resident
+
+    @property
+    def capacity(self) -> int:
+        return self.behaviour(SectorCache).capacity
+
+    @capacity.setter
+    def capacity(self, sectors: int) -> None:
+        self.behaviour(SectorCache).capacity = sectors
+
+    @property
+    def read_ahead(self) -> int:
+        return self.behaviour(SectorCache).read_ahead
+
+    @read_ahead.setter
+    def read_ahead(self, sectors: int) -> None:
+        self.behaviour(SectorCache).read_ahead = sectors
+
+    @property
+    def corrupt_first(self) -> set[int]:
+        return self.behaviour(CorruptFirstRead).sectors
+
+    @property
+    def unreadable(self) -> set[int]:
+        return self.behaviour(UnreadableSectors).sectors
+
+    @property
+    def fail_at(self) -> int | None:
+        return self.behaviour(FailAtCommand).command
+
+    @fail_at.setter
+    def fail_at(self, command: int | None) -> None:
+        self.behaviour(FailAtCommand).command = command
+
+    @property
+    def fail_code(self) -> DeviceErrorCode:
+        return self.behaviour(FailAtCommand).code
+
+    @fail_code.setter
+    def fail_code(self, code: DeviceErrorCode) -> None:
+        # Unreadable sectors and the failing command report the same error.
+        self.behaviour(FailAtCommand).code = code
+        self.behaviour(UnreadableSectors).code = code
+
+    @property
+    def short_at(self) -> int | None:
+        return self.behaviour(ShortTransfer).command
+
+    @short_at.setter
+    def short_at(self, command: int | None) -> None:
+        self.behaviour(ShortTransfer).command = command
 
     def cache_rule(self, *, method: CacheMethod = CacheMethod.DISPLACE) -> CacheRule:
         if method == CacheMethod.UNCACHED:
@@ -170,71 +447,40 @@ class CachedBackend(FakeBackend):
             self.info.max_read_sectors,
         )
 
-    def sector(self, position: int) -> bytes:
-        if position in self.cache:
-            self.cache.move_to_end(position)
-            return self.cache[position]
-        self.physical_reads[position] += 1
-        data = self.raw[position * 2352 : (position + 1) * 2352]
-        if position in self.corrupt_first and self.physical_reads[position] == 1:
-            data = bytes([data[0] ^ 0x80]) + data[1:]
-        if self.capacity:
-            self.cache[position] = data
-            while len(self.cache) > self.capacity:
-                self.cache.popitem(last=False)
-        return data
 
-    def connect(self, identifier: str, cancel: CancellationToken) -> FakeConnection:
-        cancel.check()
-        assert identifier == self.info.identifier
-        connection = CachedConnection(self)
-        self.connections.append(connection)
-        return connection
+class CachedBackend(ScriptedBackend):
+    """A 72-sector reader with a sector cache and no cache-control command."""
 
-
-class FifoBackend(CachedBackend):
-    """Reading a resident sector does not change its eviction order."""
-
-    def sector(self, position: int) -> bytes:
-        if position in self.cache:
-            return self.cache[position]
-        return super().sector(position)
-
-
-class CachedConnection(FakeConnection):
-    def __init__(self, backend: CachedBackend) -> None:
-        super().__init__(backend)
-        self.source = backend
-
-    def read_audio(
+    def __init__(
         self,
-        start: SectorAddress,
-        count: SectorCount,
-        cancel: CancellationToken,
+        capacity: int = 3,
+        read_ahead: int = 0,
         *,
-        bypass_cache: bool,
-        c2: bool,
-    ) -> AudioTransfer:
-        cancel.check()
-        assert (
-            not bypass_cache and not c2
-        )  # Native transport has no cache-control command.
-        self.source.log.append((start, count))
-        damaged = not self.source.unreadable.isdisjoint(range(start, start + count))
-        if damaged or len(self.source.log) == self.source.fail_at:
-            raise DeviceError(self.source.fail_code, "Scripted displacement failure")
-        data = b"".join(
-            self.source.sector(position) for position in range(start, start + count)
+        fifo: bool = False,
+        commands: Sequence[ReadBehaviour] = (),
+    ) -> None:
+        super().__init__(
+            *cached_reader_behaviours(
+                capacity, read_ahead, fifo=fifo, commands=commands
+            )
         )
-        for position in range(
-            start + count,
-            min(len(self.source.raw) // 2352, start + count + self.source.read_ahead),
-        ):
-            self.source.sector(position)
-        self.source.after_read()
-        if len(self.source.log) == self.source.short_at:
-            data = data[:-1]
-        return AudioTransfer(data)
+        self.info = replace(
+            self.info,
+            supports_fresh_reads=False,
+            supports_cache_bypass=False,
+            supports_c2=False,
+            max_read_sectors=SectorCount(8),
+        )
+        self.identity = HardwareIdentity(
+            "Scripted reader", "1", "test-native-v1", "test-bus"
+        )
+        self.raw = b"".join(
+            (((0x9E3779B9 * (i + 1)) ^ 0x5A5A5A5A) & 0xFFFFFFFF).to_bytes(4, "little")
+            for i in range(72 * 588)
+        )
+        toc = bytearray(full_toc(((1, 0, False), (2, 24, False), (3, 48, False))))
+        toc[34:37] = msf(72)  # A2's binary PMIN/PSEC/PFRAME.
+        self.snapshot = MediaSnapshot("insertion-1", bytes(toc))
 
 
 def cache_planner(
@@ -248,37 +494,7 @@ def cache_planner(
     return planner
 
 
-class DetectionBackend(CachedBackend):
-    def __init__(self, *, capacity: int = 3, read_ahead: int = 0) -> None:
-        super().__init__(capacity, read_ahead)
-        self.elapsed = 0.0
-        self.c2_supported = True
-        self.c2_fault = "clean"
-        self.shift = False
-        self.slow_cache = False
-        self.command_seconds = 0.0
-        self.inner_seek_seconds = 0.012
-        self.outer_seek_seconds = 0.012
-        self.raw = b"".join(
-            ((i * 0x9E3779B9) & 0xFFFFFFFF).to_bytes(4, "little")
-            for i in range(4096 * 588)
-        )
-        toc = bytearray(full_toc(((1, 0, False),)))
-        toc[34:37] = msf(4096)
-        self.snapshot = replace(self.snapshot, toc=bytes(toc))
-
-    def clock(self) -> float:
-        return self.elapsed
-
-    def connect(self, identifier: str, cancel: CancellationToken) -> CachedConnection:
-        assert identifier == self.info.identifier
-        cancel.check()
-        connection = DetectionConnection(self)
-        self.connections.append(connection)
-        return connection
-
-
-class DetectionConnection(CachedConnection):
+class DetectionConnection(ScriptedConnection):
     def __init__(self, backend: DetectionBackend) -> None:
         super().__init__(backend)
         self.detection_backend = backend
@@ -332,3 +548,30 @@ class DetectionConnection(CachedConnection):
             for index in range(count)
         )
         return AudioTransfer(data, c2_pointers=True)
+
+
+class DetectionBackend(CachedBackend):
+    connection_class = DetectionConnection
+
+    def __init__(
+        self, *, capacity: int = 3, read_ahead: int = 0, fifo: bool = False
+    ) -> None:
+        super().__init__(capacity, read_ahead, fifo=fifo)
+        self.elapsed = 0.0
+        self.c2_supported = True
+        self.c2_fault = "clean"
+        self.shift = False
+        self.slow_cache = False
+        self.command_seconds = 0.0
+        self.inner_seek_seconds = 0.012
+        self.outer_seek_seconds = 0.012
+        self.raw = b"".join(
+            ((i * 0x9E3779B9) & 0xFFFFFFFF).to_bytes(4, "little")
+            for i in range(4096 * 588)
+        )
+        toc = bytearray(full_toc(((1, 0, False),)))
+        toc[34:37] = msf(4096)
+        self.snapshot = replace(self.snapshot, toc=bytes(toc))
+
+    def clock(self) -> float:
+        return self.elapsed

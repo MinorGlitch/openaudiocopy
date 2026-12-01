@@ -44,8 +44,18 @@ def status_lines(dialog: EngineExtractionDialog) -> list[str]:
     return [dialog.status.item(i).text() for i in range(dialog.status.count())]
 
 
-@pytest.mark.parametrize("operation", list(ExtractionOperation))
-@pytest.mark.parametrize("mode", list(OutputMode))
+# Every operation with track files, then each other arrangement once, alternating
+# between a test-only operation, which writes no audio, and operations that do.
+OPERATIONS_AND_ARRANGEMENTS = (
+    *((operation, OutputMode.TRACKS) for operation in ExtractionOperation),
+    (ExtractionOperation.COPY, OutputMode.IMAGE),
+    (ExtractionOperation.TEST, OutputMode.RANGE),
+    (ExtractionOperation.TEST_COPY, OutputMode.INDICES),
+    (ExtractionOperation.TEST, OutputMode.CATALOG),
+)
+
+
+@pytest.mark.parametrize(("operation", "mode"), OPERATIONS_AND_ARRANGEMENTS)
 def test_track_results_arrive_during_job_and_are_not_repeated_at_completion(
     qtbot: QtBot,
     tmp_path: Path,

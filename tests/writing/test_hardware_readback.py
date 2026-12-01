@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from support.scripted_drive import FakeBackend, FakeConnection, full_toc, msf
+from support.scripted_drive import ScriptedBackend, ScriptedConnection, full_toc, msf
 from support.subchannel import position_q
 from support.writing import wave_file
 
@@ -20,31 +20,7 @@ from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 
 
-class WrittenDisc(FakeBackend):
-    def __init__(self, *, second_track: bool = False) -> None:
-        super().__init__()
-        self.info = replace(self.info, max_read_sectors=SectorCount(32))
-        tracks = (
-            ((1, 75, False), (2, 375, False)) if second_track else ((1, 75, False),)
-        )
-        toc = bytearray(full_toc(tracks))
-        # A2's P-MSF encodes the lead-out. The TOC deliberately has no INDEX 00.
-        toc[34:37] = msf(675 if second_track else 375)
-        self.snapshot = replace(self.snapshot, toc=bytes(toc))
-        self.positions: list[int] = []
-        self.audio_requests: list[tuple[int, int]] = []
-        self.position_fault = ""
-        self.position_bias = 0
-
-    def connect(self, identifier: str, cancel: CancellationToken) -> WrittenConnection:
-        cancel.check()
-        assert identifier == self.info.identifier
-        connection = WrittenConnection(self)
-        self.connections.append(connection)
-        return connection
-
-
-class WrittenConnection(FakeConnection):
+class WrittenConnection(ScriptedConnection):
     def __init__(self, backend: WrittenDisc) -> None:
         super().__init__(backend)
         self.disc = backend
@@ -90,6 +66,25 @@ class WrittenConnection(FakeConnection):
         return super().read_audio(
             start, count, cancel, bypass_cache=bypass_cache, c2=c2
         )
+
+
+class WrittenDisc(ScriptedBackend):
+    connection_class = WrittenConnection
+
+    def __init__(self, *, second_track: bool = False) -> None:
+        super().__init__()
+        self.info = replace(self.info, max_read_sectors=SectorCount(32))
+        tracks = (
+            ((1, 75, False), (2, 375, False)) if second_track else ((1, 75, False),)
+        )
+        toc = bytearray(full_toc(tracks))
+        # A2's P-MSF encodes the lead-out. The TOC deliberately has no INDEX 00.
+        toc[34:37] = msf(675 if second_track else 375)
+        self.snapshot = replace(self.snapshot, toc=bytes(toc))
+        self.positions: list[int] = []
+        self.audio_requests: list[tuple[int, int]] = []
+        self.position_fault = ""
+        self.position_bias = 0
 
 
 def write_and_read(

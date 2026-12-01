@@ -6,6 +6,7 @@ import zlib
 from pathlib import Path
 
 import pytest
+from support.builders import disc_layout
 from support.extraction_jobs import run_extraction
 from support.indexed_disc import indexed_drive
 from support.silence_trimming import trim_drive
@@ -20,11 +21,10 @@ from openaudiocopy.core.jobs.model import (
 from openaudiocopy.core.jobs.reading import DiscardAudio
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.catalog import CatalogSettings
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.normalization import NormalizationSettings
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.models.output import OutputMode
-from openaudiocopy.core.models.units import SectorAddress, SectorCount
+from openaudiocopy.core.models.units import SectorCount
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
 from openaudiocopy.outputs.logfile import read_report
@@ -180,11 +180,7 @@ def test_combined_catalog_trim_normalization_logs_retained_read_values(
 ) -> None:
     sectors = len(SOURCE) // 2352
     drive = VirtualDrive(
-        DiscLayout(
-            "combined-log-reference",
-            (DiscTrack(1, SectorAddress(0), SectorAddress(sectors)),),
-            SectorAddress(sectors),
-        ),
+        disc_layout("combined-log-reference", 0, sectors),
         MemoryPcm(SOURCE),
     )
     plan = make_plan(

@@ -9,6 +9,7 @@ from typing import Never
 import pytest
 from PySide6.QtCore import QObject
 from pytestqt.qtbot import QtBot
+from support.builders import plan_for
 from support.outputs import image_drive
 
 from openaudiocopy.application.extraction_tasks.model import (
@@ -19,7 +20,7 @@ from openaudiocopy.application.extraction_tasks.service import ExtractionTasks
 from openaudiocopy.application.extraction_tasks.store import _CODEC
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress
-from openaudiocopy.core.planning.plan import ExtractionPlan, make_plan
+from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.encoding.store import JobStore
 from openaudiocopy.persistence.records import RecordCodec
 from openaudiocopy.persistence.schema import open_database
@@ -33,7 +34,7 @@ OTHER_FORMAT = "written-by-another-version"
 def stopped_extraction(tasks: ExtractionTasks, output: Path) -> ExtractionPlan:
     """Save an extraction that was cancelled while reading."""
     source = image_drive()
-    plan = make_plan(source.info, source.layout, [1], {}, output)
+    plan = plan_for(source, [1], output)
     token = CancellationToken()
 
     def stop(event: JobProgress) -> None:
@@ -49,7 +50,7 @@ def interrupted_publication(
 ) -> ExtractionPlan:
     """Save an extraction whose output replacement was registered, not done."""
     source = image_drive()
-    plan = make_plan(source.info, source.layout, [1], {}, output)
+    plan = plan_for(source, [1], output)
 
     with monkeypatch.context() as patch:
 

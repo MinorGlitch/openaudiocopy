@@ -3,10 +3,11 @@
 import random
 from dataclasses import replace
 
+from support.builders import disc_layout
+
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import ReadBlock, ReadSession
 from openaudiocopy.core.extraction.secure.reader import SecureReader
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.recovery import (
     RecoveryQuality,
     RecoveryStatus,
@@ -21,11 +22,7 @@ from openaudiocopy.core.models.units import (
 from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
 
 PCM = random.Random(572).randbytes(24 * 2352)
-LAYOUT = DiscLayout(
-    "overlap-current-originals",
-    (DiscTrack(1, SectorAddress(0), SectorAddress(24)),),
-    SectorAddress(24),
-)
+LAYOUT = disc_layout("overlap-current-originals", 0, 24)
 PREVIOUS_FRAME = 10 * 588 + 200
 CURRENT_FRAME = 11 * 588 + 100
 

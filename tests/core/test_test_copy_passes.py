@@ -4,11 +4,11 @@ import random
 from dataclasses import replace
 from pathlib import Path
 
+from support.builders import disc_layout
 from support.extraction_jobs import run_extraction
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, PassComparison
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.models.recovery import (
     PositionSource,
@@ -16,7 +16,7 @@ from openaudiocopy.core.models.recovery import (
     RecoveryQuality,
     SecureSettings,
 )
-from openaudiocopy.core.models.units import SampleFramePosition, SectorAddress
+from openaudiocopy.core.models.units import SampleFramePosition
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.devices.virtual import (
     FaultKind,
@@ -28,11 +28,7 @@ from openaudiocopy.devices.virtual import (
 
 
 def virtual_drive(sectors: int = 8) -> VirtualDrive:
-    layout = DiscLayout(
-        "work-verifier",
-        (DiscTrack(1, SectorAddress(0), SectorAddress(sectors)),),
-        SectorAddress(sectors),
-    )
+    layout = disc_layout("work-verifier", 0, sectors)
     return VirtualDrive(layout, GeneratedPcm())
 
 
@@ -74,14 +70,7 @@ def test_test_and_copy_of_a_track_after_silence_deliver_the_same_samples(
         (60 + 2 * margin) * 588 * 4 - silent_frames * 4
     )
     # The second track leaves room for guard sectors after the first.
-    layout = DiscLayout(
-        "silence-before-audio",
-        (
-            DiscTrack(1, SectorAddress(0), SectorAddress(40)),
-            DiscTrack(2, SectorAddress(40), SectorAddress(60)),
-        ),
-        SectorAddress(60),
-    )
+    layout = disc_layout("silence-before-audio", 0, 40, 60)
     shifts = tuple(
         ReadFault(call, FaultKind.SHIFT, shift_frames=call % 7 * 20)
         for call in range(1, 1000)

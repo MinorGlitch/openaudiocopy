@@ -11,6 +11,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 from pytestqt.qtbot import QtBot
 from support.playback import player, region
+from support.windows import record_finished
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.playback.audition import Audition
@@ -74,6 +75,7 @@ def test_glitch_removal_previews_selected_audio_and_requires_a_separate_output(
         dialog.glitch_button.click()
         editor = dialog.findChild(EditorWindow)
         assert editor is not None
+        editor_finished = record_finished(editor)
         qtbot.waitUntil(
             lambda: editor.preview is not None and not editor.busy,
             timeout=15000,
@@ -114,7 +116,7 @@ def test_glitch_removal_previews_selected_audio_and_requires_a_separate_output(
         assert log.read_bytes() == original_log
 
         editor.reject()
-        qtbot.waitUntil(lambda: editor._dismissed, timeout=10000)
+        qtbot.waitUntil(lambda: bool(editor_finished), timeout=10000)
         dialog.accept()
 
 
@@ -160,6 +162,7 @@ def test_stale_or_empty_repair_range_does_not_create_a_preview(
         dialog.glitch_button.click()
         editor = dialog.findChild(EditorWindow)
         assert editor is not None
+        editor_finished = record_finished(editor)
         try:
             qtbot.waitUntil(
                 lambda: editor.document is not None and not editor.busy,
@@ -172,7 +175,7 @@ def test_stale_or_empty_repair_range_does_not_create_a_preview(
             assert path.read_bytes() == original
         finally:
             editor.reject()
-            qtbot.waitUntil(lambda: editor._dismissed, timeout=10000)
+            qtbot.waitUntil(lambda: bool(editor_finished), timeout=10000)
             dialog.accept()
 
 

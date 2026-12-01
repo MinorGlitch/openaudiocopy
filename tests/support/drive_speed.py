@@ -44,7 +44,7 @@ from openaudiocopy.devices.hardware.windows.scsi import (
     ScsiPassThrough,
 )
 from support.native_harness import LinuxHarness, WindowsHarness
-from support.scripted_drive import FakeBackend, FakeConnection
+from support.scripted_drive import ScriptedBackend, ScriptedConnection
 
 # The observations describe two ordinary reads and High quality's five rounds.
 ORDINARY_READS = 2
@@ -114,29 +114,7 @@ def reread(
     )
 
 
-class SpeedBackend(FakeBackend):
-    def __init__(self) -> None:
-        super().__init__()
-        self.rate = 24 * CD_RATE_KBPS
-        self.requests: list[int | None] = []
-        self.query_error: DeviceErrorCode | None = None
-        self.set_error: DeviceErrorCode | None = None
-        self.ignore = False
-        # Commands that include sector 2 return it intact at or below this rate.
-        self.readable_kbps = 8 * CD_RATE_KBPS
-        self.sensitive = False
-        self.pcm_conflicts = False
-        self.conflict_reads = 0
-        self.fresh = True
-        self.after_speed: Callable[[], None] = lambda: None
-
-    def connect(self, identifier: str, cancel: CancellationToken) -> SpeedConnection:
-        connection = SpeedConnection(self)
-        self.connections.append(connection)
-        return connection
-
-
-class SpeedConnection(FakeConnection):
+class SpeedConnection(ScriptedConnection):
     def __init__(self, backend: SpeedBackend) -> None:
         super().__init__(backend)
         self.source = backend
@@ -189,6 +167,25 @@ class SpeedConnection(FakeConnection):
             data[offset : offset + 4] = self.source.conflict_reads.to_bytes(4, "little")
             block = AudioTransfer(bytes(data), c2_pointers=c2, fresh=True)
         return AudioTransfer(block.data, c2_pointers=c2, fresh=self.source.fresh)
+
+
+class SpeedBackend(ScriptedBackend):
+    connection_class = SpeedConnection
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rate = 24 * CD_RATE_KBPS
+        self.requests: list[int | None] = []
+        self.query_error: DeviceErrorCode | None = None
+        self.set_error: DeviceErrorCode | None = None
+        self.ignore = False
+        # Commands that include sector 2 return it intact at or below this rate.
+        self.readable_kbps = 8 * CD_RATE_KBPS
+        self.sensitive = False
+        self.pcm_conflicts = False
+        self.conflict_reads = 0
+        self.fresh = True
+        self.after_speed: Callable[[], None] = lambda: None
 
 
 def capabilities(current: int = 4224, maximum: int = 8448) -> bytes:

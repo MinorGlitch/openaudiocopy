@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 from support.cache import RegionTimedBackend
-from support.scripted_drive import FakeBackend, FakeConnection
+from support.scripted_drive import AudioRead, ReadBehaviour, ScriptedBackend
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError
@@ -75,33 +75,17 @@ def test_invalid_audio_is_not_logged_as_validated(
     )
 
 
-class FlaggedConnection(FakeConnection):
-    def read_audio(
-        self,
-        start: SectorAddress,
-        count: SectorCount,
-        cancel: CancellationToken,
-        *,
-        bypass_cache: bool,
-        c2: bool,
+class FirstSectorC2Flags(ReadBehaviour):
+    """Flag two bytes of the first sector as C2 errors in every C2 read."""
+
+    def finish(
+        self, backend: ScriptedBackend, read: AudioRead, transfer: AudioTransfer
     ) -> AudioTransfer:
-        transfer = super().read_audio(
-            start, count, cancel, bypass_cache=bypass_cache, c2=c2
-        )
-        if c2 and self.backend.transfer_override is None:
-            data = bytearray(transfer.data)
-            data[2352:2354] = b"\x81\xff"
-            transfer = replace(transfer, data=bytes(data))
-        return transfer
-
-
-class FlaggedBackend(FakeBackend):
-    def connect(self, identifier: str, cancel: CancellationToken) -> FlaggedConnection:
-        assert identifier == self.info.identifier
-        cancel.check()
-        connection = FlaggedConnection(self)
-        self.connections.append(connection)
-        return connection
+        if not read.c2:
+            return transfer
+        data = bytearray(transfer.data)
+        data[2352:2354] = b"\x81\xff"
+        return replace(transfer, data=bytes(data))
 
 
 @pytest.mark.parametrize("c2", [False, True])
@@ -109,7 +93,7 @@ def test_only_normalized_audio_gets_quality_and_cost_diagnostics(
     c2: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG, logger="openaudiocopy.devices.hardware.acquisition")
-    backend = FlaggedBackend()
+    backend = ScriptedBackend(FirstSectorC2Flags())
     cancel = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, cancel)
     with drive.open(drive.layout.media_id) as session:
@@ -136,7 +120,7 @@ def test_invalid_payload_is_not_logged_as_validated_audio(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.DEBUG, logger="openaudiocopy.devices.hardware.acquisition")
-    backend = FlaggedBackend()
+    backend = ScriptedBackend(FirstSectorC2Flags())
     backend.transfer_override = AudioTransfer(b"short", c2_pointers=True, fresh=True)
     cancel = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, cancel)

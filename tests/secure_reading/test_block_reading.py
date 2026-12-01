@@ -3,11 +3,11 @@
 import struct
 
 import pytest
+from support.builders import disc_layout
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.extraction.secure.reader import SecureReader
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.measurements import ReadEffort
 from openaudiocopy.core.models.recovery import (
     RecoveryPhase,
@@ -41,11 +41,7 @@ LOW_C2 = SecureSettings(RecoveryQuality.LOW, use_c2=True)
 
 
 def drive(faults: tuple[ReadFault, ...] = ()) -> VirtualDrive:
-    layout = DiscLayout(
-        "secure-reading-fixture",
-        (DiscTrack(1, SectorAddress(0), SectorAddress(SECTORS)),),
-        SectorAddress(SECTORS),
-    )
+    layout = disc_layout("secure-reading-fixture", 0, SECTORS)
     return VirtualDrive(layout, MemoryPcm(PCM), faults=faults)
 
 

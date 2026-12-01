@@ -5,6 +5,7 @@ from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
 import pytest
+from support.builders import disc_layout
 from support.outputs import image_drive, parse_cue
 
 from openaudiocopy.application.cue_export import save_cue
@@ -541,11 +542,7 @@ def test_image_planning_does_not_mutate_track_plan_or_requested_settings(
 
 
 def test_noncompliant_utf8_metadata_cannot_inject_commands(tmp_path: Path) -> None:
-    layout = DiscLayout(
-        "metadata-controls",
-        (DiscTrack(1, SectorAddress(0), SectorAddress(10)),),
-        SectorAddress(10),
-    )
+    layout = disc_layout("metadata-controls", 0, 10)
     title = "Å" * 50 + '\r\nFILE "bad.wav" WAVE'
     plan = make_plan(
         DriveInfo("cue-verifier", "Synthetic geometry", True),

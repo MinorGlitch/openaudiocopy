@@ -10,6 +10,7 @@ from PySide6.QtCore import QObject, QThread, QTimer
 from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
 from support.playback import Output
+from support.windows import record_finished
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.editor.audio import AudioPiece, AudioSnapshot
@@ -236,6 +237,7 @@ def test_editor_png_export_runs_off_ui_and_close_can_cancel_it(
         output.setparams((2, 2, 44100, 0, "NONE", "not compressed"))
         output.writeframes(b"\x01\x20\x02\x40" * 12000)
     dialog = EditorWindow(path, service)
+    dialog_finished = record_finished(dialog)
     qtbot.addWidget(dialog)
     dialog.show()
     qtbot.waitUntil(lambda: dialog.document is not None and not dialog.busy)
@@ -267,12 +269,12 @@ def test_editor_png_export_runs_off_ui_and_close_can_cancel_it(
         assert threads[0] is not dialog.thread()
         assert dialog.view.canvas.data is not None
         dialog.reject()
-        qtbot.waitUntil(lambda: dialog._dismissed)
+        qtbot.waitUntil(lambda: bool(dialog_finished))
         assert not destination.exists()
     finally:
         release.set()
         dialog.reject()
-        qtbot.waitUntil(lambda: dialog._dismissed)
+        qtbot.waitUntil(lambda: bool(dialog_finished))
         qtbot.waitUntil(service.shutdown)
 
 
@@ -322,6 +324,7 @@ def test_pop_completion_keeps_navigation_and_manual_pop_choice_stops_following(
     audio_output.stalled = True
     service = PlaybackService(output_factory=lambda: audio_output)
     dialog = EditorWindow(path, service)
+    dialog_finished = record_finished(dialog)
     qtbot.addWidget(dialog)
     dialog.show()
     qtbot.waitUntil(lambda: dialog.document is not None and not dialog.busy)
@@ -383,5 +386,5 @@ def test_pop_completion_keeps_navigation_and_manual_pop_choice_stops_following(
         assert dialog.view.canvas.selection == (9000, 9004)
     finally:
         dialog.reject()
-        qtbot.waitUntil(lambda: dialog._dismissed)
+        qtbot.waitUntil(lambda: bool(dialog_finished))
         qtbot.waitUntil(service.shutdown)

@@ -8,10 +8,11 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from support.builders import plan_for
 from support.copy_passes import PCM, drive_for_test
 from support.encoding import decode
 from support.read_policy import RecordedWaitsControl
-from support.scripted_drive import FakeBackend, FakeConnection
+from support.scripted_drive import ScriptedBackend, ScriptedConnection
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import ReadBlock, ReadSession
@@ -77,13 +78,8 @@ def test_skip_error_leaves_no_partial_output_and_reads_later_track(
 
 def test_media_change_remains_fatal_when_skip_error_is_selected(tmp_path: Path) -> None:
     drive = drive_for_test(faults=(ReadFault(1, FaultKind.MEDIA_CHANGE),))
-    plan = make_plan(
-        drive.info,
-        drive.layout,
-        [1, 2],
-        {},
-        tmp_path,
-        ExtractionSettings(policy=ReadPolicy(skip_errors=True)),
+    plan = plan_for(
+        drive, [1, 2], tmp_path, ExtractionSettings(policy=ReadPolicy(skip_errors=True))
     )
     result = ExtractionJob(plan, drive, ExtractionControl()).run()
     assert result.phase == JobPhase.FAILED
@@ -96,11 +92,9 @@ def test_skip_policy_does_not_turn_optional_spin_up_failure_into_track_abort(
     tmp_path: Path,
 ) -> None:
     drive = drive_for_test(faults=(ReadFault(1, FaultKind.READ_ERROR),))
-    plan = make_plan(
-        drive.info,
-        drive.layout,
+    plan = plan_for(
+        drive,
         [1, 2],
-        {},
         tmp_path,
         ExtractionSettings(
             speed=SpeedSettings(spin_up=True),
@@ -124,7 +118,7 @@ def test_hardware_audio_shortage_is_skippable_but_oversize_remains_fatal(
     mode: ReadMode,
     excess: bool,
 ) -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     token = ExtractionControl()
     drive = HardwareService(backend).load(backend.info.identifier, token)
     drive = drive.with_layout(
@@ -136,10 +130,10 @@ def test_hardware_audio_shortage_is_skippable_but_oversize_remains_fatal(
             ),
         )
     )
-    original = FakeConnection.read_audio
+    original = ScriptedConnection.read_audio
 
     def read_audio(
-        connection: FakeConnection,
+        connection: ScriptedConnection,
         start: SectorAddress,
         count: SectorCount,
         cancel: CancellationToken,
@@ -155,12 +149,10 @@ def test_hardware_audio_shortage_is_skippable_but_oversize_remains_fatal(
         data = result.data + bytes(4) if excess else result.data[:-4]
         return replace(result, data=data)
 
-    monkeypatch.setattr(FakeConnection, "read_audio", read_audio)
-    plan = make_plan(
-        drive.info,
-        drive.layout,
+    monkeypatch.setattr(ScriptedConnection, "read_audio", read_audio)
+    plan = plan_for(
+        drive,
         [1, 2],
-        {},
         tmp_path,
         ExtractionSettings(
             read_mode=mode,
@@ -310,11 +302,9 @@ def test_virtual_extraction_cools_between_commands_without_changing_audio(
         read_latency=0.02,
     )
     token = RecordedWaitsControl()
-    plan = make_plan(
-        drive.info,
-        drive.layout,
+    plan = plan_for(
+        drive,
         [1, 2],
-        {},
         tmp_path,
         ExtractionSettings(
             read_sectors=SectorCount(1),
@@ -380,11 +370,9 @@ def test_timed_virtual_extraction_skips_only_expired_track(
             yield TimedSession(source)
 
     monkeypatch.setattr(drive, "open", open_drive)
-    plan = make_plan(
-        drive.info,
-        drive.layout,
+    plan = plan_for(
+        drive,
         [1, 2],
-        {},
         tmp_path,
         ExtractionSettings(
             read_sectors=SectorCount(1),
@@ -402,7 +390,7 @@ def test_timed_virtual_extraction_skips_only_expired_track(
 
 def test_typed_policy_roundtrips_in_saved_extraction_records(tmp_path: Path) -> None:
     drive = drive_for_test()
-    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    plan = plan_for(drive, [1], tmp_path)
     policy = ReadPolicy(True, 5, 60, 15)
     plan = replace(plan, settings=replace(plan.settings, policy=policy))
     codec = RecordCodec(ExtractionPlan)

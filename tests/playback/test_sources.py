@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from openaudiocopy_flac import executable
 from support.playback import region, wave_file
-from support.scripted_drive import FakeBackend
+from support.scripted_drive import ScriptedBackend
 
 from openaudiocopy.audiofiles.source import FileSource
 from openaudiocopy.core.control import CancellationToken
@@ -18,7 +18,7 @@ from openaudiocopy.playback.disc import DiscSource
 
 
 def test_hardware_source_exact_unaligned_range_and_transfer_limit() -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     backend.info = replace(backend.info, max_read_sectors=SectorCount(1))
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
     pcm = bytearray()
@@ -29,7 +29,7 @@ def test_hardware_source_exact_unaligned_range_and_transfer_limit() -> None:
 
 
 def test_hardware_reopen_rejects_changed_media() -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
     backend.snapshot = replace(backend.snapshot, generation="replaced")
     with pytest.raises(DeviceError) as error:

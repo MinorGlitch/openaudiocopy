@@ -2,10 +2,11 @@
 
 import random
 
+from support.builders import disc_layout
+
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.extraction.secure.displacement import displacement_frames
 from openaudiocopy.core.extraction.secure.reader import SecureReader
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.recovery import (
     DisplacedReads,
     RecoveryQuality,
@@ -117,11 +118,7 @@ THIRD_BLOCK = SampleRange(
 
 
 def read_all(faults: tuple[ReadFault, ...]) -> tuple[bytes, SecureReader]:
-    layout = DiscLayout(
-        "displaced-reads-fixture",
-        (DiscTrack(1, SectorAddress(0), SectorAddress(SECTORS)),),
-        SectorAddress(SECTORS),
-    )
+    layout = disc_layout("displaced-reads-fixture", 0, SECTORS)
     source = VirtualDrive(layout, MemoryPcm(AUDIO), faults=faults)
 
     with source.open(layout.media_id) as session:

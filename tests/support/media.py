@@ -10,7 +10,7 @@ from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.drive_speed import DriveSpeed
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.main_window import MainWindow
-from support.scripted_drive import FakeBackend, FakeConnection
+from support.scripted_drive import ScriptedBackend, ScriptedConnection
 
 
 def window_for(qtbot: QtBot, tmp_path: Path) -> MainWindow:
@@ -32,45 +32,7 @@ def poll(qtbot: QtBot, window: MainWindow) -> None:
     qtbot.waitUntil(lambda: not monitor.busy)
 
 
-class TrayBackend(FakeBackend):
-    def __init__(self) -> None:
-        super().__init__()
-        self.commands: list[str] = []
-        self.locked = False
-        self.rate = 4200
-        self.unlock_failures = 0
-        self.reject_eject = False
-        self.reject_speed = False
-
-    def connect(self, identifier: str, cancel: CancellationToken) -> TrayConnection:
-        cancel.check()
-        assert identifier == self.info.identifier
-        connection = TrayConnection(self)
-        self.connections.append(connection)
-        return connection
-
-    def set_tray(
-        self,
-        identifier: str,
-        cancel: CancellationToken,
-        *,
-        opened: bool,
-        generation: str | None,
-    ) -> None:
-        cancel.check()
-        assert identifier == self.info.identifier
-        if generation is not None and self.snapshot.generation != generation:
-            raise DeviceError(DeviceErrorCode.MEDIA_CHANGED, "Changed CD")
-        if self.locked or self.reject_eject:
-            raise DeviceError(DeviceErrorCode.BUSY, "Tray is busy")
-        self.commands.append("eject" if opened else "close")
-        self.error = DeviceErrorCode.NO_MEDIA if opened else None
-        self.snapshot = replace(
-            self.snapshot, generation=self.snapshot.generation + "x"
-        )
-
-
-class TrayConnection(FakeConnection):
+class TrayConnection(ScriptedConnection):
     def __init__(self, backend: TrayBackend) -> None:
         super().__init__(backend)
         self.tray_backend = backend
@@ -100,3 +62,36 @@ class TrayConnection(FakeConnection):
         if self.owns_lock:
             self.set_tray_locked(False, CancellationToken())
         super().close()
+
+
+class TrayBackend(ScriptedBackend):
+    connection_class = TrayConnection
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.commands: list[str] = []
+        self.locked = False
+        self.rate = 4200
+        self.unlock_failures = 0
+        self.reject_eject = False
+        self.reject_speed = False
+
+    def set_tray(
+        self,
+        identifier: str,
+        cancel: CancellationToken,
+        *,
+        opened: bool,
+        generation: str | None,
+    ) -> None:
+        cancel.check()
+        assert identifier == self.info.identifier
+        if generation is not None and self.snapshot.generation != generation:
+            raise DeviceError(DeviceErrorCode.MEDIA_CHANGED, "Changed CD")
+        if self.locked or self.reject_eject:
+            raise DeviceError(DeviceErrorCode.BUSY, "Tray is busy")
+        self.commands.append("eject" if opened else "close")
+        self.error = DeviceErrorCode.NO_MEDIA if opened else None
+        self.snapshot = replace(
+            self.snapshot, generation=self.snapshot.generation + "x"
+        )

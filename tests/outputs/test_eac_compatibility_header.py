@@ -24,9 +24,18 @@ from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.settings import SettingsDialog
 from openaudiocopy.ui.workflows.engine_extraction import EngineResultsDialog
 
+# Every operation with track files, then each other arrangement once, alternating
+# between a test-only operation, which writes no audio, and operations that do.
+OPERATIONS_AND_ARRANGEMENTS = (
+    *((operation, OutputMode.TRACKS) for operation in ExtractionOperation),
+    (ExtractionOperation.COPY, OutputMode.IMAGE),
+    (ExtractionOperation.TEST, OutputMode.RANGE),
+    (ExtractionOperation.TEST_COPY, OutputMode.INDICES),
+    (ExtractionOperation.TEST, OutputMode.CATALOG),
+)
 
-@pytest.mark.parametrize("mode", list(OutputMode))
-@pytest.mark.parametrize("operation", list(ExtractionOperation))
+
+@pytest.mark.parametrize(("operation", "mode"), OPERATIONS_AND_ARRANGEMENTS)
 def test_compatibility_changes_only_headers_before_signing(
     tmp_path: Path, mode: OutputMode, operation: ExtractionOperation
 ) -> None:

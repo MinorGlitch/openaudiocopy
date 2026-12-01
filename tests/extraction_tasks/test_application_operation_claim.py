@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Never
 
 import pytest
+from support.builders import plan_for
 from support.indexed_disc import indexed_drive, interval
 from support.outputs import image_drive
 
@@ -63,7 +64,7 @@ def test_reconcile_cannot_enter_current_publication(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     drive = image_drive()
-    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    plan = plan_for(drive, [1], tmp_path)
     tasks = ExtractionTasks(tmp_path / "state")
     original = tasks._journal.finish
     attempted = False
@@ -104,7 +105,7 @@ def test_progress_observer_cannot_change_or_close_the_running_catalog(
     tmp_path: Path, operation: str
 ) -> None:
     drive = image_drive()
-    plan = make_plan(drive.info, drive.layout, [1], {}, tmp_path)
+    plan = plan_for(drive, [1], tmp_path)
     tasks = ExtractionTasks(tmp_path / "state")
     refusals = []
 

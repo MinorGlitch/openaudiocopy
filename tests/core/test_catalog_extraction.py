@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from support.audio import read_wave
+from support.builders import disc_layout, plan_for
 from support.extraction_jobs import run_extraction, saved_manifest
 from support.indexed_disc import indexed_drive, interval
 from support.oracles.processing import reference_fade
@@ -16,7 +17,6 @@ from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
 from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.checksums import ChecksumAlgorithm
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.operation import ExtractionOperation
 from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.models.processing import FadeSettings, PcmProcessing
@@ -24,7 +24,6 @@ from openaudiocopy.core.models.units import (
     SampleFrameCount,
     SampleFrameOffset,
     SampleFramePosition,
-    SectorAddress,
     SectorCount,
 )
 from openaudiocopy.core.models.verification import VerificationStatus
@@ -127,11 +126,9 @@ def test_catalog_uses_read_pipeline_and_distinct_source_output_checksums(
         output_mode=OutputMode.CATALOG,
         catalog=CatalogSettings(60, 15, 2, 2),
     )
-    original = make_plan(
-        source.info,
-        source.layout,
+    original = plan_for(
+        source,
         [1, 2],
-        {},
         tmp_path,
         ExtractionSettings(gap_policy=gaps, use_accuraterip=False),
     )
@@ -278,11 +275,7 @@ def test_catalog_offsets_are_applied_before_file_relative_fades(
     tmp_path: Path, offset: int, block: int
 ) -> None:
     audio = AddressedPcm()
-    layout = DiscLayout(
-        "catalog-review",
-        (DiscTrack(1, SectorAddress(0), SectorAddress(375)),),
-        SectorAddress(375),
-    )
+    layout = disc_layout("catalog-review", 0, 375)
     source = VirtualDrive(layout, audio)
     plan = make_plan(
         source.info,
@@ -329,11 +322,7 @@ def test_boundary_padding_is_not_promoted_to_complete_history_by_fading(
     tmp_path: Path,
 ) -> None:
     source = VirtualDrive(
-        DiscLayout(
-            "catalog-padding",
-            (DiscTrack(1, SectorAddress(0), SectorAddress(75)),),
-            SectorAddress(75),
-        ),
+        disc_layout("catalog-padding", 0, 75),
         AddressedPcm(),
     )
     plan = make_plan(

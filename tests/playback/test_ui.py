@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QAbstractSlider
 from pytestqt.qtbot import QtBot
 from support.playback import Source, region
 from support.playback_ui import close, window_for
+from support.windows import record_finished
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.operation import ExtractionOperation
@@ -197,6 +198,7 @@ def test_editor_and_options_share_volume_and_persist_it_on_close(
     window.show()
     service = window.controller.playback.service
     dialog = EditorWindow(None, service)
+    dialog_finished = record_finished(dialog)
     options = PlaybackOptionsDialog(service, settings, window)
     qtbot.addWidget(dialog)
     qtbot.addWidget(options)
@@ -212,7 +214,7 @@ def test_editor_and_options_share_volume_and_persist_it_on_close(
     finally:
         options.reject()
         dialog.reject()
-        qtbot.waitUntil(lambda: dialog._dismissed)
+        qtbot.waitUntil(lambda: bool(dialog_finished))
         close(qtbot, window)
     assert Preferences(path).get("playback/volume") == 100
 

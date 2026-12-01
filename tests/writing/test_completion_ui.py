@@ -5,7 +5,7 @@ import pytest
 from PySide6.QtWidgets import QApplication, QPushButton
 from pytestqt.qtbot import QtBot
 from support.playback_ui import close, window_for
-from support.scripted_drive import FakeBackend
+from support.scripted_drive import ScriptedBackend
 from support.writing import wave_file
 
 from openaudiocopy.application.writing.project import open_files
@@ -152,7 +152,7 @@ def test_feature_inspection_preserves_pending_drive_settings(
         close(qtbot, main)
 
 
-class TrayBackend(FakeBackend):
+class TrayBackend(ScriptedBackend):
     def __init__(self) -> None:
         super().__init__()
         self.movements: list[tuple[bool, str | None]] = []

@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from support.builders import plan_for
 from support.ctdb import RESPONSE_WITH_METADATA, drive, response
 from support.extraction_jobs import run_extraction
 from support.http import Answer, ScriptedTransport
@@ -149,11 +150,9 @@ def test_application_looks_up_once_and_does_not_require_accuraterip(
     provider = CTDBProvider(
         ResourceClient(transport, ResponseCache(tmp_path / "cache.sqlite"))
     )
-    plan = make_plan(
-        source.info,
-        source.layout,
+    plan = plan_for(
+        source,
         [1, 2],
-        {},
         tmp_path,
         ExtractionSettings(use_accuraterip=False, use_ctdb=True),
     )
@@ -177,9 +176,7 @@ def test_partial_selection_does_not_query_service(tmp_path: Path) -> None:
     provider = CTDBProvider(
         ResourceClient(transport, ResponseCache(tmp_path / "cache.sqlite"))
     )
-    plan = make_plan(
-        source.info, source.layout, [1], {}, tmp_path, ExtractionSettings(use_ctdb=True)
-    )
+    plan = plan_for(source, [1], tmp_path, ExtractionSettings(use_ctdb=True))
     result = run_extraction(
         plan,
         source,

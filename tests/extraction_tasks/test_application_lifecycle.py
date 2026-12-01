@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Never
 
 import pytest
+from support.builders import plan_for
 from support.copy_passes import drive_for_test
 from support.extraction_jobs import run_extraction
 from support.outputs import image_drive
@@ -79,7 +80,7 @@ def test_failed_publication_emits_failure_and_resume_publishes_the_same_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     source = drive_for_test()
-    plan = make_plan(source.info, source.layout, [1], {}, tmp_path)
+    plan = plan_for(source, [1], tmp_path)
     tasks = ExtractionTasks(tmp_path / "state")
     events = []
     try:

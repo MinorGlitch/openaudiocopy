@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.builders import disc_layout, plan_for
 from support.extraction_jobs import run_extraction, saved_manifest
 from support.grids import all_pairs
 from support.overreading import EdgeBackend
@@ -16,7 +17,6 @@ from openaudiocopy.core.extraction.samples import read_samples
 from openaudiocopy.core.jobs.model import JobPhase, JobResult, PassComparison
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import MissingSamples
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.edges import DiscEdge, EdgeStatus
 from openaudiocopy.core.models.operation import ExtractionOperation
 from openaudiocopy.core.models.output import OutputMode
@@ -284,7 +284,7 @@ def test_secure_aligned_edges_match_independent_pcm(
         read_mode=ReadMode.SECURE,
         secure=SecureSettings(align_reads=False, bypass_cache=True, use_c2=True),
     )
-    plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path, settings)
+    plan = plan_for(drive, [1, 2], tmp_path, settings)
     result = ExtractionJob(plan, drive, token).run()
     assert result.phase == JobPhase.COMPLETED, result.failure
     rendered = bytearray()
@@ -298,11 +298,7 @@ def test_secure_aligned_edges_match_independent_pcm(
 
 class ProbeSession:
     def __init__(self) -> None:
-        self.layout = DiscLayout(
-            "probe",
-            (DiscTrack(1, SectorAddress(0), SectorAddress(2)),),
-            SectorAddress(2),
-        )
+        self.layout = disc_layout("probe", 0, 2)
         self.calls = []
         self.failures = 0
         self.bad_address = False

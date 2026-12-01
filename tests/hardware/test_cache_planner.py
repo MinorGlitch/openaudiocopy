@@ -5,10 +5,9 @@ from dataclasses import replace
 
 import pytest
 from support.cache import large_layout, span
-from support.scripted_drive import CachedBackend, CachedConnection
+from support.scripted_drive import CachedBackend
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.cache import (
@@ -17,7 +16,6 @@ from openaudiocopy.devices.hardware.cache import (
     SectorRead,
 )
 from openaudiocopy.devices.hardware.capabilities import CacheMethod, CacheRule
-from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 from openaudiocopy.devices.hardware.session import HardwareSession
 
 
@@ -131,45 +129,8 @@ def test_new_rule_requires_its_full_extent_even_with_readable_history() -> None:
     assert sum(read.count for read in result.reads) == 32
 
 
-class ChangingClearingConnection(CachedConnection):
-    def read_audio(
-        self,
-        start: SectorAddress,
-        count: SectorCount,
-        cancel: CancellationToken,
-        *,
-        bypass_cache: bool,
-        c2: bool,
-    ) -> AudioTransfer:
-        cancel.check()
-        assert isinstance(self.source, ChangingClearingBackend)
-        if any(start <= bad < start + count for bad in self.source.bad_sectors):
-            self.source.log.append((start, count))
-            raise DeviceError(
-                DeviceErrorCode.READ_FAILED, "Clearing area became unreadable"
-            )
-        return super().read_audio(
-            start, count, cancel, bypass_cache=bypass_cache, c2=c2
-        )
-
-
-class ChangingClearingBackend(CachedBackend):
-    def __init__(self) -> None:
-        super().__init__(capacity=8, read_ahead=2)
-        self.bad_sectors: tuple[int, ...] = ()
-
-    def connect(
-        self, identifier: str, cancel: CancellationToken
-    ) -> ChangingClearingConnection:
-        assert identifier == self.info.identifier
-        cancel.check()
-        connection = ChangingClearingConnection(self)
-        self.connections.append(connection)
-        return connection
-
-
 def test_both_nearby_failures_preserve_older_overlapping_coverage() -> None:
-    backend = ChangingClearingBackend()
+    backend = CachedBackend(capacity=8, read_ahead=2)
     cancel = CancellationToken()
     rule = replace(backend.cache_rule(), eviction_sectors=SectorCount(16))
     drive = (
@@ -200,7 +161,7 @@ def test_both_nearby_failures_preserve_older_overlapping_coverage() -> None:
             SectorRead(SectorAddress(26), SectorCount(32)),
         )
 
-        backend.bad_sectors = (5, 30)
+        backend.unreadable.update((5, 30))
         backend.corrupt_first.add(20)
         # An ordinary read returns the wrong audio and leaves it cached.
         cached = session.read(SectorAddress(20), SectorCount(1), cancel)

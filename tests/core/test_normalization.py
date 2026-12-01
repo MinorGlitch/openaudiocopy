@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from support.audio import read_wave
+from support.builders import disc_layout
 from support.indexed_disc import PCM, indexed_drive, interval
 from support.oracles.processing import NORMALIZE, reference_fade, reference_normalize
 
@@ -24,7 +25,6 @@ from openaudiocopy.core.jobs.progress import ExtractionProgress
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.audio import MissingSamples
 from openaudiocopy.core.models.catalog import CatalogSettings
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.normalization import (
     NormalizationDecision,
     NormalizationSettings,
@@ -38,7 +38,6 @@ from openaudiocopy.core.models.units import (
     SampleFrameOffset,
     SampleFramePosition,
     SampleRange,
-    SectorAddress,
     SectorCount,
 )
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
@@ -276,11 +275,7 @@ def test_gain_cannot_hide_different_original_reads(
     tmp_path: Path, mode: OutputMode
 ) -> None:
     pcm = ChangingLevel()
-    layout = DiscLayout(
-        "changing-level",
-        (DiscTrack(1, SectorAddress(0), SectorAddress(1)),),
-        SectorAddress(1),
-    )
+    layout = disc_layout("changing-level", 0, 1)
     drive = VirtualDrive(layout, pcm)
     plan = make_plan(
         drive.info,
@@ -375,9 +370,7 @@ def test_gain_output_failure_keeps_source_pass_and_never_publishes(
 
 def test_negative_offset_padding_remains_incomplete_results(tmp_path: Path) -> None:
     raw = struct.pack("<hh", 100, -200) * 588
-    layout = DiscLayout(
-        "padding", (DiscTrack(1, SectorAddress(0), SectorAddress(1)),), SectorAddress(1)
-    )
+    layout = disc_layout("padding", 0, 1)
     drive = VirtualDrive(layout, MemoryPcm(raw))
     plan = make_plan(
         drive.info,

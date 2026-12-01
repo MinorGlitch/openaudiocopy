@@ -4,6 +4,7 @@ import wave
 from pathlib import Path
 
 import pytest
+from support.builders import plan_for
 from support.extraction_jobs import run_extraction
 
 from openaudiocopy.application.calibration import measure_offset
@@ -193,11 +194,9 @@ def test_device_failures_reach_the_extraction_result(
     tmp_path: Path, scenario: Scenario, read_mode: ReadMode
 ) -> None:
     workspace = open_workspace(tmp_path / "workspace", ALBUMS[1], scenario)
-    plan = make_plan(
-        workspace.drive.info,
-        workspace.drive.layout,
+    plan = plan_for(
+        workspace.drive,
         [1],
-        {},
         tmp_path,
         ExtractionSettings(read_mode=read_mode, use_accuraterip=False, use_ctdb=False),
     )

@@ -2,6 +2,7 @@ from pathlib import Path
 
 from pytestqt.qtbot import QtBot
 from support.playback import Output
+from support.windows import record_finished
 
 from openaudiocopy.application.editor.files import open_document, save_audio
 from openaudiocopy.core.control import CancellationToken
@@ -69,10 +70,11 @@ def test_comparison_inspection_links_samples_and_preserves_files(
     dialog = ComparisonInspector(
         first.path, second.path, playback, offset=47, selection=region(1000, 2000)
     )
+    dialog_finished = record_finished(dialog)
 
     def close(_widget: object) -> None:
         dialog.reject()
-        qtbot.waitUntil(lambda: dialog._dismissed, timeout=10000)
+        qtbot.waitUntil(lambda: bool(dialog_finished), timeout=10000)
         qtbot.waitUntil(playback.shutdown, timeout=10000)
 
     qtbot.addWidget(dialog, before_close_func=close)
@@ -95,7 +97,7 @@ def test_comparison_inspection_links_samples_and_preserves_files(
     dialog.play(0)
     qtbot.waitUntil(lambda: playback.busy)
     dialog.reject()
-    qtbot.waitUntil(lambda: dialog._dismissed)
+    qtbot.waitUntil(lambda: bool(dialog_finished))
     assert playback.source is None
     assert playback.playlist is None
     assert all(not path.exists() for path in working_audio)

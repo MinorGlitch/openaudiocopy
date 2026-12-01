@@ -44,17 +44,12 @@ class AutomaticConnection(SpeedConnection):
 
 
 class AutomaticBackend(SpeedBackend):
+    connection_class = AutomaticConnection
+
     def __init__(self) -> None:
         super().__init__()
         self.rate = 4234
         self.automatic_rate: int | None = 4234
-
-    def connect(
-        self, identifier: str, cancel: CancellationToken
-    ) -> AutomaticConnection:
-        connection = AutomaticConnection(self)
-        self.connections.append(connection)
-        return connection
 
 
 @contextmanager

@@ -4,7 +4,7 @@ from pathlib import Path
 from time import monotonic
 
 import pytest
-from support.scripted_drive import CachedBackend, CachedConnection
+from support.scripted_drive import CachedBackend, ScriptedConnection
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import (
@@ -31,38 +31,9 @@ from openaudiocopy.devices.hardware.scsi_sense import command_error
 from openaudiocopy.devices.hardware.session import HardwareSession
 
 
-class DamagedCacheConnection(CachedConnection):
-    def read_audio(
-        self,
-        start: SectorAddress,
-        count: SectorCount,
-        cancel: CancellationToken,
-        *,
-        bypass_cache: bool,
-        c2: bool,
-    ) -> AudioTransfer:
-        cancel.check()
-        if start <= 8 < start + count:
-            self.source.log.append((start, count))
-            raise DeviceError(DeviceErrorCode.READ_FAILED, "Unreadable sector")
-        return super().read_audio(
-            start, count, cancel, bypass_cache=bypass_cache, c2=c2
-        )
-
-
-class DamagedCacheBackend(CachedBackend):
-    def connect(
-        self, identifier: str, cancel: CancellationToken
-    ) -> DamagedCacheConnection:
-        cancel.check()
-        assert identifier == self.info.identifier
-        connection = DamagedCacheConnection(self)
-        self.connections.append(connection)
-        return connection
-
-
 def test_acquisition_leaves_a_bad_window_and_still_evicts_corrupt_target() -> None:
-    backend = DamagedCacheBackend(capacity=3)
+    backend = CachedBackend(capacity=3)
+    backend.unreadable.add(8)
     backend.corrupt_first.add(10)
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
@@ -149,10 +120,10 @@ def test_cold_cache_relocates_after_both_local_windows_fail(
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
     drive = drive.with_cache_rule(backend.cache_rule())
-    read_audio = CachedConnection.read_audio
+    read_audio = ScriptedConnection.read_audio
 
     def damaged(
-        connection: CachedConnection,
+        connection: ScriptedConnection,
         start: SectorAddress,
         count: SectorCount,
         cancel: CancellationToken,
@@ -166,7 +137,7 @@ def test_cold_cache_relocates_after_both_local_windows_fail(
             connection, start, count, cancel, bypass_cache=bypass_cache, c2=c2
         )
 
-    monkeypatch.setattr(CachedConnection, "read_audio", damaged)
+    monkeypatch.setattr(ScriptedConnection, "read_audio", damaged)
     expected = backend.raw[20 * 2352 : 21 * 2352]
     with drive.open(drive.layout.media_id) as session:
         assert isinstance(session, HardwareSession)
@@ -208,7 +179,7 @@ def test_post_transfer_media_failures_do_not_trigger_distant_window() -> None:
     rule = backend.cache_rule()
     planner = CachePlanner()
     target = SectorRead(SectorAddress(20), SectorCount(1))
-    connection = CachedConnection(backend)
+    connection = ScriptedConnection(backend)
 
     def media_failure(cancel: CancellationToken) -> None:
         cancel.check()

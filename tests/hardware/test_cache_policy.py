@@ -4,6 +4,7 @@ import random
 from dataclasses import replace
 
 import pytest
+from support.builders import disc_layout
 from support.scripted_drive import CachedBackend
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
@@ -30,9 +31,7 @@ from openaudiocopy.devices.hardware.session import HardwareSession
 def test_detection_can_require_each_direction_without_changing_runtime_selection() -> (
     None
 ):
-    layout = DiscLayout(
-        "audio", (DiscTrack(1, SectorAddress(0), SectorAddress(72)),), SectorAddress(72)
-    )
+    layout = disc_layout("audio", 0, 72)
     rule = CacheRule(CacheMethod.DISPLACE, SectorCount(8), SectorCount(4))
     target = SectorRead(SectorAddress(30), SectorCount(1))
     before = (

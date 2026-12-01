@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from support.builders import plan_for
 from support.outputs import image_drive
 
 from openaudiocopy.core.models.audio import GapPolicy
@@ -85,6 +86,6 @@ def test_cue_metadata_rejects_non_boolean_settings(field: str, value: object) ->
 
 def test_plan_requires_typed_cue_metadata(tmp_path: Path) -> None:
     drive = image_drive()
-    plan = make_plan(drive.info, drive.layout, [1, 2], {}, tmp_path)
+    plan = plan_for(drive, [1, 2], tmp_path)
     with pytest.raises(ValueError, match="typed CUE metadata"):
         replace(plan, cue_metadata={"include_text": True})  # type: ignore[arg-type]

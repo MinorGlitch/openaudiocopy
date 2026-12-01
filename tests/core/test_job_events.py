@@ -4,6 +4,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from support.builders import plan_for
 from support.copy_passes import drive_for_test
 from support.ctdb import drive
 from support.extraction_jobs import run_extraction
@@ -40,11 +41,9 @@ def test_pass_result_is_emitted_once_with_settled_status_and_latest_coverage(
     source = drive_for_test(
         faults=(ReadFault(2, FaultKind.READ_ERROR),) if outcome == "failed" else ()
     )
-    plan = make_plan(
-        source.info,
-        source.layout,
+    plan = plan_for(
+        source,
         [1],
-        {},
         tmp_path,
         ExtractionSettings(read_sectors=SectorCount(1), use_accuraterip=False),
     )
@@ -184,7 +183,7 @@ def test_withdrawn_coverage_is_reported_and_terminal_delivery_cannot_reenter(
     tmp_path: Path,
 ) -> None:
     source = drive_for_test()
-    plan = make_plan(source.info, source.layout, [1], {}, tmp_path)
+    plan = plan_for(source, [1], tmp_path)
     events = []
     ticks = iter(range(100))
     owner = ExtractionProgress(plan, events.append, clock=lambda: next(ticks))
@@ -240,7 +239,7 @@ def test_observer_failure_or_job_reentry_cannot_change_extraction(
     tmp_path: Path, observer: str
 ) -> None:
     source = drive_for_test()
-    plan = make_plan(source.info, source.layout, [1], {}, tmp_path)
+    plan = plan_for(source, [1], tmp_path)
     events = []
 
     def observed(event: JobProgress) -> None:

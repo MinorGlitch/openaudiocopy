@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import pytest
-from support.scripted_drive import FakeBackend, FakeConnection, full_toc
+from support.scripted_drive import ScriptedBackend, ScriptedConnection, full_toc
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -24,25 +24,7 @@ from openaudiocopy.devices.hardware.interfaces import MediaSnapshot
 from openaudiocopy.devices.hardware.session import HardwareSession
 
 
-class SubchannelBackend(FakeBackend):
-    def __init__(self) -> None:
-        super().__init__()
-        self.subchannel_reads: list[tuple[int, int]] = []
-        self.subchannel_override: bytes | None = None
-        self.subchannel_error: DeviceErrorCode | None = None
-        self.media_calls = 0
-
-    def connect(
-        self, identifier: str, cancel: CancellationToken
-    ) -> SubchannelConnection:
-        cancel.check()
-        assert identifier == self.info.identifier
-        connection = SubchannelConnection(self)
-        self.connections.append(connection)
-        return connection
-
-
-class SubchannelConnection(FakeConnection):
+class SubchannelConnection(ScriptedConnection):
     def __init__(self, backend: SubchannelBackend) -> None:
         super().__init__(backend)
         self.script = backend
@@ -68,6 +50,17 @@ class SubchannelConnection(FakeConnection):
         if self.script.subchannel_override is not None:
             return self.script.subchannel_override
         return data
+
+
+class SubchannelBackend(ScriptedBackend):
+    connection_class = SubchannelConnection
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.subchannel_reads: list[tuple[int, int]] = []
+        self.subchannel_override: bytes | None = None
+        self.subchannel_error: DeviceErrorCode | None = None
+        self.media_calls = 0
 
 
 def track(
@@ -223,7 +216,7 @@ def test_subchannel_checks_thread_ownership_and_shared_read_lock() -> None:
 def test_subchannel_unsupported_is_explicit_and_does_not_close_session(
     native_rejects: bool,
 ) -> None:
-    backend = SubchannelBackend() if native_rejects else FakeBackend()
+    backend = SubchannelBackend() if native_rejects else ScriptedBackend()
     if isinstance(backend, SubchannelBackend):
         backend.subchannel_error = DeviceErrorCode.UNSUPPORTED
     token = CancellationToken()

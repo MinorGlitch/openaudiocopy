@@ -5,7 +5,15 @@ from dataclasses import replace
 
 import pytest
 from support.detection import BufferedBackend
-from support.scripted_drive import DetectionBackend, DetectionConnection, full_toc, msf
+from support.scripted_drive import (
+    DetectionBackend,
+    DetectionConnection,
+    ReadBehaviour,
+    ReadSector,
+    ScriptedBackend,
+    full_toc,
+    msf,
+)
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -25,24 +33,6 @@ from openaudiocopy.devices.hardware.detection.model import (
 from openaudiocopy.devices.hardware.detection.run import detect
 from openaudiocopy.devices.hardware.detection.strategy import configure
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
-
-
-class DamagedBackend(DetectionBackend):
-    def __init__(self) -> None:
-        super().__init__()
-        self.fault: Callable[[int, int, bool], DeviceErrorCode | None] = (
-            lambda _start, _count, _c2: None
-        )
-        self.attempts: list[tuple[int, int, bool]] = []
-        self.failure_seconds = 0.01
-        self.after_failure: Callable[[], None] = lambda: None
-
-    def connect(self, identifier: str, cancel: CancellationToken) -> DamagedConnection:
-        assert identifier == self.info.identifier
-        cancel.check()
-        connection = DamagedConnection(self)
-        self.connections.append(connection)
-        return connection
 
 
 class DamagedConnection(DetectionConnection):
@@ -71,6 +61,31 @@ class DamagedConnection(DetectionConnection):
         )
 
 
+class DamagedBackend(DetectionBackend):
+    connection_class = DamagedConnection
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fault: Callable[[int, int, bool], DeviceErrorCode | None] = (
+            lambda _start, _count, _c2: None
+        )
+        self.attempts: list[tuple[int, int, bool]] = []
+        self.failure_seconds = 0.01
+        self.after_failure: Callable[[], None] = lambda: None
+
+
+class GeneratedAudio(ReadBehaviour):
+    """Compute each sector's audio from its frame numbers instead of storing it."""
+
+    def sector(
+        self, backend: ScriptedBackend, position: int, inner: ReadSector
+    ) -> bytes:
+        return b"".join(
+            ((frame * 0x9E3779B9) & 0xFFFFFFFF).to_bytes(4, "little")
+            for frame in range(position * 588, (position + 1) * 588)
+        )
+
+
 class LargeAlbumBackend(DamagedBackend):
     def __init__(self, final_track_start: int) -> None:
         super().__init__()
@@ -85,21 +100,7 @@ class LargeAlbumBackend(DamagedBackend):
         self.fault = lambda start, count, _c2: (
             DeviceErrorCode.READ_FAILED if start + count > final_track_start else None
         )
-
-    def sector(self, position: int) -> bytes:
-        if position in self.cache:
-            self.cache.move_to_end(position)
-            return self.cache[position]
-
-        self.physical_reads[position] += 1
-        data = b"".join(
-            ((frame * 0x9E3779B9) & 0xFFFFFFFF).to_bytes(4, "little")
-            for frame in range(position * 588, (position + 1) * 588)
-        )
-        self.cache[position] = data
-        while len(self.cache) > self.capacity:
-            self.cache.popitem(last=False)
-        return data
+        self.behaviours.append(GeneratedAudio())
 
 
 @pytest.mark.parametrize(

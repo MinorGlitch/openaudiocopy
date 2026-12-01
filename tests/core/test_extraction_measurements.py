@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from support.builders import plan_for
 from support.indexed_disc import indexed_drive, interval
 from support.small_disc import AVAILABLE, LOW, PCM, drive
 
@@ -68,11 +69,9 @@ def test_secure_work_counts_every_command_of_a_reread_block(fault: FaultKind) ->
 
 def test_job_keeps_native_work_in_file_and_track_measurements(tmp_path: Path) -> None:
     source = drive((ReadFault(1, FaultKind.READ_ERROR),))
-    plan = make_plan(
-        source.info,
-        source.layout,
+    plan = plan_for(
+        source,
         [1],
-        {},
         tmp_path,
         ExtractionSettings(
             use_accuraterip=False,

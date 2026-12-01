@@ -5,11 +5,11 @@ import wave
 from pathlib import Path
 
 import pytest
+from support.builders import disc_layout
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, PassStatus
 from openaudiocopy.core.jobs.runner import ExtractionJob
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
 from openaudiocopy.core.models.recovery import (
     ReadMode,
     RecoveryQuality,
@@ -19,7 +19,6 @@ from openaudiocopy.core.models.recovery import (
 from openaudiocopy.core.models.units import (
     SampleFramePosition,
     SampleRange,
-    SectorAddress,
     SectorCount,
 )
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
@@ -51,14 +50,7 @@ def test_job_publishes_a_narrow_majority_as_suspicious_until_a_round_confirms_it
                 )
             )
 
-    layout = DiscLayout(
-        "narrow-majority",
-        (
-            DiscTrack(1, SectorAddress(0), SectorAddress(4)),
-            DiscTrack(2, SectorAddress(4), SectorAddress(5)),
-        ),
-        SectorAddress(5),
-    )
+    layout = disc_layout("narrow-majority", 0, 4, 5)
     drive = VirtualDrive(layout, MemoryPcm(pcm), faults=tuple(faults))
     settings = ExtractionSettings(
         read_sectors=SectorCount(1),

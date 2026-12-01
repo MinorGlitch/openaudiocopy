@@ -7,7 +7,7 @@ from threading import Event, get_ident
 import pytest
 from PySide6.QtWidgets import QDialog, QFileDialog, QPushButton
 from pytestqt.qtbot import QtBot
-from support.scripted_drive import FakeBackend
+from support.scripted_drive import ScriptedBackend
 from support.subchannel import example
 from support.windows import library_window
 
@@ -62,7 +62,7 @@ def _enriched(layout: DiscLayout) -> LayoutDiscoveryResult:
 def test_service_retains_original_drive_and_checks_media_after_discovery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
     original = drive.layout
 
@@ -111,7 +111,7 @@ def test_virtual_layout_is_reported_without_running_hardware_discovery(
 def test_real_discovery_runs_off_ui_thread_and_applies_without_losing_metadata(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
     worker_threads = []
 
@@ -191,7 +191,7 @@ def test_grid_and_selected_total_follow_output_policy_without_changing_toc(
 def test_completed_results_cannot_apply_to_a_newly_loaded_source(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     first = HardwareService(backend).load(backend.info.identifier, CancellationToken())
     entered, release = Event(), Event()
 
@@ -222,7 +222,7 @@ def test_completed_results_cannot_apply_to_a_newly_loaded_source(
 def test_create_cue_discovers_unknown_layout_before_save_as(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
     window = library_window(qtbot, tmp_path)
     window.controller.load_drive(drive)
@@ -259,7 +259,7 @@ def test_create_cue_discovers_unknown_layout_before_save_as(
 def test_create_cue_goes_on_without_the_gaps_detection_left_open(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
     window = library_window(qtbot, tmp_path)
     window.controller.load_drive(drive)
@@ -295,7 +295,7 @@ def test_cue_discovery_never_saves_without_a_current_layout(
     monkeypatch: pytest.MonkeyPatch,
     outcome: str,
 ) -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
     window = library_window(qtbot, tmp_path)
     window.controller.load_drive(drive)
@@ -334,7 +334,7 @@ def test_cue_discovery_never_saves_without_a_current_layout(
 def test_cancel_waits_for_worker_cleanup_and_never_stages_results(
     qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
     entered = []
 
@@ -537,7 +537,7 @@ def test_shutdown_during_discovery_never_continues_to_save_as(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     entered = Event()
-    backend = FakeBackend()
+    backend = ScriptedBackend()
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
 
     def discover(
