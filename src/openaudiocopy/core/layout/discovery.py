@@ -8,7 +8,9 @@ then starts after that sector, a higher index at it. Corrupt or unsupported
 position reports leave explicit per-track unknowns.
 """
 
+import logging
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace
 
@@ -29,6 +31,8 @@ from .interfaces import LayoutDiscoveryResult as LayoutDiscoveryResult
 from .interfaces import LayoutIssue as LayoutIssue
 from .observations import PositionReader
 from .subchannel import QPosition
+
+logger = logging.getLogger(__name__)
 
 
 def _probe(reader: PositionReader, low: int, high: int) -> tuple[int, QPosition]:
@@ -69,9 +73,33 @@ def _boundary(
         if repetition:
             reader.reset()
         measurements.append(_measure_boundary(reader, low, high, ordinal))
-    if len(set(measurements)) != 1:
-        raise InconclusiveLayout("Repeated boundary measurements disagree")
-    return measurements[0]
+    return _settled_boundary(measurements, ordinal)
+
+
+def _settled_boundary(
+    measurements: list[tuple[int, bool]], ordinal: int
+) -> tuple[int, bool]:
+    """Settle the repeated measurements of one boundary.
+
+    A sector found by most measurements wins. When they all differ, the
+    latest sector is taken, as EAC's Secure setting takes the largest of its
+    three. The sector is exact only if every measurement that found it was.
+    """
+    votes = Counter(sector for sector, _ in measurements)
+    sector, count = votes.most_common(1)[0]
+    if count * 2 <= len(measurements):
+        sector = max(votes)
+        logger.warning(
+            "Track %02d INDEX %02d: repeated measurements found sectors %s; "
+            "using the latest, %d",
+            ordinal // 100,
+            ordinal % 100,
+            ", ".join(str(found) for found, _ in measurements),
+            sector,
+        )
+
+    exact = all(found_exact for found, found_exact in measurements if found == sector)
+    return sector, exact
 
 
 def _measure_boundary(
