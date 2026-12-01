@@ -1,0 +1,42 @@
+name: Set up the project
+description: >-
+  Install uv, a uv-managed Python and the locked environment. A fresh checkout
+  resets file times, so uv would rebuild every compiled workspace package on
+  every run. The finished environment is therefore cached under a hash of
+  everything that goes into it and reused while none of that changes.
+
+inputs:
+  qt-libraries:
+    description: Install the Qt system libraries on Linux.
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v10.4.0
+      with:
+        version: "0.11.31"
+        enable-cache: true
+        cache-python: true
+    - name: Install Qt system libraries
+      if: runner.os == 'Linux' && inputs.qt-libraries == 'true'
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libfontconfig1 libfreetype6 libpulse0
+    - uses: ilammy/msvc-dev-cmd@v1
+      if: runner.os == 'Windows'
+    # A uv-managed interpreter keeps the cached environment's interpreter path
+    # stable; the pinned uv release fixes which 3.14 patch release it is.
+    - name: Install Python
+      shell: bash
+      run: uv python install
+    - name: Restore the environment
+      id: environment
+      uses: actions/cache@v6
+      with:
+        path: .venv
+        key: venv-${{ runner.os }}-${{ runner.arch }}-uv0.11.31-${{ hashFiles('.python-version', 'uv.lock', '**/pyproject.toml', 'native/**', 'vendor/**') }}
+    - name: Install the locked environment
+      if: steps.environment.outputs.cache-hit != 'true'
+      shell: bash
+      run: uv sync --locked

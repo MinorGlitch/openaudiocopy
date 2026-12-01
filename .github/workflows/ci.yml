@@ -17,8 +17,9 @@ concurrency:
 
 env:
   QT_QPA_PLATFORM: offscreen
-  UV_VERSION: "0.11.31"
 
+# The setup action installs the locked environment or restores it from the
+# cache, so later steps run with --no-sync and never rebuild it.
 jobs:
   lint:
     name: Lint and types
@@ -28,12 +29,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: ./.github/actions/setup-project
         with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: true
-      - run: uv sync --locked
-      - run: uv run --locked python scripts/check.py lint
+          qt-libraries: "false"
+      - run: uv run --no-sync python scripts/check.py lint
 
   test:
     name: Tests (${{ matrix.os }})
@@ -47,17 +46,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: astral-sh/setup-uv@v10.4.0
-        with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: true
-      - name: Install Qt system libraries
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libfontconfig1 libfreetype6 libpulse0
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: runner.os == 'Windows'
-      - run: uv sync --locked
-      - run: uv run --locked python scripts/check.py test
+      - uses: ./.github/actions/setup-project
+      - run: uv run --no-sync python scripts/check.py test
 
   native:
     name: Native (${{ matrix.os }})
@@ -71,25 +61,21 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: ./.github/actions/setup-project
         with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: true
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: runner.os == 'Windows'
-      - run: uv sync --locked
+          qt-libraries: "false"
       - name: Check native kernels with address and undefined behavior sanitizers
         if: runner.os != 'Windows'
-        run: uv run --locked python scripts/check_native.py
+        run: uv run --no-sync python scripts/check_native.py
       - name: Check Linux optical ioctl ABI
         if: runner.os == 'Linux'
-        run: uv run --locked python scripts/check_linux_abi.py
+        run: uv run --no-sync python scripts/check_linux_abi.py
       - name: Check Darwin CD ioctl ABI
         if: runner.os == 'macOS'
-        run: uv run --locked python scripts/check_macos_abi.py
+        run: uv run --no-sync python scripts/check_macos_abi.py
       - name: Check Windows optical API ABI
         if: runner.os == 'Windows'
-        run: uv run --locked python scripts/check_windows_abi.py
+        run: uv run --no-sync python scripts/check_windows_abi.py
       - name: Check native optical contracts, ownership and volumes
         if: runner.os == 'macOS'
         run: |
@@ -126,15 +112,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: astral-sh/setup-uv@v10.4.0
-        with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: true
-      - name: Install Qt system libraries
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libfontconfig1 libfreetype6 libpulse0
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: runner.os == 'Windows'
-      - run: uv sync --locked
-      - run: uv run --locked python scripts/build_packages.py
-      - run: uv run --locked python scripts/check_package.py
+      - uses: ./.github/actions/setup-project
+      # These build every package from source on purpose: that is what they check.
+      - run: uv run --no-sync python scripts/build_packages.py
+      - run: uv run --no-sync python scripts/check_package.py
