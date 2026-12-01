@@ -28,23 +28,27 @@ def test_unsupported_native_modes_are_rejected(mode: str) -> None:
         ("general/alternate_playback", True),
         ("editor/compare/exact", True),
         ("drive/read/command", "d8"),
+        ("drive/writer/offset", 30),
+        ("drive/offset/speed", "actual"),
         ("write/cdrdao", "cdrdao"),
     ],
 )
-def test_obsolete_native_fields_are_rejected_without_modifying_the_file(
+def test_settings_that_no_longer_exist_are_left_out_of_a_saved_profile(
     tmp_path: Path,
     key: str,
-    value: bool | str,
+    value: bool | str | int,
 ) -> None:
     import json
 
+    # Code cannot set a setting that does not exist.
     with pytest.raises(ValueError, match="Unknown preference"):
         SettingsSnapshot({key: value})
 
-    path = tmp_path / "unsupported-profile.cfg"
+    path = tmp_path / "current.cfg"
     group, option = key.rsplit("/", 1)
-    data = encode_profile(Profile("Current"))
-    # Add a removed field to the relevant section of an otherwise current file.
+    data = encode_profile(Profile("Current", SettingsSnapshot({"general/beep": True})))
+    # Add a removed field to the relevant section of an otherwise current file,
+    # as a file saved by an earlier version holds it.
     section = "[" + group.replace("/", ".") + "]"
     text = data.decode()
     entry = f"{option} = {json.dumps(value)}"
@@ -56,9 +60,27 @@ def test_obsolete_native_fields_are_rejected_without_modifying_the_file(
     unchanged = path.read_bytes()
 
     for read in (load_profile, read_profile):
-        with pytest.raises(ValueError, match="Unknown preference"):
-            read(path)
+        profile = read(path)
+        assert key not in profile.settings.values
+        # The settings that still exist are kept.
+        assert profile.settings.get("general/beep") is True
+    # Loading does not rewrite the file; the next save leaves the setting out.
     assert path.read_bytes() == unchanged
+    assert encode_profile(load_profile(path)) == data
+
+
+def test_an_old_preferences_file_does_not_stop_the_app(tmp_path: Path) -> None:
+    path = tmp_path / "current.cfg"
+    text = encode_profile(
+        Profile("Current", SettingsSnapshot({"general/beep": True}))
+    ).decode()
+    path.write_text(text.replace("[write]", '[write]\ncdrdao = "cdrdao"', 1))
+
+    settings = Preferences(path)
+
+    assert settings.get("general/beep") is True
+    settings.update({"general/beep": False})
+    assert "cdrdao" not in path.read_text()
 
 
 def test_eac_import_uses_current_encoder_and_provider_fields() -> None:

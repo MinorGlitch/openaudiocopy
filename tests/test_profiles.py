@@ -85,7 +85,6 @@ def test_invalid_batch_does_not_apply_earlier_valid_values(tmp_path: Path) -> No
     "tail",
     [
         "[naming]\nscheme = first\nscheme = second\n",
-        "[naming]\nunknown_legacy_blob = hidden\n",
         "[DEFAULT]\nscheme = hidden\n",
         "[drive.extraction]\naccurate_stream = maybe\n",
         "[drive.offset]\nread_samples = 999999999\n",
@@ -94,6 +93,13 @@ def test_invalid_batch_does_not_apply_earlier_valid_values(tmp_path: Path) -> No
 def test_invalid_native_configuration_is_rejected(tail: str) -> None:
     with pytest.raises(ValueError):
         decode_profile(('[profile]\nversion = 1\nname = "Invalid"\n' + tail).encode())
+
+
+def test_a_setting_that_no_longer_exists_is_left_out() -> None:
+    profile = decode_profile(
+        b'[profile]\nversion = 1\nname = "Old"\n[naming]\nunknown_legacy_blob = x\n'
+    )
+    assert "naming/unknown_legacy_blob" not in profile.settings.values
 
 
 def test_unknown_version_is_not_reinterpreted() -> None:

@@ -3,6 +3,7 @@
 import configparser
 import io
 import json
+import logging
 import os
 import tempfile
 from pathlib import Path
@@ -13,6 +14,7 @@ from .output_presets import preset_values, read_preset
 from .schema import FIELDS
 
 MAX_PROFILE_BYTES = 2 * 1024 * 1024
+logger = logging.getLogger(__name__)
 
 
 def _parser() -> configparser.ConfigParser:
@@ -30,9 +32,6 @@ def _text(value: str) -> str:
 
 
 def _value(key: str, text: str) -> SettingValue:
-    if key not in FIELDS:
-        raise ValueError(f"Unknown preference: {key}")
-
     default = FIELDS[key].default
 
     if isinstance(default, str):
@@ -67,6 +66,9 @@ def decode_profile(data: bytes) -> Profile:
 
         name = _text(parser["profile"]["name"])
         values: dict[str, SettingValue] = {}
+        # Settings a later version removed. Nothing reads them any more, so
+        # they are left out, and the next save no longer writes them.
+        retired: list[str] = []
         drives: dict[int, dict[str, SettingValue]] = {}
         drive_headers: dict[int, tuple[str, str | None]] = {}
         outputs = {}
@@ -119,10 +121,19 @@ def decode_profile(data: bytes) -> Profile:
 
             for option, text in parser[section].items():
                 key = "/".join([*pieces, option])
+                if key not in FIELDS:
+                    retired.append(key)
+                    continue
                 destination[key] = _value(key, text)
 
         if set(drives) - set(drive_headers):
             raise ValueError("Drive preset is missing its header")
+        if retired:
+            logger.info(
+                "Profile %s: left out settings that no longer exist: %s",
+                name,
+                ", ".join(sorted(set(retired))),
+            )
 
         presets = tuple(
             DrivePreset(label, SettingsSnapshot(drives.get(index, {})), device)

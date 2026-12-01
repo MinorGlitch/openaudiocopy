@@ -93,7 +93,6 @@ FIELDS = MappingProxyType(
         "drive/gaps/accuracy": Field(
             "accurate", choices=("inaccurate", "accurate", "secure")
         ),
-        "drive/writer/offset": Field(0, minimum=-999999, maximum=999999),
         "drive/writer/eject_mode": Field("eject", choices=("reload", "eject", "leave")),
         "drive/writer/write_codes": Field(False),
         "drive/writer/write_cd_text": Field(False),
