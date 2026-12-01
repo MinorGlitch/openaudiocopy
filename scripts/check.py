@@ -1,7 +1,7 @@
 """Run checks locally and in CI using the active uv environment.
 
 `check.py` runs everything. `check.py lint` and `check.py test` run one part,
-as the separate CI jobs do.
+as the separate CI jobs do. `--shard INDEX/COUNT` runs one share of the tests.
 """
 
 import argparse
@@ -27,6 +27,7 @@ PARTS = {"lint": LINT, "test": TEST, "all": LINT + TEST}
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("part", nargs="?", choices=PARTS, default="all")
+    parser.add_argument("--shard", default="1/1", metavar="INDEX/COUNT")
     arguments = parser.parse_args()
 
     root = Path(__file__).resolve().parents[1]
@@ -34,9 +35,13 @@ def main() -> int:
     environment.setdefault("QT_QPA_PLATFORM", "offscreen")
 
     for check in PARTS[arguments.part]:
-        print(f"Running {' '.join(check)}", flush=True)
+        command = [*check]
+        if check[0] == "pytest":
+            command += ["--shard", arguments.shard]
+
+        print(f"Running {' '.join(command)}", flush=True)
         result = subprocess.run(
-            [sys.executable, "-m", *check],
+            [sys.executable, "-m", *command],
             cwd=root,
             env=environment,
             check=False,

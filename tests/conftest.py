@@ -34,8 +34,13 @@ QStandardPaths.setTestModeEnabled(True)
 type SocketAddress = tuple[object, ...] | str | int | Buffer
 
 collect_ignore = ["support"]
-# Fixtures shared by test modules in several directories.
-pytest_plugins = ["support.editor", "support.windows", "support.writing"]
+# Fixtures and options shared by test modules in several directories.
+pytest_plugins = [
+    "support.editor",
+    "support.sharding",
+    "support.windows",
+    "support.writing",
+]
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
