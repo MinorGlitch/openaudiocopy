@@ -4,7 +4,7 @@ import math
 import struct
 from functools import lru_cache
 
-from openaudiocopy.core.models.disc import DiscLayout, TrackKind
+from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackKind
 from openaudiocopy.core.models.units import SampleFrameCount, SampleFramePosition
 
 
@@ -37,15 +37,22 @@ class AlbumPcm:
         self.hidden_audio = hidden_audio
         self._audio = tuple(t for t in layout.tracks if t.kind == TrackKind.AUDIO)
         self._regions = tuple(
-            (
-                track,
-                track.start * 588,
-                min(track.end, self._audio[index + 1].pregap_start) * 588
-                if index + 1 < len(self._audio)
-                else track.end * 588,
-            )
-            for index, track in enumerate(self._audio)
+            (track, track.start * 588, self._program_end(track) * 588)
+            for track in self._audio
         )
+
+    def _program_end(self, track: DiscTrack) -> int:
+        """A track's audio stops where the pregap of the track after it begins.
+
+        The audio-coded part of a data track's pregap is silence, like the
+        pregap of an audio track.
+        """
+        position = self.layout.tracks.index(track)
+        if position + 1 == len(self.layout.tracks):
+            return track.end
+
+        following = self.layout.tracks[position + 1]
+        return min(track.end, following.pregap_start)
 
     def read(self, start: SampleFramePosition, count: SampleFrameCount) -> bytes:
         if count < 0:

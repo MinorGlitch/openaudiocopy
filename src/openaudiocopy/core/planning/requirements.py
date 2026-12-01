@@ -73,6 +73,7 @@ def _offset_boundaries(
 
     Known data boundaries, session holes and measured zero-length pregaps remain
     real read limits. Discovery never substitutes assumed audio for those limits.
+    An assumed data boundary is such a limit too: nothing is read past it.
     """
     session = layout.session_for(source)
     members = tuple(
@@ -82,7 +83,7 @@ def _offset_boundaries(
     )
     required: set[int] = set()
     for index, track in enumerate(members):
-        if track.pregap_known:
+        if track.pregap_known or track.data_boundary_assumed:
             continue
         if track.kind == TrackKind.AUDIO:
             lower_bound = None

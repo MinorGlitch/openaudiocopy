@@ -122,16 +122,21 @@ def test_catalog_discovers_offset_context_before_reading(
         qtbot.waitUntil(lambda: window.active_dialog is not discovery)
         qtbot.wait(20)
 
-        # An open data pregap bounds the audio before it and stops the
-        # extraction. An open audio pregap is treated as no gap, so the audio
-        # before the track counts as unavailable.
-        if outcome == "unresolved" and offset > 0:
-            assert stages == ["discover"]
-            assert not controller.engine.busy and backend.reads == 0
-            assert "incomplete" in window.profiles.notice.text().lower()
-            return
+        # An open pregap does not stop the extraction. An open audio pregap is
+        # treated as no gap, so the audio before the track counts as
+        # unavailable. An open data pregap ends the audio before it at the
+        # assumed data boundary. The second track is shorter than the two
+        # seconds assumed to be recorded as data, so nothing of it is read and
+        # the audio after the first track counts as unavailable as well.
         unavailable = outcome in ("unavailable", "unresolved")
-        if outcome == "unresolved":
+        if outcome == "unresolved" and offset > 0:
+            assert "data track 03" in window.profiles.notice.text()
+            updated = controller.audio_drive
+            assert updated is not None
+            data = updated.layout.tracks[2]
+            assert data.data_boundary_assumed and not data.pregap_known
+            assert updated.layout.audio_regions() == ((0, 3),)
+        elif outcome == "unresolved":
             assert "no gap" in window.profiles.notice.text()
 
         assert stages == ["discover", "choose"]

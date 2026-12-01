@@ -45,6 +45,7 @@ from openaudiocopy.core.verification.accuraterip.disc import (
 from openaudiocopy.core.verification.ctdb.disc import disc_geometry
 
 from .batches import output_batches
+from .data_boundary import data_boundary_warnings
 from .filenames import output_filename as output_filename
 from .naming import album_values, component, folder_parts
 from .output import plan_output
@@ -425,6 +426,7 @@ class ExtractionPlan:
             warnings.append(
                 "Silence trimming is disabled for CUE output to preserve disc indices.",
             )
+        warnings.extend(data_boundary_warnings(self.layout, self.tracks))
         if self.operation.writes_audio and (not self.encodings or self.keep_wave):
             warnings.extend(
                 output_warnings(

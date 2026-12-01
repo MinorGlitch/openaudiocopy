@@ -3,7 +3,12 @@
 from dataclasses import dataclass
 
 from openaudiocopy.core.models.audio import GapPolicy
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackKind
+from openaudiocopy.core.models.disc import (
+    DiscLayout,
+    DiscTrack,
+    TrackKind,
+    audio_end_before_data,
+)
 from openaudiocopy.core.models.units import SampleRange, sector_position
 
 
@@ -24,7 +29,9 @@ def track_audio_ranges(
     The verification span always starts at INDEX 01. It includes the following
     pregap up to this track's TOC end. Only the output span follows gap policy.
     Available audio can cross adjacent audio tracks, but never a data track
-    or an undeclared hole in the layout.
+    or an undeclared hole in the layout. Before a data track every policy ends
+    the output at the measured INDEX 00 or the assumed data boundary; the
+    audio-coded part of an unmeasured data pregap stays with this track.
     """
     if track.kind != TrackKind.AUDIO:
         raise ValueError("Only audio tracks have extraction ranges")
@@ -38,23 +45,29 @@ def track_audio_ranges(
     verification_end = following.start if following is not None else session.lead_out
     if gaps == GapPolicy.NEXT and not track.pregap_known:
         raise ValueError(f"Track {track.number:02d} pregap has not been determined")
-    if (
-        following is not None
-        and not following.pregap_known
-        and (gaps != GapPolicy.PREVIOUS or following.kind == TrackKind.DATA)
-    ):
+
+    readable_end = track.end
+    boundary_open = False
+    if following is not None and following.kind == TrackKind.DATA:
+        data_boundary = audio_end_before_data(track, following)
+        if data_boundary is None:
+            boundary_open = True
+        else:
+            readable_end = data_boundary
+    elif following is not None and gaps != GapPolicy.PREVIOUS:
+        boundary_open = not following.pregap_known
+    if following is not None and boundary_open:
         raise ValueError(
             f"Track {following.number:02d} pregap has not been determined; "
             f"discover it before extracting track {track.number:02d} with this policy"
         )
-    body_end = track.end
+
+    body_end = readable_end
     if following is not None:
         body_end = min(body_end, following.pregap_start)
 
     output_start = track.pregap_start if gaps == GapPolicy.NEXT else track.start
-    output_end = track.end if gaps == GapPolicy.PREVIOUS else body_end
-    if following is not None and following.kind == TrackKind.DATA:
-        output_end = min(output_end, following.pregap_start)
+    output_end = readable_end if gaps == GapPolicy.PREVIOUS else body_end
     if output_end <= output_start:
         raise ValueError("Gap policy leaves no audio for the selected track")
 

@@ -8,6 +8,7 @@ from openaudiocopy.core.jobs.model import (
 )
 from openaudiocopy.core.models.operation import ExtractionOperation
 
+from .report_data_boundary import data_boundary_lines
 from .report_files import file_paths, outputs_complete, partial_output_lines
 from .report_metrics import measurement_lines
 from .report_paths import ReportPaths
@@ -26,6 +27,10 @@ def _range_lines(job: JobResult, passes: tuple[FilePassResult, ...]) -> list[str
         f"     Sectors {file.spans[0].source.start // 588} - "
         f"{(file.spans[-1].source.end - 1) // 588}",
     ]
+    if job.details is not None:
+        lines.extend(
+            data_boundary_lines(job.details.layout, file.spans, with_sectors=False)
+        )
     paths = file_paths(job, file)
     report_paths = ReportPaths.for_job(job)
     lines.extend(f"     Filename {report_paths.file(path)}" for path in paths)

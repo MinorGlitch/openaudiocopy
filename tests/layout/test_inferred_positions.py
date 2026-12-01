@@ -16,10 +16,7 @@ from openaudiocopy.core.layout.settings import GapMethod, GapSettings
 from openaudiocopy.core.models.disc import DiscLayout, TrackIndex
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
-from .fakes import QDisc, example, position_q, raw_packet, track
-
-# A catalog-number frame: no track, index or address.
-CATALOG_FRAME = raw_packet(bytes((2,)) + bytes(9))
+from .fakes import QDisc, catalog_q, example, position_q, track
 
 # The example disc: track 1 from sector 3 with INDEX 02 at 25 and INDEX 03 at
 # 60; track 2 from sector 100 with its pregap at 95 and INDEX 02 at 140.
@@ -35,7 +32,7 @@ LAST_SECTOR = 179
 def disc_with_catalog_frames(*sectors: int, truth: DiscLayout | None = None) -> QDisc:
     source = QDisc(truth or example())
     source.filter = lambda address, packet: (
-        CATALOG_FRAME if address in sectors else packet
+        catalog_q(address) if address in sectors else packet
     )
     return source
 
@@ -73,7 +70,13 @@ def test_a_catalog_frame_away_from_a_boundary_leaves_the_layout_exact(
 @pytest.mark.parametrize(
     ("sector", "track_number", "index"),
     [
-        (PREGAP_START, 2, TrackIndex(0, SectorAddress(PREGAP_START), approximate=True)),
+        # A pregap starts after the sector that gave no position.
+        (
+            PREGAP_START,
+            2,
+            TrackIndex(0, SectorAddress(PREGAP_START + 1), approximate=True),
+        ),
+        # A higher index starts at it.
         (25, 1, TrackIndex(2, SectorAddress(25), approximate=True)),
         # The sector before a boundary is as open as the one on it.
         (24, 1, TrackIndex(2, SectorAddress(24), approximate=True)),
@@ -101,16 +104,16 @@ def test_a_catalog_frame_at_a_boundary_marks_only_that_index_approximate(
     assert other == source.truth.tracks[2 - track_number]
 
 
-def test_the_sector_before_the_boundary_takes_the_earlier_side_when_exact() -> None:
+def test_a_doubtful_sector_before_a_pregap_is_counted_to_the_track_that_ends() -> None:
     # Sector 94 has no position, but 93 is still track 1 and 95 already the
-    # pregap: only 94 is in doubt, and it is counted to the pregap.
+    # pregap: only 94 is in doubt, and it is counted to track 1.
     source = disc_with_catalog_frames(TRACK_1_LAST)
 
     result = discover_layout(source, CancellationToken())
 
     assert result.complete, result.issues
     assert result.layout.tracks[1].indices[0] == TrackIndex(
-        0, SectorAddress(TRACK_1_LAST), approximate=True
+        0, SectorAddress(PREGAP_START), approximate=True
     )
 
 
@@ -226,15 +229,15 @@ def test_an_audio_frame_inside_a_data_track_is_still_rejected() -> None:
     assert not result.layout.tracks[0].indices_complete
 
 
-def test_an_open_gap_is_assumed_away_only_for_audio_tracks() -> None:
+def test_an_open_gap_is_assumed_away_and_an_open_data_pregap_stays_unknown() -> None:
     layout = DiscLayout(
         "open-gaps",
         (
             track(1, 0, 100, (1, 0)),
-            replace(track(2, 100, 200), pregap_known=False, indices_complete=False),
-            replace(track(3, 200, 300, data=True), pregap_known=False),
+            replace(track(2, 100, 400), pregap_known=False, indices_complete=False),
+            replace(track(3, 400, 500, data=True), pregap_known=False),
         ),
-        SectorAddress(300),
+        SectorAddress(500),
     )
 
     assumed = without_undetermined_gaps(layout, (1, 2, 3))
@@ -243,9 +246,12 @@ def test_an_open_gap_is_assumed_away_only_for_audio_tracks() -> None:
     assert first == layout.tracks[0]
     assert second.gap_assumed and second.pregap_known and second.indices_complete
     assert second.pregap_start == second.start
-    # The data track's pregap is where the audio before it ends.
-    assert third == layout.tracks[2]
-    assert unresolved_audio_layout(assumed, include_indices=True) == (3,)
+    # The data track's pregap is where the audio before it ends. It is not
+    # claimed to be known; only the end of that audio is assumed.
+    assert third == replace(layout.tracks[2], data_boundary_assumed=True)
+    assert not third.pregap_known and not third.gap_assumed
+    assert not any(index.number == 0 for index in third.indices)
+    assert unresolved_audio_layout(assumed, include_indices=True) == ()
 
 
 def test_tracks_that_were_not_asked_for_keep_their_open_gap() -> None:

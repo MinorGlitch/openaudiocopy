@@ -3,6 +3,7 @@
 from openaudiocopy.core.jobs.model import FilePassResult, JobResult, PassStatus
 from openaudiocopy.core.models.operation import ReadPass
 
+from .report_data_boundary import data_boundary_lines
 from .report_files import outputs_complete, partial_output_lines, selected_pass
 from .report_metrics import measurement_lines
 from .report_positions import suspicious_positions
@@ -21,6 +22,13 @@ def index_lines(job: JobResult) -> list[str]:
         number = file.spans[0].track_number
         lines += ["", f"Track {number:2d}, Index {file.index_number:2d}", ""]
         track = next(t for t in job.tracks if t.number == number)
+        if job.details is not None:
+            boundary = data_boundary_lines(
+                job.details.layout, file.spans, with_sectors=True
+            )
+            if boundary:
+                lines.extend(boundary)
+                lines.append("")
         suspicious = False
         for previous in passes:
             read = track.pass_result(previous.kind)

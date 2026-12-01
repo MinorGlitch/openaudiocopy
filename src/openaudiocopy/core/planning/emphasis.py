@@ -1,6 +1,10 @@
 """Project physical control flags onto output audio, including appended pregaps."""
 
-from openaudiocopy.core.models.disc import DiscLayout, TrackKind
+from openaudiocopy.core.models.disc import (
+    DiscLayout,
+    TrackKind,
+    audio_end_before_data,
+)
 from openaudiocopy.core.models.emphasis import Emphasis, EmphasisRegion, merge_regions
 from openaudiocopy.core.models.output import AudioFile
 
@@ -15,6 +19,12 @@ def disc_regions(layout: DiscLayout) -> tuple[EmphasisRegion, ...]:
             following = layout.tracks[index + 1]
             if layout.session_for(following) == layout.session_for(track):
                 end = min(end, following.pregap_start)
+
+        data = layout.data_after(track)
+        boundary = audio_end_before_data(track, data) if data is not None else None
+        if boundary is not None:
+            end = min(end, boundary)
+
         start = track.pregap_start
         if start < end:
             regions.append(

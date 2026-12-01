@@ -1,5 +1,6 @@
 """Catalog discovery depends on checked audio tracks and their boundary neighbours."""
 
+import random
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -23,15 +24,24 @@ from openaudiocopy.ui.state import GapHandling
 from openaudiocopy.ui.workflows.engine_extraction import EngineExtractionDialog
 from openaudiocopy.ui.workflows.layout_discovery import LayoutDiscoveryDialog
 
+DATA_START = 160
+DISC_SECTORS = 162
+
 
 @pytest.fixture
 def catalog_source(
     qtbot: QtBot, tmp_path: Path
 ) -> Iterator[tuple[MainWindow, FakeBackend]]:
+    # The data track lies more than two seconds after the second track begins,
+    # so audio remains of that track when the data boundary is assumed.
     backend = FakeBackend()
+    backend.raw = random.Random(93474).randbytes(DISC_SECTORS * 2352)
     backend.snapshot = replace(
         backend.snapshot,
-        toc=full_toc(((1, 0, False), (2, 3, False), (3, 6, True))),
+        toc=full_toc(
+            ((1, 0, False), (2, 3, False), (3, DATA_START, True)),
+            lead_out=DISC_SECTORS,
+        ),
     )
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
     drive = drive.with_layout(
@@ -103,7 +113,7 @@ def test_discovery_continuation_retains_the_selected_track_scope(
     compressed: bool,
     selected: int,
 ) -> None:
-    window, _backend = catalog_source
+    window, backend = catalog_source
     controller = window.controller
     drive = controller.audio_drive
     assert isinstance(drive, HardwareDrive)
@@ -146,16 +156,31 @@ def test_discovery_continuation_retains_the_selected_track_scope(
     qtbot.waitUntil(lambda: window.active_dialog is not dialog)
     qtbot.wait(30)
 
-    if selected == 2:
-        assert stages == ["discover"]
-        assert not controller.engine.busy
-        assert "incomplete" in window.profiles.notice.text().lower()
-        return
-
+    # The data pregap that stays open does not stop the second track. Its
+    # audio ends at the assumed data boundary, 150 sectors before the data.
     assert stages == ["discover", "choose"]
+    updated = controller.audio_drive
+    assert updated is not None
+    assert updated.layout.tracks[2].data_boundary_assumed == (selected == 2)
+    if selected == 2:
+        assert "data track 03" in window.profiles.notice.text()
+
     progress = window.active_dialog
     assert isinstance(progress, EngineExtractionDialog)
     qtbot.waitUntil(lambda: progress.job_result is not None, timeout=15000)
     result = progress.job_result
     assert result and result.phase == JobPhase.COMPLETED, result
-    assert len(result.outputs) == 1 and result.outputs[0].track_numbers == (1,)
+    assert len(result.outputs) == 1
+    assert result.outputs[0].track_numbers == (selected,)
+    if selected == 2:
+        (file,) = progress.plan.output.files
+        (span,) = file.spans
+        assert (span.source.start, span.source.end) == (
+            3 * 588,
+            (DATA_START - 150) * 588,
+        )
+        raw = backend.raw[span.source.start * 4 : span.source.end * 4]
+        expected = reference_fade(raw, 88200, 88200)
+        path = result.outputs[0].path
+        assert (decode(path) if compressed else read_wave(path)) == expected
+        assert any("data track 03" in warning for warning in result.warnings)

@@ -10,6 +10,7 @@ from openaudiocopy.core.jobs.model import (
 from openaudiocopy.core.models.operation import ExtractionOperation
 
 from .report_accuraterip import report_pass, verification_lines
+from .report_data_boundary import data_boundary_lines
 from .report_files import file_paths, outputs_complete, partial_output_lines
 from .report_header import pregap_time
 from .report_metrics import measurement_lines
@@ -46,6 +47,19 @@ def track_lines(job: JobResult, track: TrackResult) -> list[str]:
                 frames=job.details.report_frames,
             )
             lines.append(f"     Pre-gap length  {time}")
+            lines.append("")
+
+        spans = tuple(
+            span
+            for result in file_passes
+            for span in result.file.spans
+            if span.track_number == track.number
+        )
+        boundary = data_boundary_lines(
+            job.details.layout, tuple(dict.fromkeys(spans)), with_sectors=True
+        )
+        if boundary:
+            lines.extend(boundary)
             lines.append("")
 
     for read in track.passes:

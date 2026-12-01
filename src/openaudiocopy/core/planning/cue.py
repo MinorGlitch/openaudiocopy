@@ -15,6 +15,7 @@ from openaudiocopy.core.models.units import (
     sector_position,
 )
 
+from .data_boundary import assumed_data_boundary
 from .track import PlannedTrack
 
 _TEXT_TAGS = frozenset({"TITLE", "ARTIST", "ALBUM", "ALBUMARTIST", "COMPOSER"})
@@ -83,6 +84,13 @@ def plan_cue(
             warnings.append(
                 f"Track {source.number:02d}: its gap and higher indices could "
                 "not be determined; none are recorded"
+            )
+        data = assumed_data_boundary(layout, source)
+        if data is not None:
+            warnings.append(
+                f"Track {source.number:02d}: the pregap of data track "
+                f"{data.number:02d} was not measured; the track's end before it "
+                "is assumed"
             )
         warnings.extend(
             f"Track {source.number:02d} INDEX {index.number:02d} is known to "

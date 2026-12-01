@@ -1,5 +1,6 @@
-"""Partial discovery can satisfy an extraction; only a data boundary stops it."""
+"""Partial discovery can satisfy an extraction; no open boundary stops it."""
 
+import random
 from dataclasses import replace
 from pathlib import Path
 
@@ -33,10 +34,18 @@ def test_catalog_continues_when_its_own_layout_requirements_are_met(
     compressed: bool,
     outcome: str,
 ) -> None:
+    # Where the data pregap stays open, the data track lies more than two
+    # seconds after the second track begins, so audio remains of that track
+    # when the data boundary is assumed.
+    data_start = 160 if outcome == "missing-data" else 6
     backend = FakeBackend()
+    backend.raw = random.Random(93474).randbytes((data_start + 2) * 2352)
     backend.snapshot = replace(
         backend.snapshot,
-        toc=full_toc(((1, 0, False), (2, 3, False), (3, 6, True))),
+        toc=full_toc(
+            ((1, 0, False), (2, 3, False), (3, data_start, True)),
+            lead_out=data_start + 2,
+        ),
     )
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
     window = _window(qtbot, tmp_path)
@@ -105,13 +114,16 @@ def test_catalog_continues_when_its_own_layout_requirements_are_met(
         else:
             assert not first.pregap_known
 
+        data = updated.layout.tracks[2]
         if outcome == "missing-data":
-            assert stages == ["discover"]
-            assert not controller.engine.busy
-            assert "incomplete" in window.profiles.notice.text().lower()
-            assert not list(tmp_path.rglob("*.wav"))
-            assert not list(tmp_path.rglob("*.flac"))
-            return
+            # The open data pregap does not stop the extraction either. It
+            # stays unknown, and the audio before it ends at the assumed
+            # data boundary.
+            assert data.data_boundary_assumed and not data.pregap_known
+            assert "data track 03" in window.profiles.notice.text()
+            assert updated.layout.audio_regions() == ((0, data_start - 150),)
+        else:
+            assert data.pregap_known and not data.data_boundary_assumed
 
         assert stages == ["discover", "choose"]
         progress = window.active_dialog
@@ -120,6 +132,8 @@ def test_catalog_continues_when_its_own_layout_requirements_are_met(
         result = progress.job_result
         assert result and result.phase == JobPhase.COMPLETED, result
         assert len(result.outputs) == 2
+        assumed = [w for w in result.warnings if "data track 03" in w]
+        assert len(assumed) == (2 if outcome == "missing-data" else 0)
         for file, output in zip(
             progress.plan.output.files, result.outputs, strict=True
         ):

@@ -22,11 +22,13 @@ def msf(lba: int) -> bytes:
 
 def full_toc(
     tracks: tuple[tuple[int, int, bool], ...] = ((1, 0, False), (2, 4, False)),
+    *,
+    lead_out: int = 8,
 ) -> bytes:
     descriptors = [
         bytes.fromhex("01 10 00 a0 00 00 00 00") + bytes((tracks[0][0], 0, 0)),
         bytes.fromhex("01 10 00 a1 00 00 00 00") + bytes((tracks[-1][0], 0, 0)),
-        bytes.fromhex("01 10 00 a2 00 00 00 00") + msf(8),
+        bytes.fromhex("01 10 00 a2 00 00 00 00") + msf(lead_out),
     ]
     for number, start, data in tracks:
         descriptors.append(

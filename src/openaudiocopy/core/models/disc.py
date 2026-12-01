@@ -16,6 +16,11 @@ def toc_fingerprint(tracks: tuple[tuple[int, int], ...], lead_out: int) -> str:
     ).hexdigest()
 
 
+# The part of a data track's pregap that is always recorded as data: its last
+# two seconds, by ECMA-130 clause 20. Audio is never read from it.
+DATA_CODED_PREGAP_SECTORS = SectorCount(150)
+
+
 class TrackKind(StrEnum):
     AUDIO = "audio"
     DATA = "data"
@@ -50,6 +55,10 @@ class DiscTrack:
     # Gap detection could not determine the pregap or the higher indices, and
     # the track is treated as having none. Nothing was measured.
     gap_assumed: bool = False
+    # Gap detection could not determine this data track's pregap. The audio
+    # before it is taken to end where the shortest data-coded pregap would
+    # begin. Nothing was measured, and the pregap itself stays unknown.
+    data_boundary_assumed: bool = False
 
     def __post_init__(self) -> None:
         if not 1 <= self.number <= 99:
@@ -64,11 +73,16 @@ class DiscTrack:
                 self.indices_complete,
                 self.copy_permitted,
                 self.gap_assumed,
+                self.data_boundary_assumed,
             )
         ):
             raise ValueError("Index discovery status must be boolean")
         if self.gap_assumed and not (self.pregap_known and self.indices_complete):
             raise ValueError("An assumed gap leaves no boundary of the track open")
+        if self.data_boundary_assumed and self.kind != TrackKind.DATA:
+            raise ValueError("Only a data track has an assumed data boundary")
+        if self.data_boundary_assumed and self.pregap_known:
+            raise ValueError("A measured pregap leaves no data boundary to assume")
         if not isinstance(self.emphasis, DiscEmphasis):
             raise ValueError("Track requires typed pre-emphasis observations")
         if not self.pregap_known and any(index.number == 0 for index in self.indices):
@@ -119,6 +133,22 @@ class DiscTrack:
         return sector_frames(self.sectors)
 
 
+def audio_end_before_data(audio: DiscTrack, data: DiscTrack) -> SectorAddress | None:
+    """Where an audio track ends before the data track that follows it.
+
+    A measured INDEX 00 is that end. An assumed boundary lies the shortest
+    data-coded pregap before the data track's INDEX 01, and never before the
+    audio track's own INDEX 01. None while neither is established.
+    """
+    if data.pregap_known:
+        return min(audio.end, data.pregap_start)
+    if not data.data_boundary_assumed:
+        return None
+
+    assumed = data.start - DATA_CODED_PREGAP_SECTORS
+    return SectorAddress(max(audio.start, min(audio.end, assumed)))
+
+
 @dataclass(frozen=True, slots=True)
 class DiscSession:
     number: int
@@ -154,12 +184,27 @@ class DiscLayout:
             if session.first_track <= track.number <= session.last_track
         )
 
+    def data_after(self, track: DiscTrack) -> DiscTrack | None:
+        """The data track that follows an audio track within its session."""
+        position = self.tracks.index(track)
+        if track.kind != TrackKind.AUDIO or position + 1 == len(self.tracks):
+            return None
+
+        following = self.tracks[position + 1]
+        if following.kind != TrackKind.DATA:
+            return None
+        if self.session_for(following) != self.session_for(track):
+            return None
+        return following
+
     def audio_regions(self) -> tuple[tuple[SectorAddress, SectorAddress], ...]:
         """Continuous readable PCM, excluding data pregaps and session holes.
 
-        A following data track's INDEX 00 must be measured before the preceding
-        audio extent is safe to read. Unknown audio pregaps are conservatively
-        excluded at the beginning; no inferred two-second gap is introduced.
+        Audio before a data track ends at that track's measured INDEX 00, or at
+        its assumed data boundary once gap detection has left the pregap open.
+        Until either is established the audio track's program is excluded.
+        Unknown audio pregaps are conservatively excluded at the beginning; no
+        inferred two-second gap is introduced.
         """
         regions: list[tuple[SectorAddress, SectorAddress]] = []
         for session in self.sessions:
@@ -175,13 +220,11 @@ class DiscLayout:
                 start, end = track.pregap_start, track.end
                 following = members[index + 1] if index + 1 < len(members) else None
                 if following is not None and following.kind == TrackKind.DATA:
-                    if not following.pregap_known:
-                        # The known INDEX 00 lies before this audio INDEX 01.
-                        # An unknown later data boundary only excludes program
-                        # audio; it cannot invalidate the preceding pregap.
-                        end = track.start
-                    else:
-                        end = min(end, following.pregap_start)
+                    boundary = audio_end_before_data(track, following)
+                    # The known INDEX 00 lies before this audio INDEX 01.
+                    # An unknown later data boundary only excludes program
+                    # audio; it cannot invalidate the preceding pregap.
+                    end = track.start if boundary is None else boundary
                 if start >= end:
                     continue
 
@@ -262,6 +305,10 @@ class DiscLayout:
 
             if current.pregap_start < previous.start:
                 raise ValueError("Pregap starts before the preceding track's INDEX 01")
+            if current.data_boundary_assumed and self.data_after(previous) != current:
+                raise ValueError(
+                    "An assumed data boundary needs audio before it in the session"
+                )
             if any(
                 index.number >= 2 and index.position >= current.pregap_start
                 for index in previous.indices
@@ -270,6 +317,10 @@ class DiscLayout:
                     "Additional indices overlap the following track's pregap"
                 )
 
+        if self.tracks[0].data_boundary_assumed:
+            raise ValueError(
+                "An assumed data boundary needs audio before it in the session"
+            )
         if self.tracks[-1].end > self.lead_out:
             raise ValueError("Track extends beyond lead-out")
 
