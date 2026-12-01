@@ -46,6 +46,7 @@ class Scenario(StrEnum):
     SKIPPED_TURN = "Scratch that makes the drive skip back one turn"
     UNREADABLE = "Unreadable sector"
     MEDIA_CHANGE = "Disc removed during reading"
+    NO_ACCURATE_STREAM = "Drive without accurate stream"
     CACHED = "Drive with an audio cache"
     SLOW_REGION = "Cached drive with a slow readable region"
     GAP_AUDIO = "Hidden audio before track 01"
@@ -56,6 +57,7 @@ class Scenario(StrEnum):
     GAP_UNREADABLE = "Unreadable gap"
     GAP_Q_ERRORS = "Damaged and stale gap positions"
     GAP_NO_POSITION = "Gap boundaries without position frames"
+    DATA_PREGAP_UNREADABLE = "Data track after the audio · unreadable pregap positions"
     ABSENT = "Disc absent from verification databases"
     UNAVAILABLE = "Verification services unavailable"
     NO_DISC_METADATA = "No CD-Text or disc identifiers"
@@ -91,14 +93,19 @@ class Album:
     title: str
     seconds: tuple[int, ...]
     mixed: bool = False
+    # Sectors between sector zero and INDEX 01 of the first track. Four
+    # seconds let image/gap workflows exercise HTOA; most pressed discs have
+    # none, their first track starting at sector zero.
+    first_pregap_sectors: int = 300
 
     @property
     def layout(self) -> DiscLayout:
-        # Four seconds before INDEX 01 lets image/gap workflows exercise HTOA.
-        position = 300
+        position = self.first_pregap_sectors
         tracks = []
         for number, seconds in enumerate(self.seconds, 1):
-            gap = 300 if number == 1 else (150 if number % 3 else 0)
+            gap = 150 if number % 3 else 0
+            if number == 1:
+                gap = self.first_pregap_sectors
             indices = []
             if gap:
                 indices.append(TrackIndex(0, SectorAddress(position - gap)))
@@ -157,6 +164,14 @@ ALBUMS = (
     Album("quick", "Open Horizons · short test disc", (12, 14, 16, 13, 15, 17)),
     Album("night", "Night Sessions · short test disc", (13, 15, 17, 14, 16, 18)),
     Album("extra", "Open Horizons · CD Extra", (12, 14, 16, 13, 15, 17), True),
+    # The short test disc with its first track at sector zero, the layout of
+    # most pressed discs: it has no first pregap and no hidden audio.
+    Album(
+        key="zero",
+        title="Open Horizons · first track at sector zero",
+        seconds=(12, 14, 16, 13, 15, 17),
+        first_pregap_sectors=0,
+    ),
 )
 
 

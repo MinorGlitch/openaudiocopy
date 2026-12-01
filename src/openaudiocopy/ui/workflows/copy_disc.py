@@ -88,7 +88,10 @@ def show_copying(controller: WindowController) -> None:
         mode=FetchMode.ONLINE,
     )
     window.corrections = context.corrections
-    window.overread.setChecked(bool(controller.settings.get("drive/offset/overread")))
+    snapshot = controller.settings.snapshot
+    window.overread.setChecked(bool(snapshot.get("drive/offset/overread")))
+    window.cdtext.setChecked(bool(snapshot.get("drive/writer/write_cd_text")))
+    window.codes.setChecked(bool(snapshot.get("drive/writer/write_codes")))
     _show(controller, window)
 
 

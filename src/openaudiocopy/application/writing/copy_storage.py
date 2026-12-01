@@ -1,6 +1,7 @@
 """A retained copy image can be reused only while its files still match."""
 
 import json
+import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -10,6 +11,11 @@ from openaudiocopy.persistence.documents import report_header, require_document
 
 from .project import OpenProject
 from .storage import load_project, save_project
+
+# Private folders of the extraction that read the image, and the files in
+# which that extraction reports what it did.
+EXTRACTION_FOLDER_PREFIX = ".oac-extraction"
+EXTRACTION_REPORT_SUFFIXES = (".log", ".json")
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +28,10 @@ class CopyImage:
     image: Path
     image_sha256: str
     warnings: tuple[str, ...] = ()
+    # Faults of the source read that the user must accept before writing.
+    read_problems: tuple[str, ...] = ()
+    # What the source drive reported for CD-Text, catalog number and ISRCs.
+    metadata_summary: tuple[str, ...] = ()
 
 
 def save_copy(image: CopyImage, cancel: CancellationToken) -> None:
@@ -38,6 +48,8 @@ def save_copy(image: CopyImage, cancel: CancellationToken) -> None:
         "image_sha256": image.image_sha256,
         "project_sha256": file_sha256(project, cancel),
         "warnings": image.warnings,
+        "read_problems": image.read_problems,
+        "metadata_summary": image.metadata_summary,
     }
     temporary = image.receipt.with_suffix(".tmp")
     cancel.check()
@@ -63,6 +75,8 @@ def load_copy(path: Path, cancel: CancellationToken) -> CopyImage:
                 "image",
                 "image_sha256",
                 "warnings",
+                "read_problems",
+                "metadata_summary",
                 "source_device",
                 "project_sha256",
             },
@@ -73,10 +87,13 @@ def load_copy(path: Path, cancel: CancellationToken) -> CopyImage:
         ):
             raise ValueError("Invalid CD copy identity")
         warnings = data["warnings"]
-        if not isinstance(warnings, list) or any(
-            not isinstance(s, str) for s in warnings
-        ):
-            raise ValueError("Invalid CD copy notices")
+        problems = data["read_problems"]
+        summary = data["metadata_summary"]
+        for notices in (warnings, problems, summary):
+            if not isinstance(notices, list) or any(
+                not isinstance(s, str) for s in notices
+            ):
+                raise ValueError("Invalid CD copy notices")
         image = (path.parent / data["image"]).resolve(strict=True)
         if not image.is_relative_to(path.parent) or image == path:
             raise ValueError("The copy image is outside its working folder")
@@ -97,6 +114,8 @@ def load_copy(path: Path, cancel: CancellationToken) -> CopyImage:
             image=image,
             image_sha256=data["image_sha256"],
             warnings=tuple(warnings),
+            read_problems=tuple(problems),
+            metadata_summary=tuple(summary),
         )
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError("Invalid CD copy record") from error
@@ -112,3 +131,28 @@ def discard_copy(image: CopyImage, cancel: CancellationToken) -> None:
     checked.image.unlink()
     (checked.receipt.parent / "copy.oacdisc").unlink()
     checked.receipt.unlink()
+
+
+def discard_unfinished_copy(folder: Path) -> None:
+    """Remove what a read that produced no usable copy left in its folder.
+
+    The folder was created for that read alone and has no record that would
+    let Discard saved audio reach it. The extraction log and manifest stay,
+    since they say why the read stopped. A folder left empty is removed.
+    """
+    for entry in sorted(folder.iterdir()):
+        if entry.is_dir() and not entry.is_symlink():
+            if entry.name.startswith(EXTRACTION_FOLDER_PREFIX):
+                shutil.rmtree(entry)
+            else:
+                discard_unfinished_copy(entry)
+            continue
+
+        extraction_report = (
+            entry.suffix in EXTRACTION_REPORT_SUFFIXES and entry.name != "copy.json"
+        )
+        if not extraction_report:
+            entry.unlink()
+
+    if not any(folder.iterdir()):
+        folder.rmdir()

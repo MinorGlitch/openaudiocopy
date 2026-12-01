@@ -1,12 +1,39 @@
 """Map measured disc positions to an unchanged extracted audio image."""
 
+from collections.abc import Mapping
+from dataclasses import replace
+
 from openaudiocopy.core.models.disc import DiscLayout, TrackKind
 from openaudiocopy.core.models.emphasis import Emphasis
 
 from .model import AudioSlice, DiscProject, DiscTrack, plan_disc
 
 
-def validate_copy_layout(layout: DiscLayout) -> None:
+def starting_at_sector_zero(layout: DiscLayout) -> DiscLayout:
+    """Begin the copy at sector zero when nothing before it could be read.
+
+    A first track at sector zero has its whole pregap in the physical prefix
+    before the program area. A drive that returns no positions there leaves
+    that pregap open, although every sector of the program is accounted for.
+    The copy then takes nothing from before sector zero, and the recorder
+    writes the prefix as silence.
+    """
+    first = layout.tracks[0]
+    if first.start != 0 or first.pregap_known:
+        return layout
+
+    first = replace(first, pregap_known=True)
+    return replace(layout, tracks=(first, *layout.tracks[1:]))
+
+
+def validate_copy_layout(
+    layout: DiscLayout, open_boundary_reasons: Mapping[int, str] | None = None
+) -> None:
+    """Refuse a layout the copy could not reproduce.
+
+    The reasons say, by track number, why gap detection left a track's
+    boundaries open. They are reported with the tracks that are still open.
+    """
     if len(layout.sessions) != 1 or any(
         track.kind != TrackKind.AUDIO for track in layout.tracks
     ):
@@ -15,11 +42,20 @@ def validate_copy_layout(layout: DiscLayout) -> None:
         range(1, len(layout.tracks) + 1)
     ):
         raise ValueError("CD copying requires consecutive tracks starting at 01")
+
+    reasons = open_boundary_reasons or {}
+    incomplete = []
     for track in layout.tracks:
-        if not track.pregap_known or not track.indices_complete:
-            raise ValueError(
-                f"Track {track.number:02d} gaps and indices are incomplete"
-            )
+        if track.pregap_known and track.indices_complete:
+            continue
+        line = f"Track {track.number:02d} gaps and indices are incomplete"
+        if track.number in reasons:
+            line += f": {reasons[track.number]}"
+        incomplete.append(line)
+    if incomplete:
+        raise ValueError("\n".join(incomplete))
+
+    for track in layout.tracks:
         numbers = tuple(i.number for i in track.indices if i.number > 0)
         if numbers != tuple(range(1, len(numbers) + 1)):
             raise ValueError("The recorder cannot preserve nonconsecutive indices")

@@ -30,5 +30,13 @@
       47,
       -113
     ]
+  },
+  "zero": {
+    "file": "zero.pressings.bin",
+    "sha256": "d0efda50d4254c9b541580f15c6e09408ef603b146099b15d4ba644ee77cb524",
+    "offsets": [
+      47,
+      -113
+    ]
   }
 }

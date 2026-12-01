@@ -74,9 +74,21 @@ def _map(
     for source, key in {
         "read_offset": "offset/read_samples",
         "combined_offset": "offset/combined_samples",
-        "write_offset": "writer/offset",
     }.items():
         put(key, values[source])
+
+    # A writer offset is saved for one identified drive and firmware, which a
+    # saved EAC drive record does not establish. It is reported, not applied.
+    if values["write_offset"]:
+        notes.append(
+            ImportNote(
+                name,
+                f"Write samples offset {values['write_offset']:+d} was not "
+                "imported: writer offsets are saved per drive and firmware. "
+                "Measure it with an offset test CD, or enter it in that "
+                "drive's Writer options.",
+            )
+        )
 
     for source, key in {
         "reduce_speed": "offset/reduce_speed",

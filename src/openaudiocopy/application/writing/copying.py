@@ -1,5 +1,6 @@
 """Extract a complete image, then hand its checked project to the shared writer."""
 
+import logging
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -12,11 +13,18 @@ from openaudiocopy.audiofiles.source import FileSource
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress
+from openaudiocopy.core.layout.discovery import LayoutIssue
+from openaudiocopy.core.layout.requirements import without_undetermined_gaps
 from openaudiocopy.core.models.audio import MissingSamples
+from openaudiocopy.core.models.disc import TrackKind
 from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.models.units import SampleFramePosition, SampleRange
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
-from openaudiocopy.core.writing.copying import project_from_image, validate_copy_layout
+from openaudiocopy.core.writing.copying import (
+    project_from_image,
+    starting_at_sector_zero,
+    validate_copy_layout,
+)
 from openaudiocopy.core.writing.devices import Progress, WritableMedia, WriteOptions
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.hardware.gap_settings import GapSettingsStore
@@ -25,11 +33,14 @@ from openaudiocopy.external.ctdb.provider import CTDBProvider
 from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.outputs.replacement import file_sha256
 
-from .copy_metadata import apply_copy_metadata, read_copy_metadata
-from .copy_storage import CopyImage, load_copy, save_copy
+from .copy_metadata import CopyMetadata, apply_copy_metadata, read_copy_metadata
+from .copy_problems import read_problems, silent_edge_notices
+from .copy_storage import CopyImage, discard_unfinished_copy, load_copy, save_copy
 from .project import OpenProject
-from .service import WriteResult, WritingService
+from .service import CopySourceRead, WriteResult, WritingService
 from .sources import inspect_source
+
+logger = logging.getLogger(__name__)
 
 
 def _non_silent_prefix(
@@ -47,6 +58,17 @@ def _non_silent_prefix(
         inspect,
     )
     return nonzero
+
+
+def _open_boundary_reasons(issues: tuple[LayoutIssue, ...]) -> dict[int, str]:
+    """Collect, by track number, why gap detection left boundaries open."""
+    reasons: dict[int, list[str]] = {}
+    for issue in issues:
+        messages = reasons.setdefault(issue.track_number, [])
+        if issue.message not in messages:
+            messages.append(issue.message)
+
+    return {number: "; ".join(messages) for number, messages in reasons.items()}
 
 
 class DiscCopyService:
@@ -76,31 +98,114 @@ class DiscCopyService:
         mode: FetchMode = FetchMode.OFFLINE,
     ) -> CopyImage:
         cancel.check()
+        drive, layout_notices = self._copyable_source(drive, cancel, status)
+
+        status("Reading CD-Text and disc codes")
+        metadata = read_copy_metadata(drive, cancel)
+
+        destination = (self.root / f"copy-{uuid4().hex}").resolve()
+        destination.mkdir(parents=True)
+        try:
+            return self._read_image(
+                drive,
+                settings,
+                destination,
+                cancel,
+                progress,
+                mode,
+                metadata=metadata,
+                layout_notices=layout_notices,
+            )
+        except BaseException:
+            # Without its record the folder cannot be opened or discarded from
+            # the copy window, so a read that fails or is cancelled clears it.
+            try:
+                discard_unfinished_copy(destination)
+            except OSError as error:
+                logger.warning(
+                    "Could not clear the unfinished CD copy in %s: %s",
+                    destination,
+                    error,
+                )
+            raise
+
+    def _copyable_source(
+        self,
+        drive: AudioDrive,
+        cancel: CancellationToken,
+        status: Callable[[str], None],
+    ) -> tuple[AudioDrive, tuple[str, ...]]:
+        """Complete the layout and check that a copy can reproduce it."""
         status("Detecting gaps and indices")
+        issues: tuple[LayoutIssue, ...] = ()
         if any(
             not t.pregap_known or not t.indices_complete for t in drive.layout.tracks
         ):
             discovery = discover_drive_layout(drive, cancel, store=self.gaps)
+            issues = discovery.issues
             if isinstance(drive, HardwareDrive):
                 drive = drive.with_layout(discovery.layout)
+
         status("Checking hidden audio")
         hidden = discover_hidden_audio(drive, cancel, store=self.gaps)
         drive = hidden.drive
-        validate_copy_layout(drive.layout)
-        status("Reading CD-Text and disc codes")
-        metadata, notices = read_copy_metadata(drive, cancel)
-        if hidden.discovery.reason:
-            notices += (
-                "Earlier first-track audio could not be fully checked: "
-                f"{hidden.discovery.reason}",
+        unread_prefix = False
+        if isinstance(drive, HardwareDrive):
+            layout = starting_at_sector_zero(drive.layout)
+            unread_prefix = layout != drive.layout
+            drive = drive.with_layout(layout)
+
+        if isinstance(drive, HardwareDrive):
+            # Like extraction, a copy is not withheld for a gap that could not
+            # be read. The track is written without one, and the read problems
+            # the user has to accept before writing say so.
+            undetermined = tuple(
+                track.number
+                for track in drive.layout.tracks
+                if track.kind == TrackKind.AUDIO
+                and not (track.pregap_known and track.indices_complete)
+            )
+            drive = drive.with_layout(
+                without_undetermined_gaps(drive.layout, undetermined)
             )
 
-        destination = (self.root / f"copy-{uuid4().hex}").resolve()
-        destination.mkdir(parents=True)
-        # A disc copy keeps PCM unchanged. Offset correction is still applied,
-        # but unavailable samples cannot be replaced with silence and then burnt.
+        validate_copy_layout(drive.layout, _open_boundary_reasons(issues))
+
+        reason = hidden.discovery.reason
+        if unread_prefix:
+            notice = (
+                "Nothing could be read before sector zero, so the copy starts "
+                "at sector zero"
+            )
+            if reason:
+                notice += f": {reason}"
+            return drive, (notice,)
+
+        if reason:
+            notice = f"Earlier first-track audio could not be fully checked: {reason}"
+            return drive, (notice,)
+
+        return drive, ()
+
+    def _read_image(
+        self,
+        drive: AudioDrive,
+        settings: ExtractionSettings,
+        destination: Path,
+        cancel: CancellationToken,
+        progress: Callable[[JobProgress], None],
+        mode: FetchMode,
+        *,
+        metadata: CopyMetadata,
+        layout_notices: tuple[str, ...],
+    ) -> CopyImage:
+        # A disc copy keeps PCM unchanged and applies the read offset. Samples
+        # that the offset puts beyond what the drive can read are filled with
+        # silence, as EAC does, and the copy says how many at which end.
         settings = replace(
-            settings, missing_samples=MissingSamples.ERROR, eject_when_read=False
+            settings,
+            missing_samples=MissingSamples.PAD_SILENCE,
+            eject_when_read=False,
         )
         plan = make_plan(
             drive.info,
@@ -127,14 +232,12 @@ class DiscCopyService:
             or len(job.outputs) != 1
             or not job.outputs[0].checked
         ):
-            detail = (
-                job.failure.message
-                if job.failure is not None
-                else "Incomplete source extraction"
-            )
-            raise ValueError(
-                f"{detail}. Extraction results remain in {plan.output_directory}"
-            )
+            detail = "Incomplete source extraction"
+            if job.failure is not None:
+                detail = job.failure.message
+            if job.log_path is not None and job.log_path.exists():
+                detail += f". The extraction log is in {job.log_path.parent}"
+            raise ValueError(detail)
 
         cancel.check()
         output = job.outputs[0]
@@ -150,8 +253,14 @@ class DiscCopyService:
             source.frames,
             non_silent_prefix=prefix,
         )
-        project = apply_copy_metadata(project, metadata)
-        warnings = (*notices, *job.warnings)
+        project = apply_copy_metadata(project, metadata.record)
+
+        warnings = (
+            *metadata.warnings,
+            *layout_notices,
+            *silent_edge_notices(job, drive.layout),
+            *job.warnings,
+        )
         if prefix:
             warnings += (
                 "This copy contains audio before sector zero; "
@@ -167,6 +276,8 @@ class DiscCopyService:
             image=output.path,
             image_sha256=file_sha256(output.path, cancel),
             warnings=warnings,
+            read_problems=read_problems(job, drive.layout),
+            metadata_summary=metadata.summary,
         )
         save_copy(image, cancel)
         return image
@@ -180,6 +291,7 @@ class DiscCopyService:
         progress: Progress,
         *,
         read_correction: int = 0,
+        accept_read_problems: bool = False,
     ) -> WriteResult:
         checked = load_copy(image.receipt, cancel)
         if (
@@ -187,6 +299,14 @@ class DiscCopyService:
             or checked.image_sha256 != image.image_sha256
         ):
             raise ValueError("The retained CD copy changed")
+        if checked.read_problems and not accept_read_problems:
+            raise ValueError("The source disc was not read cleanly")
+
+        source = CopySourceRead(
+            read_problems=checked.read_problems,
+            warnings=checked.warnings,
+            read_problems_accepted=bool(checked.read_problems),
+        )
         return self.writer.write(
             checked.opened,
             media,
@@ -194,4 +314,5 @@ class DiscCopyService:
             cancel,
             progress,
             read_correction=read_correction,
+            copy_source=source,
         )

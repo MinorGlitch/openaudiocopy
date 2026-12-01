@@ -1,0 +1,187 @@
+{
+  "pcm_sha256": "7ca66e31115920604ea4b96e1be6f491e335bfc24ed3f395c30e6822fcd498d9",
+  "responses": [
+    {
+      "namespace": "accuraterip-disc-v1",
+      "url": "https://www.accuraterip.com/accuraterip/c/8/5/dBAR-006-0000558c-0001cd23-2e005706.bin",
+      "file": "zero.ar.bin",
+      "status": 200,
+      "sha256": "df61d22eaf8cbb28d66d27aae244883d45ddde62bc0bee6b60d8c213fa9a5b35"
+    },
+    {
+      "namespace": "ctdb-verification-v1",
+      "url": "https://db.cue.tools/lookup2.php?version=3&ctdb=1&fuzzy=0&metadata=none&toc=0%3A900%3A1950%3A3150%3A4125%3A5250%3A6525",
+      "file": "zero.ctdb.xml",
+      "status": 200,
+      "sha256": "70c29cec3fcc5292cf90998c195fe1c002caaabb75cdef3a5baf27768c01b8e9"
+    },
+    {
+      "namespace": "ctdb-recovery-v1",
+      "url": "https://db.cue.tools/demo/zero/recovery",
+      "file": "zero.recovery.bin",
+      "status": 200,
+      "sha256": "43b6e8988444c9ebeb22d3731013f05e6289cea92ba06918cbf3d3ca95f06bc2"
+    },
+    {
+      "namespace": "accuraterip-drives-v1",
+      "url": "https://www.accuraterip.com/accuraterip/DriveOffsets.bin",
+      "file": "zero.offsets.bin",
+      "status": 200,
+      "sha256": "3aaa61bdecf70e773a770961c58b2f408c96689f421ba7e16ae98c1927f03b9a"
+    },
+    {
+      "namespace": "cover-art-list-v1",
+      "url": "https://coverartarchive.org/release/e60c7751-b44a-5a98-b3e3-e81e839784d1",
+      "file": "zero.cover0.json",
+      "status": 200,
+      "sha256": "c540516726baea417671dbbc988659777ad16f1a3f1f8e3e48da0e0f055c80b0"
+    },
+    {
+      "namespace": "cover-art-image-v1",
+      "url": "https://coverartarchive.org/release/e60c7751-b44a-5a98-b3e3-e81e839784d1/1-1200",
+      "file": "zero.cover0.png",
+      "status": 200,
+      "sha256": "874e3867f5f327b3bc0fa60b0bc4b8b64a1e9dfc523fd59d51f979ea72de24a5"
+    },
+    {
+      "namespace": "cover-art-list-v1",
+      "url": "https://coverartarchive.org/release/aa7880fa-6a55-5a18-80e7-9e1c0a72220a",
+      "file": "zero.cover1.json",
+      "status": 200,
+      "sha256": "c540516726baea417671dbbc988659777ad16f1a3f1f8e3e48da0e0f055c80b0"
+    },
+    {
+      "namespace": "cover-art-image-v1",
+      "url": "https://coverartarchive.org/release/aa7880fa-6a55-5a18-80e7-9e1c0a72220a/1-1200",
+      "file": "zero.cover1.png",
+      "status": 200,
+      "sha256": "4f62623e3bb8c016cd41891be48e2b359c7bb30896ca2e2fd0bd3b87b2469a03"
+    },
+    {
+      "namespace": "musicbrainz-disc-v1",
+      "url": "https://musicbrainz.org/ws/2/discid/Fo.l2Yo0ksmEwyL4wkPNR.48sZs-?fmt=json&cdstubs=no&inc=recordings+artist-credits+genres+release-groups+labels",
+      "file": "zero.metadata.json",
+      "status": 200,
+      "sha256": "4ddc3349764c33a0c146f231d16f62127404b2fe39df953f7aa373e0b0af979e"
+    },
+    {
+      "namespace": "accuraterip-metadata-v1",
+      "url": "http://meta.accuraterip.com/discmatch/",
+      "file": "zero.ar-metadata.json",
+      "status": 200,
+      "sha256": "9f1b0f70ee2abb59b98dea3aabc46d5f43af658b627c3a8eac696bf7c2d4bf87",
+      "cache_key": "POST http://meta.accuraterip.com/discmatch/ 9d0e3e952c7f0a1f803db9ac75d35ddacaac8e014f74d4dead1f1d2d21c83259"
+    },
+    {
+      "namespace": "accuraterip-artwork-v1",
+      "url": "http://meta.accuraterip.com/albumart/00000005",
+      "file": "zero.cover0.png",
+      "status": 200,
+      "sha256": "874e3867f5f327b3bc0fa60b0bc4b8b64a1e9dfc523fd59d51f979ea72de24a5"
+    },
+    {
+      "namespace": "ctdb-artwork-v1",
+      "url": "https://coverartarchive.org/release/e60c7751-b44a-5a98-b3e3-e81e839784d1/1-1200.png",
+      "file": "zero.cover0.png",
+      "status": 200,
+      "sha256": "874e3867f5f327b3bc0fa60b0bc4b8b64a1e9dfc523fd59d51f979ea72de24a5"
+    },
+    {
+      "namespace": "gnudb-record",
+      "url": "https://gnudb.gnudb.org/~cddb/cddb.cgi?cmd=cddb+read+data+10000028&proto=6",
+      "file": "zero.gnudb0.txt",
+      "status": 200,
+      "sha256": "09ff2a6c044b529f3cf9aa5a894d36b234cc22bf2fe78c95087838d23ff34656"
+    },
+    {
+      "namespace": "gd3-metadata",
+      "url": "https://gdwebservice.getdigitaldata.com/GD3.asmx",
+      "file": "zero.gd3-album0.xml",
+      "status": 200,
+      "sha256": "433292ab7803b01d527f8dec2c6eafe84cfa8c4ac2f7cc2a28918dd2e7804a13",
+      "cache_key": "gd3:e2efdd7db924f31dc81b659db07e6eba303497f110acbe8dddb8c13f2e3786d7:RetrieveAlbum:17a4b7db786b69b529869694f8ca87ed146af7b1f08012fb6f41f31abe44b52d"
+    },
+    {
+      "namespace": "gd3-metadata",
+      "url": "https://gdwebservice.getdigitaldata.com/GD3.asmx",
+      "file": "zero.gd3-album0.xml",
+      "status": 200,
+      "sha256": "433292ab7803b01d527f8dec2c6eafe84cfa8c4ac2f7cc2a28918dd2e7804a13",
+      "cache_key": "gd3-eac:e2efdd7db924f31dc81b659db07e6eba303497f110acbe8dddb8c13f2e3786d7:RetrieveAlbum:17a4b7db786b69b529869694f8ca87ed146af7b1f08012fb6f41f31abe44b52d"
+    },
+    {
+      "namespace": "ctdb-artwork-v1",
+      "url": "https://coverartarchive.org/release/aa7880fa-6a55-5a18-80e7-9e1c0a72220a/1-1200.png",
+      "file": "zero.cover1.png",
+      "status": 200,
+      "sha256": "4f62623e3bb8c016cd41891be48e2b359c7bb30896ca2e2fd0bd3b87b2469a03"
+    },
+    {
+      "namespace": "gnudb-record",
+      "url": "https://gnudb.gnudb.org/~cddb/cddb.cgi?cmd=cddb+read+data+10000029&proto=6",
+      "file": "zero.gnudb1.txt",
+      "status": 200,
+      "sha256": "38966a7b4843ae921c6eceeb7861fb07353b9ba3c566b4aec1ec4ae4f6fa4e6a"
+    },
+    {
+      "namespace": "gd3-metadata",
+      "url": "https://gdwebservice.getdigitaldata.com/GD3.asmx",
+      "file": "zero.gd3-album1.xml",
+      "status": 200,
+      "sha256": "a56ebbc865d943b3cd4cd84fca3e932ef47e8b6a260f6222776382d56ac1b320",
+      "cache_key": "gd3:e2efdd7db924f31dc81b659db07e6eba303497f110acbe8dddb8c13f2e3786d7:RetrieveAlbum:35ea26a7fa4dd502b073595a5c365549e060c48bb8393b9008203edc1a6f0936"
+    },
+    {
+      "namespace": "gd3-metadata",
+      "url": "https://gdwebservice.getdigitaldata.com/GD3.asmx",
+      "file": "zero.gd3-album1.xml",
+      "status": 200,
+      "sha256": "a56ebbc865d943b3cd4cd84fca3e932ef47e8b6a260f6222776382d56ac1b320",
+      "cache_key": "gd3-eac:e2efdd7db924f31dc81b659db07e6eba303497f110acbe8dddb8c13f2e3786d7:RetrieveAlbum:35ea26a7fa4dd502b073595a5c365549e060c48bb8393b9008203edc1a6f0936"
+    },
+    {
+      "namespace": "ctdb-metadata-v1",
+      "url": "https://db.cue.tools/lookup2.php?version=3&ctdb=0&fuzzy=0&metadata=default&toc=0%3A900%3A1950%3A3150%3A4125%3A5250%3A6525",
+      "file": "zero.ctdb-metadata.xml",
+      "status": 200,
+      "sha256": "83360bc1dc4b640a7df305b23ac5896549455d2c305e23ed4aa6ac9b63c5a99f"
+    },
+    {
+      "namespace": "ctdb-metadata-v1",
+      "url": "https://db.cue.tools/lookup2.php?version=3&ctdb=0&fuzzy=0&metadata=fast&toc=0%3A900%3A1950%3A3150%3A4125%3A5250%3A6525",
+      "file": "zero.ctdb-metadata.xml",
+      "status": 200,
+      "sha256": "83360bc1dc4b640a7df305b23ac5896549455d2c305e23ed4aa6ac9b63c5a99f"
+    },
+    {
+      "namespace": "ctdb-metadata-v1",
+      "url": "https://db.cue.tools/lookup2.php?version=3&ctdb=0&fuzzy=0&metadata=extensive&toc=0%3A900%3A1950%3A3150%3A4125%3A5250%3A6525",
+      "file": "zero.ctdb-metadata.xml",
+      "status": 200,
+      "sha256": "83360bc1dc4b640a7df305b23ac5896549455d2c305e23ed4aa6ac9b63c5a99f"
+    },
+    {
+      "namespace": "gnudb-query",
+      "url": "https://gnudb.gnudb.org/~cddb/cddb.cgi?cmd=cddb+query+2e005706+6+150+1050+2100+3300+4275+5400+89&proto=6",
+      "file": "zero.gnudb-query.txt",
+      "status": 200,
+      "sha256": "a49420cbdf7944416bcfa88f60abc5df3095b45a905384c5c077ecdb6116bfc0"
+    },
+    {
+      "namespace": "gd3-metadata",
+      "url": "https://gdwebservice.getdigitaldata.com/GD3.asmx",
+      "file": "zero.gd3-matches.xml",
+      "status": 200,
+      "sha256": "44b22fc0890e49bc73784758bd9f55fad3570f1a660d33175f5e6e5f980b03b8",
+      "cache_key": "gd3:e2efdd7db924f31dc81b659db07e6eba303497f110acbe8dddb8c13f2e3786d7:MatchCDID:770538321b46e2f02f02f2010648b52d9c97667b024c1fe88cdfc3d4e52821a3"
+    },
+    {
+      "namespace": "gd3-metadata",
+      "url": "https://gdwebservice.getdigitaldata.com/GD3.asmx",
+      "file": "zero.gd3-matches.xml",
+      "status": 200,
+      "sha256": "44b22fc0890e49bc73784758bd9f55fad3570f1a660d33175f5e6e5f980b03b8",
+      "cache_key": "gd3-eac:e2efdd7db924f31dc81b659db07e6eba303497f110acbe8dddb8c13f2e3786d7:MatchCDID:770538321b46e2f02f02f2010648b52d9c97667b024c1fe88cdfc3d4e52821a3"
+    }
+  ]
+}

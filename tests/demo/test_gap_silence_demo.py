@@ -34,7 +34,11 @@ def test_virtual_albums_gap_measurements(
     drive = workspace.drive.with_layout(discovery.layout)
     result = analyze_drive_gaps(drive, token, secure=drive.secure_settings)
     assert len(result.gaps) == len(album.seconds)
-    if scenario == Scenario.GAP_AUDIO:
+    if album.first_pregap_sectors == 0:
+        # A first track at sector zero has no pregap for these conditions to
+        # place hidden audio or read errors in.
+        assert result.gaps[0].status == GapStatus.EMPTY
+    elif scenario == Scenario.GAP_AUDIO:
         first = result.gaps[0]
         assert first.status == GapStatus.SOUND
         assert first.measurement is not None

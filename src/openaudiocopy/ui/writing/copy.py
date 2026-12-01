@@ -53,6 +53,7 @@ class CopyDiscWindow(RecorderJobWindow):
         self.handoff = handoff
         self.mode = mode
         self.image: CopyImage | None = None
+        self._accepted_problems: set[Path] = set()
         self._handoff_pending = False
 
         self.read = QPushButton("Read source CD")
@@ -61,10 +62,15 @@ class CopyDiscWindow(RecorderJobWindow):
         self.copy_label = QLabel("Select the source drive in the main window.")
         self.copy_label.setTextFormat(Qt.TextFormat.PlainText)
         self.copy_label.setWordWrap(True)
+        self.metadata_label = QLabel()
+        self.metadata_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.metadata_label.setWordWrap(True)
+        self.metadata_label.hide()
         self.write = QPushButton("Write copy…")
         read_group = QGroupBox("1. Read source CD")
         read_layout = QVBoxLayout(read_group)
         read_layout.addWidget(self.copy_label)
+        read_layout.addWidget(self.metadata_label)
         sources = QHBoxLayout()
         sources.addWidget(self.read)
         sources.addWidget(self.open_image)
@@ -129,6 +135,7 @@ class CopyDiscWindow(RecorderJobWindow):
         self.image = None
         self.last_result = None
         self.copy_label.setText(f"Reading {drive.info.name}")
+        self._show_metadata_summary(())
         mode = self.mode
         last_progress = 0.0
 
@@ -173,16 +180,32 @@ class CopyDiscWindow(RecorderJobWindow):
         assert isinstance(value, CopyImage)
         self.image = value
         self.last_result = None
+        tracks = len(value.opened.project.tracks)
         lines = [
-            f"{len(value.opened.project.tracks)} tracks ready to copy",
+            f"{tracks} tracks ready to copy",
             "Insert a blank disc in the recorder, then refresh it.",
             *value.warnings,
         ]
+        if value.read_problems:
+            # A copy burns what was read, and read-back only compares the
+            # burn with that image, so the read's faults are shown here.
+            lines = [
+                f"{tracks} tracks read, with problems:",
+                *value.read_problems,
+                "Read the disc again, or write the copy as it is.",
+                *value.warnings,
+            ]
         self.copy_label.setText("\n".join(lines))
         self.copy_label.setToolTip(str(value.receipt))
+        self._show_metadata_summary(value.metadata_summary)
         self.status.setText("Source read complete")
         self.progress.setValue(1000)
         self._controls()
+
+    def _show_metadata_summary(self, summary: tuple[str, ...]) -> None:
+        """Show what was read of CD-Text and disc codes apart from the notices."""
+        self.metadata_label.setText("Disc information: " + " ".join(summary))
+        self.metadata_label.setVisible(bool(summary))
 
     def open_saved(self) -> None:
         if self.busy:
@@ -215,6 +238,7 @@ class CopyDiscWindow(RecorderJobWindow):
         def discarded(_: object) -> None:
             self.image = None
             self.copy_label.setText("Saved audio discarded")
+            self._show_metadata_summary(())
             self.status.clear()
 
         self.run(
@@ -223,9 +247,37 @@ class CopyDiscWindow(RecorderJobWindow):
             discarded,
         )
 
+    def _accepts_read_problems(self, image: CopyImage) -> bool:
+        """Ask once per image before writing audio the read could not confirm."""
+        if not image.read_problems or image.receipt in self._accepted_problems:
+            return True
+
+        question = QMessageBox(self)
+        question.setIcon(QMessageBox.Icon.Warning)
+        question.setWindowTitle("Copy Audio CD")
+        question.setText("The source disc was not read cleanly.")
+        question.setInformativeText(
+            "\n".join(image.read_problems)
+            + "\n\nThe copy will contain this audio as it was read. "
+            "Details are in the extraction log beside the saved image."
+        )
+        write_anyway = question.addButton(
+            "Write anyway", QMessageBox.ButtonRole.AcceptRole
+        )
+        cancel = question.addButton(QMessageBox.StandardButton.Cancel)
+        question.setDefaultButton(cancel)
+        question.exec()
+        if question.clickedButton() is not write_anyway:
+            return False
+
+        self._accepted_problems.add(image.receipt)
+        return True
+
     def review_write_options(self) -> None:
         image = self.image
         if self.busy or self._closing or image is None or self.media is None:
+            return
+        if not self._accepts_read_problems(image):
             return
         self.write_options.describe(
             self.media, plan_disc(image.opened.project).lead_out
@@ -238,6 +290,7 @@ class CopyDiscWindow(RecorderJobWindow):
             return
         options = self.options()
         correction = self.read_offset.value()
+        accepted = image.receipt in self._accepted_problems
         progress = ProgressThrottle(self.progress_changed.emit)
         self.progress_changed.emit(WriteProgress(WriteStage.PREPARING))
         self.run(
@@ -249,6 +302,7 @@ class CopyDiscWindow(RecorderJobWindow):
                 token,
                 progress,
                 read_correction=correction,
+                accept_read_problems=accepted,
             ),
             self.written,
             show_progress=True,

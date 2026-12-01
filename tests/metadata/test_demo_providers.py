@@ -9,7 +9,7 @@ import pytest
 from openaudiocopy.application.metadata import ProviderSettings, metadata_services
 from openaudiocopy.application.metadata_artwork import metadata_artwork
 from openaudiocopy.core.control import CancellationToken, JobCancelled
-from openaudiocopy.demo.catalog import ALBUMS, Album, Scenario
+from openaudiocopy.demo.catalog import ALBUMS, Album, Scenario, album_by_key
 from openaudiocopy.demo.services import DemoTransport
 from openaudiocopy.demo.workspace import open_workspace
 from openaudiocopy.external.gd3.soap import NAMESPACE, GD3Credentials
@@ -116,7 +116,7 @@ def test_virtual_online_refresh_uses_the_same_closed_responses(tmp_path: Path) -
 
 @pytest.mark.parametrize("search", ["fast", "extensive"])
 def test_ctdb_search_options_are_available_offline(tmp_path: Path, search: str) -> None:
-    workspace = open_workspace(tmp_path, ALBUMS[-1], Scenario.CLEAN)
+    workspace = open_workspace(tmp_path, album_by_key("extra"), Scenario.CLEAN)
     service = metadata_services(
         workspace.library_path,
         workspace.resources,

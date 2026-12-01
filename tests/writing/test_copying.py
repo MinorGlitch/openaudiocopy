@@ -1,21 +1,43 @@
+import json
 import wave
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from openaudiocopy.application.writing.copy_storage import discard_copy, load_copy
+from openaudiocopy.application.writing.copy_metadata import read_copy_metadata
+from openaudiocopy.application.writing.copy_storage import (
+    CopyImage,
+    discard_copy,
+    load_copy,
+)
 from openaudiocopy.application.writing.copying import DiscCopyService
 from openaudiocopy.application.writing.project import open_files
 from openaudiocopy.application.writing.service import WritingService
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress
+from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
+from openaudiocopy.core.models.recovery import ReadMode
+from openaudiocopy.core.models.units import (
+    SampleFrameCount,
+    SampleFrameOffset,
+    SampleFramePosition,
+    SectorAddress,
+)
 from openaudiocopy.core.planning.plan import ExtractionSettings
+from openaudiocopy.core.writing.copying import (
+    starting_at_sector_zero,
+    validate_copy_layout,
+)
 from openaudiocopy.core.writing.devices import WriteOptions
 from openaudiocopy.core.writing.model import plan_disc
+from openaudiocopy.demo.audio import AlbumPcm
 from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.demo.workspace import open_workspace
 from openaudiocopy.demo.writing import CONDITIONS, VirtualWriter
+from openaudiocopy.devices.hardware.drive import HardwareDrive
+from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
+from openaudiocopy.outputs.logfile import read_report
 
 from .test_preparation import wave_file
 
@@ -183,3 +205,425 @@ def test_cancelled_source_does_not_create_a_writable_copy(tmp_path: Path) -> Non
             lambda _: None,
         )
     assert not tuple(service.root.rglob("copy.json"))
+    assert not tuple(service.root.rglob("*.wav"))
+    assert not tuple(service.root.rglob(".oac-extraction*"))
+
+
+@pytest.mark.parametrize(
+    ("scenario", "problem"),
+    [
+        (Scenario.CLEAN, None),
+        (Scenario.DENSE_ERRORS, "Track 01: 64 suspicious positions, the first at"),
+        (Scenario.UNREADABLE, "read error"),
+    ],
+)
+def test_problems_of_the_source_read_are_kept_with_the_copy_image(
+    tmp_path: Path, scenario: Scenario, problem: str | None
+) -> None:
+    token = CancellationToken()
+    workspace = open_workspace(tmp_path / "workspace", album_by_key("quick"), scenario)
+    backend = workspace.writer
+    writer = WritingService(backend, tmp_path / "writes", backend.load, backend.reserve)
+    service = DiscCopyService(writer, tmp_path / "copies")
+    assert workspace.drive.secure_settings is not None
+
+    image = service.prepare(
+        workspace.drive,
+        ExtractionSettings(
+            read_mode=ReadMode.SECURE,
+            secure=workspace.drive.secure_settings,
+            use_accuraterip=False,
+        ),
+        token,
+        lambda _: None,
+        lambda _: None,
+    )
+
+    if problem is None:
+        assert image.read_problems == ()
+    else:
+        assert any(problem in line for line in image.read_problems)
+    # A saved image is asked about again after a restart.
+    assert load_copy(image.receipt, token).read_problems == image.read_problems
+
+    if problem is not None:
+        with pytest.raises(ValueError, match="not read cleanly"):
+            service.write(image, backend.media, WriteOptions(), token, lambda _: None)
+        assert not tuple((tmp_path / "writes").glob("write-*.json"))
+
+    result = service.write(
+        image,
+        backend.media,
+        WriteOptions(),
+        token,
+        lambda _: None,
+        accept_read_problems=True,
+    )
+
+    assert result.written and result.report is not None, result.error
+    report = json.loads(result.report.read_text())
+    assert report["copy_source"] == {
+        "read_problems": list(image.read_problems),
+        "warnings": list(image.warnings),
+        "read_problems_accepted": problem is not None,
+    }
+
+
+def copy_service(tmp_path: Path) -> tuple[DiscCopyService, VirtualWriter]:
+    recorder = VirtualWriter(tmp_path / "recorder")
+    writer = WritingService(
+        recorder, tmp_path / "writes", recorder.load, recorder.reserve
+    )
+    return DiscCopyService(writer, tmp_path / "copies"), recorder
+
+
+def sector_zero_source(
+    root: Path, scenario: Scenario, monkeypatch: pytest.MonkeyPatch
+) -> tuple[HardwareDrive, AlbumPcm]:
+    """Load the virtual album whose first track starts at sector zero."""
+    monkeypatch.setenv("OPENAUDIOCOPY_VIRTUAL_FAST", "1")
+    workspace = open_workspace(root / "workspace", album_by_key("zero"), scenario)
+    return workspace.drive, workspace.backend.source
+
+
+def authored_pcm(source: AlbumPcm, layout: DiscLayout) -> bytes:
+    frames = SampleFrameCount(layout.lead_out * 588)
+    return source.read(SampleFramePosition(0), frames)
+
+
+def image_pcm(image: CopyImage) -> bytes:
+    with wave.open(str(image.image), "rb") as audio:
+        return audio.readframes(audio.getnframes())
+
+
+def test_first_track_at_sector_zero_is_copied_without_positions_before_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = CancellationToken()
+    drive, source = sector_zero_source(tmp_path, Scenario.CLEAN, monkeypatch)
+    assert drive.layout.tracks[0].start == 0
+    service, recorder = copy_service(tmp_path)
+
+    image = service.prepare(
+        drive,
+        ExtractionSettings(use_accuraterip=False),
+        token,
+        lambda _: None,
+        lambda _: None,
+    )
+
+    expected = authored_pcm(source, drive.layout)
+    assert image_pcm(image) == expected
+    assert image.read_problems == ()
+    assert any("the copy starts at sector zero" in line for line in image.warnings)
+    assert not image.opened.project.prefix
+    assert plan_disc(image.opened.project).tracks[0].index_one == 0
+
+    result = service.write(image, recorder.media, WriteOptions(), token, lambda _: None)
+    assert result.written and result.verification_status == "Matched", result.error
+    # The recorder supplies the silent prefix before sector zero.
+    assert recorder.path.read_bytes() == bytes(150 * 2352) + expected
+
+
+def test_unread_prefix_is_settled_only_for_a_first_track_at_sector_zero() -> None:
+    at_zero = DiscLayout(
+        "at-zero",
+        (
+            DiscTrack(
+                number=1,
+                start=SectorAddress(0),
+                end=SectorAddress(400),
+                pregap_known=False,
+            ),
+        ),
+        SectorAddress(400),
+    )
+    later = DiscLayout(
+        "later",
+        (
+            DiscTrack(
+                number=1,
+                start=SectorAddress(33),
+                end=SectorAddress(400),
+                pregap_known=False,
+            ),
+        ),
+        SectorAddress(400),
+    )
+
+    settled = starting_at_sector_zero(at_zero)
+    assert settled.tracks[0].pregap_known
+    assert settled.tracks[0].pregap_start == 0
+    assert not settled.tracks[0].gap_assumed
+    validate_copy_layout(settled)
+
+    # A gap inside the program area still has to be measured.
+    assert starting_at_sector_zero(later) == later
+    with pytest.raises(ValueError, match="Track 01 gaps and indices are incomplete"):
+        validate_copy_layout(later)
+
+
+@pytest.mark.parametrize(
+    ("scenario", "read_mode", "end"),
+    [
+        (Scenario.LEAD_IN_UNREADABLE, ReadMode.SEQUENTIAL, "first"),
+        (Scenario.LEAD_OUT_UNREADABLE, ReadMode.SEQUENTIAL, "last"),
+        (Scenario.LEAD_OUT_UNREADABLE, ReadMode.SECURE, "last"),
+    ],
+)
+def test_samples_the_read_offset_puts_out_of_reach_are_copied_as_silence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: Scenario,
+    read_mode: ReadMode,
+    end: str,
+) -> None:
+    token = CancellationToken()
+    drive, source = sector_zero_source(tmp_path, scenario, monkeypatch)
+    service, recorder = copy_service(tmp_path)
+
+    image = service.prepare(
+        drive,
+        ExtractionSettings(
+            read_offset_frames=SampleFrameOffset(scenario.read_correction),
+            read_mode=read_mode,
+            use_accuraterip=False,
+        ),
+        token,
+        lambda _: None,
+        lambda _: None,
+    )
+
+    # The authored disc has audio at both ends, so the silence is the fill.
+    authored = authored_pcm(source, drive.layout)
+    silence = bytes(47 * 4)
+    if end == "first":
+        assert any(authored[: 47 * 4])
+        expected = silence + authored[47 * 4 :]
+    else:
+        assert any(authored[-47 * 4 :])
+        expected = authored[: -47 * 4] + silence
+    assert image_pcm(image) == expected
+
+    notice = (
+        f"The {end} 47 samples of the disc cannot be read at this drive's read "
+        "offset. The copy has silence in their place."
+    )
+    assert notice in image.warnings
+    assert image.read_problems == ()
+    assert notice in load_copy(image.receipt, token).warnings
+    report = read_report(next(image.receipt.parent.glob("*.log")))
+    assert "Fill up missing offset samples with silence : Yes" in report
+
+    result = service.write(image, recorder.media, WriteOptions(), token, lambda _: None)
+    assert result.written and result.verification_status == "Matched", result.error
+    assert recorder.path.read_bytes() == bytes(150 * 2352) + expected
+
+
+def test_a_readable_disc_edge_is_copied_without_silence(tmp_path: Path) -> None:
+    token = CancellationToken()
+    workspace = open_workspace(
+        tmp_path / "workspace", album_by_key("quick"), Scenario.LEAD_OUT
+    )
+    service, _ = copy_service(tmp_path)
+
+    image = service.prepare(
+        workspace.drive,
+        ExtractionSettings(
+            read_offset_frames=SampleFrameOffset(47),
+            overread=True,
+            use_accuraterip=False,
+        ),
+        token,
+        lambda _: None,
+        lambda _: None,
+    )
+
+    expected = authored_pcm(workspace.backend.source, workspace.drive.layout)
+    assert any(expected[-47 * 4 :])
+    assert image_pcm(image) == expected
+    assert not any("silence" in line for line in image.warnings)
+
+
+def test_failed_read_keeps_only_its_extraction_report(tmp_path: Path) -> None:
+    workspace = open_workspace(
+        tmp_path / "workspace", album_by_key("quick"), Scenario.UNREADABLE
+    )
+    service, _ = copy_service(tmp_path)
+
+    with pytest.raises(ValueError, match="The extraction log is in"):
+        service.prepare(
+            workspace.drive,
+            ExtractionSettings(use_accuraterip=False),
+            CancellationToken(),
+            lambda _: None,
+            lambda _: None,
+        )
+
+    (folder,) = service.root.iterdir()
+    left = tuple(folder.iterdir())
+    assert left and all(path.is_file() for path in left)
+    assert {path.suffix for path in left} == {".log", ".json"}
+    assert not (folder / "copy.json").exists()
+
+
+def test_image_without_a_saved_record_is_not_left_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = open_workspace(
+        tmp_path / "workspace", album_by_key("quick"), Scenario.CLEAN
+    )
+    service, _ = copy_service(tmp_path)
+
+    def storage_full(image: CopyImage, cancel: CancellationToken) -> None:
+        assert image.image.exists()
+        raise OSError("No space left for the copy record")
+
+    monkeypatch.setattr(
+        "openaudiocopy.application.writing.copying.save_copy", storage_full
+    )
+    with pytest.raises(OSError, match="No space left"):
+        service.prepare(
+            workspace.drive,
+            ExtractionSettings(use_accuraterip=False),
+            CancellationToken(),
+            lambda _: None,
+            lambda _: None,
+        )
+
+    left = tuple(path for path in service.root.rglob("*") if path.is_file())
+    assert left and {path.suffix for path in left} == {".log", ".json"}
+
+
+def test_undetermined_gap_is_refused_with_the_reason_gap_detection_gave(
+    tmp_path: Path,
+) -> None:
+    layout = DiscLayout(
+        "undeclared-gap",
+        (
+            DiscTrack(number=1, start=SectorAddress(0), end=SectorAddress(400)),
+            DiscTrack(
+                number=2,
+                start=SectorAddress(400),
+                end=SectorAddress(800),
+                pregap_known=False,
+            ),
+        ),
+        SectorAddress(800),
+    )
+    drive = VirtualDrive(layout, MemoryPcm(bytes(800 * 2352)))
+    service, _ = copy_service(tmp_path)
+
+    with pytest.raises(
+        ValueError,
+        match="Track 02 gaps and indices are incomplete: The virtual source does not",
+    ):
+        service.prepare(
+            drive,
+            ExtractionSettings(use_accuraterip=False),
+            CancellationToken(),
+            lambda _: None,
+            lambda _: None,
+        )
+    assert not service.root.exists()
+
+
+def test_every_open_track_is_named_with_its_own_reason() -> None:
+    layout = DiscLayout(
+        "open-gaps",
+        (
+            DiscTrack(number=1, start=SectorAddress(0), end=SectorAddress(400)),
+            DiscTrack(
+                number=2,
+                start=SectorAddress(400),
+                end=SectorAddress(800),
+                pregap_known=False,
+            ),
+            DiscTrack(
+                number=3,
+                start=SectorAddress(800),
+                end=SectorAddress(1200),
+                indices_complete=False,
+            ),
+        ),
+        SectorAddress(1200),
+    )
+
+    with pytest.raises(ValueError) as refusal:
+        validate_copy_layout(layout, {2: "No position frames at its boundary"})
+
+    assert str(refusal.value).splitlines() == [
+        "Track 02 gaps and indices are incomplete: No position frames at its boundary",
+        "Track 03 gaps and indices are incomplete",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("scenario", "summary", "warning"),
+    [
+        (
+            Scenario.CLEAN,
+            ("CD-Text: Read.", "Disc catalog number: Read.", "Track ISRCs: 6 read."),
+            None,
+        ),
+        (
+            Scenario.NO_DISC_METADATA,
+            (
+                "CD-Text: Not present.",
+                "Disc catalog number: Not present.",
+                "Track ISRCs: 6 not present.",
+            ),
+            None,
+        ),
+        (
+            Scenario.INVALID_CD_TEXT,
+            ("Disc catalog number: Read.", "Track ISRCs: 6 read."),
+            "CD-Text: Could not read valid information.",
+        ),
+        (
+            Scenario.METADATA_UNSUPPORTED,
+            (),
+            "Disc metadata could not be read; no text or codes will be written.",
+        ),
+    ],
+)
+def test_disc_metadata_statuses_are_information_unless_a_read_failed(
+    tmp_path: Path,
+    scenario: Scenario,
+    summary: tuple[str, ...],
+    warning: str | None,
+) -> None:
+    workspace = open_workspace(tmp_path, album_by_key("quick"), scenario)
+
+    metadata = read_copy_metadata(workspace.drive, CancellationToken())
+
+    assert metadata.summary == summary
+    if warning is None:
+        assert metadata.warnings == ()
+    else:
+        assert warning in metadata.warnings
+        assert not set(metadata.summary) & set(metadata.warnings)
+
+
+def test_a_gap_that_cannot_be_read_does_not_stop_the_copy(tmp_path: Path) -> None:
+    token = CancellationToken()
+    workspace = open_workspace(
+        tmp_path / "workspace", album_by_key("quick"), Scenario.GAP_NO_POSITION
+    )
+    backend = workspace.writer
+    writer = WritingService(backend, tmp_path / "writes", backend.load, backend.reserve)
+    service = DiscCopyService(writer, tmp_path / "copies")
+
+    image = service.prepare(
+        workspace.drive,
+        ExtractionSettings(use_accuraterip=False),
+        token,
+        lambda _: None,
+        lambda _: None,
+    )
+
+    # As in extraction, the track is written without the gap, and the user is
+    # asked before the copy is burnt.
+    assumed = [line for line in image.read_problems if "gap could not be read" in line]
+    assert assumed
+    assert all(line.endswith("is written as none") for line in assumed)

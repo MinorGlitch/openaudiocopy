@@ -203,7 +203,7 @@ def build(album: Album) -> None:
             "cover-art-image-v1",
             f"https://coverartarchive.org/release/{release}/1-1200",
             f"cover{edition}.png",
-            cover(edition),
+            cover(album, edition),
         )
     query = urlencode(
         {
@@ -225,7 +225,7 @@ def build(album: Album) -> None:
     print(f"Finished {album.label}", flush=True)
 
 
-def cover(edition: int) -> bytes:
+def cover(album: Album, edition: int) -> bytes:
     from io import BytesIO
 
     image = Image.new("RGB", (600, 600), "#173c4b" if edition == 0 else "#352e55")
@@ -238,6 +238,15 @@ def cover(edition: int) -> bytes:
     draw.polygon(
         ((0, 490), (280, 370), (600, 490), (600, 600), (0, 600)), fill="#8eb5a1"
     )
+
+    # Pillow versions encode the same pixels differently. Keep a frozen cover
+    # whose pixels still match, so regeneration leaves existing albums unchanged.
+    frozen = ROOT / f"{album.key}.cover{edition}.png"
+    if frozen.exists():
+        with Image.open(frozen) as saved:
+            if saved.convert("RGB").tobytes() == image.tobytes():
+                return frozen.read_bytes()
+
     data = BytesIO()
     image.save(data, "PNG")
     return data.getvalue()
