@@ -12,15 +12,17 @@ from openaudiocopy.core.models.encoding import OutputPreset
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.models.output import AudioFile
 from openaudiocopy.core.planning.output_paths import (
-    album_log_preset,
-    encoded_destination,
+    OutputSet,
+    base_directory,
+    primary_set,
 )
 
 
 def album_log_output(details: RunDetails | None) -> OutputPreset | None:
-    if details is None:
+    """The primary output set the album log reports on first: a preset or WAV."""
+    if details is None or not details.presets:
         return None
-    return album_log_preset(details.presets, keep_wave=details.keep_wave)
+    return details.presets[0]
 
 
 def file_outputs(job: JobResult, file: AudioFile) -> tuple[OutputFileResult, ...]:
@@ -53,15 +55,15 @@ def output_path(job: JobResult, file: AudioFile, preset: OutputPreset | None) ->
     if published is not None:
         return published
 
-    details = job.details
+    output = OutputSet(preset)
     if job.directory is None:
-        name = Path(file.filename)
-        return name if preset is None else name.with_suffix(preset.extension)
-    if preset is None or details is None:
-        return job.directory / file.filename
-    return encoded_destination(
-        job.directory, file.filename, details.output_mode, preset, details.presets[0]
-    )
+        return Path(output.filename(file.filename))
+    sets = job.details.output_sets if job.details is not None else ()
+    planned = next((item for item in sets if item.preset == preset), None)
+    if planned is None:
+        return output.destination(job.directory, file.filename)
+    root = base_directory(job.directory, primary_set(sets).folder)
+    return planned.destination(root, file.filename)
 
 
 def output_checked(

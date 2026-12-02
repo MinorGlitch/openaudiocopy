@@ -56,7 +56,10 @@ def test_virtual_extraction_resumes_presets_and_late_cue(
         [1, 2],
         {},
         tmp_path / "output",
-        encodings=(OutputPreset(identifier="one"), OutputPreset(identifier="two")),
+        encodings=(
+            OutputPreset(identifier="one"),
+            OutputPreset(identifier="two", folder="Two"),
+        ),
         create_cue=True,
     )
     try:

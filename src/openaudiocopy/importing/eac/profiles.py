@@ -5,7 +5,7 @@ from pathlib import Path
 from openaudiocopy.importing.model import ImportNote, ProfileImport
 
 from .drives import read_drives
-from .encoding import read_encoding_presets
+from .encoding import ADDITIONAL_NAMING, read_encoding_presets
 from .profile_mapping import Mapping
 from .profile_reader import WireField, read_fields
 
@@ -36,6 +36,15 @@ def map_fields(fields: tuple[WireField, ...]) -> ProfileImport:
     unsupported = set(mapping.fields) - mapping.used - _STRUCTURAL
 
     for name in sorted(unsupported):
+        if name in ADDITIONAL_NAMING:
+            mapping.notes.append(
+                ImportNote(
+                    name,
+                    "The additional filename scheme applies only to an imported "
+                    "additional encoder; it is omitted.",
+                )
+            )
+            continue
         message = {
             "ID3CommentFieldType": (
                 "Comment overrides are unsupported; tags use the output preset."

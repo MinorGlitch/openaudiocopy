@@ -26,6 +26,7 @@ from openaudiocopy.core.models.recovery import (
 from openaudiocopy.core.models.units import SampleFrameCount, SampleRange
 from openaudiocopy.core.models.verification import NOT_VERIFIED, VerificationResult
 from openaudiocopy.core.pcm.checksums import PcmDigest
+from openaudiocopy.core.planning.output_paths import OutputSet
 from openaudiocopy.core.planning.plan import ExtractionSettings
 from openaudiocopy.core.repair.model import RepairAudio
 from openaudiocopy.core.verification.ctdb.model import CTDBPassResult
@@ -176,6 +177,8 @@ class RunDetails:
     private_report_paths: bool = True
     report_frames: bool = False
     eac_log_compatibility: bool = False
+    # The WAV files and each preset's files, with their folders.
+    output_sets: tuple[OutputSet, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,7 +220,11 @@ class OutputError:
 
 @dataclass(frozen=True, slots=True)
 class PresetLog:
-    """The extraction log of an output preset that the album log does not cover."""
+    """The report of an additional output preset and the log that holds it.
+
+    The report is appended to the log of its folder: the album log, or the log
+    of an earlier preset in the same folder; otherwise it starts its own log.
+    """
 
     preset: str
     path: Path

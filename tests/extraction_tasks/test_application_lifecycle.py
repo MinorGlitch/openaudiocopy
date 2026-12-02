@@ -271,7 +271,7 @@ def test_completed_reads_do_not_make_an_unsubmitted_output_encoding_ready(
         tasks.close()
 
 
-def test_missing_wave_playlist_is_not_encoding_ready(
+def test_kept_wav_files_have_no_playlist_of_their_own(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     drive = image_drive()
@@ -289,21 +289,19 @@ def test_missing_wave_playlist_is_not_encoding_ready(
     try:
         with monkeypatch.context() as patch:
 
-            def unavailable(*_args: object, **_kwargs: object) -> Never:
-                raise OSError("Playlist storage temporarily unavailable")
+            def unexpected(*_args: object, **_kwargs: object) -> Never:
+                raise AssertionError("Kept WAV files got a playlist")
 
             patch.setattr(
-                "openaudiocopy.core.jobs.runner.publish_wave_playlist", unavailable
+                "openaudiocopy.core.jobs.runner.publish_wave_playlist", unexpected
             )
-            failed = tasks.start(plan, drive, CancellationToken(), lambda _: None)
-        assert failed.phase == JobPhase.FAILED
-        assert len(failed.playlists) == 1
-        # Finishing only the encoding would publish a set without its WAV playlist.
-        stored = tasks.store.load(plan.job_id)
-        assert not stored.encoding_pending and not stored.can_finish
-        with pytest.raises(ValueError, match="extract the disc again"):
-            tasks.resume(plan.job_id, CancellationToken(), lambda _: None)
-        assert tasks.store.load(plan.job_id) == stored
+            result = tasks.start(plan, drive, CancellationToken(), lambda _: None)
+        assert result.phase == JobPhase.COMPLETED, result.failure
+
+        # The first preset's playlist, beside the WAV files, names its files.
+        (playlist,) = result.playlists
+        assert playlist.parent == plan.output_directory
+        assert ".wav" not in playlist.read_text(encoding="utf-8")
     finally:
         tasks.close()
 

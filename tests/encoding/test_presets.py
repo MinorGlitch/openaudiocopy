@@ -66,3 +66,27 @@ def test_import_can_explicitly_keep_current_presets(tmp_path: Path) -> None:
         store, "Keep", preferences.snapshot, incoming, (), (), include_outputs=False
     )
     assert load_profile(tmp_path / "profiles/Keep.cfg").outputs == (preset,)
+
+
+@pytest.mark.parametrize("folder", [None, "", "MP3/%albumartist%/%albumtitle%"])
+def test_preset_folder_template_survives_native_storage(folder: str | None) -> None:
+    preset = OutputPreset(identifier="copies", folder=folder)
+    data = encode_profile(Profile("Source", outputs=(OutputPreset(), preset)))
+
+    assert decode_profile(data).outputs[1].folder == folder
+
+
+def test_preset_saved_without_a_folder_template_writes_in_the_album_folder() -> None:
+    data = encode_profile(Profile("Source")).decode()
+    assert "folder = null\n" in data
+    data = data.replace("folder = null\n", "")
+
+    assert decode_profile(data.encode()).outputs[0].folder is None
+
+
+@pytest.mark.parametrize("value", ["[]", "false", "123"])
+def test_malformed_preset_folder_raises_value_error(value: str) -> None:
+    data = encode_profile(Profile("Source")).decode()
+    data = data.replace("folder = null", f"folder = {value}")
+    with pytest.raises(ValueError):
+        decode_profile(data.encode())

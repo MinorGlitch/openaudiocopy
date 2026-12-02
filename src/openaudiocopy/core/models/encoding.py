@@ -99,6 +99,10 @@ class OutputPreset:
     embed_cover: bool = True
     replay_gain: GainMode = GainMode.OFF
     deemphasis: bool = False
+    # The folder template of an additional preset, relative to the chosen
+    # output folder, like EAC's "Additional Filename" scheme. None writes its
+    # files in the album folder. The first preset always writes there.
+    folder: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.replay_gain, GainMode):
@@ -131,6 +135,12 @@ class OutputPreset:
             or "\0" in self.executable
         ):
             raise ValueError("Invalid encoder executable path")
+        if self.folder is not None and (
+            not isinstance(self.folder, str)
+            or len(self.folder) > 1024
+            or "\0" in self.folder
+        ):
+            raise ValueError("Invalid output preset folder template")
         if any(
             type(v) is not bool
             for v in (self.enabled, self.write_tags, self.embed_cover, self.deemphasis)

@@ -35,7 +35,7 @@ def test_catalog_multiple_presets_receive_identical_faded_pcm(tmp_path: Path) ->
         catalog=CatalogSettings(),
         encodings=(
             OutputPreset(identifier="archive"),
-            OutputPreset(identifier="portable"),
+            OutputPreset(identifier="portable", folder="Portable"),
         ),
         keep_wave=True,
         tags=AudioTags(values=(("COMMENT", "A"), ("COMMENT", "B"))),

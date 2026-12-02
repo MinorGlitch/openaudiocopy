@@ -5,6 +5,7 @@ from pathlib import Path
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import OutputFileResult
 from openaudiocopy.core.models.playlist import PlaylistEntry
+from openaudiocopy.core.planning.output_paths import primary_set
 from openaudiocopy.encoding.plan import EncodingPlan
 from openaudiocopy.encoding.playlist import plan_playlist
 
@@ -16,13 +17,14 @@ from .wave import check_wave
 def publish_wave_playlist(
     plan: EncodingPlan,
     outputs: tuple[OutputFileResult, ...],
-    directory: Path,
+    root: Path,
     staging: Path,
     cancel: CancellationToken,
 ) -> tuple[Path, ...]:
+    """The WAV files' playlist, written when no preset is used."""
     if not plan.playlist.enabled:
         return ()
-    playlist = plan_playlist(plan, directory)
+    playlist = plan_playlist(plan, root, primary_set(plan.output_sets))
     completed = {
         (item.path, item.source_filename): item
         for item in outputs

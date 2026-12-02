@@ -12,8 +12,10 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobResult
 from openaudiocopy.core.models.audio import GapPolicy
 from openaudiocopy.core.models.encoding import OutputPreset
+from openaudiocopy.core.models.naming import DEFAULT_NAMING, NamingSettings
 from openaudiocopy.core.models.operation import ExtractionOperation
 from openaudiocopy.core.models.output import AlbumMetadata, OutputMode
+from openaudiocopy.core.models.playlist import DEFAULT_PLAYLIST, PlaylistSettings
 from openaudiocopy.core.models.recovery import ReadMode
 from openaudiocopy.core.models.units import (
     SampleRange,
@@ -55,6 +57,10 @@ def virtual_rip(
     tracks: tuple[int, ...] | None = None,
     selection: SampleRange | None = None,
     encodings: tuple[OutputPreset, ...] = (),
+    keep_wave: bool = False,
+    create_cue: bool = False,
+    playlist: PlaylistSettings = DEFAULT_PLAYLIST,
+    naming: NamingSettings = DEFAULT_NAMING,
     eac_log_compatibility: bool = False,
     use_c2: bool | None = None,
 ) -> VirtualRip:
@@ -96,6 +102,10 @@ def virtual_rip(
         operation=operation,
         selection=selection,
         encodings=encodings,
+        keep_wave=keep_wave,
+        create_cue=create_cue,
+        playlist=playlist,
+        naming=naming,
         eac_log_compatibility=eac_log_compatibility,
     )
     result = run_extraction(

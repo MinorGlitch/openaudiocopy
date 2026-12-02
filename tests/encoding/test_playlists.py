@@ -10,7 +10,7 @@ from support.outputs import image_drive
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.jobs.runner import ExtractionJob
-from openaudiocopy.core.models.encoding import OutputPreset
+from openaudiocopy.core.models.encoding import Mp3Settings, OutputPreset
 from openaudiocopy.core.models.output import AlbumMetadata, OutputMode
 from openaudiocopy.core.models.playlist import PlaylistSettings
 from openaudiocopy.core.models.units import SampleFramePosition, SampleRange
@@ -28,17 +28,22 @@ from openaudiocopy.encoding.queue import EncodingQueue
 @pytest.mark.parametrize(
     "mode", [OutputMode.TRACKS, OutputMode.IMAGE, OutputMode.RANGE]
 )
-def test_each_output_preset_and_retained_wave_has_its_own_playlist(
+def test_each_output_folder_has_one_playlist_of_its_first_preset(
     tmp_path: Path, keep_wave: bool, mode: OutputMode
 ) -> None:
     drive = image_drive()
+    presets = (
+        OutputPreset(identifier="one"),
+        OutputPreset(identifier="two", folder="Second"),
+        OutputPreset(identifier="three", settings=Mp3Settings()),
+    )
     plan = make_plan(
         drive.info,
         drive.layout,
         [1, 2],
         {},
         tmp_path,
-        encodings=(OutputPreset(identifier="one"), OutputPreset(identifier="two")),
+        encodings=presets,
         keep_wave=keep_wave,
         album=AlbumMetadata("Album", "Artist"),
         output_mode=mode,
@@ -51,7 +56,13 @@ def test_each_output_preset_and_retained_wave_has_its_own_playlist(
     )
     result = ExtractionJob(plan, drive, CancellationToken()).run()
     assert result.phase == JobPhase.COMPLETED, result.failure
-    assert len(result.playlists) == 2 + keep_wave
+
+    # Kept WAV files and the MP3 files beside the first preset's have no
+    # playlist of their own; the second folder has its preset's.
+    assert {playlist.parent for playlist in result.playlists} == {
+        tmp_path.joinpath(*plan.album_folder),
+        tmp_path / "Second",
+    }
     listed = []
     for playlist in result.playlists:
         files = [
@@ -60,9 +71,11 @@ def test_each_output_preset_and_retained_wave_has_its_own_playlist(
             if line and not line.startswith("#")
         ]
         assert all(file.is_file() for file in files)
-        assert len({file.suffix for file in files}) == 1
+        assert {file.suffix for file in files} == {".flac"}
         listed.extend(files)
-    assert set(listed) == {output.path for output in result.outputs}
+    assert set(listed) == {
+        output.path for output in result.outputs if output.preset in ("one", "two")
+    }
     assert len(listed) == len(set(listed))
 
 

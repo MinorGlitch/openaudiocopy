@@ -3,10 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 
-from openaudiocopy.core.planning.output_paths import (
-    encoded_destination,
-    output_destinations,
-)
+from openaudiocopy.core.planning.output_paths import base_directory
 from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.encoding.model import EncodingSnapshot, EncodingStatus
 
@@ -27,18 +24,13 @@ def output_tracks(
     outputs: tuple[OutputFileResult, ...],
 ) -> tuple[TrackResult, ...]:
     updated = list(tracks)
+    root = base_directory(directory, plan.album_folder)
     for index, track in enumerate(plan.tracks):
         files = plan.output.files_for(track.source.number)
         destinations = tuple(
-            path
+            item.destination(root, file.filename)
             for file in files
-            for path in output_destinations(
-                directory,
-                file.filename,
-                plan.output_mode,
-                plan.encodings,
-                keep_wave=plan.keep_wave,
-            )
+            for item in plan.output_sets
         )
         written = {item.path: item for item in outputs if item.checked}
         if not destinations or any(path not in written for path in destinations):
@@ -113,24 +105,14 @@ def encoding_ready(plan: ExtractionPlan, result: JobResult) -> bool:
         "encoder_unavailable",
     ):
         return False
-    if plan.keep_wave:
-        if not {
-            result.directory / cue.filename for cue in plan.output.cue_sheets
-        } <= set(result.cue_sheets):
-            return False
-        if plan.playlist.enabled:
-            from openaudiocopy.encoding.planning import extraction_encoding
-            from openaudiocopy.encoding.playlist import plan_playlist
-
-            playlist = plan_playlist(extraction_encoding(plan), result.directory)
-            if playlist.destination not in result.playlists:
-                return False
+    # Kept WAV files have no sheet or playlist of their own to wait for: the
+    # first preset's are published with its files.
+    root = base_directory(result.directory, plan.album_folder)
     expected = {
-        encoded_destination(
-            result.directory, file.filename, plan.output_mode, preset, plan.encodings[0]
-        )
+        item.destination(root, file.filename)
         for file in plan.output.files
-        for preset in plan.encodings
+        for item in plan.output_sets
+        if item.preset is not None
     }
     return expected == {item.path for item in result.encodings} and all(
         (read := track.pass_result(kind)) is not None

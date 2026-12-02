@@ -18,10 +18,13 @@ from openaudiocopy.core.models.playlist import PlaylistSettings
 def test_ctdb_repair_publishes_playlists_separately_from_cues(
     tmp_path: Path, mode: OutputMode, encoded: bool
 ) -> None:
+    # Kept WAV files share the first preset's playlist; a second preset in
+    # its own folder has its own.
+    encodings = (OutputPreset(), OutputPreset(identifier="second", folder="Second"))
     proposal = setup_repair(
         tmp_path,
         mode,
-        encodings=(OutputPreset(),) if encoded else (),
+        encodings=encodings if encoded else (),
         keep_wave=encoded,
         playlist=PlaylistSettings(enabled=True),
     )
@@ -47,13 +50,17 @@ def test_ctdb_repair_publishes_playlists_separately_from_cues(
                 f"#EXTINF:{outputs[path].digest.frames // 44100},"
             )
 
+    # Private report paths are relative to the album folder, or a name alone
+    # outside it.
     report = json.loads(outcome.report_path.read_text(encoding="utf-8"))
     root = proposal.context.plan.output_directory
     assert report["playlists"] == [
-        path.relative_to(root).as_posix() for path in outcome.playlists
+        path.relative_to(root).as_posix() if path.is_relative_to(root) else path.name
+        for path in outcome.playlists
     ]
     assert report["cue_sheets"] == [
-        path.relative_to(root).as_posix() for path in outcome.cue_sheets
+        path.relative_to(root).as_posix() if path.is_relative_to(root) else path.name
+        for path in outcome.cue_sheets
     ]
     assert not list(root.glob(".repair-stage-*"))
 

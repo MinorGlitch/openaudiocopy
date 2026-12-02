@@ -125,3 +125,90 @@ def test_trailing_extension_reported_and_discarded() -> None:
     result = map_fields(decode_fields(path.read_bytes() + b"extension", path.suffix))
 
     assert any(note.field == "UnsupportedExtension" for note in result.notes)
+
+
+def _number(name: str, value: int) -> WireField:
+    return WireField(name, value.to_bytes(4, "little"))
+
+
+def _text(name: str, value: str) -> WireField:
+    return WireField(name, (value + "\0").encode("utf-16-le"), True)
+
+
+def _flac_encoder(suffix: str) -> tuple[WireField, ...]:
+    return (
+        _number("ExternalEncoderType" + suffix, 20),
+        _text("ExternalEncoderExtension" + suffix, ".flac"),
+        _number("UseExternalEncoder" + suffix, 1),
+    )
+
+
+@pytest.mark.parametrize(("value", "mode"), [(1, "ask"), (0, "specified")])
+def test_directory_use_one_asks_every_time(value: int, mode: str) -> None:
+    result = map_fields((_number("DirectoryUse", value),))
+
+    assert result.settings.get("directories/mode") == mode
+
+
+@pytest.mark.parametrize(("value", "keep_wave"), [(1, False), (0, True)])
+def test_deleting_wav_after_compression_is_not_keeping_it(
+    value: int, keep_wave: bool
+) -> None:
+    result = map_fields((_number("ExternalEncoderDeleteSource", value),))
+
+    assert result.settings.get("encoding/keep_wave") is keep_wave
+
+
+def test_additional_filename_folders_become_the_additional_presets_folder() -> None:
+    result = map_fields(
+        (
+            *_flac_encoder(""),
+            *_flac_encoder("2nd"),
+            _text("FileNamingConvention", "%albumartist%\\%albumtitle%\\%tracknr2%"),
+            _text(
+                "FileNamingConvention2nd",
+                "Copies\\%albumartist%\\%albumtitle%\\%tracknr2% %title%",
+            ),
+            _number("FileNameReplaceSpaces", 0),
+            _number("FileNameReplaceSpaces2nd", 1),
+        )
+    )
+
+    assert result.outputs is not None
+    primary, additional = result.outputs
+    assert primary.folder is None
+    assert additional.folder == "Copies/%albumartist%/%albumtitle%"
+    notes = {note.field: note.message for note in result.notes}
+    assert "named with the main naming scheme" in notes["FileNamingConvention2nd"]
+    assert "omitted" in notes["FileNameReplaceSpaces2nd"]
+
+
+def test_an_unchanged_additional_filename_writes_in_the_album_folder() -> None:
+    scheme = "%albumartist%\\%albumtitle%\\%tracknr2% %title%"
+    result = map_fields(
+        (
+            *_flac_encoder(""),
+            *_flac_encoder("2nd"),
+            _text("FileNamingConvention", scheme),
+            _text("FileNamingConvention2nd", scheme),
+            _number("FileNameReplaceSpaces", 1),
+            _number("FileNameReplaceSpaces2nd", 1),
+        )
+    )
+
+    assert result.outputs is not None
+    assert [preset.folder for preset in result.outputs] == [None, None]
+    assert not any(note.field.endswith("2nd") for note in result.notes)
+
+
+def test_additional_filename_without_an_additional_encoder_is_omitted() -> None:
+    result = map_fields(
+        (*_flac_encoder(""), _text("FileNamingConvention2nd", "Copies\\%title%"))
+    )
+
+    assert result.outputs is not None
+    assert [preset.folder for preset in result.outputs] == [None]
+    assert any(
+        note.field == "FileNamingConvention2nd" and "additional encoder" in note.message
+        for note in result.notes
+    )

@@ -127,7 +127,11 @@ class Mapping:
                 "extraction/recovery_quality",
                 {1: "low", 3: "medium", 5: "high"},
             ),
-            "DirectoryUse": ("directories/mode", {0: "ask", 1: "specified"}),
+            # EAC's DirectoryUse is 1 for "Ask every time", 0 for "Use this
+            # directory".
+            "DirectoryUse": ("directories/mode", {1: "ask", 0: "specified"}),
+            # EAC deletes the WAV after compression when this is 1.
+            "ExternalEncoderDeleteSource": ("encoding/keep_wave", {1: False, 0: True}),
         }
 
         for source, (key, options) in enums.items():

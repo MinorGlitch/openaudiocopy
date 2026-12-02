@@ -39,7 +39,7 @@ def test_original_and_corrected_image_share_read_checksums(tmp_path: Path) -> No
         create_cue=True,
         encodings=(
             OutputPreset(identifier="archive"),
-            OutputPreset(identifier="listening", deemphasis=True),
+            OutputPreset(identifier="listening", deemphasis=True, folder="Listening"),
         ),
     )
     queue = EncodingQueue(database=tmp_path / "queue.sqlite")

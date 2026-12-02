@@ -3,7 +3,7 @@
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
@@ -51,6 +51,14 @@ from .data_boundary import data_boundary_warnings
 from .filenames import output_filename as output_filename
 from .naming import album_values, component, folder_parts, log_name
 from .output import plan_output
+from .output_paths import (
+    OutputSet,
+    folder_sets,
+    plan_output_sets,
+    playlist_filename,
+    primary_set,
+    refuse_collisions,
+)
 from .selection import planned_audio, selected_track_numbers, validate_range
 from .track import PlannedTrack as PlannedTrack
 
@@ -152,6 +160,8 @@ class ExtractionPlan:
     eac_log_compatibility: bool = False
     playlist: PlaylistSettings = PlaylistSettings()
     output: OutputLayout = field(init=False)
+    # The WAV files and each preset's files, with their folders.
+    output_sets: tuple[OutputSet, ...] = field(init=False)
     _read_for_verification: bool = field(init=False, repr=False)
     _total_work: int = field(init=False, repr=False)
 
@@ -302,7 +312,19 @@ class ExtractionPlan:
         ):
             raise ValueError("Output filenames must be unique")
 
-        _ = self.output_directory  # Validate folder templates before any reads.
+        # Folder templates are rendered, and output paths compared, before any
+        # read.
+        object.__setattr__(
+            self,
+            "output_sets",
+            plan_output_sets(
+                self.encodings,
+                keep_wave=self.keep_wave,
+                album_folder=self.album_folder,
+                render_folder=self._render_folder,
+            ),
+        )
+        refuse_collisions(self.planned_files(), primary_set(self.output_sets))
 
         if not self.destination.is_absolute():
             raise ValueError("Destination must be an absolute directory path")
@@ -323,18 +345,64 @@ class ExtractionPlan:
         )
 
     @property
-    def output_directory(self) -> Path:
+    def album_folder(self) -> tuple[str, ...]:
+        """The album folder's names below the chosen folder.
+
+        Without a folder template the files go straight into the chosen folder,
+        as EAC writes them. A range always goes there.
+        """
         if self.output_mode == OutputMode.RANGE:
-            return self.destination
-        values = album_values(
+            return ()
+        return folder_parts(self.naming, self._album_values())
+
+    def _album_values(self) -> dict[str, str]:
+        return album_values(
             self.album,
             self.naming_metadata,
             sum(track.kind == TrackKind.AUDIO for track in self.layout.tracks),
         )
-        parts = folder_parts(self.naming, values)
-        # Without a folder template the files go straight into the chosen
-        # folder, as EAC writes them.
-        return self.destination.joinpath(*parts)
+
+    def _render_folder(self, template: str) -> tuple[str, ...]:
+        naming = replace(self.naming, folder=template)
+        return folder_parts(naming, self._album_values())
+
+    @property
+    def output_directory(self) -> Path:
+        """The album folder: the primary output set's, and the manifest's."""
+        return self.destination.joinpath(*self.album_folder)
+
+    def file_destinations(self, filename: str) -> tuple[Path, ...]:
+        """Every output set's file for one planned WAV file."""
+        return tuple(
+            item.destination(self.destination, filename) for item in self.output_sets
+        )
+
+    def planned_files(self) -> tuple[tuple[OutputSet, PurePosixPath], ...]:
+        """Each audio file, CUE sheet and playlist the plan writes, by set.
+
+        Paths are relative to the chosen folder. Only the first reported set
+        of a folder writes its CUE sheet and playlist.
+        """
+        if not self.operation.writes_audio:
+            return ()
+        files = [
+            (item, item.relative(item.filename(file.filename)))
+            for item in self.output_sets
+            for file in self.output.files
+        ]
+        for item in folder_sets(self.output_sets):
+            files.extend(
+                (item, item.relative(cue.filename)) for cue in self.output.cue_sheets
+            )
+            if self.playlist.enabled:
+                name = playlist_filename(
+                    self.output_mode,
+                    self.output.files[0].filename,
+                    self.album.title,
+                    self.playlist.extension,
+                )
+                files.append((item, item.relative(name)))
+        return tuple(files)
 
     @property
     def report_name(self) -> str:
@@ -460,7 +528,8 @@ class ExtractionPlan:
                     disc_regions(self.layout),
                     corrected=False,
                     tags=False,
-                    cue=self.create_cue,
+                    # Kept WAV files share no sheet: it names the preset's.
+                    cue=self.create_cue and not self.encodings,
                 )
             )
         return tuple(warnings)

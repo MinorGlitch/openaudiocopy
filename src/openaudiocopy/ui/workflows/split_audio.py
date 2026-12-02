@@ -35,6 +35,7 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.cue.model import SplitMode
 from openaudiocopy.core.disc_metadata.text_codes import language_name
 from openaudiocopy.core.models.processing import PcmProcessing
+from openaudiocopy.core.planning.output_paths import primary_set
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.preferences.naming import naming_settings
@@ -292,13 +293,15 @@ class SplitAudioDialog(TaskDialog):
             for item in self.plan.layout.files:
                 minutes, frames = divmod(item.output.frames, 44_100 * 60)
                 duration = f"{minutes:02d}:{frames / 44_100:06.3f}"
+                # Files beside the first preset's are listed by name; an
+                # additional preset's own folder is shown from the destination.
+                album = primary_set(self.plan.encoding.output_sets).folder
                 names = []
-                if not self.plan.options.encodings or self.plan.options.keep_wave:
-                    names.append(item.output.filename)
-                names.extend(
-                    f"{preset.identifier}/{Path(item.output.filename).stem}{preset.extension}"
-                    for preset in self.plan.options.encodings
-                )
+                for output in self.plan.encoding.output_sets:
+                    name = output.filename(item.output.filename)
+                    if output.folder != album:
+                        name = str(output.relative(name))
+                    names.append(name)
                 for name in names:
                     QTreeWidgetItem(self.files, (name, duration))
             self.location.setText(str(self.plan.directory))

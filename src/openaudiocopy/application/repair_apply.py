@@ -40,12 +40,16 @@ def apply_repair(
     if not proposal.repair.corrections:
         raise ValueError("This reference does not require an audio repair")
     validate_plan(context.audio, proposal.repair, proposal.recovery)
-    destination = context.plan.output_directory
-    staging = Path(tempfile.mkdtemp(prefix=".repair-stage-", dir=destination))
+    # Rendered files are mapped from the render's root to the chosen output
+    # folder, whose album folder holds the staging.
+    destination = context.plan.destination
+    staging = Path(
+        tempfile.mkdtemp(prefix=".repair-stage-", dir=context.plan.output_directory)
+    )
     preserve_staging = False
     committed = False
     warnings: list[str] = []
-    output_directory = staging / "outputs"
+    render_root = staging / "outputs"
     outputs: tuple[OutputFileResult, ...] = ()
     cues: tuple[Path, ...] = ()
     playlists: tuple[Path, ...] = ()
@@ -66,16 +70,14 @@ def apply_repair(
         nonlocal combined_log, replacements, batch_id, cues, playlists
         batch_id = identifier
         outputs = tuple(
-            replace(item, path=destination / item.path.relative_to(output_directory))
+            replace(item, path=destination / item.path.relative_to(render_root))
             for item in rendered.outputs
         )
         cues = tuple(
-            destination / path.relative_to(output_directory)
-            for path in rendered.cue_sheets
+            destination / path.relative_to(render_root) for path in rendered.cue_sheets
         )
         playlists = tuple(
-            destination / path.relative_to(output_directory)
-            for path in rendered.playlists
+            destination / path.relative_to(render_root) for path in rendered.playlists
         )
         paths = (
             tuple(item.path for item in rendered.outputs)
@@ -86,8 +88,8 @@ def apply_repair(
         replacements = [
             Replacement(
                 path,
-                destination / path.relative_to(output_directory),
-                expected[destination / path.relative_to(output_directory)],
+                destination / path.relative_to(render_root),
+                expected[destination / path.relative_to(render_root)],
             )
             for path in paths
         ]
@@ -117,16 +119,20 @@ def apply_repair(
             staged_log = staging / "repaired.log"
             staged_log.write_bytes(combined_log)
             replacements.append(Replacement(staged_log, log_path, expected[log_path]))
-        # Every preset's log takes the same repair outcome.
-        for index, preset_log in enumerate(context.original.preset_logs):
+        # Every other log takes the same repair outcome once, however many
+        # presets' reports it holds.
+        other_logs = tuple(
+            path
+            for path in dict.fromkeys(log.path for log in context.original.preset_logs)
+            if path != log_path
+        )
+        for index, path in enumerate(other_logs):
             staged_log = staging / f"repaired-{index}.log"
             staged_log.write_bytes(
-                extend_report(preset_log.path.read_bytes(), text, separate=True)
+                extend_report(path.read_bytes(), text, separate=True)
             )
-            replacements.append(
-                Replacement(staged_log, preset_log.path, expected[preset_log.path])
-            )
-        manifest = destination / context.plan.manifest_filename
+            replacements.append(Replacement(staged_log, path, expected[path]))
+        manifest = context.plan.output_directory / context.plan.manifest_filename
         rips = album_rips(manifest.read_bytes())
         album_rip(rips, context.plan.job_id)["repair"] = report
         staged_manifest = staging / "job.json"
@@ -134,7 +140,9 @@ def apply_repair(
         replacements.extend(
             (
                 Replacement(
-                    staged_report, destination / context.plan.repair_filename, None
+                    staged_report,
+                    context.plan.output_directory / context.plan.repair_filename,
+                    None,
                 ),
                 Replacement(staged_manifest, manifest, expected[manifest]),
             )
@@ -165,7 +173,7 @@ def apply_repair(
     try:
         rendered = render_repair(
             proposal,
-            output_directory,
+            render_root,
             cancel,
             progress,
             queue=queue,
@@ -173,7 +181,7 @@ def apply_repair(
             prepared=prepared,
         )
         outputs = tuple(
-            replace(item, path=destination / item.path.relative_to(output_directory))
+            replace(item, path=destination / item.path.relative_to(render_root))
             for item in rendered.outputs
         )
         progress("Replacing output files")
@@ -209,7 +217,7 @@ def apply_repair(
             retained_audio = context.source
         warnings.append(f"Repair completed; temporary source cleanup failed: {error}")
     return RepairOutcome(
-        report_path=destination / context.plan.repair_filename,
+        report_path=context.plan.output_directory / context.plan.repair_filename,
         log_path=context.original.log_path,
         log_text=decode_report(combined_log),
         outputs=outputs,

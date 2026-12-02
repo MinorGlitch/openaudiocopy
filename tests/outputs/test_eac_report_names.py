@@ -9,10 +9,11 @@ from support.outputs import image_drive
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
+from openaudiocopy.core.models.encoding import Mp3Settings, OutputPreset
 from openaudiocopy.core.models.naming import NamingSettings
 from openaudiocopy.core.models.output import AlbumMetadata, OutputMode
 from openaudiocopy.core.planning.plan import make_plan
-from openaudiocopy.outputs.logfile import read_report
+from openaudiocopy.outputs.logfile import REPORT_SEPARATOR, read_report
 
 
 @pytest.mark.parametrize(
@@ -98,6 +99,32 @@ def test_an_existing_log_that_is_not_utf16_gets_a_numbered_neighbour(
     manifest = saved_manifest(result)["result"]
     assert manifest["unappendable_logs"] == [existing.name]
     assert manifest["logs"] == [{"path": numbered.name, "output": "wav"}]
+
+
+def test_presets_of_one_folder_share_one_numbered_neighbour(tmp_path: Path) -> None:
+    drive = image_drive()
+    mp3 = OutputPreset(identifier="mp3", name="MP3", settings=Mp3Settings())
+    plan = make_plan(
+        drive.info,
+        drive.layout,
+        [1, 2],
+        {},
+        tmp_path,
+        encodings=(OutputPreset(), mp3),
+    )
+    existing = tmp_path / plan.log_filename
+    existing.write_bytes(b"A log someone saved as UTF-8\n")
+
+    result = run_extraction(plan, drive, CancellationToken())
+
+    # Both reports go into the one numbered log, the album's first.
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    numbered = tmp_path / f"{Path(plan.log_filename).stem} (1).log"
+    assert result.log_path == numbered
+    assert [log.path for log in result.preset_logs] == [numbered]
+    assert result.unappendable_logs == (existing,)
+    assert not (tmp_path / f"{Path(plan.log_filename).stem} (2).log").exists()
+    assert len(read_report(numbered).split(REPORT_SEPARATOR.replace("\r\n", "\n"))) == 2
 
 
 def test_an_image_is_logged_under_its_own_name(tmp_path: Path) -> None:

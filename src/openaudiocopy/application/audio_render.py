@@ -69,7 +69,7 @@ def spool_audio(
 
 def render_outputs(
     plan: ExtractionPlan,
-    directory: Path,
+    root: Path,
     cancel: CancellationToken,
     progress: Callable[[str], None],
     *,
@@ -82,10 +82,14 @@ def render_outputs(
     registered: Callable[[str], None] | None = None,
     prepared: Callable[[str | None, RenderedAudio], None] | None = None,
 ) -> RenderedAudio:
-    directory.mkdir()
-    pcm_directory = directory / ".audio"
+    # The root stands for the chosen output folder: the output sets' folders
+    # are made below it, as in the extraction.
+    root.mkdir()
+    directory = root.joinpath(*plan.album_folder)
+    directory.mkdir(parents=True, exist_ok=True)
+    pcm_directory = root / ".audio"
     pcm_directory.mkdir()
-    staging = directory / ".work"
+    staging = root / ".work"
     staging.mkdir()
     paths = tuple(
         pcm_directory / f"{index}.pcm" for index in range(len(plan.output.files))
@@ -103,10 +107,10 @@ def render_outputs(
                 encoding,
                 queue,
                 cancel,
-                directory=directory,
+                root=root,
                 deferred=True,
                 requires_replacement=requires_replacement,
-                owned_workspace=directory.parent if requires_replacement else None,
+                owned_workspace=root.parent if requires_replacement else None,
             )
             if plan.encodings
             else None
@@ -149,25 +153,16 @@ def render_outputs(
             else:
                 source.unlink()
 
-        if not plan.encodings or plan.keep_wave:
+        # WAV files have a sheet and playlist only without presets: kept WAV
+        # files share the first preset's, which the encoding batch publishes.
+        if batch is None:
             for cue in plan.output.cue_sheets:
                 target = directory / cue.filename
                 write_cue(cue, target, cancel)
                 cues.append(target)
-                if batch:
-                    queue.publications.remember_file(
-                        f"repair:{batch.identifier}:cue:{cue.filename}", target, cancel
-                    )
             playlists.extend(
-                publish_wave_playlist(
-                    encoding, tuple(outputs), directory, staging, cancel
-                )
+                publish_wave_playlist(encoding, tuple(outputs), root, staging, cancel)
             )
-            if batch:
-                for path in playlists:
-                    queue.publications.remember_file(
-                        f"repair:{batch.identifier}:playlist:{path.name}", path, cancel
-                    )
         if batch is not None:
             for item in queue.snapshots(batch.identifiers):
                 request = item.request

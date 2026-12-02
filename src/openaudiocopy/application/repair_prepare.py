@@ -69,9 +69,8 @@ def prepare_repair(
         + result.cue_sheets
         + result.playlists
     )
-    if not paths or any(
-        not path.is_relative_to(plan.output_directory) for path in paths
-    ):
+    # Additional presets may write in folders of their own beside the album's.
+    if not paths or any(not path.is_relative_to(plan.destination) for path in paths):
         raise ValueError(
             "Repair output set is incomplete or outside its extraction folder"
         )

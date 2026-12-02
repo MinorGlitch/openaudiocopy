@@ -6,6 +6,7 @@ from pathlib import Path
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobResult, PresetLog
+from openaudiocopy.core.planning.output_paths import base_directory
 from openaudiocopy.outputs.logfile import decode_report, extend_report
 from openaudiocopy.outputs.manifest import (
     album_manifest_bytes,
@@ -64,7 +65,7 @@ def _log_destinations(
     earlier: dict[Path, bytes | None] = {}
     unappendable: list[Path] = []
 
-    def destination(path: Path) -> Path:
+    def choose(path: Path) -> Path:
         data = _existing(path, cancel)
         if _appendable(data):
             earlier[path] = data
@@ -73,6 +74,14 @@ def _log_destinations(
         numbered = _numbered_log(path, set(earlier))
         earlier[numbered] = None
         return numbered
+
+    # Reports of one folder share its log, numbered or not.
+    chosen: dict[Path, Path] = {}
+
+    def destination(path: Path) -> Path:
+        if path not in chosen:
+            chosen[path] = choose(path)
+        return chosen[path]
 
     log_path = destination(result.log_path) if result.log_path is not None else None
     preset_logs = tuple(
@@ -93,12 +102,16 @@ def prepare_publication(
     current = task.current
     assert current is not None and current.directory is not None
     target = task.plan.output_directory
+    # Output sets may lie in other folders than the album's; every folder is
+    # moved from the working copy of the chosen folder to the chosen folder.
+    working = base_directory(current.directory, task.plan.album_folder)
+    root = task.plan.destination
     expected = dict(task.published)
 
     def mapped(path: Path) -> Path:
-        if path.is_relative_to(current.directory):
-            return target / path.relative_to(current.directory)
-        if path.is_relative_to(target):
+        if path.is_relative_to(working):
+            return root / path.relative_to(working)
+        if path.is_relative_to(root):
             return path
         raise ValueError("Output is outside the extraction directories")
 
@@ -184,20 +197,23 @@ def prepare_publication(
     if earlier_manifest is not None:
         expected[manifest_path] = hashlib.sha256(earlier_manifest).hexdigest()
 
-    # One log per output set, each naming its own files, as EAC writes a
-    # separate log for its secondary encoder.
-    logs: list[tuple[Path, str]] = []
+    # One report per output set, each naming its own files, as EAC writes a
+    # separate report for its secondary encoder. Reports of one folder are
+    # appended to its log in turn, each with its own checksum.
+    reports: dict[Path, list[str]] = {}
     if result.log_path is not None:
-        logs.append((result.log_path, result_text(result)))
+        reports[result.log_path] = [result_text(result)]
     presets = {preset.identifier: preset for preset in task.plan.encodings}
-    logs.extend(
-        (log.path, preset_report_text(result, presets[log.preset]))
-        for log in result.preset_logs
-    )
-    for index, (path, text) in enumerate(logs):
+    for preset_log in result.preset_logs:
+        text = preset_report_text(result, presets[preset_log.preset])
+        reports.setdefault(preset_log.path, []).append(text)
+    for index, (path, texts) in enumerate(reports.items()):
         earlier_log = earlier_logs[path]
+        data = earlier_log or b""
+        for text in texts:
+            data = extend_report(data, text, separate=True)
         log = commit / f"result-{index}.log"
-        log.write_bytes(extend_report(earlier_log or b"", text, separate=True))
+        log.write_bytes(data)
         files[path] = log
         if earlier_log is not None:
             expected[path] = hashlib.sha256(earlier_log).hexdigest()
@@ -207,7 +223,7 @@ def prepare_publication(
         cancel.check()
         if source == destination:
             continue
-        if not destination.parent.resolve().is_relative_to(target.resolve()):
+        if not destination.parent.resolve().is_relative_to(root.resolve()):
             raise ValueError("Extraction output folder was redirected")
         destination.parent.mkdir(parents=True, exist_ok=True)
         replacements.append(Replacement(source, destination, expected.get(destination)))

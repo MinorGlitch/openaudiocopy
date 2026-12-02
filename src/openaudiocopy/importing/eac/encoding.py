@@ -10,7 +10,66 @@ from openaudiocopy.core.models.encoding import (
 )
 from openaudiocopy.importing.model import ImportNote
 
+from .naming import split_naming_scheme
 from .profile_reader import WireField
+
+# EAC's "Additional Filename" scheme for the secondary encoder, and its
+# switches. It has no folder setting of its own: the scheme's folders lie
+# below the same base directory as the main scheme's.
+ADDITIONAL_NAMING = (
+    "FileNamingConvention2nd",
+    "VariousFileNamingConvention2nd",
+    "UseVariousFileNamingConvention2nd",
+    "FileNameReplaceSpaces2nd",
+)
+
+
+def _additional_folder(
+    fields: dict[str, WireField], used: set[str], notes: list[ImportNote]
+) -> str | None:
+    """The secondary encoder's folder template, or None for the album folder.
+
+    Only the scheme's folders are imported. Every preset names its files with
+    the main scheme, its spaces replaced as the main scheme's are.
+    """
+    used.update(name for name in ADDITIONAL_NAMING if name in fields)
+    for name in ADDITIONAL_NAMING[1:]:
+        main = fields.get(name.removesuffix("2nd"))
+        if name in fields and (main is None or main.data != fields[name].data):
+            notes.append(
+                ImportNote(
+                    name,
+                    "Additional presets use the main various-artists and "
+                    "space settings; this differing value is omitted.",
+                )
+            )
+
+    source = "FileNamingConvention2nd"
+    if source not in fields:
+        return None
+    try:
+        folder, filename = split_naming_scheme(fields[source].string())
+        main_folder, main_filename = "", ""
+        if "FileNamingConvention" in fields:
+            main_scheme = fields["FileNamingConvention"].string()
+            main_folder, main_filename = split_naming_scheme(main_scheme)
+    except (ValueError, UnicodeError) as error:
+        notes.append(ImportNote(source, f"Additional folder omitted: {error}"))
+        return None
+
+    if filename != main_filename:
+        notes.append(
+            ImportNote(
+                source,
+                "Only the folders were imported; the additional encoder's files "
+                "are named with the main naming scheme.",
+            )
+        )
+    # EAC's additional scheme starts as a copy of the main one. A preset that
+    # still follows it writes in the album folder.
+    if folder == main_folder:
+        return None
+    return folder
 
 
 def read_encoding_presets(
@@ -78,6 +137,9 @@ def read_encoding_presets(
                 raise ValueError(
                     "Encoder scheme or arguments have no verified native mapping"
                 )
+            folder = None
+            if suffix:
+                folder = _additional_folder(fields, used, notes)
             presets.append(
                 OutputPreset(
                     identifier=f"imported-{slot}",
@@ -85,6 +147,7 @@ def read_encoding_presets(
                     settings=settings,
                     enabled=bool(number("UseExternalEncoder")),
                     executable=text("ExternalEncoderProgram"),
+                    folder=folder,
                 )
             )
             notes.append(

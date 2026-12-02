@@ -12,7 +12,7 @@ from openaudiocopy.core.models.encoding import AudioTags, OutputPreset
 from openaudiocopy.core.models.output import AudioFile
 from openaudiocopy.core.models.recovery import NO_RECOVERY
 from openaudiocopy.core.models.units import SampleRange
-from openaudiocopy.core.planning.output_paths import album_log_preset
+from openaudiocopy.core.planning.output_paths import WAVE_OUTPUT, OutputSet
 from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.persistence.documents import (
     document_header,
@@ -20,6 +20,7 @@ from openaudiocopy.persistence.documents import (
     require_document,
 )
 
+from .report_files import album_log_output
 from .report_paths import ReportPaths
 from .report_positions import file_positions, sector_bounds
 from .verification import accuraterip_document, ctdb_document
@@ -49,6 +50,7 @@ def preset_document(preset: OutputPreset) -> dict[str, Any]:
         "embed_cover": preset.embed_cover,
         "replay_gain": preset.replay_gain,
         "deemphasis": preset.deemphasis,
+        "folder": preset.folder,
     }
 
 
@@ -72,6 +74,8 @@ def _run_details(details: RunDetails) -> dict[str, Any]:
         document["encodings"] = [preset_document(preset) for preset in details.presets]
     if details.catalog is not None:
         document["catalog"] = asdict(details.catalog)
+    if details.output_sets:
+        document["output_sets"] = output_set_documents(details.output_sets)
     if details.encoder_configurations:
         document["encoder_configurations"] = [
             asdict(encoder) for encoder in details.encoder_configurations
@@ -178,16 +182,23 @@ def _track_document(
     }
 
 
+def output_set_documents(sets: tuple[OutputSet, ...]) -> list[dict[str, Any]]:
+    """Each output set and its folder, relative to the chosen output folder."""
+    return [
+        {"output": item.identifier, "folder": "/".join(item.folder)} for item in sets
+    ]
+
+
 def _log_documents(result: JobResult) -> list[dict[str, Any]]:
-    """Each written log and the output set it describes: WAV or a preset."""
+    """Each report and the log that holds it, in the order of the log's reports.
+
+    A log can hold several reports: the album log reports on the primary
+    output set, then on every preset whose files share its folder.
+    """
     logs = []
     if result.log_path is not None:
-        album = None
-        if result.details is not None:
-            album = album_log_preset(
-                result.details.presets, keep_wave=result.details.keep_wave
-            )
-        output = album.identifier if album is not None else "wav"
+        primary = album_log_output(result.details)
+        output = primary.identifier if primary is not None else WAVE_OUTPUT
         logs.append({"path": result.log_path, "output": output})
     logs.extend({"path": log.path, "output": log.preset} for log in result.preset_logs)
     return logs
@@ -291,6 +302,8 @@ def manifest_document(
     if plan.encodings:
         planned["keep_wave"] = plan.keep_wave
         planned["encodings"] = [preset_document(preset) for preset in plan.encodings]
+    if plan.operation.writes_audio:
+        planned["output_sets"] = output_set_documents(plan.output_sets)
     document = {
         **report_header("extraction"),
         "plan": planned,

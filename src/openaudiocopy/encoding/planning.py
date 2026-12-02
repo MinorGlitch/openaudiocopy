@@ -70,7 +70,7 @@ def extraction_tags(plan: ExtractionPlan, file: AudioFile) -> AudioTags:
 def extraction_encoding(plan: ExtractionPlan) -> EncodingPlan:
     return EncodingPlan(
         output=plan.output,
-        encodings=plan.encodings,
+        output_sets=plan.output_sets,
         metadata=tuple(
             FileMetadata(
                 file.filename,
@@ -79,7 +79,7 @@ def extraction_encoding(plan: ExtractionPlan) -> EncodingPlan:
             )
             for file in plan.output.files
         ),
-        output_directory=plan.output_directory,
+        destination=plan.destination,
         pcm_subdirectory=plan.pcm_subdirectory,
         private_report_paths=plan.private_report_paths,
         playlist=plan.playlist,

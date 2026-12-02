@@ -13,7 +13,7 @@ from openaudiocopy.application.cue_export import standalone_cue_sheets
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.models.audio import GapPolicy
-from openaudiocopy.core.models.encoding import OutputPreset
+from openaudiocopy.core.models.encoding import Mp3Settings, OutputPreset
 from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
 from openaudiocopy.outputs.cue import cue_bytes
@@ -125,7 +125,7 @@ def test_standalone_commands_save_without_wavs(
     )
     controller.execute(command)
     qtbot.waitUntil(lambda: window.active_dialog is None)
-    assert folder == "flac"
+    assert folder == ()
     assert destination.read_bytes() == cue_bytes(expected)
     assert '.flac" WAVE\r\n' in destination.read_text(newline="")
     assert not list(tmp_path.rglob("*.wav"))
@@ -137,11 +137,13 @@ def test_standalone_sheets_match_what_the_extraction_writes(
 ) -> None:
     window = _window(qtbot, tmp_path)
     controller = window.controller
+    mp3 = OutputPreset("mp3", "MP3", Mp3Settings(), folder="MP3")
     controller.settings.update(
-        {"drive/extraction/mode": "burst", "encoding/keep_wave": True}
+        {"drive/extraction/mode": "burst", "encoding/keep_wave": True},
+        outputs=(OutputPreset(), mp3),
     )
     controller._last_output_directory = tmp_path
-    (tmp_path / "flac").mkdir()
+    (tmp_path / "MP3").mkdir()
     proposed: list[Path] = []
 
     def choose(_parent: object, _title: str, path: str, _filter: str) -> tuple:
@@ -162,19 +164,19 @@ def test_standalone_sheets_match_what_the_extraction_writes(
     plan = controller._plan_output(
         output, cue=True, gap_policy=GapPolicy.PREVIOUS, compressed=True
     )
-    # The WAV files are kept, then the FLAC preset's sheet is proposed in its
-    # folder, beside the files it names.
+    # The first preset's sheet describes the folder of the kept WAV files;
+    # the MP3 preset's is proposed in its own folder, beside its files.
     name = f"{controller.disc.title}.cue"
-    assert proposed == [tmp_path / name, tmp_path / "flac" / name]
+    assert proposed == [tmp_path / name, tmp_path / "MP3" / name]
 
     drive = controller.audio_drive
     assert drive is not None
     result = run_extraction(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED, result.failure
-    assert sorted(result.cue_sheets) == [output / name, output / "flac" / name]
+    assert set(result.cue_sheets) == {output / name, output / "MP3" / name}
     assert (tmp_path / "standalone-1.cue").read_bytes() == (output / name).read_bytes()
     assert (tmp_path / "standalone-2.cue").read_bytes() == (
-        output / "flac" / name
+        output / "MP3" / name
     ).read_bytes()
 
 
@@ -232,7 +234,7 @@ def test_shutdown_after_cue_commit_never_prompts_for_next_sheet(
     window.show()
     plan = window.controller._plan_output(tmp_path, cue=True, cue_only=True)
     first = plan.output.cue_sheets[0]
-    sheets = ((first, ""), (replace(first, filename="Second session.cue"), ""))
+    sheets = ((first, ()), (replace(first, filename="Second session.cue"), ()))
     destination = tmp_path / "First session.cue"
     prompts = []
     committed, release = Event(), Event()

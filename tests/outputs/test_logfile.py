@@ -249,7 +249,10 @@ def test_one_failed_output_preset_is_a_file_write_error_in_its_own_log(
         tmp_path,
         ExtractionSettings(use_accuraterip=False),
         output_mode=mode,
-        encodings=(OutputPreset(), OutputPreset(identifier="fails")),
+        encodings=(
+            OutputPreset(),
+            OutputPreset(identifier="fails", folder="Failing"),
+        ),
         keep_wave=keep_wave,
     )
     result = ExtractionJob(plan, drive, CancellationToken()).run()
@@ -260,7 +263,7 @@ def test_one_failed_output_preset_is_a_file_write_error_in_its_own_log(
     assert all(track.status == TrackStatus.FAILED for track in result.tracks)
     assert any(outcome.status == "Failed" for outcome in result.encodings)
 
-    # Each output set has its own log. Only the failing preset's log reports
+    # Each preset has its own report. Only the failing preset's report states
     # the file write error; as in EAC, that error alone keeps "Copy OK" but
     # the report has errors.
     failing = plan.encodings[1]

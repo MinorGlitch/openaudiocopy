@@ -112,7 +112,8 @@ def run_split(
                     raise ValueError(
                         "; ".join(s.error or s.status.value for s in failed)
                     )
-            if not plan.options.encodings or plan.options.keep_wave:
+            # Kept WAV files share the first preset's sheet.
+            if not plan.options.encodings:
                 pending = []
                 for cue in plan.layout.output.cue_sheets:
                     path = staging / cue.filename

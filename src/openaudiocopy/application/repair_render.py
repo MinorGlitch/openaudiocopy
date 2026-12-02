@@ -41,7 +41,7 @@ def repaired_blocks(
 
 def render_repair(
     proposal: RepairProposal,
-    directory: Path,
+    root: Path,
     cancel: CancellationToken,
     progress: Callable[[str], None],
     *,
@@ -51,7 +51,7 @@ def render_repair(
 ) -> RenderedAudio:
     return render_outputs(
         proposal.context.plan,
-        directory,
+        root,
         cancel,
         progress,
         spool=lambda paths, token: spool_audio(

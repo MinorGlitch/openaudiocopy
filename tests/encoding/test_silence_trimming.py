@@ -105,7 +105,7 @@ def test_retry_uses_retained_length_without_a_second_trim(
         trim_silence=True,
         encodings=(
             OutputPreset(identifier="archive"),
-            OutputPreset(identifier="portable"),
+            OutputPreset(identifier="portable", folder="Portable"),
         ),
     )
     original_publish = Publications.finish

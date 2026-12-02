@@ -362,7 +362,9 @@ def test_refused_repair_discard_preserves_tasks_until_owned_root_returns(
         queue.close()
 
 
-@pytest.mark.parametrize("changed", ["wav", "manifest", "cue"])
+# Kept WAV files are the only audio rendered before encoding; their sheet is
+# the first preset's, published after it.
+@pytest.mark.parametrize("changed", ["wav", "manifest"])
 def test_restart_rejects_changed_prevalidated_repair_files(
     tmp_path: Path, changed: str
 ) -> None:
@@ -373,8 +375,6 @@ def test_restart_rejects_changed_prevalidated_repair_files(
     }
     if changed == "manifest":
         selected = staging / "job.json"
-    elif changed == "cue":
-        selected = next((staging / "outputs").glob("*.cue"))
     else:
         selected = next((staging / "outputs").glob("*.wav"))
 

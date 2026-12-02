@@ -37,7 +37,7 @@ def test_multiple_presets_and_retry_use_normalized_pcm_once(
         normalization=NORMALIZE,
         encodings=(
             OutputPreset(identifier="archive"),
-            OutputPreset(identifier="portable"),
+            OutputPreset(identifier="portable", folder="Portable"),
         ),
         keep_wave=True,
     )

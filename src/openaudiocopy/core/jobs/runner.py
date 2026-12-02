@@ -45,7 +45,6 @@ from openaudiocopy.core.models.units import (
 from openaudiocopy.core.models.verification import NOT_VERIFIED
 from openaudiocopy.core.pcm.checksums import PcmDigest
 from openaudiocopy.core.planning.batches import OutputBatch, output_batches
-from openaudiocopy.core.planning.output_paths import output_destinations
 from openaudiocopy.core.planning.plan import ExtractionPlan, PlannedTrack
 from openaudiocopy.core.repair.model import RepairAudio
 from openaudiocopy.core.verification.accuraterip.service import AccurateRipVerifier
@@ -344,12 +343,14 @@ class ExtractionJob:
                 self.cancel.check()
                 if self.plan.operation.writes_audio:
                     self._publish_remaining_cues()
-                    if not self.plan.encodings or self.plan.keep_wave:
+                    # Kept WAV files share the first preset's sheet and
+                    # playlist; WAV files have their own only without presets.
+                    if not self.plan.encodings:
                         self._playlists.extend(
                             publish_wave_playlist(
                                 extraction_encoding(self.plan),
                                 tuple(self._outputs),
-                                self._workspace.directory,
+                                self.plan.destination,
                                 self._workspace.staging,
                                 self.cancel,
                             )
@@ -654,13 +655,7 @@ class ExtractionJob:
 
     def _output_failed(self, file: AudioFile, reason: str) -> None:
         """Record every planned destination of a file that could not be written."""
-        for path in output_destinations(
-            self._workspace.directory,
-            file.filename,
-            self.plan.output_mode,
-            self.plan.encodings,
-            keep_wave=self.plan.keep_wave,
-        ):
+        for path in self.plan.file_destinations(file.filename):
             if not any(output.path == path for output in self._outputs):
                 self._output_errors.append(OutputError(path, reason))
         numbers = {span.track_number for span in file.spans}
@@ -689,6 +684,7 @@ class ExtractionJob:
             cue
             for cue in self.plan.output.cue_sheets
             if self.plan.output_mode == OutputMode.IMAGE
+            and not self.plan.encodings
             and cue.audio_filenames == (file.filename,)
         )
         published, cues = publish_wave(
@@ -730,7 +726,7 @@ class ExtractionJob:
         )
 
     def _publish_remaining_cues(self) -> None:
-        if self._encoding_batch is not None and not self.plan.keep_wave:
+        if self.plan.encodings:
             return
         already = {path.name for path in self._cue_sheets}
         pending = []
@@ -941,6 +937,7 @@ class ExtractionJob:
                 encoder_configurations=self._encoding_batch.configurations
                 if self._encoding_batch is not None
                 else (),
+                output_sets=self.plan.output_sets,
             ),
             log_path=self._workspace.log_path
             if self._workspace.created and self.plan.write_report

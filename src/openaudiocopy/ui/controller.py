@@ -1033,8 +1033,9 @@ class WindowController(QObject):
             "cue_leftout": GapPolicy.LEAVE_OUT,
             "cue_corrected": GapPolicy.NEXT,
         }.get(command)
-        # A sheet names the files an extraction writes: those of every enabled
-        # output preset, in its folder, and the WAV files only when they stay.
+        # A sheet names the files an extraction writes: one per output folder,
+        # naming its first enabled preset's files, or the WAV files without
+        # a preset.
         compressed = any(preset.enabled for preset in self.settings.output_presets)
         try:
             plan = self._plan_output(
@@ -1075,8 +1076,8 @@ class WindowController(QObject):
             return
         (sheet, folder), *remaining = sheets
         proposed = directory / sheet.filename
-        if folder and (directory / folder).is_dir():
-            proposed = directory / folder / sheet.filename
+        if folder and directory.joinpath(*folder).is_dir():
+            proposed = directory.joinpath(*folder, sheet.filename)
         filename, _ = QFileDialog.getSaveFileName(
             self.window,
             "Save CUE Sheet",
@@ -1097,11 +1098,11 @@ class WindowController(QObject):
         def saved() -> None:
             self._last_output_directory = destination.parent
             self.window.profiles.notice.setText(f"Saved CUE sheet: {destination}")
-            # A preset's sheet was saved in its folder; the next is proposed
-            # beside the album's other output.
+            # A sheet saved in its own folder leads back to the chosen output
+            # folder, below which the next sheet's folder is proposed.
             base = destination.parent
-            if folder and base.name == folder:
-                base = base.parent
+            if folder and base.parts[-len(folder) :] == folder:
+                base = base.parents[len(folder) - 1]
             if remaining and not self.window.closing:
                 QTimer.singleShot(0, lambda: self._save_cues(tuple(remaining), base))
 

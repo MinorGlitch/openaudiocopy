@@ -19,6 +19,7 @@ from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackIndex
 from openaudiocopy.core.models.encoding import (
     AudioTags,
     Mp3Settings,
+    OpusSettings,
     OutputPreset,
 )
 from openaudiocopy.core.models.naming import DEFAULT_NAMING, NamingSettings
@@ -279,24 +280,28 @@ def test_image_sheet_keeps_the_image_name(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("keep_wave", [False, True])
-def test_standalone_sheets_name_the_files_of_each_preset(
+def test_standalone_sheets_name_the_first_preset_of_each_folder(
     tmp_path: Path, keep_wave: bool
 ) -> None:
     mp3 = OutputPreset("mp3", "MP3", Mp3Settings())
-    plan = _plan(tmp_path, encodings=(OutputPreset(), mp3), keep_wave=keep_wave)
+    opus = OutputPreset("opus", "Opus", OpusSettings(), folder="Opus")
+    plan = _plan(tmp_path, encodings=(OutputPreset(), mp3, opus), keep_wave=keep_wave)
     sheets = standalone_cue_sheets(plan)
+
+    # Kept WAV files and the MP3 files beside the first preset's have no
+    # sheet of their own.
     folders = [folder for _, folder in sheets]
-    assert folders == (["", "flac", "mp3"] if keep_wave else ["flac", "mp3"])
+    assert folders == [(), ("Opus",)]
     files = {folder: read_sheet(cue_bytes(sheet)).files for sheet, folder in sheets}
     stems = [Path(file.filename).stem for file in plan.output.files]
-    assert files["flac"] == [(stem + ".flac", "WAVE") for stem in stems]
-    assert files["mp3"] == [(stem + ".mp3", "MP3") for stem in stems]
+    assert files[()] == [(stem + ".flac", "WAVE") for stem in stems]
+    assert files[("Opus",)] == [(stem + ".opus", "WAVE") for stem in stems]
 
 
 def test_standalone_sheets_without_presets_name_the_wav_files(tmp_path: Path) -> None:
     plan = _plan(tmp_path)
     ((sheet, folder),) = standalone_cue_sheets(plan)
-    assert folder == ""
+    assert folder == ()
     assert sheet == _sheet(plan)
 
 

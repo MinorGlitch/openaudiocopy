@@ -3,11 +3,10 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from openaudiocopy.core.models.encoding import AudioTags, OutputPreset
+from openaudiocopy.core.models.encoding import AudioTags
 from openaudiocopy.core.models.output import AudioFile, OutputMode
 from openaudiocopy.core.models.playlist import PlaylistEntry
-from openaudiocopy.core.planning.naming import component
-from openaudiocopy.core.planning.output_paths import encoded_destination
+from openaudiocopy.core.planning.output_paths import OutputSet, playlist_filename
 from openaudiocopy.outputs.playlist import playlist_encoding, render_playlist
 
 from .plan import EncodingPlan
@@ -43,17 +42,12 @@ def _title(file: AudioFile, tags: AudioTags, mode: OutputMode) -> str:
 
 
 def plan_playlist(
-    plan: EncodingPlan,
-    directory: Path,
-    preset: OutputPreset | None = None,
+    plan: EncodingPlan, root: Path, output: OutputSet
 ) -> PlaylistDependency:
+    """The playlist of one output set's files, in that set's folder."""
     members = tuple(
         PlaylistMember(
-            destination=encoded_destination(
-                directory, file.filename, plan.output.mode, preset, plan.encodings[0]
-            )
-            if preset is not None
-            else directory / file.filename,
+            destination=output.destination(root, file.filename),
             source_filename=file.filename,
             title=_title(file, plan.tags_for(file), plan.output.mode),
         )
@@ -62,15 +56,13 @@ def plan_playlist(
     if not members:
         raise ValueError("A playlist needs planned audio files")
 
-    if plan.output.mode == OutputMode.RANGE:
-        stem = Path(members[0].destination).stem
-        # Retained WAV and the first preset share a stem and directory.
-        if preset is not None:
-            stem = Path(plan.output.files[0].filename).stem + f" - {preset.identifier}"
-    else:
-        tags = plan.tags_for(plan.output.files[0])
-        stem = component(_field(tags, "ALBUM") or "Playlist")
-    destination = members[0].destination.parent / (stem + plan.playlist.extension)
+    name = playlist_filename(
+        plan.output.mode,
+        plan.output.files[0].filename,
+        _field(plan.tags_for(plan.output.files[0]), "ALBUM"),
+        plan.playlist.extension,
+    )
+    destination = output.directory(root) / name
     dependency = PlaylistDependency(
         destination=destination,
         members=members,

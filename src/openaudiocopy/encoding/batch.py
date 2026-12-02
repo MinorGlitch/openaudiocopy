@@ -11,7 +11,11 @@ from openaudiocopy.core.models.processing import ProcessingResult
 from openaudiocopy.core.pcm.checksums import PcmDigest
 from openaudiocopy.core.pcm.emphasis_tags import with_emphasis
 from openaudiocopy.core.planning.emphasis import output_warnings
-from openaudiocopy.core.planning.output_paths import encoded_destination
+from openaudiocopy.core.planning.output_paths import (
+    OutputSet,
+    folder_sets,
+    preset_set,
+)
 from openaudiocopy.outputs.cue import cue_bytes
 
 from .adapter import adapter_for
@@ -20,7 +24,7 @@ from .input import prepare_metadata
 from .model import EncodingRequest, EncodingSnapshot, EncodingStatus, PcmInput
 from .pcm_files import output_location
 from .plan import EncodingPlan
-from .playlist import plan_playlist
+from .playlist import PlaylistDependency, plan_playlist
 from .queue import EncodingQueue
 from .store import BatchRecord, CueDependency
 
@@ -32,7 +36,7 @@ class EncodingBatch:
         queue: EncodingQueue,
         cancel: CancellationToken,
         *,
-        directory: Path | None = None,
+        root: Path | None = None,
         deferred: bool = False,
         requires_replacement: bool = False,
         owned_workspace: Path | None = None,
@@ -69,7 +73,10 @@ class EncodingBatch:
             )
         self.configurations = tuple(configurations)
         self.identifiers: tuple[str, ...] = ()
-        self.directory = directory if directory is not None else plan.output_directory
+        # The base directory the output sets' folders are relative to.
+        self.root = root if root is not None else plan.destination
+        album_folder = plan.output_directory.relative_to(plan.destination)
+        self.directory = self.root / album_folder
         self.pcm_directory = self.directory / plan.pcm_subdirectory
         for file in plan.output.files:
             for preset in plan.encodings:
@@ -77,28 +84,31 @@ class EncodingBatch:
                 if destination.exists():
                     raise FileExistsError(f"Output already exists: {destination}")
         self.identifier = uuid4().hex
-        self.playlists = (
-            tuple(
-                plan_playlist(plan, self.directory, preset) for preset in plan.encodings
-            )
-            if plan.playlist.enabled
-            else ()
+
+        # Each folder has one CUE sheet and one playlist, for the first
+        # preset whose files are there.
+        companions = tuple(
+            item for item in folder_sets(plan.output_sets) if item.preset is not None
         )
+        self.playlists: tuple[PlaylistDependency, ...] = ()
+        if plan.playlist.enabled:
+            self.playlists = tuple(
+                plan_playlist(plan, self.root, item) for item in companions
+            )
         for playlist in self.playlists:
             if playlist.destination.exists() or playlist.destination.is_symlink():
                 raise FileExistsError(f"Output already exists: {playlist.destination}")
         cues = []
         if plan.output.mode in (OutputMode.TRACKS, OutputMode.INDICES):
-            for preset in plan.encodings:
+            for item in companions:
+                assert item.preset is not None
                 for cue in plan.output.cue_sheets:
                     cues.append(
                         CueDependency(
-                            destination=self.directory
-                            / preset.identifier
-                            / cue.filename,
-                            content=cue_bytes(preset_cue_sheet(cue, preset)),
+                            destination=item.directory(self.root) / cue.filename,
+                            content=cue_bytes(preset_cue_sheet(cue, item.preset)),
                             required_outputs=tuple(
-                                self._destination(file, preset)
+                                self._destination(file, item.preset)
                                 for file in plan.output.files
                             ),
                         )
@@ -143,14 +153,11 @@ class EncodingBatch:
                 self.queue.pcm_files.discard(path)
         self.queue.producer_finished(self.identifier)
 
+    def _output_set(self, preset: OutputPreset) -> OutputSet:
+        return preset_set(self.plan.output_sets, preset.identifier)
+
     def _destination(self, file: AudioFile, preset: OutputPreset) -> Path:
-        return encoded_destination(
-            self.directory,
-            file.filename,
-            self.plan.output.mode,
-            preset,
-            self.plan.encodings[0],
-        )
+        return self._output_set(preset).destination(self.root, file.filename)
 
     def submit(
         self,
@@ -169,11 +176,19 @@ class EncodingBatch:
                 processing.trim.leading_frames,
                 processing.trim.leading_frames + processing.trim.frames,
             )
+        folders = folder_sets(self.plan.output_sets)
         for preset in self.plan.encodings:
+            # Only a folder's first preset has a sheet; an image's is
+            # published with the image.
+            has_sheet = (
+                bool(self.plan.output.cue_sheets)
+                and self._output_set(preset) in folders
+            )
             companions = tuple(
                 preset_cue_sheet(cue, preset)
                 for cue in self.plan.output.cue_sheets
                 if self.plan.output.mode == OutputMode.IMAGE
+                and has_sheet
                 and cue.audio_filenames == (file.filename,)
             )
             requests.append(
@@ -189,7 +204,7 @@ class EncodingBatch:
                         regions,
                         corrected=preset.deemphasis,
                         tags=preset.write_tags,
-                        cue=bool(self.plan.output.cue_sheets),
+                        cue=has_sheet,
                     ),
                     track_numbers=tuple(s.track_number for s in file.spans),
                     companions=companions,

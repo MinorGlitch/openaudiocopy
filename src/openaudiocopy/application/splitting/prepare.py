@@ -19,6 +19,12 @@ from openaudiocopy.core.models.tags import overlay_tags
 from openaudiocopy.core.pcm.emphasis_tags import EMPHASIS_FIELDS
 from openaudiocopy.core.planning.emphasis import output_regions, output_warnings
 from openaudiocopy.core.planning.naming import album_values, component, folder_parts
+from openaudiocopy.core.planning.output_paths import (
+    folder_sets,
+    plan_output_sets,
+    primary_set,
+    refuse_collisions,
+)
 from openaudiocopy.encoding.plan import EncodingPlan, FileMetadata
 from openaudiocopy.outputs.cue import render_cue
 
@@ -93,7 +99,8 @@ def prepare_split(
                 emphasis,
                 corrected=False,
                 tags=False,
-                cue=options.create_cue,
+                # Kept WAV files share no sheet: it names the preset's.
+                cue=options.create_cue and not options.encodings,
             )
         )
     for preset in options.encodings:
@@ -193,11 +200,31 @@ def prepare_split(
                 output_regions(file, emphasis),
             )
         )
-    encodings = EncodingPlan(
-        layout.output,
+    # As in an extraction, the first preset writes beside the WAV files and
+    # an additional preset in its own folder template, below the destination.
+    output_sets = plan_output_sets(
         options.encodings,
-        tuple(file_tags),
-        directory,
+        keep_wave=options.keep_wave,
+        album_folder=directory.relative_to(destination).parts,
+        render_folder=lambda template: folder_parts(
+            replace(options.naming, folder=template), values
+        ),
+    )
+    files = [
+        (item, item.relative(item.filename(file.filename)))
+        for item in output_sets
+        for file in layout.output.files
+    ]
+    for item in folder_sets(output_sets):
+        files.extend(
+            (item, item.relative(cue.filename)) for cue in layout.output.cue_sheets
+        )
+    refuse_collisions(files, primary_set(output_sets))
+    encodings = EncodingPlan(
+        output=layout.output,
+        output_sets=output_sets,
+        metadata=tuple(file_tags),
+        destination=destination,
         private_report_paths=options.private_report_paths,
     )
     return SplitPlan(

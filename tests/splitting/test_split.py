@@ -493,7 +493,10 @@ def test_encoder_retry_keeps_one_pcm_file_and_late_cue(
         tmp_path,
         SplitOptions(
             SplitMode.CORRECTED,
-            encodings=(OutputPreset(identifier="one"), OutputPreset(identifier="two")),
+            encodings=(
+                OutputPreset(identifier="one"),
+                OutputPreset(identifier="two", folder="Two"),
+            ),
             keep_wave=True,
         ),
         cancel,
@@ -516,7 +519,7 @@ def test_encoder_retry_keeps_one_pcm_file_and_late_cue(
         assert len(result.outputs) == 2  # Valid WAV copies survive failed FLAC output.
         assert all(output.path.suffix == ".wav" for output in result.outputs)
         assert len(tuple(result.directory.rglob("*.pcm"))) == 2
-        assert not tuple((result.directory / "one").glob("*.cue"))
+        assert not tuple(tmp_path.rglob("*-split.cue"))
         failed = False
         for identifier in result.encoding_tasks:
             queue.retry(identifier)
@@ -529,7 +532,12 @@ def test_encoder_retry_keeps_one_pcm_file_and_late_cue(
                 else PCM[6 * 2352 :]
             )
             assert read_audio(item.request.destination) == expected
-        assert len(tuple(result.directory.rglob("*.cue"))) == 2
+        # The first preset's sheet lies beside the kept WAV files; the second
+        # preset's in its own folder below the destination.
+        assert {path.parent for path in tmp_path.rglob("*-split.cue")} == {
+            result.directory,
+            tmp_path / "Two",
+        }
         assert not tuple(result.directory.rglob("*.pcm"))
     finally:
         queue.close()

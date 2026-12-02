@@ -33,7 +33,7 @@ def test_selected_files_through_multiple_encoders(
         range_name="Excerpt",
         encodings=(
             OutputPreset(identifier="archive"),
-            OutputPreset(identifier="portable"),
+            OutputPreset(identifier="portable", folder="Portable"),
         ),
         keep_wave=True,
         encoding_workers=2,
@@ -56,9 +56,11 @@ def test_selected_files_through_multiple_encoders(
             assert ("INDEX", f"{file.index_number:02d}") in tags
             assert ("TRACKNUMBER", str(file.spans[0].track_number)) in tags
     if mode == OutputMode.RANGE:
-        assert {o.path.name for o in result.outputs} == {
+        # The first preset writes beside the range's WAV file, the second
+        # in its own folder.
+        assert {o.path.relative_to(tmp_path).as_posix() for o in result.outputs} == {
             "Excerpt.wav",
             "Excerpt.flac",
-            "Excerpt - portable.flac",
+            "Portable/Excerpt.flac",
         }
         assert decode(tmp_path / "Excerpt.flac") == PCM[2352 : 11 * 2352]

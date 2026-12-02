@@ -23,7 +23,11 @@ from .report_range import range_report
 
 
 def result_text(job: JobResult) -> str:
-    """The album log, describing the WAV files or the first output preset."""
+    """The album log's first report: the first output preset's, or the WAV files'.
+
+    Kept WAV files belong to that report, as in EAC; they have no log of their
+    own.
+    """
     return preset_report_text(job, album_log_output(job.details))
 
 

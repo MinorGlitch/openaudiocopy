@@ -27,10 +27,22 @@ from openaudiocopy.core.models.encoding import (
     OutputPreset,
     WaveSettings,
 )
+from openaudiocopy.core.models.naming import NamingMetadata, NamingSettings
+from openaudiocopy.core.models.output import AlbumMetadata
+from openaudiocopy.core.planning.naming import album_values, folder_parts
 from openaudiocopy.preferences import Preferences
 
 from .codec_options import CodecOptions
 from .page import SettingsPage
+
+
+def check_folder_template(template: str) -> None:
+    """Reject a preset folder template the planner would reject."""
+    values = album_values(AlbumMetadata("Album", "Artist"), NamingMetadata(), 1)
+    try:
+        folder_parts(NamingSettings(folder=template), values)
+    except ValueError as error:
+        raise ValueError(f"Output preset folder: {error}") from error
 
 
 class OutputPresetsPage(SettingsPage):
@@ -39,8 +51,9 @@ class OutputPresetsPage(SettingsPage):
         self._presets = list(settings.output_presets)
         self._index = -1
         self.label(
-            "Choose output presets for compressed extraction. "
-            "Each enabled preset produces its own output folder."
+            "Choose output presets for compressed extraction. The first enabled "
+            "preset writes its files beside the WAV files, in the album folder. "
+            "Each additional preset writes there too, or in its own folder."
         )
         self.presets = QListWidget()
         self.presets.setMaximumHeight(140)
@@ -85,6 +98,21 @@ class OutputPresetsPage(SettingsPage):
         self.tags = QCheckBox("Write metadata tags")
         self.cover = QCheckBox("Embed cover artwork")
         self.deemphasis = QCheckBox("Apply de-emphasis to flagged audio")
+        self.own_folder = QCheckBox("Write to its own folder:")
+        self.own_folder.setToolTip(
+            "Like EAC's additional filename scheme. The first enabled preset "
+            "always writes in the album folder."
+        )
+        self.folder = QLineEdit()
+        self.folder.setMaxLength(1024)
+        self.folder.setPlaceholderText("Chosen output folder")
+        self.folder.setToolTip(
+            "Relative to the chosen output folder, with the album folder's "
+            "tokens and / between folders"
+        )
+        folder = QHBoxLayout()
+        folder.addWidget(self.own_folder)
+        folder.addWidget(self.folder, 1)
         self.replay_gain = QComboBox()
         for mode, label in (
             (GainMode.OFF, "Off"),
@@ -97,18 +125,26 @@ class OutputPresetsPage(SettingsPage):
         form.addRow("Codec", self.codec)
         form.addRow(self.codec_options)
         form.addRow("Executable", executable)
+        form.addRow("Folder", folder)
         form.addRow("", self.tags)
         form.addRow("", self.cover)
         form.addRow("", self.deemphasis)
         form.addRow("ReplayGain", self.replay_gain)
         self.content.addWidget(self.editor)
         self.content.addSpacing(12)
-        self.check("keep_wave", "Also keep uncompressed WAV files")
+        # EAC's "Delete WAV after compression", switched off.
+        keep_wave = self.check("keep_wave", "Keep WAV files beside the encoded files")
+        keep_wave.setToolTip(
+            "The WAV files stay in the album folder with the first preset's files. "
+            "They have no log, CUE sheet or playlist of their own."
+        )
         workers = self.number("workers", 1, 1, 4)
         self.row("Parallel encoding jobs", workers)
         self.content.addStretch()
 
         self.presets.currentRowChanged.connect(self._select)
+        self.enabled.toggled.connect(self._refresh_folder)
+        self.own_folder.toggled.connect(self._refresh_folder)
         self.remove.clicked.connect(self._remove)
         self.browse_button.clicked.connect(self._browse)
         self.bundled.clicked.connect(self.program.clear)
@@ -120,6 +156,10 @@ class OutputPresetsPage(SettingsPage):
                 raise ValueError("Output preset needs a name")
 
             preset = self._presets[self._index]
+            folder = None
+            if self.own_folder.isChecked():
+                folder = self.folder.text().strip()
+                check_folder_template(folder)
             self._presets[self._index] = replace(
                 preset,
                 name=self.name.text(),
@@ -130,6 +170,7 @@ class OutputPresetsPage(SettingsPage):
                 embed_cover=self.cover.isChecked(),
                 replay_gain=GainMode(self.replay_gain.currentData()),
                 deemphasis=self.deemphasis.isChecked(),
+                folder=folder,
             )
             item = self.presets.item(self._index)
             if item is not None:
@@ -207,6 +248,26 @@ class OutputPresetsPage(SettingsPage):
         self.replay_gain.setCurrentIndex(self.replay_gain.findData(preset.replay_gain))
         self.cover.setChecked(preset.embed_cover)
         self.deemphasis.setChecked(preset.deemphasis)
+        self.own_folder.setChecked(preset.folder is not None)
+        self.folder.setText(preset.folder or "")
+        self._refresh_folder()
+
+    def _primary(self) -> bool:
+        """Whether the edited preset is the first enabled one, as now staged."""
+        for index, preset in enumerate(self._presets):
+            enabled = preset.enabled
+            if index == self._index:
+                enabled = self.enabled.isChecked()
+            if enabled:
+                return index == self._index
+        return False
+
+    def _refresh_folder(self) -> None:
+        # The first enabled preset writes beside the WAV files; its folder
+        # template is kept but not used.
+        primary = self._primary()
+        self.own_folder.setEnabled(not primary)
+        self.folder.setEnabled(not primary and self.own_folder.isChecked())
 
     def _add(self, *, codec: str = "flac") -> None:
         if len(self._presets) >= 16:

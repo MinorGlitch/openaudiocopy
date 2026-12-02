@@ -2,6 +2,7 @@
 
 import hashlib
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -146,7 +147,8 @@ def test_extraction_mixed_codecs_cue_reimport(tmp_path: Path, mode: OutputMode) 
         tmp_path,
         output_mode=mode,
         create_cue=mode != OutputMode.INDICES,
-        encodings=(OutputPreset(), MP3),
+        # The MP3 files have a sheet of their own only in a folder of their own.
+        encodings=(OutputPreset(), replace(MP3, folder="MP3")),
         encoding_workers=2,
     )
     result = ExtractionJob(plan, drive, CancellationToken()).run()
@@ -204,7 +206,7 @@ def test_mixed_image_restart_keeps_lossless_output_and_retained_source(
         {},
         tmp_path,
         output_mode=OutputMode.IMAGE,
-        encodings=(OutputPreset(), MP3),
+        encodings=(OutputPreset(), replace(MP3, folder="MP3")),
         encoding_workers=2,
     )
     database = tmp_path / "queue.sqlite3"

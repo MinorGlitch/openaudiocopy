@@ -136,7 +136,7 @@ def test_progress_observer_cannot_change_or_close_the_running_catalog(
         tasks.close()
 
 
-@pytest.mark.parametrize("filename", ["Range.flac", "Range - flac.m3u8"])
+@pytest.mark.parametrize("filename", ["Range.flac", "Range.m3u8"])
 @pytest.mark.parametrize("symlink", [False, True])
 def test_range_preflight_refuses_encoded_files_and_playlists_before_drive_reads(
     tmp_path: Path,

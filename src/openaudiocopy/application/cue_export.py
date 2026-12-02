@@ -6,29 +6,29 @@ from tempfile import TemporaryDirectory
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.output import CueSheet
+from openaudiocopy.core.planning.output_paths import folder_sets
 from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.encoding.cue_sheets import preset_cue_sheet
 from openaudiocopy.outputs.cue import write_cue
 from openaudiocopy.outputs.publication import publish_files
 
-# A sheet and the folder its audio files are in, relative to the album's
-# folder: "" for WAV files, the preset's identifier for encoded ones.
-type StandaloneCue = tuple[CueSheet, str]
+# A sheet and the folder of the audio files it names, relative to the chosen
+# output folder.
+type StandaloneCue = tuple[CueSheet, tuple[str, ...]]
 
 
 def standalone_cue_sheets(plan: ExtractionPlan) -> tuple[StandaloneCue, ...]:
     """The sheets for the files the plan's extraction writes.
 
-    The WAV files are described when they are kept, then each preset's files.
+    Each folder has one sheet, naming the files of its first preset, as the
+    extraction writes it. Without a preset, the sheet names the WAV files.
     """
     sheets: list[StandaloneCue] = []
-    if not plan.encodings or plan.keep_wave:
-        sheets.extend((sheet, "") for sheet in plan.output.cue_sheets)
-    for preset in plan.encodings:
-        sheets.extend(
-            (preset_cue_sheet(sheet, preset), preset.identifier)
-            for sheet in plan.output.cue_sheets
-        )
+    for item in folder_sets(plan.output_sets):
+        for sheet in plan.output.cue_sheets:
+            if item.preset is not None:
+                sheet = preset_cue_sheet(sheet, item.preset)
+            sheets.append((sheet, item.folder))
     return tuple(sheets)
 
 

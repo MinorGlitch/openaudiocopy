@@ -59,6 +59,9 @@ def read_preset(values: Mapping[str, object]) -> OutputPreset:
             "replay_gain",
             "deemphasis",
         }
+        # A preset saved before presets had folder templates has none, and
+        # writes in the album folder.
+        folder = cast(str | None, data.pop("folder", None))
         if set(data) != allowed:
             raise ValueError("Output preset does not match the current schema")
         return OutputPreset(
@@ -71,6 +74,7 @@ def read_preset(values: Mapping[str, object]) -> OutputPreset:
             embed_cover=cast(bool, data["embed_cover"]),
             replay_gain=GainMode(data["replay_gain"]),
             deemphasis=cast(bool, data["deemphasis"]),
+            folder=folder,
         )
     except (TypeError, KeyError) as error:
         raise ValueError("Invalid output preset") from error

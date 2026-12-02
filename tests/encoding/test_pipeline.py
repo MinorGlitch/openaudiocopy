@@ -102,7 +102,7 @@ def test_multiple_presets_preserve_corrected_pcm_checksums_and_cue(
     drive = image_drive()
     presets = (
         OutputPreset(identifier="archive", settings=FlacSettings(8)),
-        OutputPreset(identifier="fast", settings=FlacSettings(0)),
+        OutputPreset(identifier="fast", settings=FlacSettings(0), folder="fast"),
     )
     plan = make_plan(
         drive.info,
@@ -139,7 +139,9 @@ def test_multiple_presets_preserve_corrected_pcm_checksums_and_cue(
             assert decode(item.path) == pcm
             assert item.digest == original.digest
             assert item.encoder_version == "flac 1.5.0" and item.encoder_sha256
-    assert len(result.cue_sheets) == 3 * len(plan.output.cue_sheets)
+    # One sheet per folder: the first preset's beside the kept WAV files, and
+    # the additional preset's in its own folder.
+    assert len(result.cue_sheets) == 2 * len(plan.output.cue_sheets)
     for cue in result.cue_sheets:
         for _track, _index, filename, _position in parse_cue(cue.read_text()):
             assert (cue.parent / filename).is_file()

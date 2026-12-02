@@ -12,7 +12,6 @@ from support.extraction_jobs import saved_manifest
 from support.virtual_rips import VirtualRip, virtual_rip
 
 from openaudiocopy.core.jobs.model import JobPhase, TrackStatus
-from openaudiocopy.core.models.encoding import FlacSettings, OutputPreset
 from openaudiocopy.core.models.recovery import ReadMode
 from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.outputs import publication
@@ -155,36 +154,3 @@ def test_burst_copy_writes_eac_burst_block_without_quality(tmp_path: Path) -> No
     assert "\n\nRead mode : Burst\n\nRead offset correction" in log
     assert "Track quality" not in log
     assert log.count("     Copy OK\n") == TRACKS
-
-
-def test_each_output_preset_has_its_own_log(tmp_path: Path) -> None:
-    best = OutputPreset(
-        identifier="flac-best", name="FLAC best", settings=FlacSettings(compression=8)
-    )
-    rip = virtual_rip(tmp_path, ALBUM, Scenario.CLEAN, encodings=(OutputPreset(), best))
-    album_log = _log(rip)
-    assert [log.preset for log in rip.result.preset_logs] == ["flac-best"]
-    preset_path = rip.result.preset_logs[0].path
-    assert (
-        preset_path == rip.plan.output_directory / "flac-best" / rip.plan.log_filename
-    )
-    preset_log = read_report(preset_path)
-
-    # Each log names only its own preset's files.
-    assert "     Filename flac/01 - Track 01.flac\n" in album_log
-    assert "flac-best/" not in album_log.split(NATIVE)[0]
-    assert "     Filename flac-best/01 - Track 01.flac\n" in preset_log
-    assert "     Filename flac/" not in preset_log
-
-    # Otherwise the logs report the same rip.
-    def facts(log: str) -> list[str]:
-        body = log.split(NATIVE)[0]
-        return [
-            line
-            for line in body.splitlines()[4:]
-            if "Filename" not in line and "command line" not in line
-        ]
-
-    assert facts(album_log) == facts(preset_log)
-    logs = saved_manifest(rip.result)["result"]["logs"]
-    assert [log["output"] for log in logs] == ["flac", "flac-best"]
