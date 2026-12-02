@@ -27,6 +27,7 @@ from openaudiocopy.external.http import ProxyConfigurationError, TransportError
 from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.library.model import Artwork, DiscRecord
 from openaudiocopy.metadata.errors import (
+    MetadataAccountRejected,
     MetadataConfigurationError,
     MetadataLookupError,
 )
@@ -57,8 +58,11 @@ class MetadataDialog(TaskDialog):
         source_id: str,
         can_apply: Callable[[], bool],
         offline: bool = False,
+        sign_in_again_on_rejection: bool = False,
     ) -> None:
         super().__init__(parent)
+        self.sign_in_again_on_rejection = sign_in_again_on_rejection
+        self.account_rejection = ""
         self.layout_snapshot, self.current = layout, current
         self.service, self.artwork_provider = service, artwork
         self.source_id = source_id
@@ -481,6 +485,15 @@ class MetadataDialog(TaskDialog):
                 message = f"CD information could not be saved: {result.error}"
             self.status.setText(message or "Cancelled.")
             self.retry.setVisible(self.stage in ("lookup", "details"))
+            rejected = result.error_type is not None and issubclass(
+                result.error_type, MetadataAccountRejected
+            )
+            if rejected:
+                self.account_rejection = result.error
+            if rejected and self.sign_in_again_on_rejection:
+                # EAC's GD3 plugin asks for the account again once.
+                self.sign_in_again_on_rejection = False
+                self.account_requested.emit()
         elif self.stage == "lookup" and isinstance(result.value, LookupResult):
             candidates = result.value.candidates
             if self.source_id == "cdtext":

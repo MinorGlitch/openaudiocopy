@@ -144,7 +144,10 @@ class WindowController(QObject):
         super().__init__(window)
 
         self.window = window
+        # A GD3 sign-in lasts for this session, and only while the account saved
+        # in GD3 Options is still the one it was entered over.
         self.gd3_credentials: GD3Credentials | None = None
+        self.gd3_saved_account_at_sign_in = ("", "")
         self.settings = settings if settings is not None else default_preferences()
         if self.settings.path is None:
             raise ValueError("The main window requires an explicit preferences file")

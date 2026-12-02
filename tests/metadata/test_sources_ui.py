@@ -3,7 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtWidgets import QCheckBox, QComboBox, QToolButton
+from PySide6.QtWidgets import QCheckBox, QComboBox, QLineEdit, QToolButton
 from pytestqt.qtbot import QtBot
 from support.http import ScriptedTransport
 from support.metadata_ui import window_for
@@ -170,7 +170,7 @@ def test_provider_settings_update_toolbar_on_accept_only(
     assert window.controller.settings.get("metadata/provider/name") == "local"
 
 
-def test_eac_subscription_setting_is_opt_in_and_reaches_gd3_requests(
+def test_gd3_options_save_the_account_and_compatibility_mode_for_lookups(
     qtbot: QtBot, tmp_path: Path
 ) -> None:
     from support.gd3 import ACCOUNT, Gd3Service, client
@@ -190,27 +190,37 @@ def test_eac_subscription_setting_is_opt_in_and_reaches_gd3_requests(
     page.options_button.click()
     options = page.options_dialog
     assert options is not None and options.windowTitle() == "GD3 Options"
+    username = options.findChild(QLineEdit, "gd3_username")
+    password = options.findChild(QLineEdit, "gd3_password")
     option = options.findChild(QCheckBox, "eac_subscription")
+    assert username is not None and password is not None
     assert option is not None and not option.isChecked()
+    username.setText(f" {ACCOUNT.username} ")
+    password.setText(ACCOUNT.password)
     option.setChecked(True)
     options.accept()
     # The provider dialog's OK stages the change; the sheet's OK saves it.
     assert controller.settings.get("metadata/gd3/eac_subscription") is False
+    assert controller.settings.get("metadata/gd3/username") == ""
     settings.accept()
-    assert Preferences(controller.settings.path).get("metadata/gd3/eac_subscription")
+    saved = Preferences(controller.settings.path)
+    assert saved.get("metadata/gd3/eac_subscription") is True
+    assert saved.get("metadata/gd3/username") == ACCOUNT.username
+    assert saved.get("metadata/gd3/password") == ACCOUNT.password
 
+    # A saved account searches straight away, with no sign-in window.
     transport = ScriptedTransport(Gd3Service())
     controller.resources = client(transport, tmp_path)
-    controller.gd3_credentials = ACCOUNT
     controller.execute("get_metadata")
     dialog = window.active_dialog
     assert isinstance(dialog, MetadataDialog)
     qtbot.waitUntil(lambda: not dialog.busy)
     assert dialog.candidates
     assert len(transport.requests) == 1
-    assert b"EACCDRipper" in transport.requests[0].body
+    body = transport.requests[0].body
+    assert f"<ns1:Username>{ACCOUNT.username}</ns1:Username>".encode() in body
+    assert b"EACCDRipper" in body
     assert transport.requests[0].user_agent.startswith(
         "Mozilla/4.0 (compatible; MSIE 6.0; MS Web Services Client Protocol "
     )
-    assert controller.settings.path is not None
-    assert ACCOUNT.password not in controller.settings.path.read_text()
+    assert controller.gd3_credentials is None

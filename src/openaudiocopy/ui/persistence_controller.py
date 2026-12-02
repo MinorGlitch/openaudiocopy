@@ -100,7 +100,11 @@ class PersistenceController:
         browser: LibraryDialog | None = None,
     ) -> None:
         from openaudiocopy.application.metadata_artwork import metadata_artwork
-        from openaudiocopy.ui.metadata_controller import configured_metadata_services
+        from openaudiocopy.ui.metadata_controller import (
+            configured_metadata_services,
+            remember_gd3_sign_in,
+            saved_gd3_account,
+        )
         from openaudiocopy.ui.metadata_login import GD3Login
         from openaudiocopy.ui.workflows.metadata_batch import MetadataBatchDialog
 
@@ -121,12 +125,12 @@ class PersistenceController:
         def sign_in() -> None:
             if dialog.busy or self.window.closing:
                 return
-            login = GD3Login(dialog)
+            login = GD3Login(dialog, username=saved_gd3_account(controller)[0])
 
             def signed_in() -> None:
                 if self.window.closing or path != self.library_location():
                     return
-                controller.gd3_credentials = login.credentials
+                remember_gd3_sign_in(controller, login.credentials)
                 dialog.services = configured_metadata_services(controller)
                 if dialog._review is not None and dialog._review_job is not None:
                     from openaudiocopy.application.metadata_batch import (

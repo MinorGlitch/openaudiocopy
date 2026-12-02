@@ -26,7 +26,11 @@ PROVIDER_OPTIONS: Mapping[str, tuple[str, ...]] = {
     "musicbrainz": ("metadata/musicbrainz/contact",),
     "ctdb": ("metadata/ctdb/search",),
     "freedb": ("metadata/gnudb/email",),
-    "gd3": ("metadata/gd3/eac_subscription",),
+    "gd3": (
+        "metadata/gd3/username",
+        "metadata/gd3/password",
+        "metadata/gd3/eac_subscription",
+    ),
 }
 
 CTDB_SEARCHES = (
@@ -62,6 +66,8 @@ class ProviderOptionsDialog(QDialog):
         self.contact: QLineEdit | None = None
         self.gnudb_email: QLineEdit | None = None
         self.ctdb_search: QComboBox | None = None
+        self.gd3_username: QLineEdit | None = None
+        self.gd3_password: QLineEdit | None = None
         self.eac_subscription: QCheckBox | None = None
 
         self.setWindowTitle(f"{provider_info(provider).name} Options")
@@ -92,18 +98,33 @@ class ProviderOptionsDialog(QDialog):
             )
             rows.append(("Search:", self.ctdb_search))
         else:
-            self.eac_subscription = QCheckBox("Use an EAC GD3 subscription")
+            self.gd3_username = QLineEdit(str(values["metadata/gd3/username"]))
+            self.gd3_username.setObjectName("gd3_username")
+            self.gd3_password = QLineEdit(str(values["metadata/gd3/password"]))
+            self.gd3_password.setObjectName("gd3_password")
+            self.gd3_password.setEchoMode(QLineEdit.EchoMode.Password)
+
+            self.eac_subscription = QCheckBox("EAC compatibility mode")
             self.eac_subscription.setObjectName("eac_subscription")
             self.eac_subscription.setChecked(
                 bool(values["metadata/gd3/eac_subscription"])
             )
+
+            rows.append(("Username:", self.gd3_username))
+            rows.append(("Password:", self.gd3_password))
             rows.append(
                 _help(
-                    "Sign in to your GD3 account when searching. "
-                    "Lookups may use account credits."
+                    "Saved with your settings. Leave them empty to sign in when "
+                    "searching. Lookups may use account credits."
                 )
             )
             rows.append(self.eac_subscription)
+            rows.append(
+                _help(
+                    "Identify as Exact Audio Copy. Needed for GD3 accounts bought "
+                    "through EAC."
+                )
+            )
 
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -132,5 +153,11 @@ class ProviderOptionsDialog(QDialog):
         if self.ctdb_search is not None:
             return {"metadata/ctdb/search": str(self.ctdb_search.currentData())}
 
+        assert self.gd3_username is not None
+        assert self.gd3_password is not None
         assert self.eac_subscription is not None
-        return {"metadata/gd3/eac_subscription": self.eac_subscription.isChecked()}
+        return {
+            "metadata/gd3/username": self.gd3_username.text().strip(),
+            "metadata/gd3/password": self.gd3_password.text(),
+            "metadata/gd3/eac_subscription": self.eac_subscription.isChecked(),
+        }

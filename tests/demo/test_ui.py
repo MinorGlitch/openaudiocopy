@@ -10,6 +10,8 @@ from openaudiocopy.core.models.operation import ExtractionOperation
 from openaudiocopy.core.models.verification import VerificationStatus
 from openaudiocopy.demo.catalog import Scenario
 from openaudiocopy.devices.hardware.drive import HardwareDrive
+from openaudiocopy.external.gd3 import provider as gd3_provider
+from openaudiocopy.external.gd3.soap import GD3Credentials
 from openaudiocopy.external.http import HttpxTransport
 from openaudiocopy.library.repository import Library
 from openaudiocopy.outputs.logfile import read_report
@@ -55,6 +57,56 @@ def test_metadata_candidates_artwork_library_and_eject(
     assert controller.persistence.library_location() != workspace.library_path
     assert controller.resources is controller._normal_resources
     assert controller.accuraterip.resources is controller.resources
+
+
+def test_gd3_options_work_in_the_virtual_workspace_without_a_sign_in(
+    window: MainWindow,
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bodies: list[bytes] = []
+    build = gd3_provider.request_body
+
+    def record_body(
+        operation: str,
+        parameters: tuple[tuple[str, str], ...],
+        credentials: GD3Credentials,
+        request_id: int,
+        *,
+        eac_subscription: bool = False,
+    ) -> bytes:
+        body = build(
+            operation,
+            parameters,
+            credentials,
+            request_id,
+            eac_subscription=eac_subscription,
+        )
+        bodies.append(body)
+        return body
+
+    monkeypatch.setattr(gd3_provider, "request_body", record_body)
+    controller = window.controller
+    controller.settings.update(
+        {
+            "metadata/gd3/username": "real-user",
+            "metadata/gd3/password": "real-secret",
+            "metadata/gd3/eac_subscription": True,
+        }
+    )
+    controller.select_metadata_provider("gd3")
+    controller.execute("get_metadata")
+    dialog = window.active_dialog
+    assert isinstance(dialog, MetadataDialog)
+    qtbot.waitUntil(lambda: len(dialog.candidates) == 2, timeout=5000)
+
+    # The closed demo answers its own account; the saved one is never sent.
+    assert bodies
+    for body in bodies:
+        assert b"EACCDRipper" in body
+        assert b"real-user" not in body
+        assert b"real-secret" not in body
+    dialog.reject()
 
 
 def test_drive_offset_lookup_is_available_and_persists(

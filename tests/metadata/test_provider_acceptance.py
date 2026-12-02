@@ -432,6 +432,116 @@ def test_gd3_sign_in_can_be_corrected_after_an_account_failure(
     assert b"corrected-user" in transport.requests[-1].body
 
 
+def account_rejected() -> Response:
+    return Response(
+        500,
+        (
+            f'<soap:Envelope xmlns:soap="{SOAP}"><soap:Body><soap:Fault>'
+            "<faultcode>soap:Server</faultcode>"
+            "<faultstring>Invalid username or password</faultstring>"
+            "</soap:Fault></soap:Body></soap:Envelope>"
+        ).encode(),
+    )
+
+
+def gd3_window(
+    qtbot: QtBot, tmp_path: Path, transport: ScriptedTransport[Gd3Service]
+) -> MainWindow:
+    settings = Preferences(tmp_path / "current.cfg")
+    settings.update(
+        {
+            "metadata/gd3/username": "saved-user",
+            "metadata/gd3/password": "saved-secret",
+        }
+    )
+    window = MainWindow(settings=settings, library_path=tmp_path / "library.sqlite3")
+    qtbot.addWidget(window)
+    controller = window.controller
+    controller.load_drive(image_drive())
+    controller.resources = client(transport, tmp_path)
+    controller.select_metadata_provider("gd3")
+    return window
+
+
+def test_a_rejected_saved_gd3_account_is_asked_for_again_once(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    transport = ScriptedTransport(Gd3Service())
+    transport.answer.match_response = account_rejected()
+    window = gd3_window(qtbot, tmp_path, transport)
+    controller = window.controller
+
+    # The saved account searches without asking; GD3 rejects it.
+    controller.execute("get_metadata")
+    first = window.active_dialog
+    assert isinstance(first, MetadataDialog)
+    qtbot.waitUntil(lambda: isinstance(window.active_dialog, GD3Login))
+    assert b"saved-user" in transport.requests[0].body
+
+    # Like EAC, the sign-in opens by itself, says why and keeps the username.
+    login = window.active_dialog
+    assert isinstance(login, GD3Login)
+    assert login.username.text() == "saved-user"
+    assert not login.password.text()
+    assert "did not accept this account" in login.notice.text()
+    assert "EAC compatibility mode" in login.notice.text()
+    login.password.setText("still-wrong")
+    login.accept()
+
+    # A second rejection stays in the lookup window instead of asking again.
+    second = window.active_dialog
+    assert isinstance(second, MetadataDialog) and second is not first
+    qtbot.waitUntil(lambda: not second.busy)
+    assert window.active_dialog is second
+    assert "did not accept this account" in second.status.text()
+    assert b"still-wrong" in transport.requests[-1].body
+    assert len(transport.requests) == 2
+
+    # The saved account is unchanged; the sign-in lasts for this session only.
+    assert controller.settings.get("metadata/gd3/password") == "saved-secret"
+    assert controller.settings.path is not None
+    assert "still-wrong" not in controller.settings.path.read_text()
+
+
+def test_a_session_gd3_sign_in_gives_way_to_a_newly_saved_account(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    transport = ScriptedTransport(Gd3Service())
+    window = gd3_window(qtbot, tmp_path, transport)
+    controller = window.controller
+    controller.execute("get_metadata")
+    dialog = window.active_dialog
+    assert isinstance(dialog, MetadataDialog)
+    qtbot.waitUntil(lambda: not dialog.busy)
+
+    # Signing in from the lookup window replaces the saved account.
+    dialog.account.click()
+    login = window.active_dialog
+    assert isinstance(login, GD3Login)
+    assert login.username.text() == "saved-user"
+    login.username.setText("session-user")
+    login.password.setText("session-secret")
+    login.accept()
+    replacement = window.active_dialog
+    assert isinstance(replacement, MetadataDialog)
+    qtbot.waitUntil(lambda: not replacement.busy)
+    assert b"session-user" in transport.requests[-1].body
+    replacement.reject()
+
+    # Saving another account in GD3 Options ends that session sign-in.
+    controller.settings.update(
+        {
+            "metadata/gd3/username": "new-user",
+            "metadata/gd3/password": "new-secret",
+        }
+    )
+    controller.execute("get_metadata")
+    latest = window.active_dialog
+    assert isinstance(latest, MetadataDialog)
+    qtbot.waitUntil(lambda: not latest.busy)
+    assert b"new-user" in transport.requests[-1].body
+
+
 def source() -> tuple[DiscLayout, DiscRecord]:
     layout = DiscLayout(
         media_id="provider-review",

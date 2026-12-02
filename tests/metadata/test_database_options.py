@@ -149,8 +149,12 @@ def test_provider_page_offers_the_provider_and_its_options_button(
             "gd3",
             "GD3 Options",
             [
-                "Sign in to your GD3 account when searching. "
-                "Lookups may use account credits."
+                "Username:",
+                "Password:",
+                "Saved with your settings. Leave them empty to sign in when "
+                "searching. Lookups may use account credits.",
+                "Identify as Exact Audio Copy. Needed for GD3 accounts bought "
+                "through EAC.",
             ],
         ),
     ],
@@ -174,7 +178,10 @@ def test_each_provider_has_its_own_options_dialog(
         assert items == ["Normal", "Quick", "Thorough"]
     if provider == "gd3":
         assert options.eac_subscription is not None
-        assert options.eac_subscription.text() == "Use an EAC GD3 subscription"
+        assert options.eac_subscription.text() == "EAC compatibility mode"
+        assert not options.eac_subscription.isChecked()
+        assert options.gd3_password is not None
+        assert options.gd3_password.echoMode() == QLineEdit.EchoMode.Password
 
     options.reject()
 

@@ -7,3 +7,7 @@ class MetadataConfigurationError(ValueError):
 
 class MetadataLookupError(ValueError):
     pass
+
+
+class MetadataAccountRejected(MetadataConfigurationError):
+    """The provider refused the account's username or password."""

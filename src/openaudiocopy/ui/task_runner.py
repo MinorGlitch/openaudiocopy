@@ -14,6 +14,7 @@ from openaudiocopy.core.control import CancellationToken, JobCancelled
 class TaskResult:
     value: object = None
     error: str = ""
+    error_type: type[Exception] | None = None
     cancelled: bool = False
 
 
@@ -33,7 +34,7 @@ class _Thread(QThread):
         except JobCancelled:
             self.result = TaskResult(cancelled=True)
         except Exception as error:
-            self.result = TaskResult(error=str(error))
+            self.result = TaskResult(error=str(error), error_type=type(error))
 
 
 class TaskRunner(QObject):

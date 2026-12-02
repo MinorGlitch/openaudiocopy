@@ -12,6 +12,9 @@ class Field:
     minimum: int | float | None = None
     maximum: int | float | None = None
     choices: tuple[str, ...] = ()
+    # Account details belong to this installation: named profiles neither save
+    # them nor replace them when loaded, so a shared profile carries no password.
+    account: bool = False
 
     def validate(self, key: str, value: SettingValue) -> SettingValue:
         if type(value) is not type(self.default):

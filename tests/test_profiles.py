@@ -132,6 +132,41 @@ def test_named_profiles_are_independent_and_use_native_files(tmp_path: Path) -> 
     assert preferences.get("drive/offset/read_samples") == 0
 
 
+def test_named_profiles_neither_save_nor_replace_account_details(
+    tmp_path: Path,
+) -> None:
+    preferences = Preferences(tmp_path / "current.cfg")
+    store = ProfileStore(tmp_path / "profiles", preferences)
+    accounts = {
+        "metadata/gd3/username": "gd3-user",
+        "metadata/gd3/password": "gd3-secret",
+        "network/proxy/username": "proxy-user",
+        "network/proxy/password": "proxy-secret",
+    }
+    preferences.update({**accounts, "drive/offset/read_samples": 6})
+    store.save("Shared")
+
+    saved = (tmp_path / "profiles" / "Shared.cfg").read_text()
+    for value in accounts.values():
+        assert value not in saved
+
+    preferences.update(
+        {
+            "metadata/gd3/password": "changed-secret",
+            "drive/offset/read_samples": 102,
+        }
+    )
+    store.load("Shared")
+    assert preferences.get("drive/offset/read_samples") == 6
+    assert preferences.get("metadata/gd3/username") == "gd3-user"
+    assert preferences.get("metadata/gd3/password") == "changed-secret"
+    assert preferences.get("network/proxy/password") == "proxy-secret"
+
+    store.load(None)
+    assert preferences.get("drive/offset/read_samples") == 0
+    assert preferences.get("metadata/gd3/password") == "changed-secret"
+
+
 @pytest.mark.parametrize(
     "name", ["../escape", "a/b", "a\\b", "CON", "NUL.cfg", "trailing.", " spaced"]
 )

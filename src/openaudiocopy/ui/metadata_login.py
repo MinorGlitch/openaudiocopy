@@ -1,4 +1,4 @@
-"""Session-only GD3 sign-in; credentials never enter profiles or the library."""
+"""GD3 sign-in for this session; it never enters profiles or the library."""
 
 from PySide6.QtWidgets import (
     QDialog,
@@ -14,14 +14,25 @@ from openaudiocopy.external.gd3.soap import GD3Credentials
 
 
 class GD3Login(QDialog):
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        username: str = "",
+        notice: str = "",
+    ) -> None:
         super().__init__(parent)
+
         self.credentials: GD3Credentials | None = None
         self.setWindowTitle("Sign in to GD3")
-        self.username = QLineEdit()
+        self.username = QLineEdit(username)
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
-        self.notice = QLabel("Use your GD3 web-service account. Kept until you quit.")
+        self.notice = QLabel(
+            notice
+            or "Use your GD3 web-service account. Kept until you quit; "
+            "save it in GD3 Options to sign in automatically."
+        )
         self.notice.setWordWrap(True)
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel

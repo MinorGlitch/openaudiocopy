@@ -15,6 +15,7 @@ from openaudiocopy.application.metadata import (
 from openaudiocopy.application.metadata_artwork import metadata_artwork
 from openaudiocopy.demo.workspace import DEMO_CONTACT
 from openaudiocopy.external.gd3.soap import GD3Credentials
+from openaudiocopy.metadata.errors import MetadataConfigurationError
 from openaudiocopy.ui.metadata_login import GD3Login
 from openaudiocopy.ui.metadata_records import record_from_disc
 from openaudiocopy.ui.workflows.metadata import MetadataDialog
@@ -24,14 +25,48 @@ if TYPE_CHECKING:
     from openaudiocopy.ui.main_window import MainWindow
 
 
+def saved_gd3_account(controller: WindowController) -> tuple[str, str]:
+    """The username and password saved in GD3 Options."""
+    return (
+        str(controller.settings.get("metadata/gd3/username")),
+        str(controller.settings.get("metadata/gd3/password")),
+    )
+
+
+def gd3_account(controller: WindowController) -> GD3Credentials | None:
+    """The GD3 account lookups use, or None when the user must sign in."""
+    if controller.virtual_workspace is not None:
+        return GD3Credentials("virtual", "offline-demo-only")
+
+    saved = saved_gd3_account(controller)
+    if (
+        controller.gd3_credentials is not None
+        and controller.gd3_saved_account_at_sign_in == saved
+    ):
+        return controller.gd3_credentials
+
+    username, password = saved
+    if not username or not password:
+        return None
+    try:
+        return GD3Credentials(username, password)
+    except MetadataConfigurationError:
+        return None
+
+
+def remember_gd3_sign_in(
+    controller: WindowController, credentials: GD3Credentials | None
+) -> None:
+    """Use a sign-in for this session in place of the saved account."""
+    controller.gd3_credentials = credentials
+    controller.gd3_saved_account_at_sign_in = saved_gd3_account(controller)
+
+
 def configured_metadata_services(
     controller: WindowController,
 ) -> dict[str, MetadataService]:
     """Compose the same providers for inserted discs and saved-library lookups."""
     virtual = controller.virtual_workspace is not None
-    credentials = controller.gd3_credentials
-    if virtual:
-        credentials = GD3Credentials("virtual", "offline-demo-only")
     settings = controller.settings
     return metadata_services(
         controller.persistence.library_location(),
@@ -46,7 +81,7 @@ def configured_metadata_services(
             ctdb_search=str(settings.get("metadata/ctdb/search")),
             gd3_eac_subscription=bool(settings.get("metadata/gd3/eac_subscription")),
         ),
-        gd3_credentials=credentials,
+        gd3_credentials=gd3_account(controller),
     )
 
 
@@ -56,7 +91,15 @@ def show_metadata(
     disc_source: bool = False,
     provider: str | None = None,
     cdt_path: Path | None = None,
+    sign_in: bool = False,
+    sign_in_notice: str = "",
+    sign_in_again_on_rejection: bool = True,
 ) -> None:
+    """Review CD information from a provider, the disc's CD-Text or a CDT file.
+
+    sign_in asks for a GD3 account even when one is saved. Like EAC, a rejected
+    account is asked for again once, but not straight after a sign-in.
+    """
     controller = window.controller
     if window.closing or controller.workspaces.busy:
         return
@@ -82,17 +125,26 @@ def show_metadata(
         if disc_source or cdt_path is not None
         else provider or str(controller.settings.get("metadata/provider/name"))
     )
-    credentials = controller.gd3_credentials
-    if controller.virtual_workspace:
-        credentials = GD3Credentials("virtual", "offline-demo-only")
-    elif source_id == "gd3" and credentials is None:
-        login = GD3Login(window)
+    if (
+        source_id == "gd3"
+        and controller.virtual_workspace is None
+        and (sign_in or gd3_account(controller) is None)
+    ):
+        login = GD3Login(
+            window,
+            username=saved_gd3_account(controller)[0],
+            notice=sign_in_notice,
+        )
 
         def signed_in() -> None:
             if window.closing or controller.audio_drive is not drive:
                 return
-            controller.gd3_credentials = login.credentials
-            show_metadata(window, provider=provider)
+            remember_gd3_sign_in(controller, login.credentials)
+            show_metadata(
+                window,
+                provider=provider,
+                sign_in_again_on_rejection=False,
+            )
 
         window.show_dialog(login, media_id=drive.layout.media_id)
         login.accepted.connect(signed_in)
@@ -146,6 +198,7 @@ def show_metadata(
         source_id=source_id,
         can_apply=can_apply,
         offline=bool(controller.settings.get("metadata/provider/offline")),
+        sign_in_again_on_rejection=sign_in_again_on_rejection,
     )
     if cdt_path is not None:
         dialog.setWindowTitle(f"Import CD-Text · {cdt_path.name}")
@@ -167,8 +220,13 @@ def show_metadata(
         if dialog.busy or window.closing:
             return
         dialog.reject()
-        controller.gd3_credentials = None
-        show_metadata(window, provider=provider)
+        remember_gd3_sign_in(controller, None)
+        show_metadata(
+            window,
+            provider=provider,
+            sign_in=True,
+            sign_in_notice=dialog.account_rejection,
+        )
 
     dialog.account_requested.connect(change_account)
     dialog.accepted.connect(apply)

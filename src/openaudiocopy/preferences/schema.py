@@ -58,6 +58,8 @@ FIELDS = MappingProxyType(
         "metadata/musicbrainz/contact": Field(""),
         "metadata/provider/offline": Field(False),
         "metadata/gnudb/email": Field(""),
+        "metadata/gd3/username": Field("", account=True),
+        "metadata/gd3/password": Field("", account=True),
         "metadata/gd3/eac_subscription": Field(False),
         "metadata/ctdb/search": Field(
             "default", choices=("default", "fast", "extensive")
@@ -107,9 +109,9 @@ FIELDS = MappingProxyType(
         "network/proxy/host": Field(""),
         "network/proxy/port": Field(8080, minimum=1, maximum=65535),
         "network/proxy/authentication": Field(False),
-        "network/proxy/username": Field(""),
+        "network/proxy/username": Field("", account=True),
         # Saved as plain text in the CFG file, by the owner's decision.
-        "network/proxy/password": Field(""),
+        "network/proxy/password": Field("", account=True),
         "database/export_line": Field(DEFAULT_EXPORT_LINE),
     }
 )

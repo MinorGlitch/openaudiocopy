@@ -5,6 +5,7 @@ from xml.etree import ElementTree as ET
 
 from openaudiocopy.external.http import Response
 from openaudiocopy.metadata.errors import (
+    MetadataAccountRejected,
     MetadataConfigurationError,
     MetadataLookupError,
 )
@@ -129,9 +130,10 @@ def prepare_response(response: Response) -> Response:
         if any(
             word in message for word in ("username", "password", "credential", "login")
         ):
-            raise MetadataConfigurationError(
-                "GD3 did not allow access for this account. Check your sign-in details "
-                "and whether the account includes access from OpenAudioCopy."
+            raise MetadataAccountRejected(
+                "GD3 did not accept this account. Check the username and password. "
+                "An account bought through EAC also needs EAC compatibility mode "
+                "in GD3 Options."
             )
         if any(word in message for word in ("exceed", "quota", "credit", "evaluation")):
             raise MetadataLookupError(

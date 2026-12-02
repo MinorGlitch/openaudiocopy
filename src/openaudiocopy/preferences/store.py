@@ -5,7 +5,15 @@ from dataclasses import replace
 from pathlib import Path
 
 from .cfg import load_profile, save_profile
-from .model import Preferences, Profile
+from .model import Preferences, Profile, SettingsSnapshot
+from .schema import FIELDS
+
+ACCOUNT_KEYS = tuple(key for key, field in FIELDS.items() if field.account)
+
+
+def without_accounts(settings: SettingsSnapshot) -> SettingsSnapshot:
+    """The settings a named profile keeps: everything but account details."""
+    return settings.with_changes({key: FIELDS[key].default for key in ACCOUNT_KEYS})
 
 
 def profile_filename(name: str) -> str:
@@ -73,14 +81,20 @@ class ProfileStore:
         )
 
     def put(self, profile: Profile) -> None:
-        profile = replace(profile, name=unicodedata.normalize("NFC", profile.name))
+        profile = replace(
+            profile,
+            name=unicodedata.normalize("NFC", profile.name),
+            settings=without_accounts(profile.settings),
+        )
         save_profile(self._path(profile.name), profile)
 
     def load(self, name: str | None) -> None:
-        if name is None:
-            self.preferences.reset()
-        else:
-            self.preferences.replace(load_profile(self._path(name)))
+        profile = Profile("Current") if name is None else load_profile(self._path(name))
+
+        accounts = {key: self.preferences.get(key) for key in ACCOUNT_KEYS}
+        self.preferences.replace(
+            replace(profile, settings=profile.settings.with_changes(accounts))
+        )
 
     def delete(self, name: str) -> None:
         self._path(name).unlink()
