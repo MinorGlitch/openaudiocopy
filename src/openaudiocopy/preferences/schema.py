@@ -2,6 +2,7 @@
 
 from types import MappingProxyType
 
+from openaudiocopy.library.export_lines import DEFAULT_EXPORT_LINE
 from openaudiocopy.metadata.providers import PROVIDERS
 
 from .fields import Field
@@ -102,5 +103,13 @@ FIELDS = MappingProxyType(
         "metadata/provider/name": Field(
             "musicbrainz", choices=tuple(p.identifier for p in PROVIDERS)
         ),
+        "network/proxy/enabled": Field(False),
+        "network/proxy/host": Field(""),
+        "network/proxy/port": Field(8080, minimum=1, maximum=65535),
+        "network/proxy/authentication": Field(False),
+        "network/proxy/username": Field(""),
+        # Saved as plain text in the CFG file, by the owner's decision.
+        "network/proxy/password": Field(""),
+        "database/export_line": Field(DEFAULT_EXPORT_LINE),
     }
 )

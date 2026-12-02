@@ -19,7 +19,7 @@ from openaudiocopy.preferences.fields import SettingValue
 from openaudiocopy.ui.drive_detection import progress_text
 from openaudiocopy.ui.task_runner import TaskResult, TaskRunner
 
-from .metadata import provider
+from .database import ProviderPage
 from .outputs import OutputPresetsPage
 from .setup_pages import DrivePage, FilenamePage, ReadingPage, ReviewPage, SetupForm
 
@@ -59,7 +59,7 @@ class ConfigurationWizard(QWizard):
         self.drives = DrivePage()
         self.extraction = ReadingPage(self.settings)
         self.encoder = OutputPresetsPage(self.settings)
-        self.metadata = provider(self.settings)
+        self.metadata = ProviderPage(self.settings)
         self.filename = FilenamePage(self.settings)
         self.finish_page = ReviewPage()
         welcome = SetupForm("Set up OpenAudioCopy")

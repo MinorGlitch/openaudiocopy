@@ -91,11 +91,6 @@ class AccurateRipSubmissionDialog(QDialog):
             self.reminder_days,
             self.online,
             self.local,
-            self.proxy_enabled,
-            self.proxy_host,
-            self.proxy_port,
-            self.proxy_user,
-            self.proxy_password,
         ):
             mark_unimplemented(
                 control, "Not implemented: AccurateRip result submission."
@@ -117,7 +112,7 @@ class AccurateRipSubmissionDialog(QDialog):
         database.addWidget(QLabel("Offline Database installed: No"))
         advanced_layout.addWidget(database_group)
 
-        advanced_layout.addWidget(self._create_proxy_group())
+        # Web requests use the proxy from Database Options → Proxy.
         identity = QLineEdit("Not created")
         identity.setReadOnly(True)
 
@@ -125,47 +120,6 @@ class AccurateRipSubmissionDialog(QDialog):
         identity_row.addRow("Computer identification", identity)
         advanced_layout.addLayout(identity_row)
         return panel
-
-    def _create_proxy_group(self) -> QGroupBox:
-        connection_group = QGroupBox("Internet Connection")
-        connection = QHBoxLayout(connection_group)
-
-        self.proxy_enabled = QCheckBox("Proxy")
-        self.proxy_host = QLineEdit()
-        self.proxy_host.setAccessibleName("Proxy server")
-
-        self.proxy_port = QSpinBox()
-        self.proxy_port.setRange(1, 65535)
-        self.proxy_port.setValue(8080)
-
-        self.proxy_user = QLineEdit()
-        self.proxy_password = QLineEdit()
-        self.proxy_password.setEchoMode(QLineEdit.EchoMode.Password)
-
-        self.proxy_host.setFixedWidth(120)
-        self.proxy_port.setFixedWidth(70)
-        self.proxy_user.setFixedWidth(90)
-        self.proxy_password.setFixedWidth(90)
-
-        connection.addWidget(self.proxy_enabled)
-        connection.addWidget(self.proxy_host, 1)
-        connection.addWidget(QLabel("Port"))
-        connection.addWidget(self.proxy_port)
-        connection.addWidget(QLabel("User Name"))
-        connection.addWidget(self.proxy_user)
-        connection.addWidget(QLabel("Password"))
-        connection.addWidget(self.proxy_password)
-
-        for widget in (
-            self.proxy_host,
-            self.proxy_port,
-            self.proxy_user,
-            self.proxy_password,
-        ):
-            widget.setEnabled(False)
-            self.proxy_enabled.toggled.connect(widget.setEnabled)
-
-        return connection_group
 
     def _toggle_advanced(self, expanded: bool) -> None:
         self.advanced_panel.setVisible(expanded)

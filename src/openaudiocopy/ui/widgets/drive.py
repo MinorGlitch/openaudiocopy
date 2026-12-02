@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from openaudiocopy.metadata.providers import PROVIDERS, provider_info
 from openaudiocopy.ui.icons import icon
+from openaudiocopy.ui.settings.provider_options import has_options
 
 from .metadata_button import MetadataButton
 
@@ -20,6 +21,7 @@ from .metadata_button import MetadataButton
 class DrivePanel(QWidget):
     command_requested = Signal(str)
     provider_selected = Signal(str)
+    provider_options_requested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -92,6 +94,11 @@ class DrivePanel(QWidget):
             )
             group.addAction(action)
             self.provider_actions[provider.identifier] = action
+        menu.addSeparator()
+        self.provider_options = menu.addAction(
+            "Show options of the selected metadata provider…"
+        )
+        self.provider_options.triggered.connect(self.provider_options_requested.emit)
         self.provider_selector.setMenu(menu)
         self.set_metadata_provider("musicbrainz")
 
@@ -107,6 +114,7 @@ class DrivePanel(QWidget):
         button.setAccessibleName(f"Get CD information from {provider.name}")
         self.provider_selector.setToolTip(f"Choose metadata provider · {provider.name}")
         self.provider_actions[identifier].setChecked(True)
+        self.provider_options.setEnabled(has_options(identifier))
 
     def set_disc_available(self, available: bool) -> None:
         for button in self.buttons.values():

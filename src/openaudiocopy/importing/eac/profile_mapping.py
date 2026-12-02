@@ -3,8 +3,10 @@
 from collections.abc import Callable
 
 from openaudiocopy.importing.model import ImportNote
+from openaudiocopy.library.export_lines import validate_export_line
 from openaudiocopy.preferences.fields import SettingValue
 from openaudiocopy.preferences.model import SettingsSnapshot
+from openaudiocopy.preferences.network import proxy_server
 from openaudiocopy.preferences.schema import FIELDS
 
 from .naming import split_naming_scheme
@@ -173,6 +175,8 @@ class Mapping:
         self._email()
         self._provider()
         self._naming()
+        self._proxy()
+        self._export_line()
 
         return SettingsSnapshot(self.values)
 
@@ -190,6 +194,72 @@ class Mapping:
             self.assign(folder_key, folder, source)
             if folder_key == "naming/various_folder":
                 self.assign("naming/use_various_folder", True, source)
+
+    def _proxy(self) -> None:
+        """EAC's Internet Options proxy fields; its credential blocks stay out.
+
+        EAC keeps the proxy user name and password in the registry and does
+        not load them from a profile, so OAC does not import them.
+        """
+        for source, key in (
+            ("UseProxy", "network/proxy/enabled"),
+            ("UseProxyAuthentification", "network/proxy/authentication"),
+        ):
+            self.convert(source, key, lambda f: f.integer() != 0)
+
+        self.convert("ProxyServer", "network/proxy/host", lambda f: f.string())
+
+        port = self.integer("ProxyPort")
+        # A fresh EAC profile holds port 0, meaning that none was entered.
+        if port is not None and port != 0:
+            self.assign("network/proxy/port", port, "ProxyPort")
+
+        if not self.values.get("network/proxy/enabled"):
+            return
+
+        server_only = self.values | {"network/proxy/authentication": False}
+        try:
+            proxy_server(SettingsSnapshot(server_only))
+        except ValueError as error:
+            self.values["network/proxy/enabled"] = False
+            self.notes.append(
+                ImportNote("UseProxy", f"The proxy is left off: {error}.")
+            )
+            return
+
+        if self.values.get("network/proxy/authentication"):
+            self.notes.append(
+                ImportNote(
+                    "UseProxyAuthentification",
+                    "Enter the proxy username and password in "
+                    "Database Options → Proxy.",
+                )
+            )
+
+    def _export_line(self) -> None:
+        source = "DatabaseExportLine"
+        if source not in self.fields:
+            return
+
+        self.used.add(source)
+
+        try:
+            line = self.fields[source].string()
+        except UnicodeError:
+            self.notes.append(ImportNote(source, "Malformed text; left unchanged."))
+            return
+
+        # EAC replaces an empty line with its default when it starts.
+        if not line:
+            return
+
+        try:
+            validate_export_line(line)
+        except ValueError as error:
+            self.notes.append(ImportNote(source, f"{error}; left unchanged."))
+            return
+
+        self.assign("database/export_line", line, source)
 
     def _email(self) -> None:
         if not {"EMailUserName", "EMailHostName"} <= self.fields.keys():

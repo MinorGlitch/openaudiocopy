@@ -2,7 +2,14 @@
 
 Qt widgets edit typed settings backed by native CFG profiles. OK applies and
 persists the staged values; Cancel and Escape discard edits. Pages scroll when
-platform fonts require more space. The proxy password is not persisted.
+platform fonts require more space.
+
+Database Options (F12) has EAC's Metadata Provider, Proxy and Export pages. A
+provider's own options open in a small dialog whose OK stages them in the sheet;
+the same dialog opened from the main window's provider menu saves on OK. The
+proxy password is saved as plain text in the CFG file; left empty, it is asked
+for once per session and kept only in memory. See
+[Database Options](../../../../docs/METADATA.md#database-options).
 
 Settings cover extraction, naming, normalization, output presets, drive reading,
 metadata services and playback. Optional features stay visibly unavailable until

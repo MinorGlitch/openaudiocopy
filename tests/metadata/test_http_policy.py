@@ -17,8 +17,14 @@ def mock_client(
     original = httpx.AsyncClient
 
     def create(
-        *, timeout: float, follow_redirects: bool, headers: dict[str, str]
+        *,
+        timeout: float,
+        follow_redirects: bool,
+        headers: dict[str, str],
+        proxy: httpx.Proxy | None,
     ) -> httpx.AsyncClient:
+        # Without a proxy route, requests connect directly.
+        assert proxy is None
         return original(
             transport=httpx.MockTransport(handler),
             timeout=timeout,

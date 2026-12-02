@@ -21,18 +21,20 @@ from PySide6.QtWidgets import (
 
 from openaudiocopy.core.layout.settings import GapAccuracy, GapMethod, GapSettings
 from openaudiocopy.core.models.recovery import SecureSettings
+from openaudiocopy.library.export_lines import validate_export_line
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.preferences.catalog import catalog_settings
+from openaudiocopy.preferences.network import proxy_server
 from openaudiocopy.preferences.normalization import normalization_settings
 from openaudiocopy.ui.storage import default_preferences
 from openaudiocopy.ui.theme import apply_preferences
 
-from . import drive, eac, editor, metadata
+from . import database, drive, eac, editor
 from .outputs import OutputPresetsPage
 from .page import SettingsPage, SettingValue
 from .tabs import PropertyTabs
 
-type SettingsCategory = Literal["eac", "drive", "compression", "metadata", "editor"]
+type SettingsCategory = Literal["eac", "drive", "compression", "database", "editor"]
 type PageFactory = Callable[[Preferences], SettingsPage]
 
 PAGE_FACTORIES: dict[SettingsCategory, tuple[tuple[str, PageFactory], ...]] = {
@@ -56,14 +58,18 @@ PAGE_FACTORIES: dict[SettingsCategory, tuple[tuple[str, PageFactory], ...]] = {
         ("Writer", drive.writer),
     ),
     "compression": (("Output Presets", OutputPresetsPage),),
-    "metadata": (("Metadata Provider", metadata.provider),),
+    "database": (
+        ("Metadata Provider", database.provider),
+        ("Proxy", database.proxy),
+        ("Export", database.export),
+    ),
 }
 
 TITLES: dict[SettingsCategory, str] = {
     "eac": "OAC Options",
     "drive": "Drive Options",
     "compression": "Compression Options",
-    "metadata": "Metadata Options",
+    "database": "Database Options",
     "editor": "WAV Editor Options",
 }
 
@@ -268,6 +274,9 @@ class SettingsDialog(QDialog):
             if self.category == "eac":
                 catalog_settings(self.settings.snapshot.with_changes(values))
                 normalization_settings(self.settings.snapshot.with_changes(values))
+            if self.category == "database":
+                validate_export_line(str(values["database/export_line"]))
+                proxy_server(self.settings.snapshot.with_changes(values))
             gap_settings = None
             if self.category == "drive" and self._prepare_gap_settings is not None:
                 gap_settings = GapSettings(

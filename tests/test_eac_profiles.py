@@ -212,3 +212,66 @@ def test_additional_filename_without_an_additional_encoder_is_omitted() -> None:
         note.field == "FileNamingConvention2nd" and "additional encoder" in note.message
         for note in result.notes
     )
+
+
+def text_field(name: str, value: str) -> WireField:
+    return WireField(name, (value + "\0").encode("utf-16-le"), True)
+
+
+def test_proxy_settings_and_export_line_are_imported() -> None:
+    result = map_fields(
+        (
+            WireField("UseProxy", b"\x01"),
+            text_field("ProxyServer", "proxy.example"),
+            WireField("ProxyPort", (3128).to_bytes(4, "little")),
+            WireField("UseProxyAuthentification", b"\x01"),
+            text_field("DatabaseExportLine", "%tracknr%%tab%%title%"),
+        )
+    )
+
+    assert result.settings.values == {
+        "network/proxy/enabled": True,
+        "network/proxy/host": "proxy.example",
+        "network/proxy/port": 3128,
+        "network/proxy/authentication": True,
+        "database/export_line": "%tracknr%%tab%%title%",
+    }
+    assert [note.field for note in result.notes] == ["UseProxyAuthentification"]
+
+
+@pytest.mark.parametrize("version", ["1000", "1300"])
+def test_a_fresh_profile_keeps_the_proxy_off_and_the_default_export_line(
+    version: str,
+) -> None:
+    result = prepare_profile(FIXTURES / f"fresh-EACV{version}-1-2-1.cfg")
+    fields = {
+        "UseProxy",
+        "ProxyServer",
+        "ProxyPort",
+        "UseProxyAuthentification",
+        "DatabaseExportLine",
+    }
+
+    assert result.settings.get("network/proxy/enabled") is False
+    assert "network/proxy/port" not in result.settings.values
+    assert "database/export_line" not in result.settings.values
+    assert not fields & {note.field for note in result.notes}
+
+
+def test_an_unusable_proxy_or_export_line_is_reported_and_left_out() -> None:
+    result = map_fields(
+        (
+            WireField("UseProxy", b"\x01"),
+            text_field("ProxyServer", ""),
+            WireField("ProxyPort", (70000).to_bytes(4, "little")),
+            text_field("DatabaseExportLine", "%A;%T"),
+        )
+    )
+    notes = {note.field: note.message for note in result.notes}
+
+    assert result.settings.get("network/proxy/enabled") is False
+    assert "network/proxy/port" not in result.settings.values
+    assert "database/export_line" not in result.settings.values
+    assert "outside the supported" in notes["ProxyPort"]
+    assert "proxy is left off" in notes["UseProxy"]
+    assert "Unknown field" in notes["DatabaseExportLine"]

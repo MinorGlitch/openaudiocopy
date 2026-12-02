@@ -45,7 +45,7 @@ def test_empty_disc_disables_disc_commands_and_demo_can_be_ejected(
     assert window.profiles.status.text() == "No audio CD in drive"
 
 
-@pytest.mark.parametrize("category", ["eac", "drive", "compression", "metadata"])
+@pytest.mark.parametrize("category", ["eac", "drive", "compression", "database"])
 def test_settings_menu_routes_to_the_requested_category(
     window: MainWindow, category: str
 ) -> None:
@@ -59,6 +59,12 @@ def test_settings_menu_routes_to_the_requested_category(
         assert dialog.windowTitle() == "OAC Options"
         assert window.menus.menus[0].title().replace("&", "") == "OAC"
         assert "OAC Options" in window.menus.actions["settings_eac"].text()
+
+    if category == "database":
+        action = window.menus.actions["settings_database"]
+        assert dialog.windowTitle() == "Database Options"
+        assert action.text() == "&Database Options..."
+        assert action.shortcut().toString() == "F12"
 
     dialog.reject()
 

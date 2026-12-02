@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QDialogButtonBox
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QGroupBox
 from pytestqt.qtbot import QtBot
 
 from openaudiocopy.ui.workflows import (
@@ -226,11 +226,9 @@ def test_submission_advanced_controls_are_local_and_submit_stays_unavailable(
     qtbot.mouseClick(dialog.advanced_button, Qt.MouseButton.LeftButton)
 
     assert dialog.advanced_panel.isVisible()
-    assert not dialog.proxy_host.isEnabled()
-
-    qtbot.mouseClick(dialog.proxy_enabled, Qt.MouseButton.LeftButton)
-
-    assert dialog.proxy_host.isEnabled()
+    # Database Options → Proxy replaces the dialog's own proxy controls.
+    groups = [box.title() for box in dialog.advanced_panel.findChildren(QGroupBox)]
+    assert groups == ["AccurateRip Database"]
     assert not dialog.submit_button.isEnabled()
 
     qtbot.mouseClick(dialog.advanced_button, Qt.MouseButton.LeftButton)

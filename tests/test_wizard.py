@@ -64,9 +64,11 @@ def test_finish_applies_reviewed_settings_and_preserves_existing_presets(
     advance(wizard, qtbot, SetupPage.EXTRACTION)
     wizard.extraction.mode.setCurrentText("Burst")
     wizard.encoder._add(codec="flac")
-    email = wizard.metadata.findChild(QLineEdit, "contact")
-    assert email is not None
-    email.setText("test@example.invalid")
+    wizard.metadata.show_options()
+    options = wizard.metadata.options_dialog
+    assert options is not None and options.contact is not None
+    options.contact.setText("test@example.invalid")
+    options.accept()
     wizard.filename.naming.setCurrentIndex(1)
     advance(wizard, qtbot, SetupPage.FINISH)
     assert "burst" in wizard.finish_page.summary.text()
@@ -77,6 +79,7 @@ def test_finish_applies_reviewed_settings_and_preserves_existing_presets(
     loaded = Preferences(preferences.path)
     assert loaded.get("general/setup_completed")
     assert loaded.get("drive/extraction/mode") == "burst"
+    assert loaded.get("metadata/musicbrainz/contact") == "test@example.invalid"
     assert loaded.output_presets[: len(original)] == original
     assert loaded.get("naming/scheme") == "%tracknr2% - %title%"
     assert loaded.get("metadata/musicbrainz/contact") == "test@example.invalid"

@@ -156,17 +156,17 @@ def test_connected_secure_controls_are_not_marked_as_unimplemented(
 
 
 def test_escape_discards_typed_changes(qtbot: QtBot, preferences: Preferences) -> None:
-    dialog = SettingsDialog("metadata", settings=preferences)
+    dialog = SettingsDialog("database", settings=preferences)
     qtbot.addWidget(dialog)
-    email = dialog.pages["Metadata Provider"].findChild(QLineEdit, "contact")
+    line = dialog.pages["Export"].controls["export_line"]
 
-    assert isinstance(email, QLineEdit)
+    assert isinstance(line, QLineEdit)
 
-    email.setText("demo@example.invalid")
+    line.setText("%title%")
     dialog.show()
     qtbot.keyClick(dialog, Qt.Key.Key_Escape)
 
-    assert "metadata/musicbrainz/contact" not in preferences.snapshot.values
+    assert "database/export_line" not in preferences.snapshot.values
     assert not dialog.isVisible()
 
 
@@ -245,17 +245,18 @@ def test_filename_preview_tracks_template_and_space_option(
     assert example.text() == "ABBA_-_03_-_Dancing_Queen"
 
 
-def test_unused_proxy_settings_are_not_offered(
+def test_database_options_save_no_proxy_password_unless_one_is_typed(
     qtbot: QtBot, preferences: Preferences
 ) -> None:
-    dialog = SettingsDialog("metadata", settings=preferences)
+    dialog = SettingsDialog("database", settings=preferences)
     qtbot.addWidget(dialog)
-    password = dialog.findChild(QLineEdit, "proxy_password")
 
-    assert password is None
-    assert tuple(dialog.pages) == ("Metadata Provider",)
+    assert tuple(dialog.pages) == ("Metadata Provider", "Proxy", "Export")
+
     dialog.accept()
-    assert not any("password" in key for key in preferences.snapshot.values)
+
+    assert preferences.get("network/proxy/password") == ""
+    assert not preferences.get("network/proxy/enabled")
 
 
 def test_factory_preferences_precede_wizard_and_profile_overrides(

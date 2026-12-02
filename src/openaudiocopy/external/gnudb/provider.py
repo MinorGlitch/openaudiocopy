@@ -31,8 +31,8 @@ class GnuDbProvider:
                 self.email,
             ):
                 raise MetadataConfigurationError(
-                    "Add a contact email in Metadata Options before searching GNUDB, "
-                    "or choose Work offline."
+                    "Add a contact email in the GNUDB options (Database Options) "
+                    "before searching GNUDB, or choose Work offline."
                 )
             name, host = self.email.rsplit("@", 1)
             arguments["hello"] = f"{name} {host} OpenAudioCopy 0.1"

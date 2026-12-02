@@ -369,7 +369,7 @@ def test_backup_delete_restore_and_current_export_controls(
     qtbot.waitUntil(lambda: not browser.busy and browser._count == count)
     browser.reject()
     destination = tmp_path / "information.csv"
-    window.controller.execute("export_database")
+    window.controller.execute("export_csv")
     export = window.active_dialog
     assert export is not None
     qtbot.waitUntil(destination.exists)
@@ -387,7 +387,7 @@ def test_export_does_not_start_if_shutdown_occurs_in_file_chooser(
         return str(destination), "CSV"
 
     monkeypatch.setattr(QFileDialog, "getSaveFileName", choose)
-    window.controller.execute("export_database")
+    window.controller.execute("export_csv")
     qtbot.waitUntil(lambda: not window.isVisible())
     assert not destination.exists()
 

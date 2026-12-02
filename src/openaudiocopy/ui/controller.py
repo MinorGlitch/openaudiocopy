@@ -70,12 +70,14 @@ from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
 from openaudiocopy.external.cache import ResponseCache
 from openaudiocopy.external.ctdb.provider import CTDBProvider
 from openaudiocopy.external.http import HttpxTransport
+from openaudiocopy.external.proxy import ProxyRoute, ProxyServer
 from openaudiocopy.external.resources import ResourceClient
 from openaudiocopy.library.model import DiscRecord
 from openaudiocopy.metadata.providers import provider_info
 from openaudiocopy.preferences import Preferences, ProfileStore
 from openaudiocopy.preferences.catalog import catalog_settings
 from openaudiocopy.preferences.naming import naming_settings
+from openaudiocopy.preferences.network import proxy_server
 from openaudiocopy.preferences.normalization import normalization_settings
 from openaudiocopy.preferences.reading import read_speed
 from openaudiocopy.ui.availability import command_reason, mark_unimplemented
@@ -90,8 +92,14 @@ from openaudiocopy.ui.metadata_records import pictures_from_disc, record_from_di
 from openaudiocopy.ui.models.tracks import Column
 from openaudiocopy.ui.persistence_controller import PersistenceController
 from openaudiocopy.ui.playback_controller import PlaybackController
+from openaudiocopy.ui.proxy_password import ProxyPasswordPrompt
 from openaudiocopy.ui.reading_settings import reading_settings
 from openaudiocopy.ui.settings import ConfigurationWizard, SettingsDialog
+from openaudiocopy.ui.settings.provider_options import (
+    PROVIDER_OPTIONS,
+    ProviderOptionsDialog,
+    has_options,
+)
 from openaudiocopy.ui.state import Disc, GapHandling, Track, format_frames
 from openaudiocopy.ui.storage import default_preferences, preference_directory
 from openaudiocopy.ui.task_runner import TaskDialog
@@ -152,8 +160,12 @@ class WindowController(QObject):
             library_path,
         )
 
+        # Every web request goes through this transport and its proxy route;
+        # the virtual workspace replaces the resources with a closed transport.
+        self.proxy_password_prompt = ProxyPasswordPrompt(window.show_dialog, window)
+        self.proxy = ProxyRoute(self._proxy_server, self.proxy_password_prompt)
         self.resources = ResourceClient(
-            HttpxTransport(),
+            HttpxTransport(self.proxy),
             ResponseCache(self.settings.path.parent / "cache" / "responses.sqlite3"),
         )
         self.accuraterip = AccurateRipProvider(self.resources)
@@ -198,6 +210,11 @@ class WindowController(QObject):
         self._refresh_profiles()
         self.refresh_metadata_provider()
         self.window.drive.provider_selected.connect(self.select_metadata_provider)
+        self.window.drive.provider_options_requested.connect(self.show_provider_options)
+
+    def _proxy_server(self) -> ProxyServer | None:
+        # Read on each request, so saved changes apply to the next one.
+        return proxy_server(self.settings.snapshot)
 
     def _playback_options(self) -> None:
         try:
@@ -222,8 +239,26 @@ class WindowController(QObject):
         try:
             self.settings.update({"metadata/provider/name": identifier})
         except (OSError, ValueError) as error:
-            self._message("Metadata Options", str(error))
+            self._message("Database Options", str(error))
         self.refresh_metadata_provider()
+
+    def show_provider_options(self) -> None:
+        """The selected provider's options; OK saves them straight away."""
+        identifier = str(self.settings.get("metadata/provider/name"))
+        if self.window.closing or not has_options(identifier):
+            return
+
+        values = {key: self.settings.get(key) for key in PROVIDER_OPTIONS[identifier]}
+        dialog = ProviderOptionsDialog(identifier, values, self.window)
+
+        def save() -> None:
+            try:
+                self.settings.update(dialog.values())
+            except (OSError, ValueError) as error:
+                self._message(dialog.windowTitle(), str(error))
+
+        dialog.accepted.connect(save)
+        self.window.show_dialog(dialog)
 
     def _configuration_wizard(self) -> None:
         if self.playback.handoff(self._configuration_wizard):
@@ -281,7 +316,11 @@ class WindowController(QObject):
         )
         from openaudiocopy.ui.workflows.edit_audio import show_editor
         from openaudiocopy.ui.workflows.loudness import show_loudness
-        from openaudiocopy.ui.workflows.metadata_export import show_metadata_export
+        from openaudiocopy.ui.workflows.metadata_export import (
+            ExportFormat,
+            show_library_export,
+            show_metadata_export,
+        )
         from openaudiocopy.ui.workflows.record_audio import show_recording
         from openaudiocopy.ui.workflows.tag_files import show_tag_editor
         from openaudiocopy.ui.workflows.tao_images import show_tao_images
@@ -330,8 +369,16 @@ class WindowController(QObject):
             "import_database": self.persistence.import_database,
             "browse_database": self.persistence.browse_database,
             "batch_metadata": self.persistence.batch_metadata,
-            "export_metadata": lambda: show_metadata_export(self, csv_format=False),
-            "export_database": lambda: show_metadata_export(self, csv_format=True),
+            "export_text": lambda: show_metadata_export(
+                self, export_format=ExportFormat.TEXT
+            ),
+            "export_db_text": lambda: show_metadata_export(
+                self, export_format=ExportFormat.DB_TEXT
+            ),
+            "export_csv": lambda: show_metadata_export(
+                self, export_format=ExportFormat.CSV
+            ),
+            "export_library_db_text": lambda: show_library_export(self),
             "detect_gaps": self._detect_gaps,
             "test_gaps": self._test_gaps,
             "hidden_audio": lambda: show_hidden_audio(self),

@@ -22,8 +22,9 @@ class MusicBrainzProvider:
     ) -> LookupResult:
         if not self.contact and mode != FetchMode.OFFLINE:
             raise MetadataConfigurationError(
-                "Add a contact email or website in Metadata Options "
-                "before searching MusicBrainz, or choose Work offline."
+                "Add a contact email or website in the MusicBrainz options "
+                "(Database Options) before searching MusicBrainz, "
+                "or choose Work offline."
             )
         query = urlencode(
             {

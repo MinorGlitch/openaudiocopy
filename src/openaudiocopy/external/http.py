@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from hashlib import sha256
 from threading import Lock
-from typing import Protocol
+from typing import TYPE_CHECKING, NoReturn, Protocol
 from urllib.parse import urljoin, urlsplit
 
 import httpx
@@ -15,9 +15,19 @@ from openaudiocopy.core.control import CancellationToken
 
 from .dns import HttpEventLoop
 
+if TYPE_CHECKING:
+    from .proxy import ProxyRoute, ProxyServer
+
+PROXY_REFUSED = "The proxy server refused the proxy username or password"
+
 
 class TransportError(Exception):
     """The request did not yield a complete, usable HTTP response."""
+
+
+class ProxyConfigurationError(TransportError):
+    """The proxy settings or password stopped a request; the message says what
+    the user can do."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,10 +111,15 @@ class HttpxTransport:
 
     Each operation owns its client and closes it on success, failure or cancel.
     Redirects require an explicit host policy. No decompression or automatic retries.
+    Every request uses the proxy route's server when one is configured; without
+    one, httpx's standard proxy environment variables still apply.
     """
 
     _rate_lock = Lock()
     _last_request: dict[str, float] = {}
+
+    def __init__(self, proxy: ProxyRoute | None = None) -> None:
+        self.proxy = proxy
 
     async def _pace(self, url: str, interval: float) -> None:
         if not interval:
@@ -121,15 +136,37 @@ class HttpxTransport:
 
     def send(self, request: Request, cancel: CancellationToken) -> Response:
         cancel.check()
+        proxy = self.proxy.resolve(cancel) if self.proxy is not None else None
+
         try:
-            return asyncio.run(self._run(request, cancel), loop_factory=HttpEventLoop)
+            return asyncio.run(
+                self._run(request, proxy, cancel), loop_factory=HttpEventLoop
+            )
+        except httpx.ProxyError as error:
+            cancel.check()
+            # An HTTPS tunnel reports the proxy's refusal of CONNECT here.
+            if "407" in str(error):
+                self._proxy_refused()
+            raise TransportError(f"Proxy connection failed: {error}") from error
         except (httpx.HTTPError, TimeoutError, OSError) as error:
             cancel.check()
             raise TransportError(f"HTTP request failed: {error}") from error
 
-    async def _run(self, request: Request, cancel: CancellationToken) -> Response:
+    def _proxy_refused(self) -> NoReturn:
+        # Ask again next time rather than repeat a password the proxy refused.
+        if self.proxy is not None:
+            self.proxy.forget_password()
+
+        raise ProxyConfigurationError(PROXY_REFUSED)
+
+    async def _run(
+        self,
+        request: Request,
+        proxy: ProxyServer | None,
+        cancel: CancellationToken,
+    ) -> Response:
         async with asyncio.timeout(request.timeout):
-            task = asyncio.create_task(self._download(request))
+            task = asyncio.create_task(self._download(request, proxy))
             try:
                 while not task.done():
                     cancel.check()
@@ -141,7 +178,7 @@ class HttpxTransport:
                     task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
 
-    async def _download(self, request: Request) -> Response:
+    async def _download(self, request: Request, proxy: ProxyServer | None) -> Response:
         async with httpx.AsyncClient(
             timeout=min(request.timeout, 5.0),
             follow_redirects=False,
@@ -149,6 +186,7 @@ class HttpxTransport:
                 "User-Agent": request.user_agent,
                 "Accept-Encoding": "identity",
             },
+            proxy=_httpx_proxy(proxy),
         ) as client:
             url = request.url
             for redirects in range(6):
@@ -159,6 +197,8 @@ class HttpxTransport:
                     content=request.body,
                     headers=dict(request.headers),
                 ) as response:
+                    if proxy is not None and response.status_code == 407:
+                        self._proxy_refused()
                     if request.redirect_hosts and response.status_code in (
                         301,
                         302,
@@ -208,3 +248,13 @@ class HttpxTransport:
         if length is not None and len(body) != int(length):
             raise TransportError("Truncated HTTP response")
         return Response(status=response.status_code, body=bytes(body))
+
+
+def _httpx_proxy(server: ProxyServer | None) -> httpx.Proxy | None:
+    if server is None:
+        return None
+
+    if server.authenticate:
+        return httpx.Proxy(server.url, auth=(server.username, server.password))
+
+    return httpx.Proxy(server.url)

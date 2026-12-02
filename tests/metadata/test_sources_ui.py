@@ -15,6 +15,7 @@ from openaudiocopy.library.repository import Library
 from openaudiocopy.ui.icons import icon
 from openaudiocopy.ui.metadata_records import record_from_disc
 from openaudiocopy.ui.settings import SettingsDialog
+from openaudiocopy.ui.settings.database import ProviderPage
 from openaudiocopy.ui.workflows.metadata import MetadataDialog
 
 
@@ -157,7 +158,7 @@ def test_provider_settings_update_toolbar_on_accept_only(
     qtbot: QtBot, tmp_path: Path
 ) -> None:
     window, _transport = window_for(qtbot, tmp_path)
-    window.controller.execute("settings_metadata")
+    window.controller.execute("settings_database")
     dialog = window.active_dialog
     assert isinstance(dialog, SettingsDialog)
     sources = dialog.pages["Metadata Provider"].controls["name"]
@@ -180,16 +181,21 @@ def test_eac_subscription_setting_is_opt_in_and_reaches_gd3_requests(
     window, _transport = window_for(qtbot, tmp_path)
     controller = window.controller
     assert controller.settings.get("metadata/gd3/eac_subscription") is False
-    controller.execute("settings_metadata")
+    controller.execute("settings_database")
     settings = window.active_dialog
     assert isinstance(settings, SettingsDialog)
     page = settings.pages["Metadata Provider"]
-    sources = page.controls["name"]
-    assert isinstance(sources, QComboBox)
-    sources.setCurrentIndex(sources.findData("gd3"))
-    option = page.findChild(QCheckBox, "eac_subscription")
+    assert isinstance(page, ProviderPage)
+    page.sources.setCurrentIndex(page.sources.findData("gd3"))
+    page.options_button.click()
+    options = page.options_dialog
+    assert options is not None and options.windowTitle() == "GD3 Options"
+    option = options.findChild(QCheckBox, "eac_subscription")
     assert option is not None and not option.isChecked()
     option.setChecked(True)
+    options.accept()
+    # The provider dialog's OK stages the change; the sheet's OK saves it.
+    assert controller.settings.get("metadata/gd3/eac_subscription") is False
     settings.accept()
     assert Preferences(controller.settings.path).get("metadata/gd3/eac_subscription")
 

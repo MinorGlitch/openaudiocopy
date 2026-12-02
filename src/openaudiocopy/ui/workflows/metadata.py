@@ -23,7 +23,7 @@ from openaudiocopy.application.metadata import MetadataService
 from openaudiocopy.application.metadata_artwork import MetadataArtwork
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.disc import DiscLayout
-from openaudiocopy.external.http import TransportError
+from openaudiocopy.external.http import ProxyConfigurationError, TransportError
 from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.library.model import Artwork, DiscRecord
 from openaudiocopy.metadata.errors import (
@@ -284,6 +284,8 @@ class MetadataDialog(TaskDialog):
                 return operation(cancel)
             except MetadataConfigurationError, MetadataLookupError:
                 raise
+            except ProxyConfigurationError as error:
+                raise MetadataLookupError(str(error)) from error
             except TransportError as error:
                 if offline:
                     message = (

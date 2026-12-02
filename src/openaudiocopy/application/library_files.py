@@ -5,11 +5,16 @@ import json
 import os
 import sqlite3
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from contextlib import closing
 from pathlib import Path
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.library.export_lines import (
+    export_lines,
+    recorded_copy_crcs,
+    validate_export_line,
+)
 from openaudiocopy.library.model import DiscRecord
 from openaudiocopy.library.repository import Library
 from openaudiocopy.library.schema import APPLICATION_ID, validate_library_schema
@@ -182,6 +187,96 @@ def export_metadata(
         os.replace(temporary, destination)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def export_db_text(
+    records: Iterable[tuple[DiscRecord, Mapping[int, str] | None, str | None]],
+    destination: Path,
+    template: str,
+    cancel: CancellationToken,
+) -> None:
+    """Write EAC's DB Text File: export lines in UTF-16 with a BOM and CRLF.
+
+    Each record comes with its copy CRCs and freedb ID, or None to use the
+    record's saved values.
+    """
+    validate_export_line(template)
+    descriptor, name = tempfile.mkstemp(dir=destination.parent, prefix=".oac-export-")
+    temporary = Path(name)
+
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-16-le", newline="") as stream:
+            stream.write("\ufeff")
+
+            for record, copy_crcs, cddb_identifier in records:
+                cancel.check()
+                lines = export_lines(
+                    record,
+                    template,
+                    copy_crcs=copy_crcs,
+                    cddb_identifier=cddb_identifier,
+                )
+                for line in lines:
+                    stream.write(line + "\r\n")
+
+            stream.flush()
+            os.fsync(stream.fileno())
+
+        cancel.check()
+        os.replace(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def export_library_db_text(
+    library: Library,
+    destination: Path,
+    template: str,
+    cancel: CancellationToken,
+) -> int:
+    """Export every saved disc, ordered by artist and title as EAC reads its
+    database. Returns the number of discs written."""
+    _separate(library, destination)
+    validate_export_line(template)
+
+    with library._connection() as db:
+        db.execute("BEGIN")
+        identifiers = [
+            row["id"]
+            for row in db.execute("SELECT id FROM discs ORDER BY artist,title,id")
+        ]
+        records = (
+            (Library._get(db, identifier), None, None) for identifier in identifiers
+        )
+        export_db_text(records, destination, template, cancel)
+
+    return len(identifiers)
+
+
+def saved_copy_crcs(library_path: Path, record: DiscRecord) -> dict[int, str]:
+    """The library's copy CRCs for the disc a presentation record describes.
+
+    Uses the record's library identity, otherwise one unambiguous TOC match. A
+    missing library is not created.
+    """
+    if not library_path.exists():
+        return {}
+
+    library = Library(library_path)
+    saved = None
+
+    try:
+        saved = library.get(record.identifier)
+    except LookupError, ValueError:
+        if record.toc_hash is not None:
+            matches = library.find_by_toc(record.toc_hash)
+            if len(matches) == 1:
+                saved = matches[0]
+
+    if saved is None or saved.toc_hash != record.toc_hash:
+        return {}
+
+    return recorded_copy_crcs(saved)
 
 
 def record_text(record: DiscRecord) -> str:

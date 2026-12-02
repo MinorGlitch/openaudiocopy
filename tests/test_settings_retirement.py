@@ -104,13 +104,13 @@ def test_settings_offer_one_current_configuration_for_each_feature(
 ) -> None:
     settings = Preferences()
     compression = SettingsDialog("compression", settings=settings)
-    metadata = SettingsDialog("metadata", settings=settings)
+    database = SettingsDialog("database", settings=settings)
     editor = SettingsDialog("editor", settings=settings)
     general = SettingsDialog("eac", settings=settings)
-    for dialog in (compression, metadata, editor, general):
+    for dialog in (compression, database, editor, general):
         qtbot.addWidget(dialog)
     assert tuple(compression.pages) == ("Output Presets",)
-    assert tuple(metadata.pages) == ("Metadata Provider",)
+    assert tuple(database.pages) == ("Metadata Provider", "Proxy", "Export")
     assert tuple(editor.pages) == ("Editor",)
     assert "Additional Filename" not in general.pages
     assert "Character Replacements" not in general.pages
@@ -121,7 +121,7 @@ def test_settings_offer_one_current_configuration_for_each_feature(
 
 
 @pytest.mark.parametrize(
-    "category", ["eac", "drive", "compression", "metadata", "editor"]
+    "category", ["eac", "drive", "compression", "database", "editor"]
 )
 def test_visible_setting_controls_have_working_consumers(
     qtbot: QtBot, category: str
