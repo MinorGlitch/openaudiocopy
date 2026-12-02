@@ -148,8 +148,9 @@ def test_test_pass_with_an_unreadable_block_is_finished_not_ok(tmp_path: Path) -
 
     damaged_log, clean_log = track_sections(result)
     assert "     Suspicious position 0:00:00" in damaged_log.splitlines()
-    assert "     Test finished" in damaged_log.splitlines()
-    assert "     Test OK" in clean_log.splitlines()
+    # A test-only run uses EAC's copy labels.
+    assert "     Copy finished" in damaged_log.splitlines()
+    assert "     Copy OK" in clean_log.splitlines()
     assert "There were errors" in result_text(result)
 
 

@@ -122,16 +122,21 @@ def test_ctdb_verification_does_not_hide_a_later_audio_write_failure(
         plan, source, CancellationToken(), ctdb=database_snapshot(source)
     )
 
-    assert result.phase == JobPhase.FAILED
-    assert result.failure and result.failure.code == "output_io"
+    # The file write error is reported in the image's block, not as a job
+    # failure, and the completed reads keep their CTDB results.
+    assert result.phase == JobPhase.COMPLETED
+    assert result.failure is None
     assert not result.outputs
+    assert result.output_errors
     assert any(track.status == TrackStatus.FAILED for track in result.tracks)
     assert len(result.ctdb) == 2
     assert all(item.status == VerificationStatus.VERIFIED for item in result.ctdb)
     assert result.log_path
     log = read_report(result.log_path)
+    assert "\n     File write error\n" in log
+    assert "There were errors" in log
     assert "Synthetic output failure" in log
-    assert "---- CUETools DB verification" in log
+    assert "\n---- CUETools DB verification\n" in log
 
 
 @pytest.mark.parametrize(

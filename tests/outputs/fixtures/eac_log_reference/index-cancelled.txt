@@ -1,17 +1,22 @@
 Track  1, Index  1
 
-     Copy pass: Cancelled
      Copy aborted
+
 
 AccurateRip summary
 
-Track  1  canceled
-
- 1 track(s) canceled
+Track  1  not ripped completely
 
 No tracks could be verified as accurate
 
 There were errors
-Extraction cancelled
 
 End of status report
+
+---- OpenAudioCopy
+
+Track  1, Index  1
+     Copy pass: Cancelled
+     Test CRC BD98EE7C
+
+Extraction cancelled

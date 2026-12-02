@@ -103,8 +103,11 @@ def test_established_offset_verifies_clean_track_in_both_saved_passes(
         assert damaged.status == VerificationStatus.MISMATCH and not damaged.matches
     assert result.log_path is not None and result.directory is not None
     text = read_report(result.log_path)
-    assert text.count("  1   | (9/9) Accurately ripped") == 2
-    assert text.count("  2   | (0/9) No match") == 2
+    # The plugin's table describes the copy; the test pass is a native note.
+    assert text.count("  1   | (9/9) Accurately ripped") == 1
+    assert text.count("  2   | (0/9) No match") == 1
+    assert "Track  1: (9/9) Accurately ripped" in text
+    assert "Track  2: (0/9) No match" in text
     saved = saved_manifest(result)["result"]["ctdb"]
     assert all(
         item["comparison_offsets"][0]["offset_frames"] == offset for item in saved

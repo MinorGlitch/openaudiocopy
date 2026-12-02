@@ -37,9 +37,10 @@ from openaudiocopy.core.jobs.model import (
     TrackResult,
 )
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
-from openaudiocopy.core.models.output import OutputMode
+from openaudiocopy.core.models.output import AlbumMetadata, OutputMode
 from openaudiocopy.core.models.recovery import ReadMode, RecoveryPhase
 from openaudiocopy.core.models.units import SampleFrameCount
+from openaudiocopy.core.planning.naming import log_name
 from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.external.ctdb.provider import CTDBProvider
@@ -644,8 +645,20 @@ class EngineResultsDialog(TaskDialog):
     def save_log(self, path: Path, *, append: bool = False) -> None:
         save_report(path, self._report_text, overwrite=not append, append=append)
 
+    def default_log_path(self) -> Path:
+        """The log's own name, as EAC proposes it, in the album folder."""
+        if self.job_result.log_path is not None:
+            return self.job_result.log_path
+        if self.plan is not None:
+            return self.plan.output_directory / self.plan.log_filename
+        details = self.job_result.details
+        album = details.album if details is not None else AlbumMetadata()
+        name = log_name(album.performer, album.title) + ".log"
+        directory = self.job_result.directory
+        return directory / name if directory is not None else Path(name)
+
     def choose_log_file(self) -> None:
-        name = self.job_result.log_path or Path("OpenAudioCopy.log")
+        name = self.default_log_path()
         filename, _ = QFileDialog.getSaveFileName(
             self,
             "Save Extraction Log",

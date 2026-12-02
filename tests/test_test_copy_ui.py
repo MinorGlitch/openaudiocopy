@@ -112,13 +112,22 @@ def test_output_failure_remains_visible_beside_matching_reads(
     dialog.start()
     qtbot.waitUntil(lambda: dialog.job_result is not None)
     result = dialog.job_result
-    assert result is not None and result.phase == JobPhase.FAILED
+    # As in EAC, a file that cannot be written ends neither its track's
+    # report nor the extraction; the run completes with errors.
+    assert result is not None and result.phase == JobPhase.COMPLETED
     assert result.tracks[0].comparison == PassComparison.MATCH
     assert result.tracks[0].status == TrackStatus.FAILED
     assert not result.outputs
+    assert result.output_errors
+    assert all(not track.output_checked for track in result.tracks)
     text = window.controller.disc.tracks[0].copy_status
     assert "Failed" in text and "Match" in text
-    assert result.log_path and "File write error" in read_report(result.log_path)
+    assert result.log_path
+    report = read_report(result.log_path)
+    block = report[report.index("Track  1\n") : report.index("Track  2\n")]
+    assert "\n     File write error\n" in block
+    assert "\n     Copy OK\n" in block
+    assert "There were errors" in report
     dialog.accept()
 
 
@@ -326,8 +335,12 @@ def test_encoding_failure_logs_completed_reads_and_failed_output(
     assert result.log_path
     text = read_report(result.log_path)
     assert "Encoder error" in text and "encoder output unavailable" in text
-    assert "Copy aborted" in text
-    assert "Copy OK" not in text
+    # The reads finished, so the track is reported as EAC reports a file it
+    # could not write: Copy OK, a file write error and an erroneous summary.
+    block = text[text.index("Track  1\n") : text.index("End of status report")]
+    assert "\n     File write error\n" in block
+    assert "\n     Copy OK\n" in block and "Copy aborted" not in block
+    assert "There were errors" in block
     assert result.directory
     manifest = saved_manifest(result)
     assert manifest["result"]["encodings"][0]["status"] == "Failed"

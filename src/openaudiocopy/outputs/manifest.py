@@ -10,6 +10,7 @@ from openaudiocopy.core.jobs.model import JobResult, PassResult, RunDetails, Tra
 from openaudiocopy.core.models.checksums import ChecksumResult
 from openaudiocopy.core.models.encoding import AudioTags, OutputPreset
 from openaudiocopy.core.models.recovery import NO_RECOVERY
+from openaudiocopy.core.planning.output_paths import album_log_preset
 from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.persistence.documents import (
     document_header,
@@ -121,6 +122,9 @@ def _pass_document(reading: PassResult) -> dict[str, Any]:
         "source_peak": reading.source_peak,
         "accuraterip": accuraterip_document(reading.accuraterip),
         "missing_ranges": [asdict(region) for region in reading.missing_ranges],
+        "omitted_ranges": [asdict(region) for region in reading.omitted_ranges],
+        "position_failures": [asdict(region) for region in reading.position_failures],
+        "length_error": reading.length_error,
     }
     if reading.recovery != NO_RECOVERY:
         document["recovery"] = asdict(reading.recovery)
@@ -146,6 +150,21 @@ def _track_document(track: TrackResult) -> dict[str, Any]:
         "passes": [_pass_document(reading) for reading in track.passes],
         "comparison": track.comparison,
     }
+
+
+def _log_documents(result: JobResult) -> list[dict[str, Any]]:
+    """Each written log and the output set it describes: WAV or a preset."""
+    logs = []
+    if result.log_path is not None:
+        album = None
+        if result.details is not None:
+            album = album_log_preset(
+                result.details.presets, keep_wave=result.details.keep_wave
+            )
+        output = album.identifier if album is not None else "wav"
+        logs.append({"path": result.log_path, "output": output})
+    logs.extend({"path": log.path, "output": log.preset} for log in result.preset_logs)
+    return logs
 
 
 def _result_document(result: JobResult) -> dict[str, Any]:
@@ -190,6 +209,15 @@ def _result_document(result: JobResult) -> dict[str, Any]:
             document[name] = values
     if result.encodings:
         document["encodings"] = [asdict(encoding) for encoding in result.encodings]
+    if result.output_errors:
+        document["output_errors"] = [asdict(error) for error in result.output_errors]
+    logs = _log_documents(result)
+    if logs:
+        document["logs"] = logs
+    if result.unappendable_logs:
+        # An existing log under the usual name was not UTF-16 text, so a
+        # numbered log was written beside it and the file left unchanged.
+        document["unappendable_logs"] = result.unappendable_logs
     if result.repair_audio is not None:
         document["repair_audio"] = asdict(result.repair_audio)
     return document

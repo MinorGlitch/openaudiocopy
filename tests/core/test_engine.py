@@ -12,11 +12,12 @@ from support.builders import disc_layout, plan_for
 from support.extraction_jobs import run_extraction, saved_manifest
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
+from openaudiocopy.core.devices import DeviceError, DeviceErrorCode, ReadBlock
 from openaudiocopy.core.jobs.model import (
     TERMINAL_PHASES,
     JobPhase,
     JobProgress,
+    LengthError,
     TrackStatus,
 )
 from openaudiocopy.core.jobs.runner import ExtractionJob
@@ -28,8 +29,15 @@ from openaudiocopy.core.planning.plan import (
     make_plan,
     output_filename,
 )
-from openaudiocopy.devices.virtual import FaultKind, MemoryPcm, ReadFault, VirtualDrive
+from openaudiocopy.devices.virtual import (
+    FaultKind,
+    MemoryPcm,
+    ReadFault,
+    VirtualDrive,
+    _VirtualSession,
+)
 from openaudiocopy.outputs import publication
+from openaudiocopy.outputs.logfile import read_report
 from openaudiocopy.outputs.wave import OutputIntegrityError, check_wave
 from openaudiocopy.outputs.workspace import JobWorkspace
 
@@ -137,7 +145,6 @@ def test_exact_pcm_and_checksums_are_independent_of_read_block_size(
 @pytest.mark.parametrize(
     ("fault", "code"),
     [
-        (FaultKind.SHORT_READ, "short_read"),
         (FaultKind.READ_ERROR, "read_failed"),
         (FaultKind.MEDIA_CHANGE, "media_changed"),
     ],
@@ -161,6 +168,68 @@ def test_read_failures_never_publish_an_incomplete_wave(
 
     with drive.open(drive.layout.media_id):
         pass  # The failed job released its exclusive session.
+
+
+def test_short_read_is_reported_in_its_track_and_the_rip_continues(
+    tmp_path: Path,
+) -> None:
+    drive = fixture_drive((ReadFault(1, FaultKind.SHORT_READ),))
+    plan = plan_for(drive, [1, 2], tmp_path)
+    result = run_extraction(plan, drive, CancellationToken())
+
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert result.tracks[0].status == TrackStatus.FAILED
+    assert result.tracks[0].passes[-1].length_error == LengthError.MISSING_SAMPLES
+    assert result.tracks[1].status == TrackStatus.WRITTEN
+    # The incomplete track is never published.
+    assert [path.name[:2] for path in plan.output_directory.rglob("*.wav")] == ["02"]
+    assert not list(plan.output_directory.rglob("*.pcm"))
+
+    assert result.log_path is not None
+    log = read_report(result.log_path)
+    first = log[log.index("Track  1\n") : log.index("Track  2\n")]
+    assert "     Missing samples\n     Copy finished\n" in first
+    assert "There were errors" in log
+
+
+def test_timing_problem_is_reported_in_its_track_and_the_rip_continues(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = _VirtualSession.read
+
+    def read(
+        session: _VirtualSession,
+        start: SectorAddress,
+        count: SectorCount,
+        cancel: CancellationToken,
+        *,
+        bypass_cache: bool = False,
+        c2: bool = False,
+    ) -> ReadBlock:
+        block = original(
+            session, start, count, cancel, bypass_cache=bypass_cache, c2=c2
+        )
+        # The first track's commands return audio labelled one sector later.
+        if start < 2:
+            return replace(block, start=SectorAddress(start + 1))
+        return block
+
+    monkeypatch.setattr(_VirtualSession, "read", read)
+    drive = fixture_drive()
+    plan = plan_for(drive, [1, 2], tmp_path)
+    result = run_extraction(plan, drive, CancellationToken())
+
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert result.tracks[0].status == TrackStatus.FAILED
+    assert result.tracks[0].passes[-1].position_failures
+    assert result.tracks[1].status == TrackStatus.WRITTEN
+    assert [path.name[:2] for path in plan.output_directory.rglob("*.wav")] == ["02"]
+
+    assert result.log_path is not None
+    log = read_report(result.log_path)
+    first = log[log.index("Track  1\n") : log.index("Track  2\n")]
+    assert "     Timing problem 0:00:00\n\n     Copy aborted\n" in first
+    assert "There were errors" in log
 
 
 @pytest.mark.parametrize(
@@ -371,33 +440,45 @@ def test_filenames_cannot_escape_destination() -> None:
     assert len(output_filename(99, "🎵" * 200).encode("utf-8")) <= 255
 
 
-def test_output_failure_retains_earlier_track_and_records_failure(
+def test_output_failure_is_reported_in_its_track_and_the_rip_continues(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     drive = fixture_drive()
     plan = plan_for(drive, [1, 2], tmp_path)
     original = publication.place
 
-    def fail_second(staged: Path, destination: Path) -> None:
-        if destination.name.startswith("02"):
+    def fail_first(staged: Path, destination: Path) -> None:
+        if destination.name.startswith("01"):
             raise OSError("Simulated destination failure")
 
         original(staged, destination)
 
-    monkeypatch.setattr(publication, "place", fail_second)
+    monkeypatch.setattr(publication, "place", fail_first)
     result = run_extraction(plan, drive, CancellationToken())
 
-    assert result.phase == JobPhase.FAILED
-    assert result.failure is not None and result.failure.code == "output_io"
-    assert result.tracks[0].status == TrackStatus.WRITTEN
-    assert result.tracks[1].status == TrackStatus.FAILED
-    assert len(list(plan.output_directory.rglob("*.wav"))) == 1
+    # As in EAC, the next track is still read and written.
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert result.failure is None
+    assert result.tracks[0].status == TrackStatus.FAILED
+    assert result.tracks[1].status == TrackStatus.WRITTEN
+    assert [path.name[:2] for path in plan.output_directory.rglob("*.wav")] == ["02"]
     assert not list(plan.output_directory.rglob("*.pcm"))
-    assert result.directory is not None
+    assert [error.path.name[:2] for error in result.output_errors] == ["01"]
+    assert result.directory is not None and result.log_path is not None
+
+    # A file write error alone keeps "Copy OK" but sets "There were errors".
+    log = read_report(result.log_path)
+    first = log[log.index("Track  1\n") : log.index("Track  2\n")]
+    assert "     File write error\n" in first
+    assert "     Copy OK\n" in first
+    assert "There were errors" in log
+    assert "Output not published: 01" in log
 
     manifest = saved_manifest(result)
-
-    assert manifest["result"]["phase"] == "Failed"
+    assert manifest["result"]["phase"] == "Completed"
+    assert manifest["result"]["output_errors"][0]["message"] == (
+        "Simulated destination failure"
+    )
 
 
 @pytest.mark.process

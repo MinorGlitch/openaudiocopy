@@ -4,7 +4,12 @@ import shutil
 from pathlib import Path
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.planning.output_paths import output_destinations
+from openaudiocopy.core.models.encoding import OutputPreset
+from openaudiocopy.core.planning.output_paths import (
+    output_destinations,
+    preset_log_destination,
+    preset_log_presets,
+)
 from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.encoding.planning import extraction_encoding
 from openaudiocopy.encoding.playlist import plan_playlist
@@ -24,6 +29,23 @@ class JobWorkspace:
     @property
     def log_path(self) -> Path:
         return self.directory / self.plan.log_filename
+
+    @property
+    def preset_log_paths(self) -> tuple[tuple[OutputPreset, Path], ...]:
+        return tuple(
+            (
+                preset,
+                preset_log_destination(
+                    self.directory,
+                    self.plan.log_filename,
+                    self.plan.output_mode,
+                    preset,
+                ),
+            )
+            for preset in preset_log_presets(
+                self.plan.encodings, keep_wave=self.plan.keep_wave
+            )
+        )
 
     def check_available(self) -> None:
         if not self.plan.destination.is_dir():
@@ -48,6 +70,7 @@ class JobWorkspace:
         reports = [self.directory / self.plan.manifest_filename]
         if self.plan.write_report:
             reports.append(self.log_path)
+            reports.extend(path for _, path in self.preset_log_paths)
         for path in reports:
             if path.is_symlink() or (path.exists() and not path.is_file()):
                 raise FileExistsError(f"Output already exists: {path}")

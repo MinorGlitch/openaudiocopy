@@ -1,111 +1,111 @@
-"""EAC-style range reports use file-wide reads, with separate track verification."""
+"""EAC's range report for a range or a disc image: one item for the whole file."""
 
-from openaudiocopy.core.jobs.model import (
-    FilePassResult,
-    JobResult,
-    PassStatus,
-    TrackStatus,
+from openaudiocopy.core.jobs.model import FilePassResult, JobResult
+from openaudiocopy.core.models.encoding import OutputPreset
+from openaudiocopy.core.models.output import OutputMode
+from openaudiocopy.core.models.units import FRAMES_PER_SECTOR
+
+from .report_accuraterip import (
+    accuraterip_active,
+    native_accuraterip_notes,
+    native_summary,
+    summary_lines,
+    summary_track_line,
+    track_outcome,
 )
-from openaudiocopy.core.models.operation import ExtractionOperation
-
 from .report_data_boundary import data_boundary_lines
-from .report_files import file_paths, outputs_complete, partial_output_lines
-from .report_metrics import measurement_lines
+from .report_errors import ReportTally
+from .report_files import output_path
+from .report_items import (
+    Item,
+    crc_lines,
+    file_digest,
+    item_aborted,
+    length_lines,
+    measured_lines,
+    native_item_notes,
+    position_findings,
+    write_error_lines,
+)
+from .report_native import NativeNotes
 from .report_paths import ReportPaths
-from .report_positions import suspicious_positions
-from .report_processing import peak_lines, trim_lines
 
 
-def _range_lines(job: JobResult, passes: tuple[FilePassResult, ...]) -> list[str]:
+def _range_item(job: JobResult, passes: tuple[FilePassResult, ...]) -> Item:
     file = passes[0].file
-    numbers = tuple(span.track_number for span in file.spans)
+    numbers = {span.track_number for span in file.spans}
     tracks = tuple(track for track in job.tracks if track.number in numbers)
-    lines = [
-        "",
-        "Selected range",
-        "",
-        f"     Sectors {file.spans[0].source.start // 588} - "
-        f"{(file.spans[-1].source.end - 1) // 588}",
-    ]
-    if job.details is not None:
-        lines.extend(
-            data_boundary_lines(job.details.layout, file.spans, with_sectors=False)
-        )
-    paths = file_paths(job, file)
-    report_paths = ReportPaths.for_job(job)
-    lines.extend(f"     Filename {report_paths.file(path)}" for path in paths)
-    if paths:
-        lines.append("")
-
-    for result in passes:
-        for track in tracks:
-            read = track.pass_result(result.kind)
-            if read is None:
-                continue
-            if read.missing_ranges:
-                lines.append(
-                    f"     Track {track.number:02d} {read.kind.value}: "
-                    "Unavailable audio was replaced with silence; "
-                    "source coverage is incomplete"
-                )
-            lines.extend(
-                f"     Suspicious position {position}"
-                for position in suspicious_positions(
-                    file,
-                    read.recovery.suspicious_ranges,
-                    job.details.settings.read_offset_frames if job.details else 0,
-                )
-            )
-
-    lines.extend(peak_lines(job, passes))
-    lines.extend(measurement_lines(job, passes))
-    for result in passes:
-        if result.status == PassStatus.COMPLETE and result.digest is not None:
-            digest = result.source_digest or result.digest
-            if result.file.processing.trim_silence and result.processing is not None:
-                digest = result.processing.retained_digest
-                lines.extend(trim_lines(result))
-                if result.source_digest is not None:
-                    lines.append(
-                        f"     Source {result.kind.value} CRC "
-                        f"{result.source_digest.crc32}"
-                    )
-            lines.append(f"     {result.kind.value} CRC {digest.crc32}")
-            if result.file.processing.active:
-                lines.append(
-                    f"     Output {result.kind.value} CRC {result.digest.crc32}"
-                )
-        else:
-            lines.append(f"     {result.kind.value} pass: {result.status.value}")
-
-    lines.extend(partial_output_lines(job, file))
-    suspicious = any(
-        read.recovery.suspicious_ranges for track in tracks for read in track.passes
-    )
-    outcome = "finished" if suspicious else "OK"
-    if outputs_complete(job, file) and all(
-        track.status == TrackStatus.WRITTEN for track in tracks
-    ):
-        lines.append(f"     Copy {outcome}")
-    elif job.operation == ExtractionOperation.TEST and all(
-        p.status == PassStatus.COMPLETE for p in passes
-    ):
-        lines.append(f"     Test {outcome}")
-    else:
-        lines.append(
-            "     Test aborted"
-            if not job.operation.writes_audio
-            else "     Copy aborted"
-        )
-    return lines
+    return Item("Range", (file,), passes, tracks)
 
 
-def range_lines(job: JobResult) -> list[str]:
-    lines = ["", "Range status and errors"]
+def _selected_range(job: JobResult, item: Item) -> str:
+    """EAC names the sectors only of a range the user selected."""
+    if job.details is None or job.details.output_mode != OutputMode.RANGE:
+        return "Selected range"
+    spans = item.files[0].spans
+    first = spans[0].source.start // FRAMES_PER_SECTOR
+    last = (spans[-1].source.end - 1) // FRAMES_PER_SECTOR
+    return f"Selected range   (Sectors {first}-{last})"
+
+
+def range_report(
+    job: JobResult,
+    preset: OutputPreset | None,
+    tally: ReportTally,
+    notes: NativeNotes,
+) -> list[str]:
     groups: dict[str, list[FilePassResult]] = {}
     for result in job.file_passes:
         groups.setdefault(result.file.filename, []).append(result)
-    for passes in groups.values():
-        lines.extend(_range_lines(job, tuple(passes)))
+    items = [_range_item(job, tuple(passes)) for passes in groups.values()]
 
-    return lines
+    lines = ["Range status and errors", ""]
+    for item in items:
+        file = item.files[0]
+        paths = ReportPaths.for_job(job)
+        lines += [
+            _selected_range(job, item),
+            "",
+            f"     Filename {paths.file(output_path(job, file, preset))}",
+            "",
+        ]
+        if job.details is not None:
+            for line in data_boundary_lines(
+                job.details.layout, file.spans, with_sectors=False
+            ):
+                notes.item(item.heading, line.strip())
+        native_item_notes(job, item, preset, notes)
+
+        positions = position_findings(job, item, tally)
+        lines.extend(positions)
+        # An aborted range ends the report without its summaries.
+        if item_aborted(job, item, preset, tally):
+            return lines + ["     Copy aborted", "", "End of status report"]
+
+        errors, finished = length_lines(job, item, tally)
+        lines.extend(errors)
+        lines.extend(write_error_lines(job, item, preset, tally))
+        lines.extend(measured_lines(job, item, "Range"))
+        lines.extend(
+            crc_lines(job, item, lambda kind, item=item: file_digest(item, kind))
+        )
+        finished = finished or bool(positions)
+        lines.append("     Copy finished" if finished else "     Copy OK")
+
+    tally.finish(job)
+    lines += ["", tally.summary_line()]
+    tracks = tuple(track for item in items for track in item.tracks)
+    outcomes = tuple(
+        outcome
+        for track in tracks
+        if (outcome := track_outcome(job, track)) is not None
+    )
+    if accuraterip_active(job):
+        if outcomes:
+            lines += ["", " ", "AccurateRip summary", " "]
+            lines.extend(summary_track_line(outcome) for outcome in outcomes)
+            lines += [" ", *summary_lines(outcomes, errors=tally.errors)]
+        for track in tracks:
+            native_accuraterip_notes(job, f"Track {track.number:2d}", track, notes)
+        native_summary(job, tracks, notes)
+    return lines + ["", "End of status report"]

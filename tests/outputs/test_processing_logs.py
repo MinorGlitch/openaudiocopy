@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from support.builders import disc_layout
-from support.extraction_jobs import run_extraction
+from support.extraction_jobs import run_extraction, saved_manifest
 from support.indexed_disc import indexed_drive
 from support.silence_trimming import trim_drive
 
@@ -29,6 +29,8 @@ from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
 from openaudiocopy.outputs.logfile import read_report
 from openaudiocopy.outputs.report import result_text
+
+NATIVE_SECTION = "\n---- OpenAudioCopy\n"
 
 
 @pytest.mark.parametrize("mode", [OutputMode.TRACKS, OutputMode.CATALOG])
@@ -80,27 +82,34 @@ def test_test_log_requires_completed_processing(
     assert read.status == PassStatus.COMPLETE and read.digest is not None
     assert not result.outputs
     assert result.log_path is not None
-    section = read_report(result.log_path).split("\nTrack  1\n", 1)[1]
+    body, native = read_report(result.log_path).split(NATIVE_SECTION, 1)
+    section = body.split("\nTrack  1\n", 1)[1]
     section = section.split("\nEnd of status report", 1)[0]
-    source_label = "Test CRC"
-    if trim or mode == OutputMode.CATALOG:
-        source_label = "Source Test CRC"
-    assert f"     {source_label} {read.digest.crc32}\n" in section
+    # EAC labels test-only items like copies; there is no "Test OK".
+    assert "Test OK" not in body and "Test aborted" not in body
 
     if outcome == "complete":
         assert result.phase == JobPhase.COMPLETED
         assert result.file_passes[0].status == PassStatus.COMPLETE
-        assert "     Test OK\n" in section
+        assert "     Copy OK\n" in section
         assert "     Test CRC " in section
+        if trim or mode == OutputMode.CATALOG:
+            assert f"     Source Test CRC {read.digest.crc32}\n" in native
+        else:
+            assert f"     Test CRC {read.digest.crc32}\n" in section
     else:
         phase = JobPhase.CANCELLED if outcome == "cancel" else JobPhase.FAILED
         status = PassStatus.CANCELLED if outcome == "cancel" else PassStatus.FAILED
         assert result.phase == phase
         assert result.file_passes[0].status == status
         assert result.file_passes[0].digest is None
-        assert "     Test OK\n" not in section
-        assert "     Test aborted\n" in section
+        assert "     Copy OK\n" not in section
+        assert "     Copy aborted\n" in section
         assert "There were errors" in section
+
+        # The completed read keeps its checksum in the manifest.
+        saved = saved_manifest(result)["result"]["tracks"][0]["passes"][0]
+        assert saved["digest"]["crc32"] == read.digest.crc32
 
 
 def test_later_processing_cancellation_keeps_completed_track_success(
@@ -127,12 +136,13 @@ def test_later_processing_cancellation_keeps_completed_track_success(
 
     assert result.phase == JobPhase.CANCELLED
     assert result.log_path is not None
-    text = read_report(result.log_path)
-    first, second = text.split("\nTrack  1\n", 1)[1].split("\nTrack  2\n", 1)
-    assert "     Test OK\n" in first
-    assert "     Test OK\n" not in second
-    assert "     Test aborted\n" in second
-    assert "Extraction cancelled" in second
+    body, native = read_report(result.log_path).split(NATIVE_SECTION, 1)
+    first, second = body.split("\nTrack  1\n", 1)[1].split("\nTrack  2\n", 1)
+    assert "     Copy OK\n" in first
+    assert "     Copy OK\n" not in second
+    assert "     Copy aborted\n" in second
+    assert "There were errors" in second
+    assert "Extraction cancelled" in native
 
 
 SILENT_SECTOR = bytes(2352)
@@ -213,9 +223,12 @@ def test_combined_catalog_trim_normalization_logs_retained_read_values(
 
     text = result_text(result)
     lines = text.splitlines()
-    assert "     Peak level 30.5 %" in lines
+    body = text.split(NATIVE_SECTION, 1)[0].splitlines()
+    assert "     Peak level 30.5 %" in body
     for kind in ReadPass:
-        assert f"     {kind.value} CRC {crc(RETAINED)}" in lines
+        assert f"     {kind.value} CRC {crc(RETAINED)}" in body
+        # Source and output CRCs are OpenAudioCopy's own facts.
+        assert f"     Source {kind.value} CRC {crc(SOURCE)}" not in body
         assert f"     Source {kind.value} CRC {crc(SOURCE)}" in lines
         assert f"     Output {kind.value} CRC {crc(expected)}" in lines
         assert f"     {kind.value} CRC {crc(expected)}" not in lines

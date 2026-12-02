@@ -472,8 +472,14 @@ def test_test_and_copy_disagree_when_only_the_first_two_reads_match(
 
     file = rip.file(1)
     assert rip.delivered(file) == clean_audio(file)
-    assert "Test and copy results do not match" in rip.report
-    assert "There were errors" in rip.report
+    # As in EAC, differing Test and Copy CRCs are not an error of the rip;
+    # OpenAudioCopy's own section reports the disagreement.
+    body, native = rip.report.split("\nEnd of status report\n")
+    assert "No errors occurred" in body
+    test_crc = body.split("     Test CRC ")[1][:8]
+    copy_crc = body.split("     Copy CRC ")[1][:8]
+    assert test_crc != copy_crc
+    assert "Test and copy results do not match" in native
 
 
 @BOTH_READ_METHODS
@@ -509,6 +515,8 @@ def test_a_block_from_the_wrong_position_is_delivered_and_reported(
     assert first.suspicious_ranges == (
         SampleRange(PRECEDING_BLOCK.start, DAMAGED_BLOCK.end),
     )
+    # The two blocks are out of step, which the log reports as a timing problem.
+    assert first.out_of_step_ranges == first.suspicious_ranges
     assert first.read_errors == 0
     assert first.read_commands == (
         ordinary_commands(rip) + MEDIUM_ROUNDS * ROUND_COMMANDS
@@ -521,7 +529,12 @@ def test_a_block_from_the_wrong_position_is_delivered_and_reported(
     file = rip.file(1)
     assert rip.delivered(file) == with_replacement(file, DAMAGED_BLOCK.start, displaced)
     assert_later_tracks_were_extracted(rip)
-    assert_log_reports_a_suspicious_first_track(rip)
+    first_block, later = rip.report.split("Track  2", maxsplit=1)
+    assert "     Timing problem 0:00:0" in first_block
+    assert "Suspicious position" not in rip.report
+    assert "Copy finished" in first_block and "Copy OK" not in first_block
+    assert later.count("Copy OK") == 5
+    assert "There were errors" in rip.report
     assert_databases_reject_the_first_track(rip)
     if use_c2:
         assert_ctdb_repair_restores_the_album(rip)

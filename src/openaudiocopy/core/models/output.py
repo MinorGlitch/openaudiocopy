@@ -1,5 +1,6 @@
 """Immutable mappings from addressed audio to files and CUE index locations."""
 
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -31,6 +32,15 @@ class CueMetadataSettings:
 
 
 DEFAULT_CUE_METADATA = CueMetadataSettings()
+
+
+class CueEncoding(StrEnum):
+    """How a CUE sheet's text is stored."""
+
+    UTF8 = "utf-8"
+    UTF8_BOM = "utf-8-bom"
+    # The system's Windows ANSI code page, as EAC writes its sheets.
+    ANSI = "ansi"
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +113,21 @@ class CueSheet:
     warnings: tuple[str, ...] = ()
     noncompliant: bool = False
     tags: tuple[tuple[str, str], ...] = ()
+    # REM DISCID: the CDDB disc ID in eight uppercase hexadecimal digits.
+    disc_id: str = ""
+    # REM COMMENT: the application that wrote the sheet. Without it, the
+    # album's COMMENT tags are written instead.
+    comment: str = ""
+    # Write TITLE, PERFORMER and REM COMPOSER for the album and every track,
+    # empty ones included, as EAC does with CD-Text in CUE sheets enabled.
+    complete_text: bool = False
+    encoding: CueEncoding = CueEncoding.UTF8
+
+    def __post_init__(self) -> None:
+        if self.disc_id and not re.fullmatch(r"[0-9A-F]{8}", self.disc_id):
+            raise ValueError("A CUE disc ID has eight uppercase hexadecimal digits")
+        if not isinstance(self.encoding, CueEncoding):
+            raise ValueError("Unknown CUE text encoding")
 
     @property
     def audio_filenames(self) -> tuple[str, ...]:

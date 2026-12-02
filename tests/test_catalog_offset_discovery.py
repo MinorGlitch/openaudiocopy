@@ -122,13 +122,15 @@ def test_catalog_discovers_offset_context_before_reading(
         qtbot.waitUntil(lambda: window.active_dialog is not discovery)
         qtbot.wait(20)
 
-        # An open pregap does not stop the extraction. An open audio pregap is
-        # treated as no gap, so the audio before the track counts as
-        # unavailable. An open data pregap ends the audio before it at the
-        # assumed data boundary. The second track is shorter than the two
-        # seconds assumed to be recorded as data, so nothing of it is read and
-        # the audio after the first track counts as unavailable as well.
-        unavailable = outcome in ("unavailable", "unresolved")
+        # An open pregap does not stop the extraction. The first track's open
+        # pregap is every sector before it, as the TOC establishes, so the
+        # audio before the track is read. An open data pregap ends the audio
+        # before it at the assumed data boundary. The second track is shorter
+        # than the two seconds assumed to be recorded as data, so nothing of it
+        # is read and the audio after the first track counts as unavailable.
+        unavailable = outcome == "unavailable" or (
+            outcome == "unresolved" and offset > 0
+        )
         if outcome == "unresolved" and offset > 0:
             assert "data track 03" in window.profiles.notice.text()
             updated = controller.audio_drive
@@ -137,7 +139,11 @@ def test_catalog_discovers_offset_context_before_reading(
             assert data.data_boundary_assumed and not data.pregap_known
             assert updated.layout.audio_regions() == ((0, 3),)
         elif outcome == "unresolved":
-            assert "no gap" in window.profiles.notice.text()
+            assert "no gap" not in window.profiles.notice.text()
+            updated = controller.audio_drive
+            assert updated is not None
+            first = updated.layout.tracks[0]
+            assert first.pregap_start == 0
 
         assert stages == ["discover", "choose"]
         progress = window.active_dialog
@@ -145,23 +151,25 @@ def test_catalog_discovers_offset_context_before_reading(
         qtbot.waitUntil(lambda: progress.job_result is not None, timeout=15000)
         result = progress.job_result
         assert result is not None
-        if unavailable and not fill:
-            assert result.phase == JobPhase.FAILED and not result.outputs
-            return
-
         assert result.phase == JobPhase.COMPLETED, result.failure
         assert len(result.outputs) == 1
         first, end = start * 588 + offset, (start + 3) * 588 + offset
         expected = backend.raw[first * 4 : end * 4]
+        # Unavailable samples become silence, or, without filling, are left
+        # out so that the file is shorter, as in EAC.
         if unavailable:
+            silence = bytes(47 * 4) if fill else b""
             if offset < 0:
-                expected = bytes(47 * 4) + expected[47 * 4 :]
+                expected = silence + expected[47 * 4 :]
             else:
-                expected = expected[: -47 * 4] + bytes(47 * 4)
+                expected = expected[: -47 * 4] + silence
         path = result.outputs[0].path
         assert (decode(path) if compressed else read_wave(path)) == expected
-        missing = sum(span.frames for span in result.tracks[0].missing_ranges)
-        assert missing == (47 if unavailable else 0)
+        copy = result.tracks[0].passes[-1]
+        missing = sum(span.frames for span in copy.missing_ranges)
+        omitted = sum(span.frames for span in copy.omitted_ranges)
+        assert missing == (47 if unavailable and fill else 0)
+        assert omitted == (47 if unavailable and not fill else 0)
     finally:
         window.close()
         qtbot.waitUntil(lambda: not window.isVisible())

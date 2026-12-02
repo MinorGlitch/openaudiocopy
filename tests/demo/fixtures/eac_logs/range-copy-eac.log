@@ -1,0 +1,65 @@
+Exact Audio Copy V1.8 from 15. July 2024
+
+EAC extraction logfile from 1. December 2026, 9:05
+
+The Example Ensemble / Open Horizons · short test disc
+
+Used drive  : Virtual CD drive · Open Horizons · short test disc
+
+Read mode               : Secure
+Utilize accurate stream : Yes
+Defeat audio cache      : No
+Make use of C2 pointers : Yes
+
+Read offset correction                      : 0
+Overread into Lead-In and Lead-Out          : No
+Fill up missing offset samples with silence : No
+Delete leading and trailing silent blocks   : No
+Null samples used in CRC calculations       : Yes
+Used interface                              : Virtual audio disc
+
+Used output format : Internal WAV Routines
+Sample format      : 44.100 Hz; 16 Bit; Stereo
+
+
+TOC of the extracted CD
+
+     Track |   Start  |  Length  | Start sector | End sector 
+    ---------------------------------------------------------
+        1  |  0:04.00 |  0:12.00 |       300    |     1199   
+        2  |  0:16.00 |  0:14.00 |      1200    |     2249   
+        3  |  0:30.00 |  0:16.00 |      2250    |     3449   
+        4  |  0:46.00 |  0:13.00 |      3450    |     4424   
+        5  |  0:59.00 |  0:15.00 |      4425    |     5549   
+        6  |  1:14.00 |  0:17.00 |      5550    |     6824   
+
+
+Range status and errors
+
+Selected range   (Sectors 1500-3749)
+
+     Filename Range.wav
+
+     Peak level 11.2 %
+     Extraction speed 15.0 X
+     Range quality 100.0 %
+     Copy CRC 3FB34AAB
+     Copy OK
+
+No errors occurred
+
+ 
+AccurateRip summary
+ 
+Track  2  not ripped completely
+Track  3  accurately ripped (confidence 12)  [4E51EE8B]  (AR v2)
+Track  4  not ripped completely
+ 
+ 1 track(s) accurately ripped
+ 2 track(s) not fully ripped for AccurateRip lookup
+
+Some tracks could not be verified as accurate
+
+End of status report
+
+==== Log checksum E6AB67EBBBA4B8D63AC116009DDDD3E0D461A359118DCA63E1B29BD4D7FF144F ====

@@ -227,17 +227,20 @@ def test_the_job_reads_to_the_assumed_end_and_reports_fact_and_assumption(
     assert planned["output"]["end"] == planned["available"]["end"] == ASSUMED_END * 588
 
     report = result_text(result)
-    before, track_two = report.split("\nTrack  2\n")
-    track_one = before.split("\nTrack  1\n")[1]
-    assert "not measured" not in track_one and "Sectors" not in track_one
+    body, native = report.split("\n---- OpenAudioCopy\n")
+    track_two = body.split("\nTrack  2\n")[1]
+    assert "not measured" not in body and "Sectors" not in body
+    assert "     Pre-gap length  0:00:00.26\n" in track_two
+    assert "     Copy OK" in track_two
+    # The measured fact and the assumption are OpenAudioCopy's own lines.
+    native_track_one = native.split("\nTrack  2\n")[0]
+    assert "not measured" not in native_track_one
     assert (
-        "     Pre-gap length  0:00:00.26\n"
-        "\n"
+        "Track  2\n"
         "     Sectors 200 - 449\n"
         "     Pre-gap of following data track 03 not measured\n"
-    ) in track_two
-    assert "     Copy OK" in track_two
-    assert f"Warning: {FACT}" in report and f"Warning: {ASSUMPTION}" in report
+    ) in native
+    assert f"Warning: {FACT}" in native and f"Warning: {ASSUMPTION}" in native
 
     (sheet,) = result.cue_sheets
     cue = sheet.read_text(encoding="utf-8")
@@ -248,7 +251,7 @@ def test_the_job_reads_to_the_assumed_end_and_reports_fact_and_assumption(
     ) in cue
 
 
-@pytest.mark.parametrize("policy", list(MissingSamples))
+@pytest.mark.parametrize("policy", [MissingSamples.PAD_SILENCE, MissingSamples.OMIT])
 def test_offset_correction_past_the_assumed_end_follows_the_missing_sample_policy(
     tmp_path: Path, policy: MissingSamples
 ) -> None:
@@ -263,20 +266,25 @@ def test_offset_correction_past_the_assumed_end_follows_the_missing_sample_polic
 
     result = run_extraction(plan, drive, CancellationToken())
 
-    if policy == MissingSamples.ERROR:
-        assert result.phase == JobPhase.FAILED
-        return
-
     assert result.phase == JobPhase.COMPLETED, result.failure
     (track,) = result.tracks
     end = ASSUMED_END * 588
     # The samples the correction asks for past the assumed end are not read.
-    assert track.missing_ranges == (frame_range(end - 47, end),)
+    unread = (frame_range(end - 47, end),)
     assert track.output is not None
     with wave.open(str(track.output), "rb") as audio:
         delivered = audio.readframes(audio.getnframes())
     start = 200 * 588
-    assert delivered == AUDIO[(start + 47) * 4 : end * 4] + bytes(47 * 4)
+    read = AUDIO[(start + 47) * 4 : end * 4]
+    if policy == MissingSamples.PAD_SILENCE:
+        assert track.missing_ranges == unread
+        assert delivered == read + bytes(47 * 4)
+    else:
+        # Left out, as in EAC: the file is shorter and still Copy OK.
+        assert not track.missing_ranges
+        assert track.passes[0].omitted_ranges == unread
+        assert delivered == read
+        assert "     Copy OK\n" in result_text(result)
 
 
 def test_a_measured_data_pregap_still_ends_the_track_without_a_warning(

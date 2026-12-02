@@ -127,7 +127,30 @@ def test_missing_samples_suppress_quality_without_hiding_measured_speed() -> Non
     result = replace(result, tracks=(replace(track, passes=(read,)),))
     text = result_text(result)
 
-    assert "Extraction speed 4.0 X" in text
-    assert "Track quality" not in text
-    assert "source coverage is incomplete" in text
-    assert "All tracks accurately ripped" not in text
+    body, _, native = text.partition("\n---- OpenAudioCopy\n")
+    assert "Extraction speed 4.0 X" in body
+    assert "Track quality" not in body
+    assert "     Track not fully ripped for AccurateRip lookup" in body
+    assert "All tracks accurately ripped" not in body
+    assert "source coverage is incomplete" in native
+    assert "source coverage is incomplete" not in body
+
+
+def test_compatibility_mode_leaves_out_the_openaudiocopy_section() -> None:
+    result = reference_job(
+        OutputMode.TRACKS, ExtractionOperation.TEST_COPY, "output_failure"
+    )
+    assert result.details is not None
+    compatible = replace(
+        result, details=replace(result.details, eac_log_compatibility=True)
+    )
+    normal_text = result_text(result)
+    compatible_text = result_text(compatible)
+
+    assert "\n---- OpenAudioCopy\n" in normal_text
+    assert "---- OpenAudioCopy" not in compatible_text
+    assert compatible_text.endswith("\nEnd of status report\n")
+    assert "     File write error\n" in compatible_text
+    assert "There were errors" in compatible_text
+    body = normal_text.partition("\n---- OpenAudioCopy\n")[0]
+    assert body.splitlines()[3:] == compatible_text.splitlines()[3:]

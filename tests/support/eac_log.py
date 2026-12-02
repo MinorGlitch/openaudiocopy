@@ -7,9 +7,9 @@ from pathlib import Path
 
 from openaudiocopy.core.jobs.model import (
     FilePassResult,
-    JobFailure,
     JobPhase,
     JobResult,
+    OutputError,
     OutputFileResult,
     PassComparison,
     PassResult,
@@ -124,10 +124,11 @@ def reference_job(
             )
         )
 
+    # A file that cannot be written is an item error; the run completes.
     phase = {
         "complete": JobPhase.COMPLETED,
         "cancelled": JobPhase.CANCELLED,
-        "output_failure": JobPhase.FAILED,
+        "output_failure": JobPhase.COMPLETED,
     }[outcome]
     published = outcome == "complete" and operation.writes_audio
     if published:
@@ -174,10 +175,10 @@ def reference_job(
             ),
         ),
         directory=DIRECTORY,
-        failure=(
-            JobFailure(code="output_error", message="Output publication failed")
+        output_errors=(
+            (OutputError(DIRECTORY / FILENAME, "Output publication failed"),)
             if outcome == "output_failure"
-            else None
+            else ()
         ),
         outputs=outputs,
         operation=operation,

@@ -132,10 +132,10 @@ def test_virtual_image_metadata_choice_is_used_by_naming_and_encoding(
     assert extracted.phase == JobPhase.COMPLETED, extracted.failure
     cue = extracted.cue_sheets[0]
     text = cue.read_text().replace('TITLE "Embedded album"', 'TITLE "Edited album"')
+    # Like EAC, the extraction's sheet names a single genre.
     assert 'REM GENRE "Original One"' in text
-    assert 'REM GENRE "Original Two"' in text
-    # Replace the authored genre list; adding another REM GENRE would preserve
-    # all three values now that extraction carries native tags into its CUE.
+    assert "Original Two" not in text
+    # Replace the authored genre; adding another REM GENRE would preserve both.
     text = (
         "\n".join(
             line for line in text.splitlines() if not line.startswith("REM GENRE ")

@@ -111,9 +111,6 @@ class ReadAlignment:
     # edge of the readable audio. They count as no read.
     incomplete_reads: int = 0
     synchronisations: tuple[StartSynchronisation, ...] = ()
-    # Suspicious audio that was reported because it stayed out of step with
-    # the audio before it.
-    out_of_step_ranges: tuple[SampleRange, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +131,10 @@ class RecoveryReport:
     # Frames delivered without a clear majority, or out of step with the
     # audio before them.
     suspicious_ranges: tuple[SampleRange, ...] = ()
+    # Suspicious audio that stayed out of step with the audio before it: the
+    # drive read one of the blocks from another position. The log reports it
+    # as a timing problem.
+    out_of_step_ranges: tuple[SampleRange, ...] = ()
     displaced_reads: tuple[DisplacedReads, ...] = ()
     # None when the pass's commands were not aligned.
     alignment: ReadAlignment | None = None

@@ -17,8 +17,14 @@ from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.models.recovery import ReadMode
 from openaudiocopy.core.models.units import SampleFramePosition, SampleRange
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
+from openaudiocopy.outputs.report_files import album_log_output
 from openaudiocopy.outputs.report_header import header_lines
 from openaudiocopy.outputs.report_metrics import measurement_lines
+from openaudiocopy.outputs.report_native import NativeNotes
+
+
+def album_header(job: JobResult) -> list[str]:
+    return header_lines(job, album_log_output(job.details), NativeNotes())
 
 
 @pytest.fixture
@@ -51,13 +57,15 @@ def test_timestamp_is_local_and_test_header_is_explicit(
             operation=ExtractionOperation.TEST,
             details=replace(
                 result.details,
-                started_at="2026-01-14T10:00:00+00:00",
-                finished_at="2026-01-14T10:03:00+00:00",
+                started_at="2026-01-14T07:00:00+00:00",
+                finished_at="2026-01-14T07:03:00+00:00",
             ),
         )
-        text = "\n".join(header_lines(job))
+        text = "\n".join(album_header(job))
     time.tzset()
-    assert "2026, 12:03" in text
+
+    # EAC's English month name, an hour without padding and two-digit minutes.
+    assert "logfile from 14. January 2026, 9:03\n" in text
     assert "Performing a test extraction only" in text
 
 
@@ -77,7 +85,7 @@ def test_header_describes_reading_configuration(
     job = replace(result, details=replace(result.details, settings=settings))
     fields = {
         label.strip(): value.strip()
-        for line in header_lines(job)
+        for line in album_header(job)
         if ":" in line
         for label, value in [line.split(":", 1)]
     }
@@ -104,11 +112,19 @@ def test_encoder_identity_and_options_do_not_depend_on_preset_name(
             encoder_configurations=(identity,),
         ),
     )
-    text = "\n".join(header_lines(job))
+    notes = NativeNotes()
+    text = "\n".join(header_lines(job, preset, notes))
+    assert "Used output format              : User Defined Encoder" in text
+    assert "Add ID3 tag                     : No" in text
     assert "Command line compressor         : flac" in text
     assert "/custom/bin" not in text
-    assert "Compressor version              : flac 1.5.0" in text
     assert "Additional command line options : --verify -8" in text
+
+    # EAC's block has no preset or version lines; they are native facts.
+    assert "My archive" not in text and "Compressor version" not in text
+    native = "\n".join(notes.section())
+    assert "Output preset" in native and "My archive (flac)" in native
+    assert "flac 1.5.0" in native
 
 
 def test_metrics_select_copy_and_keep_quality_distinct_from_coverage(
@@ -134,12 +150,13 @@ def test_metrics_select_copy_and_keep_quality_distinct_from_coverage(
         ),
     )
     job = replace(result, details=details)
-    assert measurement_lines(job, (test, copy)) == [
+    assert measurement_lines(job, (test, copy), "Track") == [
         "     Extraction speed 2.5 X",
         "     Track quality 95.2 %",
     ]
     image = replace(job, details=replace(details, output_mode=OutputMode.IMAGE))
-    assert measurement_lines(image, (test, copy))[-1] == "     Range quality 95.2 %"
+    range_lines = measurement_lines(image, (test, copy), "Range")
+    assert range_lines[-1] == "     Range quality 95.2 %"
 
     track = job.tracks[0]
     read = track.passes[-1]
@@ -162,9 +179,12 @@ def test_metrics_select_copy_and_keep_quality_distinct_from_coverage(
             *job.tracks[1:],
         ),
     )
-    assert measurement_lines(padded, (test, copy)) == ["     Extraction speed 2.5 X"]
-    assert measurement_lines(job, (test,)) == []
-    assert measurement_lines(job, (test, replace(copy, status=PassStatus.FAILED))) == []
+    assert measurement_lines(padded, (test, copy), "Track") == [
+        "     Extraction speed 2.5 X"
+    ]
+    assert measurement_lines(job, (test,), "Track") == []
+    failed = replace(copy, status=PassStatus.FAILED)
+    assert measurement_lines(job, (test, failed), "Track") == []
 
 
 def test_unmeasured_time_and_burst_work_do_not_invent_metrics(
@@ -178,4 +198,4 @@ def test_unmeasured_time_and_burst_work_do_not_invent_metrics(
             requested_sectors=20,
         ),
     )
-    assert measurement_lines(result, (copy,)) == []
+    assert measurement_lines(result, (copy,), "Track") == []

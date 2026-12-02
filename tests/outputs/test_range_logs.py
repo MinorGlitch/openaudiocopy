@@ -72,7 +72,9 @@ def test_range_report_uses_whole_image_crc(
         assert result.outputs[0].digest == result.file_passes[-1].digest
         assert "Copy OK" in text
     else:
-        assert "Test OK" in text and "Copy OK" not in text and not result.outputs
+        # EAC labels a test-only item like a copy.
+        assert "     Copy OK" in text and "Test OK" not in text
+        assert not result.outputs
     assert result.log_path is not None and read_report(result.log_path) == text
     manifest = saved_manifest(plan)
     assert manifest["result"]["file_passes"][0]["digest"]["crc32"] == expected
@@ -106,7 +108,7 @@ def test_encoded_image_logs_its_actual_filename_and_whole_image_crcs(
     assert "Test CRC 8A23B869" in text and "Copy CRC 8A23B869" in text
 
 
-def test_image_output_failure_preserves_read_crcs_without_copy_ok(
+def test_image_output_failure_preserves_read_crcs_and_reports_write_error(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -127,9 +129,19 @@ def test_image_output_failure_preserves_read_crcs_without_copy_ok(
     )
     result = run_extraction(plan, drive, CancellationToken())
     text = result_text(result)
-    assert result.phase == JobPhase.FAILED and not result.outputs
-    assert "Test CRC 8A23B869" in text and "Copy CRC 8A23B869" in text
-    assert "There were errors" in text and "Copy OK" not in text
+    body, _, native = text.partition("\n---- OpenAudioCopy\n")
+
+    # As in EAC, a file write error is reported in the item, which keeps its
+    # status, and the summary says there were errors.
+    assert result.phase == JobPhase.COMPLETED and not result.outputs
+    assert result.output_errors
+    assert "Test CRC 8A23B869" in body and "Copy CRC 8A23B869" in body
+    assert "     File write error\n" in body
+    assert "     Copy OK\n" in body
+    assert "There were errors" in body
+    assert "Output not published" in native
+    assert "Image publication failed" in native
+    assert saved_manifest(plan)["result"]["output_errors"]
 
 
 def test_partial_image_read_never_reports_a_complete_range_crc(tmp_path: Path) -> None:

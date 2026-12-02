@@ -55,3 +55,13 @@ class FileRouter:
                 raise OSError("Short PCM output write")
         self._position = SampleFramePosition(end)
         return len(pcm)
+
+    def skip(self, frames: int) -> None:
+        end = self._position + frames
+        if frames < 0 or end > self._end:
+            raise ValueError("Omitted audio exceeds the planned output segments")
+        for source, target in self._destinations:
+            first, last = max(self._position, source.start), min(end, source.end)
+            if first < last:
+                target.skip(last - first)
+        self._position = SampleFramePosition(end)

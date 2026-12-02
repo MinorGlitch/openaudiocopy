@@ -17,6 +17,7 @@ from openaudiocopy.core.models.output import (
     DEFAULT_CUE_METADATA,
     AlbumMetadata,
     AudioFile,
+    CueEncoding,
     CueMetadataSettings,
     OutputLayout,
     OutputMode,
@@ -28,7 +29,7 @@ from openaudiocopy.core.models.units import SampleFramePosition
 
 from .cue import plan_cue
 from .filenames import named_track
-from .naming import album_values, component, render
+from .naming import album_values, component, cue_values, render
 from .selection import index_ranges
 from .track import PlannedTrack
 
@@ -72,6 +73,8 @@ def plan_output(
     *,
     cue_metadata: CueMetadataSettings = DEFAULT_CUE_METADATA,
     album_tags: TagValues = (),
+    cue_comment: str = "",
+    cue_encoding: CueEncoding = CueEncoding.UTF8,
 ) -> OutputLayout:
     if not isinstance(mode, OutputMode) or type(create_cue) is not bool:
         raise ValueError("Unknown output arrangement")
@@ -139,7 +142,7 @@ def plan_output(
     for group_number, group in enumerate(groups, 1):
         session = layout.session_for(group[0].source)
         image_name = render(naming.image, values, naming)
-        cue_name = render(naming.cue, values, naming)
+        cue_name = render(naming.cue, cue_values(values), naming)
         if mode == OutputMode.IMAGE:
             spans = []
             offset = 0
@@ -209,6 +212,8 @@ def plan_output(
                     and gaps == GapPolicy.PREVIOUS,
                     include_text=cue_metadata.include_text,
                     album_tags=album_tags,
+                    comment=cue_comment,
+                    encoding=cue_encoding,
                 )
             )
     return OutputLayout(mode=mode, files=tuple(files), cue_sheets=tuple(cues))

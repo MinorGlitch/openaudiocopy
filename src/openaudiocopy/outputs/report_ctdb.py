@@ -1,5 +1,11 @@
-"""CTDB plugin table conventions, with explicit pass and coverage boundaries."""
+"""The CUETools DB plugin's EAC report section, for the copy pass.
 
+The plugin (V2.2.6) writes the disc's TOC identifier with "found" or the
+database status, then a table by audio-track ordinal. OpenAudioCopy keeps the
+plugin's name only in EAC compatibility mode.
+"""
+
+from openaudiocopy.core.models.operation import ReadPass
 from openaudiocopy.core.models.verification import VerificationStatus
 from openaudiocopy.core.verification.ctdb.model import (
     CTDBDifferenceRegion,
@@ -7,7 +13,11 @@ from openaudiocopy.core.verification.ctdb.model import (
     CTDBTrackResult,
 )
 
+from .report_native import NativeNotes
 from .report_paths import ReportPaths
+
+PLUGIN_NAME = "CUETools DB Plugin V2.2.6"
+SECTION_NAME = "CUETools DB verification"
 
 
 def _time(sector: int) -> str:
@@ -58,63 +68,104 @@ def _alternatives(track: CTDBTrackResult, total: int) -> str:
 
 def _track_status(track: CTDBTrackResult, total: int) -> str:
     width = min(3, len(str(total)))
-    confidence = track.confidence
-    if (track.status == VerificationStatus.VERIFIED and confidence > 0) or (
+    if (track.status == VerificationStatus.VERIFIED and track.confidence > 0) or (
         track.differences
     ):
         return _alternatives(track, total)
-    if track.status == VerificationStatus.MISMATCH:
-        return f"({0:{width}d}/{total}) No match"
-    if track.status == VerificationStatus.INCOMPLETE:
-        return "Verification incomplete"
-    if track.status == VerificationStatus.UNAVAILABLE:
-        return "Not verified; no independent track checksum available"
-    return track.status.value
+    return f"({0:{width}d}/{total}) No match"
+
+
+def _recoverable(result: CTDBPassResult) -> bool:
+    """The plugin's advice when a recoverable record outweighs matching ones."""
+    matching = sum(match.confidence for match in result.matches)
+    recoverable = max(
+        (
+            difference.confidence
+            for track in result.tracks
+            for difference in track.differences
+        ),
+        default=-1,
+    )
+    return recoverable > matching
 
 
 def ctdb_lines(
-    results: tuple[CTDBPassResult, ...], *, paths: ReportPaths | None = None
+    results: tuple[CTDBPassResult, ...],
+    *,
+    compatible: bool,
+    paths: ReportPaths | None = None,
 ) -> list[str]:
-    paths = paths or ReportPaths(None)
-    active = tuple(r for r in results if r.status != VerificationStatus.NOT_RUN)
-    if not active:
-        return []
-    lines = ["", "---- CUETools DB verification"]
-    for result in active:
-        lines += ["", f"{result.kind.value} pass: {result.status.value}"]
-        if result.database_entries == 0 or result.status == VerificationStatus.ABSENT:
-            state = "disk not present in database"
-        elif result.database_entries is not None:
-            state = "found"
-        elif result.status == VerificationStatus.INCOMPLETE:
-            state = "verification incomplete"
-        else:
-            state = "database access unavailable"
-        if result.disc_id is not None:
-            lines.append(f"[CTDB TOCID: {result.disc_id}] {state}")
+    """The copy pass's CUETools DB section, as the EAC plugin writes it.
 
-        if result.database_entries and result.total_confidence > 0 and result.tracks:
-            lines.append("Track | CTDB Status")
-            lines.extend(
-                f" {track.number:2d}   | "
-                + _track_status(track, result.total_confidence)
-                for track in result.tracks
-            )
-        elif result.database_entries and result.total_confidence == 0:
-            lines.append("No positive-confidence CTDB records are available.")
-        if any(item.status == "limited" for item in result.localization):
-            lines.append("Difference analysis incomplete: automatic limit reached.")
-        if any(item.status == "unavailable" for item in result.localization):
+    The plugin writes nothing when the copy did not read the whole disc in
+    sequence, so an incomplete or partial pass gets no section here.
+    """
+    paths = paths or ReportPaths(None)
+    copy = next((r for r in results if r.kind == ReadPass.COPY), None)
+    if copy is None or copy.status in (
+        VerificationStatus.NOT_RUN,
+        VerificationStatus.INCOMPLETE,
+    ):
+        return []
+
+    name = PLUGIN_NAME if compatible else SECTION_NAME
+    lines = ["", f"---- {name}", ""]
+    if copy.database_entries == 0 or copy.status == VerificationStatus.ABSENT:
+        state = "disk not present in database"
+    elif copy.database_entries is not None:
+        state = "found"
+    else:
+        state = "database access error: " + paths.diagnostic(copy.detail)
+    lines.append(f"[CTDB TOCID: {copy.disc_id or ''}] {state}")
+
+    if state == "found" and copy.total_confidence > 0 and copy.tracks:
+        lines.append("Track | CTDB Status")
+        lines.extend(
+            f" {ordinal:2d}   | " + _track_status(track, copy.total_confidence)
+            for ordinal, track in enumerate(copy.tracks, 1)
+        )
+        if _recoverable(copy):
             lines.append(
-                "Some CTDB recovery data was unavailable for difference analysis."
+                "If you are sure that your rip contains errors, "
+                "you can use CUETools to repair it."
+            )
+    return lines
+
+
+def native_ctdb_notes(
+    results: tuple[CTDBPassResult, ...], paths: ReportPaths, notes: NativeNotes
+) -> None:
+    """What the plugin's section does not say: other passes and analysis limits."""
+    for result in results:
+        if result.status == VerificationStatus.NOT_RUN:
+            continue
+        heading = f"CUETools DB {result.kind.value.lower()} pass"
+        if (
+            result.kind != ReadPass.COPY
+            or result.status == VerificationStatus.INCOMPLETE
+        ):
+            notes.item(heading, f"Result: {result.status.value}")
+            notes.item(heading, paths.diagnostic(result.detail))
+            if result.tracks and result.database_entries and result.total_confidence:
+                for ordinal, track in enumerate(result.tracks, 1):
+                    notes.item(
+                        heading,
+                        f"Track {ordinal:2d}: "
+                        + _track_status(track, result.total_confidence),
+                    )
+        if result.database_entries and result.total_confidence == 0:
+            notes.item(heading, "No positive-confidence CTDB records are available.")
+        if any(item.status == "limited" for item in result.localization):
+            notes.item(
+                heading, "Difference analysis incomplete: automatic limit reached."
+            )
+        if any(item.status == "unavailable" for item in result.localization):
+            notes.item(
+                heading,
+                "Some CTDB recovery data was unavailable for difference analysis.",
             )
         if any(item.status == "unresolved" for item in result.localization):
-            lines.append(
-                "Some differences could not be localized with the recovery data."
+            notes.item(
+                heading,
+                "Some differences could not be localized with the recovery data.",
             )
-        if result.status in (
-            VerificationStatus.INCOMPLETE,
-            VerificationStatus.UNAVAILABLE,
-        ):
-            lines.append(paths.diagnostic(result.detail))
-    return lines

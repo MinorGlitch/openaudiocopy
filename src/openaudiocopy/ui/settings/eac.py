@@ -115,6 +115,16 @@ def tools(settings: Preferences) -> SettingsPage:
     page.check("create_cue", "Create CUE sheet after extraction")
     page.check("cue_codes", "Retrieve UPC / ISRC codes in CUE sheet generation")
     page.check("cue_cd_text", "Use CD-Text information in CUE sheet generation", True)
+    encoding = page.choice(
+        "cue_encoding",
+        ("UTF-8", "UTF-8 with BOM", "ANSI, as EAC writes it"),
+        "utf-8",
+    )
+    encoding.setToolTip(
+        "ANSI uses the Windows code page of the system, or Windows-1252 on "
+        "other systems. Characters it cannot represent are replaced with '.'."
+    )
+    page.row("CUE sheet text encoding:", encoding)
 
     playlist = page.check("playlist", "Create '.m3u' playlist on extraction")
     extended = page.check(

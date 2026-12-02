@@ -141,8 +141,8 @@ def test_inherited_identifiers_produce_reimportable_cue(
     assert read_audio(result.outputs[0].path) == PCM
     output = result.cue_sheets[0]
     text = output.read_text()
-    assert (f'CATALOG "{barcode}"' in text) == structured
-    assert (f'    ISRC "{isrc}"' in text) == structured
+    assert (f"CATALOG {barcode}\n" in text) == structured
+    assert (f"    ISRC {isrc}\n" in text) == structured
     imported = parse_cue(output.read_bytes())
     combined = overlay_tags(imported.tags, imported.tracks[0].tags)
     assert all(pair in combined for pair in tags)

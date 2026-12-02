@@ -13,11 +13,28 @@ from openaudiocopy.core.verification.ctdb.localization import (
     LocalizationBudget,
     RecoveryUnavailable,
 )
-from openaudiocopy.core.verification.ctdb.model import CTDBEntry, CTDBSnapshot
+from openaudiocopy.core.verification.ctdb.model import (
+    CTDBEntry,
+    CTDBPassResult,
+    CTDBSnapshot,
+)
 from openaudiocopy.core.verification.ctdb.records import parse_database
 from openaudiocopy.core.verification.ctdb.service import CTDBVerifier
 from openaudiocopy.core.verification.lookup import LookupStatus
-from openaudiocopy.outputs.report_ctdb import ctdb_lines
+from openaudiocopy.outputs.report_ctdb import ctdb_lines, native_ctdb_notes
+from openaudiocopy.outputs.report_native import NativeNotes
+from openaudiocopy.outputs.report_paths import ReportPaths
+
+REPAIR_ADVICE = (
+    "If you are sure that your rip contains errors, you can use CUETools to repair it."
+)
+
+
+def native_text(result: CTDBPassResult) -> str:
+    """The analysis notes that OpenAudioCopy's own section adds."""
+    notes = NativeNotes()
+    native_ctdb_notes((result,), ReportPaths(None), notes)
+    return "\n".join(notes.section())
 
 
 class Loader:
@@ -63,10 +80,12 @@ def test_localizes_original_channel_sample_positions_without_changing_reads() ->
     assert source == damage()
     assert [item.status for item in result.localization] == ["localized"]
     assert [t.differences[0].affected_samples for t in result.tracks] == [1, 4]
-    assert ctdb_lines((result,))[-3:] == [
+    # A recoverable record that outweighs every match gets the plugin's advice.
+    assert ctdb_lines((result,), compatible=False)[-4:] == [
         "Track | CTDB Status",
         "  1   | (9/9) Differs in 1 samples @00:00:11",
         "  2   | (9/9) Differs in 4 samples @00:00:00,00:00:30-00:00:31,00:00:65",
+        REPAIR_ADVICE,
     ]
     checked.localize(CancellationToken(), loader)
     assert loader.calls == [42]
@@ -87,9 +106,10 @@ def test_clean_tracks_gain_independent_parity_results() -> None:
     assert second.confidence == 0
     # Both channels of one frame are two samples in the plugin's report.
     assert second.differences[0].affected_samples == 2
-    assert ctdb_lines((result,))[-2:] == [
+    assert ctdb_lines((result,), compatible=False)[-3:] == [
         "  1   | (9/9) Accurately ripped",
         "  2   | (9/9) Differs in 2 samples @00:00:00",
+        REPAIR_ADVICE,
     ]
 
 
@@ -133,7 +153,7 @@ def test_missing_samples_cannot_become_localized_successes() -> None:
     assert result.status == VerificationStatus.INCOMPLETE
     assert [item.status for item in result.localization] == ["unresolved"]
     assert all(not track.matches and not track.differences for track in result.tracks)
-    assert "Accurately ripped" not in "\n".join(ctdb_lines((result,)))
+    assert ctdb_lines((result,), compatible=False) == []
 
 
 def test_padding_outside_candidate_window_does_not_prevent_localization() -> None:
@@ -166,7 +186,7 @@ def test_unavailable_or_invalid_recovery_remains_explicit(error: Exception) -> N
     assert result.status == VerificationStatus.MISMATCH
     assert result.localization[0].status == "unavailable"
     assert all(not track.matches and not track.differences for track in result.tracks)
-    assert "recovery data was unavailable" in "\n".join(ctdb_lines((result,)))
+    assert "recovery data was unavailable" in native_text(result)
 
 
 @pytest.mark.parametrize(
@@ -189,7 +209,7 @@ def test_automatic_budget_prioritizes_confidence_and_reports_remaining_entries(
         (41, "limited"),
     ]
     assert result.total_confidence == 10
-    assert "automatic limit reached" in "\n".join(ctdb_lines((result,)))
+    assert "automatic limit reached" in native_text(result)
 
 
 def test_cancellation_propagates_without_publishing_partial_localization() -> None:

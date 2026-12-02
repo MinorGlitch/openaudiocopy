@@ -15,6 +15,10 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 
+from openaudiocopy.application.cue_export import (
+    StandaloneCue,
+    standalone_cue_sheets,
+)
 from openaudiocopy.application.extraction_records import ExtractionRecords
 from openaudiocopy.application.setup import SetupService
 from openaudiocopy.core.cue.model import SplitMode
@@ -34,8 +38,8 @@ from openaudiocopy.core.models.naming import NamingMetadata
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.models.output import (
     AlbumMetadata,
+    CueEncoding,
     CueMetadataSettings,
-    CueSheet,
     OutputMode,
 )
 from openaudiocopy.core.models.playlist import PlaylistSettings
@@ -867,7 +871,7 @@ class WindowController(QObject):
             missing_samples=(
                 MissingSamples.PAD_SILENCE
                 if self.settings.get("extraction/fill_missing_samples")
-                else MissingSamples.ERROR
+                else MissingSamples.OMIT
             ),
             use_accuraterip=bool(self.settings.get("drive/offset/accuraterip")),
             use_ctdb=operation.writes_audio
@@ -920,6 +924,7 @@ class WindowController(QObject):
                 include_text=bool(self.settings.get("tools/cue_cd_text")),
                 read_codes=bool(self.settings.get("tools/cue_codes")),
             ),
+            cue_encoding=CueEncoding(str(self.settings.get("tools/cue_encoding"))),
             album=AlbumMetadata(self.disc.title, self.disc.artist),
             performers={track.number: track.artist for track in self.disc.tracks},
             composers={track.number: track.composer for track in self.disc.tracks},
@@ -1028,6 +1033,9 @@ class WindowController(QObject):
             "cue_leftout": GapPolicy.LEAVE_OUT,
             "cue_corrected": GapPolicy.NEXT,
         }.get(command)
+        # A sheet names the files an extraction writes: those of every enabled
+        # output preset, in its folder, and the WAV files only when they stay.
+        compressed = any(preset.enabled for preset in self.settings.output_presets)
         try:
             plan = self._plan_output(
                 directory,
@@ -1035,12 +1043,13 @@ class WindowController(QObject):
                 cue=True,
                 gap_policy=policy,
                 cue_only=True,
+                compressed=compressed,
             )
         except ValueError as error:
             self._message("Cannot create CUE sheet", str(error))
             return
         if not plan.cue_metadata.read_codes:
-            self._save_cues(plan.output.cue_sheets, directory)
+            self._save_cues(standalone_cue_sheets(plan), directory)
             return
 
         drive = self.audio_drive
@@ -1053,7 +1062,7 @@ class WindowController(QObject):
                 and not self.window.closing
                 and self.audio_drive is drive
             ):
-                self._save_cues(result.output.cue_sheets, directory)
+                self._save_cues(standalone_cue_sheets(result), directory)
 
         # The old dialog must finish before a Save As dialog becomes active.
         dialog.accepted.connect(lambda: QTimer.singleShot(0, prepared))
@@ -1061,14 +1070,17 @@ class WindowController(QObject):
         if not self.playback.handoff(dialog.start):
             dialog.start()
 
-    def _save_cues(self, sheets: tuple[CueSheet, ...], directory: Path) -> None:
+    def _save_cues(self, sheets: tuple[StandaloneCue, ...], directory: Path) -> None:
         if self.window.closing or not sheets:
             return
-        sheet, *remaining = sheets
+        (sheet, folder), *remaining = sheets
+        proposed = directory / sheet.filename
+        if folder and (directory / folder).is_dir():
+            proposed = directory / folder / sheet.filename
         filename, _ = QFileDialog.getSaveFileName(
             self.window,
             "Save CUE Sheet",
-            str(directory / sheet.filename),
+            str(proposed),
             "CUE sheets (*.cue)",
         )
         if not filename:
@@ -1085,10 +1097,13 @@ class WindowController(QObject):
         def saved() -> None:
             self._last_output_directory = destination.parent
             self.window.profiles.notice.setText(f"Saved CUE sheet: {destination}")
+            # A preset's sheet was saved in its folder; the next is proposed
+            # beside the album's other output.
+            base = destination.parent
+            if folder and base.name == folder:
+                base = base.parent
             if remaining and not self.window.closing:
-                QTimer.singleShot(
-                    0, lambda: self._save_cues(tuple(remaining), destination.parent)
-                )
+                QTimer.singleShot(0, lambda: self._save_cues(tuple(remaining), base))
 
         self.window.show_dialog(dialog)
         dialog.accepted.connect(saved)

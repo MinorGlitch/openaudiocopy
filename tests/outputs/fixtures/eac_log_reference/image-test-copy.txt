@@ -2,7 +2,6 @@ Range status and errors
 
 Selected range
 
-     Sectors 0 - 74
      Filename /reference/01 - Reference.wav
 
      Peak level 30.5 %
@@ -14,10 +13,11 @@ Selected range
 
 No errors occurred
 
+ 
 AccurateRip summary
-
+ 
 Track  1  accurately ripped (confidence 9)  [12345678]  (AR v2)
-
+ 
 All tracks accurately ripped
 
 End of status report

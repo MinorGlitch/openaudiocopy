@@ -5,15 +5,15 @@ from dataclasses import replace
 from pathlib import Path
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.jobs.model import JobPhase, JobResult
-from openaudiocopy.outputs.logfile import extend_report
+from openaudiocopy.core.jobs.model import JobPhase, JobResult, PresetLog
+from openaudiocopy.outputs.logfile import decode_report, extend_report
 from openaudiocopy.outputs.manifest import (
     album_manifest_bytes,
     album_rips,
     manifest_document,
 )
 from openaudiocopy.outputs.replacement import Replacement
-from openaudiocopy.outputs.report import result_text
+from openaudiocopy.outputs.report import preset_report_text, result_text
 from openaudiocopy.outputs.workspace import JobWorkspace
 
 from .model import ExtractionTask
@@ -27,6 +27,64 @@ def _existing(path: Path, cancel: CancellationToken) -> bytes | None:
     if not path.exists():
         return None
     return path.read_bytes()
+
+
+def _appendable(data: bytes | None) -> bool:
+    """Whether an existing log can take another report, as UTF-16 text."""
+    if not data:
+        return True
+    try:
+        decode_report(data)
+    except ValueError:
+        return False
+    return True
+
+
+def _numbered_log(path: Path, taken: set[Path]) -> Path:
+    """A free name beside a log that cannot be appended to."""
+    number = 1
+    while True:
+        candidate = path.with_name(f"{path.stem} ({number}){path.suffix}")
+        if candidate not in taken and not (
+            candidate.exists() or candidate.is_symlink()
+        ):
+            return candidate
+        number += 1
+
+
+def _log_destinations(
+    result: JobResult, cancel: CancellationToken
+) -> tuple[JobResult, dict[Path, bytes | None]]:
+    """Keep each log's name, or number it when its file is not UTF-16 text.
+
+    EAC appends to whatever file has the log's name. OpenAudioCopy never
+    fails a finished rip over a log it cannot read: it writes a numbered log
+    beside it and records that in the manifest.
+    """
+    earlier: dict[Path, bytes | None] = {}
+    unappendable: list[Path] = []
+
+    def destination(path: Path) -> Path:
+        data = _existing(path, cancel)
+        if _appendable(data):
+            earlier[path] = data
+            return path
+        unappendable.append(path)
+        numbered = _numbered_log(path, set(earlier))
+        earlier[numbered] = None
+        return numbered
+
+    log_path = destination(result.log_path) if result.log_path is not None else None
+    preset_logs = tuple(
+        replace(log, path=destination(log.path)) for log in result.preset_logs
+    )
+    result = replace(
+        result,
+        log_path=log_path,
+        preset_logs=preset_logs,
+        unappendable_logs=tuple(unappendable),
+    )
+    return result, earlier
 
 
 def prepare_publication(
@@ -95,8 +153,18 @@ def prepare_publication(
         encoding_tasks=() if complete else current.encoding_tasks,
         retained_audio=() if complete else current.retained_audio,
         repair_audio=repair,
+        output_errors=tuple(
+            replace(error, path=mapped(error.path)) for error in current.output_errors
+        ),
         log_path=JobWorkspace(task.plan).log_path if task.plan.write_report else None,
+        preset_logs=tuple(
+            PresetLog(preset.identifier, path)
+            for preset, path in JobWorkspace(task.plan).preset_log_paths
+        )
+        if task.plan.write_report
+        else (),
     )
+    result, earlier_logs = _log_destinations(result, cancel)
     commit = task.working / f"publication-{task.attempt}"
     commit.mkdir(exist_ok=True)
 
@@ -116,15 +184,23 @@ def prepare_publication(
     if earlier_manifest is not None:
         expected[manifest_path] = hashlib.sha256(earlier_manifest).hexdigest()
 
+    # One log per output set, each naming its own files, as EAC writes a
+    # separate log for its secondary encoder.
+    logs: list[tuple[Path, str]] = []
     if result.log_path is not None:
-        earlier_log = _existing(result.log_path, cancel)
-        log = commit / "result.log"
-        log.write_bytes(
-            extend_report(earlier_log or b"", result_text(result), separate=True)
-        )
-        files[result.log_path] = log
+        logs.append((result.log_path, result_text(result)))
+    presets = {preset.identifier: preset for preset in task.plan.encodings}
+    logs.extend(
+        (log.path, preset_report_text(result, presets[log.preset]))
+        for log in result.preset_logs
+    )
+    for index, (path, text) in enumerate(logs):
+        earlier_log = earlier_logs[path]
+        log = commit / f"result-{index}.log"
+        log.write_bytes(extend_report(earlier_log or b"", text, separate=True))
+        files[path] = log
         if earlier_log is not None:
-            expected[result.log_path] = hashlib.sha256(earlier_log).hexdigest()
+            expected[path] = hashlib.sha256(earlier_log).hexdigest()
 
     replacements = []
     for destination, source in files.items():

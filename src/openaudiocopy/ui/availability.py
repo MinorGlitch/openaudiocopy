@@ -98,6 +98,7 @@ IMPLEMENTED_SETTINGS = frozenset(
         "tools/playlist_utf8",
         "tools/cue_codes",
         "tools/cue_cd_text",
+        "tools/cue_encoding",
         "tools/write_report",
         "tools/report_checksum",
         "tools/eac_log_compatibility",

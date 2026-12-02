@@ -40,6 +40,7 @@ from openaudiocopy.core.models.units import (
 from openaudiocopy.core.models.verification import NOT_VERIFIED
 from openaudiocopy.core.pcm.checksums import PcmDigest
 from openaudiocopy.core.planning.batches import OutputBatch, output_batches
+from openaudiocopy.core.planning.output_paths import output_destinations
 from openaudiocopy.core.planning.plan import ExtractionPlan, PlannedTrack
 from openaudiocopy.core.repair.model import RepairAudio
 from openaudiocopy.core.verification.accuraterip.service import AccurateRipVerifier
@@ -60,7 +61,12 @@ from openaudiocopy.outputs.wave import OutputIntegrityError
 from openaudiocopy.outputs.workspace import JobWorkspace
 
 from .comparison import compare_passes
-from .control import ExtractionControl, TrackReadAborted, TrackSkipped
+from .control import (
+    ExtractionControl,
+    TrackReadAborted,
+    TrackReadFailed,
+    TrackSkipped,
+)
 from .measurements import FileMeasurements
 from .model import (
     EncodingOutcome,
@@ -68,10 +74,12 @@ from .model import (
     JobFailure,
     JobPhase,
     JobResult,
+    OutputError,
     OutputFileResult,
     PassComparison,
     PassResult,
     PassStatus,
+    PresetLog,
     RunDetails,
     TrackResult,
     TrackStatus,
@@ -140,6 +148,7 @@ class ExtractionJob:
         self._pass = ReadPass.COPY
         self._cue_sheets: list[Path] = []
         self._playlists: list[Path] = []
+        self._output_errors: list[OutputError] = []
 
         self._started = False
         self._lock = Lock()
@@ -318,7 +327,7 @@ class ExtractionJob:
                             self._run_batch(
                                 acquisitions, batch, verifier, skip_reason=aborted
                             )
-                        except TrackReadAborted as error:
+                        except (TrackReadAborted, TrackReadFailed) as error:
                             aborted = str(error)
                         except TrackSkipped:
                             pass
@@ -449,6 +458,11 @@ class ExtractionJob:
         except JobCancelled:
             self._mark_current(TrackStatus.CANCELLED)
             raise
+        except (ShortReadError, ReadPositionError) as error:
+            # As in EAC, a track that cannot be read is reported in its own
+            # block and the extraction goes on with the next.
+            self._fail_batch(batch, self._pass, str(error))
+            raise TrackReadFailed(str(error)) from error
         except Exception:
             self._mark_current(TrackStatus.FAILED)
             raise
@@ -461,9 +475,16 @@ class ExtractionJob:
         if self._pass == ReadPass.COPY:
             for file in batch.files:
                 self.cancel.check()
-                self._publish_file(
-                    file, targets[file.filename].digest(), targets[file.filename].result
-                )
+                try:
+                    self._publish_file(
+                        file,
+                        targets[file.filename].digest(),
+                        targets[file.filename].result,
+                    )
+                except (OSError, wave.Error, OutputIntegrityError) as error:
+                    # A file that cannot be written is reported in its item;
+                    # the other files are still written, as in EAC.
+                    self._output_failed(file, str(error))
         self._current = None
 
     def _read_batch(
@@ -588,14 +609,60 @@ class ExtractionJob:
                 prior or FilePassResult(file, kind), status=PassStatus.SKIPPED
             )
             if kind == ReadPass.COPY:
-                spool = (
-                    self._encoding_batch.pcm_directory / (file.filename + ".pcm")
-                    if self._encoding_batch is not None
-                    else self._workspace.staging / (file.filename + ".pcm")
-                )
-                spool.unlink(missing_ok=True)
+                self._unreserved_spool(file).unlink(missing_ok=True)
         self._events.batch_skipped(batch, kind)
         self._current = None
+
+    def _fail_batch(self, batch: OutputBatch, kind: ReadPass, reason: str) -> None:
+        """End one batch after a read error; its read result stays recorded."""
+        for number in batch.tracks:
+            index = next(
+                i
+                for i, track in enumerate(self.plan.tracks)
+                if track.source.number == number
+            )
+            previous = self._results[index]
+            if previous.pass_result(kind) is None:
+                self._current = index
+                self._record_pass(PassResult(kind, PassStatus.SKIPPED))
+                previous = self._results[index]
+            if previous.status != TrackStatus.WRITTEN:
+                self._results[index] = replace(previous, status=TrackStatus.FAILED)
+            self._warnings.append(
+                f"{kind.value} of track {number:02d} failed: {reason}"
+            )
+
+        if self._ctdb_verifier is not None:
+            self._ctdb_verifier.skip_pass(kind)
+        if kind == ReadPass.COPY:
+            for file in batch.files:
+                self._unreserved_spool(file).unlink(missing_ok=True)
+        self._events.batch_skipped(batch, kind)
+        self._current = None
+
+    def _unreserved_spool(self, file: AudioFile) -> Path:
+        if self._encoding_batch is not None:
+            return self._encoding_batch.pcm_directory / (file.filename + ".pcm")
+        return self._workspace.staging / (file.filename + ".pcm")
+
+    def _output_failed(self, file: AudioFile, reason: str) -> None:
+        """Record every planned destination of a file that could not be written."""
+        for path in output_destinations(
+            self._workspace.directory,
+            file.filename,
+            self.plan.output_mode,
+            self.plan.encodings,
+            keep_wave=self.plan.keep_wave,
+        ):
+            if not any(output.path == path for output in self._outputs):
+                self._output_errors.append(OutputError(path, reason))
+        numbers = {span.track_number for span in file.spans}
+        self._results = [
+            replace(track, status=TrackStatus.FAILED)
+            if track.number in numbers and track.status != TrackStatus.WRITTEN
+            else track
+            for track in self._results
+        ]
 
     def _publish_file(
         self, file: AudioFile, expected: PcmDigest, processing: ProcessingResult | None
@@ -688,6 +755,11 @@ class ExtractionJob:
         outputs, outcomes, failures = encoded_outputs(snapshots)
         self._outputs.extend(outputs)
         self._encoding_results.extend(outcomes)
+        self._output_errors.extend(
+            OutputError(outcome.path, outcome.error or outcome.status)
+            for outcome in outcomes
+            if not any(output.path == outcome.path for output in outputs)
+        )
         self._refresh_output_status()
         self.cancel.check()
         if failures:
@@ -798,7 +870,10 @@ class ExtractionJob:
                 finished_at=self._finished_at,
                 drive=self.plan.drive,
                 layout=self.plan.layout,
-                settings=self.plan.settings,
+                settings=replace(
+                    self.plan.settings,
+                    missing_samples=self.plan.effective_missing_samples,
+                ),
                 album=self.plan.album,
                 output_mode=self.plan.output_mode,
                 presets=self.plan.encodings,
@@ -817,7 +892,14 @@ class ExtractionJob:
             log_path=self._workspace.log_path
             if self._workspace.created and self.plan.write_report
             else None,
+            preset_logs=tuple(
+                PresetLog(preset.identifier, path)
+                for preset, path in self._workspace.preset_log_paths
+            )
+            if self._workspace.created and self.plan.write_report
+            else (),
             encodings=tuple(self._encoding_results),
+            output_errors=tuple(self._output_errors),
             ctdb=self._ctdb_verifier.results() if self._ctdb_verifier else (),
             repair_audio=self._repair_audio,
             file_passes=tuple(self._file_passes.values()),

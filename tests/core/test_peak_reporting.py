@@ -19,7 +19,7 @@ from openaudiocopy.core.models.units import (
 )
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
 from openaudiocopy.outputs.logfile import read_report
-from openaudiocopy.outputs.report_processing import peak_lines
+from openaudiocopy.outputs.report_processing import peak_lines, peak_notes
 
 WARNING = "Peak measured from delivered audio; source coverage is incomplete"
 
@@ -52,21 +52,34 @@ def test_index_log_warns_only_for_the_file_with_padding(
     result = extract_indices(tmp_path, correction)
     affected = (1, 0) if correction < 0 else (2, 2)
     assert result.log_path is not None
-    sections = [
-        section
-        for section in read_report(result.log_path).split("\nTrack ")[1:]
-        if ", Index" in section.splitlines()[0]
-    ]
-    assert len(sections) == 6  # One summary per index file, both pass errors retained.
+    log = read_report(result.log_path)
+    body, native = log.split("\n---- OpenAudioCopy\n")
+    files = dict.fromkeys(
+        (read.file.spans[0].track_number, read.file.index_number)
+        for read in result.file_passes
+    )
+    headings = [line for line in body.splitlines() if ", Index" in line]
+    # One EAC block per index file, named by its own index.
+    assert headings == [f"Track {track:2d}, Index {index:2d}" for track, index in files]
+    assert body.count("Peak level") == len(files)
 
-    for section in sections:
-        heading = section.splitlines()[0].replace(", Index", "").split()
-        identity = tuple(map(int, heading))
-        assert "Peak level" in section
-        assert (WARNING in section) == (identity == affected)
-        assert ("Unavailable audio was replaced with silence" in section) == (
-            identity == affected
+    # Coverage notes belong to the file whose audio was padded.
+    groups = {
+        identity(group): group
+        for group in native.strip("\n").split("\n\n")
+        if ", Index" in group.splitlines()[0]
+    }
+    assert affected in groups
+    for key, group in groups.items():
+        assert (WARNING in group) == (key == affected)
+        assert ("Unavailable audio was replaced with silence" in group) == (
+            key == affected
         )
+
+
+def identity(section: str) -> tuple[int, int]:
+    heading = section.splitlines()[0].replace(", Index", "").split()
+    return int(heading[1]), int(heading[2])
 
 
 def test_peak_coverage_uses_the_same_pass_as_the_measurement(tmp_path: Path) -> None:
@@ -86,10 +99,9 @@ def test_peak_coverage_uses_the_same_pass_as_the_measurement(tmp_path: Path) -> 
         if read.file.spans[0].track_number == 1 and read.file.index_number == 0
     )
     assert len(measured) == 2
-    assert WARNING not in "\n".join(peak_lines(reported, measured))
-    assert WARNING in "\n".join(
-        peak_lines(
-            replace(reported, operation=ExtractionOperation.TEST),
-            tuple(r for r in measured if r.kind == ReadPass.TEST),
-        )
-    )
+    assert peak_lines(reported, measured)
+    assert not peak_notes(reported, measured)
+    assert peak_notes(
+        replace(reported, operation=ExtractionOperation.TEST),
+        tuple(r for r in measured if r.kind == ReadPass.TEST),
+    ) == [WARNING]

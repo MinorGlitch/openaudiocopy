@@ -56,10 +56,17 @@ def test_empty_database_response_is_absent_even_with_a_source_hash() -> None:
     result = checked.results()[0]
     assert result.status == VerificationStatus.ABSENT
     assert result.source_sha256 and result.database_entries == 0
-    text = "\n".join(ctdb_lines((result,)))
-    assert f"[CTDB TOCID: {disc.identifier}] disk not present in database" in text
-    assert "] found" not in text
-    assert "Accurately ripped" not in text
+    lines = ctdb_lines((result,), compatible=False)
+    assert lines == [
+        "",
+        "---- CUETools DB verification",
+        "",
+        f"[CTDB TOCID: {disc.identifier}] disk not present in database",
+    ]
+    # EAC compatibility keeps the plugin's own section name.
+    assert ctdb_lines((result,), compatible=True)[1] == (
+        "---- CUETools DB Plugin V2.2.6"
+    )
 
 
 def test_per_track_matches_do_not_inherit_whole_disc_mismatch() -> None:
@@ -85,7 +92,7 @@ def test_per_track_matches_do_not_inherit_whole_disc_mismatch() -> None:
     assert first.status == VerificationStatus.VERIFIED and first.confidence == 9
     assert first.matches[0].basis == "track_crc"
     assert second.status == VerificationStatus.MISMATCH and second.confidence == 0
-    assert ctdb_lines((result,))[-3:] == [
+    assert ctdb_lines((result,), compatible=False)[-3:] == [
         "Track | CTDB Status",
         "  1   | ( 9/13) Accurately ripped",
         "  2   | ( 0/13) No match",
@@ -125,7 +132,7 @@ def test_no_independent_track_checksums_does_not_localize_disc_mismatch() -> Non
     assert all(
         track.status == VerificationStatus.UNAVAILABLE for track in result.tracks
     )
-    assert "Accurately ripped" not in "\n".join(ctdb_lines((result,)))
+    assert "Accurately ripped" not in "\n".join(ctdb_lines((result,), compatible=False))
 
 
 def test_whole_program_match_confirms_tracks_without_track_crc_records() -> None:
@@ -135,7 +142,7 @@ def test_whole_program_match_confirms_tracks_without_track_crc_records() -> None
     result = checked.results()[0]
     assert all(track.status == VerificationStatus.VERIFIED for track in result.tracks)
     assert all(track.matches[0].basis == "program" for track in result.tracks)
-    assert ctdb_lines((result,))[-3:] == [
+    assert ctdb_lines((result,), compatible=False)[-3:] == [
         "Track | CTDB Status",
         "  1   | (9/9) Accurately ripped",
         "  2   | (9/9) Accurately ripped",
@@ -151,7 +158,8 @@ def test_no_positive_confidence_never_prints_verified_tracks() -> None:
     result = checked.results()[0]
     assert result.status == VerificationStatus.INCOMPLETE
     assert all(track.status == VerificationStatus.INCOMPLETE for track in result.tracks)
-    assert "Accurately ripped" not in "\n".join(ctdb_lines((result,)))
+    # Like the plugin, an incomplete verification writes no section.
+    assert ctdb_lines((result,), compatible=False) == []
 
 
 def test_incomplete_pass_does_not_reuse_other_pass_track_results() -> None:

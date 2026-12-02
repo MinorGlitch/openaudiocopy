@@ -33,7 +33,11 @@ from openaudiocopy.devices.virtual import _VirtualSession
 from openaudiocopy.outputs.logfile import read_report, save_report
 from openaudiocopy.outputs.report import result_text
 from openaudiocopy.outputs.report_ctdb import ctdb_lines
+from openaudiocopy.outputs.report_files import album_log_output
 from openaudiocopy.outputs.report_header import header_lines, pregap_time
+from openaudiocopy.outputs.report_native import NativeNotes
+
+NATIVE_SECTION = "\n---- OpenAudioCopy\n"
 
 # Every operation with track files, then each other arrangement once, alternating
 # between a test-only operation, which writes no audio, and operations that do.
@@ -98,7 +102,9 @@ def test_settings_sections_follow_operation_and_read_mode(
                 settings=replace(result.details.settings, read_mode=read_mode),
             ),
         )
-        text = "\n".join(header_lines(job))
+        assert job.details is not None
+        preset = album_log_output(job.details)
+        text = "\n".join(header_lines(job, preset, NativeNotes()))
         for field in ("Utilize accurate stream", "Defeat audio cache", "C2 pointers"):
             assert (field in text) == (read_mode == ReadMode.SECURE)
         assert ("Gap handling" in text) == (
@@ -111,15 +117,17 @@ def test_settings_sections_follow_operation_and_read_mode(
 @pytest.mark.parametrize(
     "sectors,frames,expected",
     [
-        (153, True, "0:00:02.03"),
-        (153, False, "0:00:02.04"),
-        (270074, True, "1:00:00.74"),
-        (270074, False, "1:00:00.98"),
+        (153, True, " 0:00:02.03"),
+        (153, False, " 0:00:02.04"),
+        (270074, True, " 1:00:00.74"),
+        (270074, False, " 1:00:00.98"),
+        (-75, False, "-0:00:01.00"),
     ],
 )
 def test_pregap_time_uses_selected_units(
     sectors: int, frames: bool, expected: str
 ) -> None:
+    # EAC writes a sign character, a space for a pre-gap that is not negative.
     assert pregap_time(sectors, frames=frames) == expected
 
 
@@ -133,7 +141,8 @@ def test_known_zero_first_pregap_is_reported() -> None:
             job.details, layout=replace(job.details.layout, tracks=(track,))
         ),
     )
-    assert "Pre-gap length  0:00:00.00\n" in result_text(job)
+    # EAC counts the two seconds before the program area in the first pre-gap.
+    assert "Pre-gap length  0:00:02.00\n" in result_text(job)
     assert job.details is not None
     unknown = replace(track, pregap_known=False)
     job = replace(
@@ -169,29 +178,41 @@ def test_padding_does_not_invent_a_read_failure_or_hide_disagreement(
     track = result.tracks[0]
     assert track.comparison == PassComparison.INCOMPLETE
     text = result_text(result)
-    assert "source coverage is incomplete" in text
-    assert "No errors occurred" in text
+    body, native = text.split(NATIVE_SECTION)
+    assert "source coverage is incomplete" in native
+    assert "source coverage is incomplete" not in body
+    assert "No errors occurred" in body
 
+    # As in EAC, a Test/Copy disagreement is shown but is not an error.
     test, copy = track.passes
     assert copy.digest is not None
     copy = replace(copy, digest=replace(copy.digest, crc32="DEADBEEF"))
     inconsistent = replace(
-        result, tracks=(replace(track, passes=(test, copy)), *result.tracks[1:])
+        result,
+        tracks=(
+            replace(track, passes=(test, copy), comparison=PassComparison.MISMATCH),
+            *result.tracks[1:],
+        ),
     )
-    assert "There were errors" in result_text(inconsistent)
-    assert "No errors occurred" not in result_text(inconsistent)
+    body, native = result_text(inconsistent).split(NATIVE_SECTION)
+    assert "     Copy CRC DEADBEEF" in body
+    assert "No errors occurred" in body
+    assert "Test and copy results do not match" in native
 
 
 @pytest.mark.parametrize(
-    "fault,code,label",
+    "fault,lines",
     [
-        ("short", "short_read", "Missing samples"),
-        ("long", "too_many_samples", "Too many samples"),
-        ("address", "timing_problem", "Timing problem"),
+        ("short", ("     Missing samples", "     Copy finished")),
+        ("long", ("     Too many samples", "     Copy finished")),
+        ("address", ("     Timing problem 0:00:00", "", "     Copy aborted")),
     ],
 )
 def test_read_contract_errors_keep_specific_log_labels(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str, code: str, label: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+    lines: tuple[str, ...],
 ) -> None:
     original = _VirtualSession.read
 
@@ -217,13 +238,14 @@ def test_read_contract_errors_keep_specific_log_labels(
     plan = plan_for(drive, [1], tmp_path)
     result = run_extraction(plan, drive, CancellationToken())
 
-    assert result.phase == JobPhase.FAILED
-    assert result.failure is not None and result.failure.code == code
+    # The error is reported in the track's block; the job itself completes.
+    assert result.phase == JobPhase.COMPLETED
+    assert result.failure is None
     assert not result.outputs
-    text = result_text(result)
-    assert f"\n{label}\n" in text
-    assert "There were errors" in text and "Copy aborted" in text
-    assert "Copy OK" not in text
+    body = result_text(result).split(NATIVE_SECTION)[0]
+    assert "\n" + "\n".join(lines) + "\n" in body
+    assert "There were errors" in body
+    assert "Copy OK" not in body
 
 
 def test_disabled_autosave_does_not_collide_with_an_existing_range_log(
@@ -279,7 +301,8 @@ def test_ctdb_truncated_alternatives_are_explicit() -> None:
         ),
     )
 
-    line = next(line for line in ctdb_lines((result,)) if " | (" in line)
+    lines = ctdb_lines((result,), compatible=False)
+    line = next(line for line in lines if " | (" in line)
 
     assert line.endswith("...")
     assert len(line.split(" | ", 1)[1]) == 1027

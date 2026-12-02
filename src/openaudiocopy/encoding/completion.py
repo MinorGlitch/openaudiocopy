@@ -57,9 +57,7 @@ class BatchCompletion:
                     if snapshot.request.destination in cue.required_outputs:
                         self.publications.validate_task(snapshot, cancel)
                 paths.extend(
-                    self._publish_text(
-                        identifier, cue.destination, cue.content.encode("utf-8"), cancel
-                    )
+                    self._publish_text(identifier, cue.destination, cue.content, cancel)
                 )
             members = tuple(
                 item for item in snapshots if item.request.batch_id == batch.identifier

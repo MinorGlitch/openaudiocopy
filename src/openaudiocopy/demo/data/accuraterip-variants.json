@@ -1,0 +1,52 @@
+{
+  "horizons": {
+    "unconfirmed": {
+      "file": "horizons.ar-unconfirmed.bin",
+      "sha256": "4bb3932e6b23f9f89e8064a6bcf475440271642a15c1315c9c4fc1c6ba18b319"
+    },
+    "mismatch": {
+      "file": "horizons.ar-mismatch.bin",
+      "sha256": "10b27c49b6b34e964f78cf21bfd8b21992593ffdf6d349adb595fd04de5b3c7e"
+    }
+  },
+  "quick": {
+    "unconfirmed": {
+      "file": "quick.ar-unconfirmed.bin",
+      "sha256": "0848209791f4b47e1a98d8458b7da63c525a0101fb2bf1aa97285a2831816953"
+    },
+    "mismatch": {
+      "file": "quick.ar-mismatch.bin",
+      "sha256": "952854ac1d49cce8f9f0d97ebd607049994e3a668525a89310112e70f4a02066"
+    }
+  },
+  "night": {
+    "unconfirmed": {
+      "file": "night.ar-unconfirmed.bin",
+      "sha256": "474b9dca208251064d7a8a9834356f0c975d96357e27d2e1504701e1d34c6a28"
+    },
+    "mismatch": {
+      "file": "night.ar-mismatch.bin",
+      "sha256": "090f259290d4d177334372d5b60765da2862cab7a961e375de29ddea944debec"
+    }
+  },
+  "extra": {
+    "unconfirmed": {
+      "file": "extra.ar-unconfirmed.bin",
+      "sha256": "e48f28076ee2aa1428e612088250ef415baf150c1f17dc08b7161bb1185c43d8"
+    },
+    "mismatch": {
+      "file": "extra.ar-mismatch.bin",
+      "sha256": "49f44b531a38d199123ffea7553cc2385cddf7db1550c605fac516242c1c3ba6"
+    }
+  },
+  "zero": {
+    "unconfirmed": {
+      "file": "zero.ar-unconfirmed.bin",
+      "sha256": "edf8dbcf8796f74f63bae04d382b3805eace3e948ecf0967fd9316117389b12a"
+    },
+    "mismatch": {
+      "file": "zero.ar-mismatch.bin",
+      "sha256": "aaef06cc9c71d29cd8fc35787f552200861ac89eb4612539cb77a2e732c508b7"
+    }
+  }
+}

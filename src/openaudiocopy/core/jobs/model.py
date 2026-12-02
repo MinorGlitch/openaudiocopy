@@ -68,6 +68,13 @@ class PassStatus(StrEnum):
     FAILED = "Failed"
 
 
+class LengthError(StrEnum):
+    """A completed read whose sample count differs from the planned output."""
+
+    MISSING_SAMPLES = "Missing samples"
+    TOO_MANY_SAMPLES = "Too many samples"
+
+
 class PassComparison(StrEnum):
     NOT_RUN = "Not run"
     MATCH = "Match"
@@ -84,6 +91,11 @@ class PassResult:
     digest: PcmDigest | None = None
     checksums: tuple[ChecksumResult, ...] = ()
     missing_ranges: tuple[SampleRange, ...] = ()
+    # Unavailable output samples left out of the file, without silence.
+    omitted_ranges: tuple[SampleRange, ...] = ()
+    # Source frames of commands that returned audio from another position.
+    position_failures: tuple[SampleRange, ...] = ()
+    length_error: LengthError | None = None
     recovery: RecoveryReport = NO_RECOVERY
     accuraterip: VerificationResult = NOT_VERIFIED
     independent: bool = False
@@ -194,6 +206,22 @@ class OutputFileResult:
 
 
 @dataclass(frozen=True, slots=True)
+class OutputError:
+    """A planned output file that could not be written or validated."""
+
+    path: Path
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class PresetLog:
+    """The extraction log of an output preset that the album log does not cover."""
+
+    preset: str
+    path: Path
+
+
+@dataclass(frozen=True, slots=True)
 class JobFailure:
     code: str
     message: str
@@ -216,6 +244,10 @@ class JobResult:
     operation: ExtractionOperation = ExtractionOperation.COPY
     details: RunDetails | None = None
     log_path: Path | None = None
+    preset_logs: tuple[PresetLog, ...] = ()
+    # Existing logs that are not UTF-16 text; a numbered log was written instead.
+    unappendable_logs: tuple[Path, ...] = ()
+    output_errors: tuple[OutputError, ...] = ()
     encodings: tuple[EncodingOutcome, ...] = ()
     ctdb: tuple[CTDBPassResult, ...] = ()
     repair_audio: RepairAudio | None = None

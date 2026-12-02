@@ -7,6 +7,23 @@ from collections.abc import Mapping
 from openaudiocopy.core.models.naming import NamingMetadata, NamingSettings
 from openaudiocopy.core.models.output import AlbumMetadata
 
+# EAC's default replacements for characters a filename cannot hold.
+EAC_FILENAME_REPLACEMENTS = str.maketrans(
+    {
+        '"': "''",
+        "\\": "-",
+        "/": ",",
+        ":": "-",
+        "*": "x",
+        "?": "",
+        "<": "[",
+        ">": "]",
+        "|": "!",
+    }
+)
+UNKNOWN_ARTIST = "Unknown Artist"
+UNKNOWN_TITLE = "Unknown Title"
+
 TOKEN = re.compile(r"%([a-z][a-z0-9]*)%")
 RESERVED = re.compile(
     r"^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.IGNORECASE
@@ -24,6 +41,26 @@ def component(value: str, *, replace_spaces: bool = False) -> str:
     if replace_spaces:
         value = value.replace(" ", "_")
     return value.encode("utf-8")[:192].decode("utf-8", errors="ignore").rstrip(" .")
+
+
+def log_name(performer: str, title: str, *, replace_spaces: bool = False) -> str:
+    """EAC's log name, "<artist> - <album>", with its character replacements."""
+    artist = (performer.strip() or UNKNOWN_ARTIST).translate(EAC_FILENAME_REPLACEMENTS)
+    album = (title.strip() or UNKNOWN_TITLE).translate(EAC_FILENAME_REPLACEMENTS)
+    return component(f"{artist} - {album}", replace_spaces=replace_spaces)
+
+
+def cue_values(values: Mapping[str, str]) -> dict[str, str]:
+    """Naming values for a CUE sheet's name, with EAC's character replacements.
+
+    EAC names a sheet after the album title; an empty title is "Unknown Title",
+    as in the log's name.
+    """
+    named = dict(values)
+    named["albumtitle"] = values["albumtitle"].strip() or UNKNOWN_TITLE
+    return {
+        key: value.translate(EAC_FILENAME_REPLACEMENTS) for key, value in named.items()
+    }
 
 
 def render(template: str, values: Mapping[str, str], settings: NamingSettings) -> str:

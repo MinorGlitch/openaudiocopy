@@ -22,7 +22,7 @@ from openaudiocopy.core.models.disc import (
     TrackKind,
 )
 from openaudiocopy.core.models.emphasis import DiscEmphasis
-from openaudiocopy.core.models.output import OutputMode
+from openaudiocopy.core.models.output import CueMetadataSettings, OutputMode
 from openaudiocopy.core.models.units import SampleFrameOffset, SectorAddress
 from openaudiocopy.core.planning.plan import (
     ExtractionPlan,
@@ -31,7 +31,7 @@ from openaudiocopy.core.planning.plan import (
 )
 from openaudiocopy.devices.virtual import GeneratedPcm, VirtualDrive
 from openaudiocopy.outputs import publication
-from openaudiocopy.outputs.cue import render_cue
+from openaudiocopy.outputs.cue import cue_bytes, render_cue
 from openaudiocopy.outputs.publication import publish_files
 
 FIXTURE = Path(__file__).parents[1] / "fixtures/cue/eac-noncompliant.json"
@@ -75,6 +75,7 @@ def test_noncompliant_body_matches_fixed_cue_expectations(
         "original-writer-fixture", tuple(tracks), SectorAddress(rows[-1][1])
     )
     drive = VirtualDrive(layout, GeneratedPcm())
+    # The cases without metadata were written with EAC's CD-Text option off.
     plan = make_plan(
         drive.info,
         layout,
@@ -82,6 +83,7 @@ def test_noncompliant_body_matches_fixed_cue_expectations(
         titles,
         tmp_path,
         create_cue=True,
+        cue_metadata=CueMetadataSettings(include_text=observed["metadata"]),
         performers=performers,
     )
     sheet = plan.output.cue_sheets[0]
@@ -178,7 +180,7 @@ def test_standalone_save_needs_no_audio_and_requires_explicit_replacement(
     assert (
         save_cue(sheet, destination, CancellationToken(), overwrite=True) == destination
     )
-    assert destination.read_bytes() == render_cue(sheet).encode()
+    assert destination.read_bytes() == cue_bytes(sheet)
     assert sorted(tmp_path.iterdir()) == [destination]
 
 
@@ -189,7 +191,7 @@ def test_standalone_save_does_not_inspect_unrelated_audio(tmp_path: Path) -> Non
     audio.write_bytes(b"Unfinished audio file")
     sheet = plan.output.cue_sheets[0]
     destination = save_cue(sheet, tmp_path / sheet.filename, CancellationToken())
-    assert destination.read_bytes() == render_cue(sheet).encode()
+    assert destination.read_bytes() == cue_bytes(sheet)
     assert audio.read_bytes() == b"Unfinished audio file"
 
 
@@ -345,7 +347,10 @@ def test_negative_pregap_track_files_preserve_gap_policy_positions(
             assert "PREGAP 00:00:02" in text
         expected.extend([(2, 1, second.filename, 0), (2, 2, second.filename, 4)])
         assert parse_cue(text) == expected
-        assert "PREGAP 00:00:03" in text
+        # Like EAC's, the first PREGAP counts from sector 0; the pregap before
+        # it is left implicit and named in a warning.
+        assert "PREGAP 00:00:03" not in text
+        assert "the 3 pregap sectors before sector 0 are omitted" in text
 
 
 def test_data_session_and_declared_hole_each_break_image_continuity(
@@ -489,12 +494,12 @@ def test_unrepresentable_cue_pregap_time_is_rejected_before_extraction(
         (
             DiscTrack(
                 number=1,
-                start=SectorAddress(0),
-                end=SectorAddress(10),
-                indices=(TrackIndex(0, SectorAddress(-450000)),),
+                start=SectorAddress(450000),
+                end=SectorAddress(450010),
+                indices=(TrackIndex(0, SectorAddress(0)),),
             ),
         ),
-        SectorAddress(10),
+        SectorAddress(450010),
     )
     with pytest.raises(ValueError):
         _plan(layout, tmp_path)

@@ -228,14 +228,19 @@ def test_the_sixth_track_is_extracted_to_the_assumed_end_and_reported(
     assert planned["output"]["end"] == DATA_CODED_START * 588
 
     report = result_text(result)
-    track_six = report.split("\nTrack  6\n")[1]
+    body, native = report.split("\nEnd of status report\n")
+    track_six = body.split("\nTrack  6\n")[1]
+    assert "     Copy OK" in track_six
+    assert "not measured" not in body
+    # EAC's block has no line for the unmeasured pregap; OpenAudioCopy's
+    # section records what was read and what was not measured.
+    assert "\n---- OpenAudioCopy\n" in native
     assert (
+        "\nTrack  6\n"
         "     Sectors 5550 - 6674\n"
         "     Pre-gap of following data track 07 not measured\n"
-    ) in track_six
-    assert "     Copy OK" in track_six
-    assert f"Warning: {FACT}" in report and f"Warning: {assumption}" in report
-    assert "not measured" not in report.split("\nTrack  6\n")[0]
+    ) in native
+    assert f"Warning: {FACT}" in native and f"Warning: {assumption}" in native
 
     (sheet,) = result.cue_sheets
     cue = sheet.read_text(encoding="utf-8")

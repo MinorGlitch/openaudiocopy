@@ -143,7 +143,7 @@ def test_shifted_commands_deliver_the_audio_at_their_addresses() -> None:
     assert alignment.maximum_shift_frames == max(shift(call) for call in range(18, 24))
     assert alignment.unmatched_reads == 0
     assert alignment.incomplete_reads == 0
-    assert not alignment.out_of_step_ranges
+    assert not reader.report.out_of_step_ranges
     # The audio begins with the block, so the trials are compared by the
     # sectors from the second one read on.
     assert alignment.synchronisations == (
@@ -321,7 +321,7 @@ def test_blocks_out_of_step_are_reported_with_their_alignment() -> None:
 
     assert report.alignment is not None
     assert report.alignment.unmatched_reads == 22
-    assert report.alignment.out_of_step_ranges == (frames(10, 50),)
+    assert report.out_of_step_ranges == (frames(10, 50),)
 
 
 def test_a_sweep_aligns_each_reading_to_its_own_reads() -> None:

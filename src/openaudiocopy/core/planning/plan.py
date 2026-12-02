@@ -25,6 +25,7 @@ from openaudiocopy.core.models.operation import ExtractionOperation
 from openaudiocopy.core.models.output import (
     DEFAULT_CUE_METADATA,
     AlbumMetadata,
+    CueEncoding,
     CueMetadataSettings,
     OutputLayout,
     OutputMode,
@@ -45,9 +46,10 @@ from openaudiocopy.core.verification.accuraterip.disc import (
 from openaudiocopy.core.verification.ctdb.disc import disc_geometry
 
 from .batches import output_batches
+from .cue import cue_comment
 from .data_boundary import data_boundary_warnings
 from .filenames import output_filename as output_filename
-from .naming import album_values, component, folder_parts
+from .naming import album_values, component, folder_parts, log_name
 from .output import plan_output
 from .selection import planned_audio, selected_track_numbers, validate_range
 from .track import PlannedTrack as PlannedTrack
@@ -58,7 +60,7 @@ class ExtractionSettings:
     read_sectors: SectorCount = SectorCount(64)
     read_offset_frames: SampleFrameOffset = SampleFrameOffset(0)
     gap_policy: GapPolicy = GapPolicy.PREVIOUS
-    missing_samples: MissingSamples = MissingSamples.ERROR
+    missing_samples: MissingSamples = MissingSamples.OMIT
     use_accuraterip: bool = True
     read_mode: ReadMode = ReadMode.SEQUENTIAL
     secure: SecureSettings = SecureSettings()
@@ -109,8 +111,9 @@ class ExtractionSettings:
         if type(self.lock_tray) is not bool or type(self.eject_when_read) is not bool:
             raise ValueError("Tray settings must be boolean")
 
-        if not isinstance(self.gap_policy, GapPolicy) or not isinstance(
-            self.missing_samples, MissingSamples
+        if not isinstance(self.gap_policy, GapPolicy) or self.missing_samples not in (
+            MissingSamples.PAD_SILENCE,
+            MissingSamples.OMIT,
         ):
             raise ValueError("Unknown audio selection policy")
 
@@ -127,6 +130,7 @@ class ExtractionPlan:
     output_mode: OutputMode = OutputMode.TRACKS
     create_cue: bool = False
     cue_metadata: CueMetadataSettings = DEFAULT_CUE_METADATA
+    cue_encoding: CueEncoding = CueEncoding.UTF8
     album: AlbumMetadata = AlbumMetadata()
     encodings: tuple[OutputPreset, ...] = ()
     keep_wave: bool = False
@@ -156,6 +160,8 @@ class ExtractionPlan:
             raise ValueError("Expected typed playlist settings")
         if not isinstance(self.cue_metadata, CueMetadataSettings):
             raise ValueError("Expected typed CUE metadata settings")
+        if not isinstance(self.cue_encoding, CueEncoding):
+            raise ValueError("Unknown CUE text encoding")
         if type(self.eac_log_compatibility) is not bool:
             raise ValueError("EAC log compatibility selection must be boolean")
         if type(self.write_report) is not bool or type(self.report_frames) is not bool:
@@ -284,6 +290,8 @@ class ExtractionPlan:
             self.effective_trim,
             cue_metadata=self.cue_metadata,
             album_tags=self.tags.values,
+            cue_comment=cue_comment(eac_log_compatibility=self.eac_log_compatibility),
+            cue_encoding=self.cue_encoding,
         )
         object.__setattr__(self, "output", output)
         output_batches(output)  # Reject any mapping that would reread a source track.
@@ -341,9 +349,11 @@ class ExtractionPlan:
         if self.output_mode == OutputMode.IMAGE and self.output.files:
             return Path(self.output.files[0].filename).stem
 
-        artist = self.album.performer.strip() or "Unknown Artist"
-        title = self.album.title.strip() or "Unknown Title"
-        return component(f"{artist} - {title}")
+        return log_name(
+            self.album.performer,
+            self.album.title,
+            replace_spaces=self.naming.replace_spaces,
+        )
 
     @property
     def log_filename(self) -> str:
@@ -418,6 +428,17 @@ class ExtractionPlan:
         )
 
     @property
+    def effective_missing_samples(self) -> MissingSamples:
+        """Missing offset samples are always filled for a CUE sheet or image.
+
+        A CUE index is a position in its file. Leaving samples out of the start
+        of a file would move every later index by the read offset.
+        """
+        if self.create_cue or self.output_mode == OutputMode.IMAGE:
+            return MissingSamples.PAD_SILENCE
+        return self.settings.missing_samples
+
+    @property
     def processing_warnings(self) -> tuple[str, ...]:
         from .emphasis import disc_regions, output_warnings
 
@@ -425,6 +446,12 @@ class ExtractionPlan:
         if self.trim_silence and not self.effective_trim:
             warnings.append(
                 "Silence trimming is disabled for CUE output to preserve disc indices.",
+            )
+        padded = self.settings.missing_samples != self.effective_missing_samples
+        if padded and self.operation.writes_audio:
+            warnings.append(
+                "Missing offset samples are filled with silence for CUE output "
+                "to preserve disc indices.",
             )
         warnings.extend(data_boundary_warnings(self.layout, self.tracks))
         if self.operation.writes_audio and (not self.encodings or self.keep_wave):
@@ -469,6 +496,7 @@ def make_plan(
     output_mode: OutputMode = OutputMode.TRACKS,
     create_cue: bool = False,
     cue_metadata: CueMetadataSettings = DEFAULT_CUE_METADATA,
+    cue_encoding: CueEncoding = CueEncoding.UTF8,
     album: AlbumMetadata | None = None,
     performers: Mapping[int, str] | None = None,
     composers: Mapping[int, str] | None = None,
@@ -551,6 +579,7 @@ def make_plan(
         output_mode=output_mode,
         create_cue=create_cue,
         cue_metadata=cue_metadata,
+        cue_encoding=cue_encoding,
         album=album or AlbumMetadata(),
         encodings=tuple(p for p in encodings if p.enabled),
         keep_wave=keep_wave,

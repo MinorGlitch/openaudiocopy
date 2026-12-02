@@ -9,7 +9,13 @@ from openaudiocopy.core.devices import (
     ReadBlock,
     ReadSession,
 )
-from openaudiocopy.core.models.units import SECTOR_BYTES, SectorAddress, SectorCount
+from openaudiocopy.core.models.units import (
+    SECTOR_BYTES,
+    SampleRange,
+    SectorAddress,
+    SectorCount,
+    sector_position,
+)
 
 
 class ShortReadError(Exception):
@@ -38,9 +44,19 @@ class ShortReadError(Exception):
 class ReadPositionError(DeviceError):
     """An addressed command returned audio labelled with another position."""
 
-    def __init__(self) -> None:
+    def __init__(self, start: SectorAddress, count: SectorCount) -> None:
         super().__init__(
             DeviceErrorCode.READ_FAILED, "Read address does not match request"
+        )
+        self.start = start
+        self.count = count
+
+    @property
+    def source(self) -> SampleRange:
+        """The addressed source frames, before any sample correction."""
+        return SampleRange(
+            sector_position(self.start),
+            sector_position(SectorAddress(self.start + self.count)),
         )
 
 
@@ -73,7 +89,7 @@ def validate_read(
         )
 
     if block.start != start:
-        raise ReadPositionError()
+        raise ReadPositionError(start, count)
 
     if len(block.pcm) != count * SECTOR_BYTES:
         raise ShortReadError(

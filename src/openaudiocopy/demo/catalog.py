@@ -59,6 +59,8 @@ class Scenario(StrEnum):
     GAP_NO_POSITION = "Gap boundaries without position frames"
     DATA_PREGAP_UNREADABLE = "Data track after the audio · unreadable pregap positions"
     ABSENT = "Disc absent from verification databases"
+    ACCURATERIP_UNCONFIRMED = "AccurateRip record without confirmations"
+    ACCURATERIP_MISMATCH = "AccurateRip records of different audio"
     UNAVAILABLE = "Verification services unavailable"
     NO_DISC_METADATA = "No CD-Text or disc identifiers"
     INVALID_CD_TEXT = "Damaged CD-Text"

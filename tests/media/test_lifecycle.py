@@ -60,9 +60,9 @@ def test_eject_follows_restore_unlock_and_all_reads(
     assert all(c.closed for c in backend.connections)
 
 
-@pytest.mark.parametrize("failure", ["cancel", "read", "media", "output"])
+@pytest.mark.parametrize("failure", ["cancel", "read", "media"])
 def test_failed_or_cancelled_extraction_releases_tray_without_eject(
-    tmp_path: Path, failure: str, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, failure: str
 ) -> None:
     backend = TrayBackend()
     token = CancellationToken()
@@ -73,20 +73,36 @@ def test_failed_or_cancelled_extraction_releases_tray_without_eject(
         backend.after_read = lambda: setattr(
             backend, "error", DeviceErrorCode.READ_FAILED
         )
-    elif failure == "media":
+    else:
         backend.after_read = lambda: setattr(
             backend, "snapshot", replace(backend.snapshot, generation="second")
         )
-    else:
-
-        def fail(*_args: object, **_kwargs: object) -> None:
-            raise OSError("Disk full")
-
-        monkeypatch.setattr("openaudiocopy.core.jobs.runner.publish_wave", fail)
     result = job.run()
     assert result.phase in (JobPhase.FAILED, JobPhase.CANCELLED)
     assert not backend.locked
     assert "eject" not in backend.commands
+    assert all(c.closed for c in backend.connections)
+
+
+def test_file_write_errors_release_the_tray_after_every_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend = TrayBackend()
+    job = extraction(backend, tmp_path)
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise OSError("Disk full")
+
+    monkeypatch.setattr("openaudiocopy.core.jobs.runner.publish_wave", fail)
+    result = job.run()
+
+    # As in EAC, files that cannot be written are reported in their items and
+    # the extraction goes on; every read finished, so the disc is ejected.
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    assert not result.outputs
+    assert {error.message for error in result.output_errors} == {"Disk full"}
+    assert not backend.locked
+    assert backend.commands[-2:] == ["unlock", "eject"]
     assert all(c.closed for c in backend.connections)
 
 

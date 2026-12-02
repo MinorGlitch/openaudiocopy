@@ -1,4 +1,4 @@
-"""Opt-in EAC headers leave measured results and native writer records intact."""
+"""Opt-in EAC headers change the title and heading and drop native sections."""
 
 from dataclasses import replace
 from importlib.metadata import version
@@ -14,15 +14,22 @@ from support.windows import make_window
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.models.catalog import CatalogSettings
-from openaudiocopy.core.models.operation import ExtractionOperation
+from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.models.output import OutputMode
+from openaudiocopy.core.models.verification import VerificationStatus
 from openaudiocopy.core.planning.plan import make_plan
+from openaudiocopy.core.verification.ctdb.model import CTDBPassResult
 from openaudiocopy.outputs.log_checksum import append_checksum
 from openaudiocopy.outputs.logfile import read_report
 from openaudiocopy.outputs.report import result_text
+from openaudiocopy.outputs.report_ctdb import ctdb_lines
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.settings import SettingsDialog
 from openaudiocopy.ui.workflows.engine_extraction import EngineResultsDialog
+
+NATIVE_SECTION = "\n---- OpenAudioCopy\n"
+NATIVE_CTDB_HEADING = "---- CUETools DB verification"
+PLUGIN_HEADING = "---- CUETools DB Plugin V2.2.6"
 
 # Every operation with track files, then each other arrangement once, alternating
 # between a test-only operation, which writes no audio, and operations that do.
@@ -36,7 +43,7 @@ OPERATIONS_AND_ARRANGEMENTS = (
 
 
 @pytest.mark.parametrize(("operation", "mode"), OPERATIONS_AND_ARRANGEMENTS)
-def test_compatibility_changes_only_headers_before_signing(
+def test_compatibility_changes_only_headers_and_native_sections_before_signing(
     tmp_path: Path, mode: OutputMode, operation: ExtractionOperation
 ) -> None:
     drive = indexed_drive()
@@ -65,14 +72,31 @@ def test_compatibility_changes_only_headers_before_signing(
     compatible_text = result_text(unsigned)
     native_text = result_text(native)
     compatible_lines = compatible_text.splitlines()
-    native_lines = native_text.splitlines()
+    native_body, _, native_section = native_text.partition(NATIVE_SECTION)
+    native_lines = native_body.splitlines()
 
     assert compatible_lines[0] == "Exact Audio Copy V1.8 from 15. July 2024"
     assert compatible_lines[2].startswith("EAC extraction logfile from ")
     assert native_lines[0] == f"OpenAudioCopy {version('openaudiocopy')}"
     assert native_lines[2].startswith("OpenAudioCopy extraction logfile from ")
+    assert compatible_lines[2].removeprefix("EAC ") == native_lines[2].removeprefix(
+        "OpenAudioCopy "
+    )
     assert compatible_lines[1] == native_lines[1] == ""
-    assert compatible_lines[3:] == native_lines[3:]
+    # The EAC-format body is the same in both modes; only the CTDB section's
+    # name differs, and only normal logs add the OpenAudioCopy section.
+    compatible_body = [
+        NATIVE_CTDB_HEADING if line == PLUGIN_HEADING else line
+        for line in compatible_lines[3:]
+    ]
+    assert compatible_body == native_lines[3:]
+    assert "---- OpenAudioCopy" not in compatible_text
+    assert native_section
+    assert all(
+        warning in native_section
+        for warning in result.warnings
+        if not any(marker in warning for marker in ("/", "\\"))
+    )
 
     assert result.log_path is not None
     assert read_report(result.log_path) == append_checksum(compatible_text)
@@ -85,6 +109,31 @@ def test_compatibility_changes_only_headers_before_signing(
     }
     assert manifest["plan"]["eac_log_compatibility"] is True
     assert manifest["result"]["details"]["writer_version"] == version("openaudiocopy")
+    # Facts left out of a compatible log remain in the manifest.
+    assert manifest["result"].get("warnings", []) == list(result.warnings)
+
+
+@pytest.mark.parametrize(
+    ("compatible", "heading"),
+    [(False, NATIVE_CTDB_HEADING), (True, PLUGIN_HEADING)],
+)
+def test_ctdb_section_takes_the_plugin_name_only_in_compatibility_mode(
+    compatible: bool, heading: str
+) -> None:
+    found = CTDBPassResult(
+        VerificationStatus.ABSENT,
+        "Not in the database",
+        disc_id="AbCdEf",
+        database_entries=0,
+        kind=ReadPass.COPY,
+    )
+
+    assert ctdb_lines((found,), compatible=compatible) == [
+        "",
+        heading,
+        "",
+        "[CTDB TOCID: AbCdEf] disk not present in database",
+    ]
 
 
 @pytest.mark.parametrize("enabled", [False, True])

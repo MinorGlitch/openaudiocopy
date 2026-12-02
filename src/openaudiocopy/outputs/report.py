@@ -1,88 +1,55 @@
-"""Readable native logs derived entirely from immutable engine results."""
+"""Extraction logs in EAC 1.8's format, derived entirely from immutable results.
 
-from openaudiocopy.core.jobs.model import (
-    JobPhase,
-    JobResult,
-)
-from openaudiocopy.core.models.codec import ValidationKind
+Normal logs identify OpenAudioCopy and add its own section for facts EAC's
+log has no line for. EAC compatibility mode writes EAC's title and heading and
+leaves that section out; the manifest records every fact in both modes.
+"""
+
+from openaudiocopy.core.jobs.model import JobResult
+from openaudiocopy.core.models.encoding import OutputPreset
 from openaudiocopy.core.models.output import OutputMode
 
 from .log_checksum import append_checksum
 from .logfile import save_report as save_report
-from .report_accuraterip import accuraterip_summary
-from .report_ctdb import ctdb_lines
-from .report_errors import failure_label, has_errors
+from .report_ctdb import ctdb_lines, native_ctdb_notes
+from .report_errors import ReportTally
+from .report_files import album_log_output
 from .report_header import header_lines
-from .report_indices import index_lines
-from .report_pass import track_lines
+from .report_indices import index_report
+from .report_native import NativeNotes, closing_notes
+from .report_pass import track_report
 from .report_paths import ReportPaths
-from .report_range import range_lines
+from .report_range import range_report
 
 
-def result_text(result: JobResult) -> str:
-    """EAC-style extraction report, with OpenAudioCopy identified as its writer."""
-    paths = ReportPaths.for_job(result)
-    lines = header_lines(result)
-    mode = result.details.output_mode if result.details else OutputMode.TRACKS
-    is_range = mode in (OutputMode.IMAGE, OutputMode.RANGE)
-    if is_range:
-        lines.extend(range_lines(result))
+def result_text(job: JobResult) -> str:
+    """The album log, describing the WAV files or the first output preset."""
+    return preset_report_text(job, album_log_output(job.details))
+
+
+def preset_report_text(job: JobResult, preset: OutputPreset | None) -> str:
+    """The log of one output set; only its Filename and output lines differ."""
+    notes = NativeNotes()
+    tally = ReportTally(job)
+    lines = header_lines(job, preset, notes)
+    mode = job.details.output_mode if job.details else OutputMode.TRACKS
+    if mode in (OutputMode.IMAGE, OutputMode.RANGE):
+        lines.extend(range_report(job, preset, tally, notes))
     elif mode == OutputMode.INDICES:
-        lines.extend(index_lines(result))
+        lines.extend(index_report(job, preset, tally, notes))
     else:
-        for track in result.tracks:
-            lines.extend(track_lines(result, track))
+        lines.extend(track_report(job, preset, tally, notes))
 
-    if not is_range:
-        lines.extend(
-            accuraterip_summary(result, include_tracks=mode == OutputMode.INDICES)
-        )
+    paths = ReportPaths.for_job(job)
+    compatible = job.details is not None and job.details.eac_log_compatibility
+    if job.details is None or job.details.catalog is None:
+        lines.extend(ctdb_lines(job.ctdb, compatible=compatible, paths=paths))
+        native_ctdb_notes(job.ctdb, paths, notes)
+    closing_notes(job, notes)
+    if not compatible:
+        lines.extend(notes.section())
 
-    lines.append("")
-    if has_errors(result):
-        lines.append("There were errors")
-    elif result.phase == JobPhase.COMPLETED:
-        lines.append("No errors occurred")
-    if result.failure is not None:
-        lines += [
-            "",
-            failure_label(result.failure.code),
-            paths.diagnostic(result.failure.message),
-        ]
-    elif result.phase == JobPhase.CANCELLED:
-        lines.append("Extraction cancelled")
-    lines.extend(f"Warning: {paths.diagnostic(warning)}" for warning in result.warnings)
-    lines.extend(
-        f"Retained source audio for encoding retry: {paths.file(path)}"
-        for path in result.retained_audio
-    )
-    if any(
-        output.validation is not None and output.validation.deemphasis_applied
-        for output in result.outputs
-    ):
-        lines.extend(
-            [
-                "De-emphasis applied to corrected output copies (50/15 microseconds).",
-                "Test/Copy CRCs and database verification describe the original audio.",
-                "",
-            ]
-        )
-    if is_range:
-        lines.extend(accuraterip_summary(result))
-    if any(
-        output.validation is not None
-        and output.validation.kind == ValidationKind.LOSSY_AUDIO
-        for output in result.outputs
-    ):
-        lines += [
-            "",
-            "Lossy output: Test/Copy CRCs and database verification describe "
-            "the source audio before encoding.",
-        ]
-    lines += ["", "End of status report"]
-    if result.details is None or result.details.catalog is None:
-        lines.extend(ctdb_lines(result.ctdb, paths=paths))
     text = "\n".join(lines) + "\n"
-    if result.details is None or result.details.report_checksum:
+    if job.details is None or job.details.report_checksum:
         text = append_checksum(text)
     return text

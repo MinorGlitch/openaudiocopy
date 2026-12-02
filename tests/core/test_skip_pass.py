@@ -67,8 +67,14 @@ def test_skip_keeps_other_passes_and_tracks(
     assert read is not None and read.status == PassStatus.SKIPPED
     assert read.digest is None and not read.checksums
     assert all(p.status == PassStatus.COMPLETE for p in second.passes)
-    assert result.warnings and "Skipped" in result_text(result)
-    assert "There were errors" in result_text(result)
+    text = result_text(result)
+    assert result.warnings
+    # EAC's stop snapshot is replaced by the copy that follows a skipped test,
+    # so only a skipped item that was not written counts as an error.
+    if operation == ExtractionOperation.TEST_COPY and kind == ReadPass.TEST:
+        assert "Test pass: Skipped" in text and "No errors occurred" in text
+    else:
+        assert "     Copy aborted\n" in text and "There were errors" in text
     assert not list(tmp_path.rglob("*.pcm"))
     if operation == ExtractionOperation.TEST_COPY:
         assert first.comparison == PassComparison.INCOMPLETE

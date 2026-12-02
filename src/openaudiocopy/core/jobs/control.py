@@ -17,6 +17,14 @@ class TrackReadAborted(TrackSkipped):
     """A selected read limit or error policy stopped the current output batch."""
 
 
+class TrackReadFailed(Exception):
+    """A read error ended one output batch; the extraction goes on with the next.
+
+    The failed pass records what EAC reports in the track's block: missing or
+    too many samples, or the position of a timing problem.
+    """
+
+
 class ExtractionControl(CancellationToken):
     def __init__(self) -> None:
         super().__init__()

@@ -44,7 +44,12 @@ def read_problems(job: JobResult, layout: DiscLayout) -> tuple[str, ...]:
         problems.append("The disc does not match the CUETools Database")
 
     for track in layout.tracks:
-        if track.gap_assumed:
+        if track.gap_assumed and track.pregap_start < track.start:
+            problems.append(
+                f"Track {track.number:02d}: the higher indices could not be read "
+                "and are written as none"
+            )
+        elif track.gap_assumed:
             problems.append(
                 f"Track {track.number:02d}: the gap could not be read "
                 "and is written as none"

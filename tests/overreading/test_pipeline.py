@@ -46,7 +46,7 @@ def run(
     read_sectors: SectorCount | None = None,
     read_mode: ReadMode = ReadMode.SEQUENTIAL,
     secure: SecureSettings | None = None,
-    missing_samples: MissingSamples = MissingSamples.ERROR,
+    missing_samples: MissingSamples = MissingSamples.OMIT,
 ) -> tuple[ExtractionPlan, JobResult]:
     drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
     drive = drive.with_layout(
@@ -149,6 +149,47 @@ def test_unavailable_edge_remains_missing(
     )
 
 
+def joined_audio(result: JobResult) -> bytes:
+    audio = b""
+    for path in dict.fromkeys(track.output for track in result.tracks):
+        with wave.open(str(path), "rb") as stream:
+            audio += stream.readframes(stream.getnframes())
+    return audio
+
+
+@pytest.mark.parametrize("correction", [-47, 47])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_unavailable_edge_is_left_out_without_silence(
+    tmp_path: Path, correction: int, enabled: bool
+) -> None:
+    backend = EdgeBackend(correction)
+    backend.edge_error = DeviceErrorCode.UNSUPPORTED
+    _, result = run(backend, tmp_path, overread=enabled)
+
+    # As in EAC, the file is shorter by the unavailable samples and still OK.
+    assert result.phase == JobPhase.COMPLETED, result.failure
+    if correction < 0:
+        assert joined_audio(result) == backend.raw[47 * 4 :]
+    else:
+        assert joined_audio(result) == backend.raw[: -47 * 4]
+    edge = result.tracks[0 if correction < 0 else -1]
+    for read in edge.passes:
+        assert not read.missing_ranges
+        assert sum(region.frames for region in read.omitted_ranges) == 47
+
+    assert result.log_path is not None
+    log = read_report(result.log_path)
+    assert "Fill up missing offset samples with silence : No\n" in log
+    assert log.count("     Copy OK\n") == 2
+    assert "Copy finished" not in log and "There were errors" not in log
+    assert "47 unavailable stereo sample frames were left out of the file" in log
+    saved = saved_manifest(result)["result"]["tracks"][0 if correction < 0 else -1]
+    assert all(
+        sum(r["end"] - r["start"] for r in read["omitted_ranges"]) == 47
+        for read in saved["passes"]
+    )
+
+
 @pytest.mark.parametrize(
     "error", [DeviceErrorCode.READ_FAILED, DeviceErrorCode.TIMEOUT]
 )
@@ -158,8 +199,15 @@ def test_inconclusive_probe_is_not_support(
     backend = EdgeBackend(47)
     backend.edge_error = error
     _, result = run(backend, tmp_path, overread=True)
-    assert result.phase == JobPhase.FAILED
+
+    # The edge is not readable, so its samples are left out of the last file.
+    assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.tracks[-1].passes[-1].edges[0].status == EdgeStatus.INCONCLUSIVE
+    assert joined_audio(result) == backend.raw[: -47 * 4]
+    assert all(
+        sum(region.frames for region in read.omitted_ranges) == 47
+        for read in result.tracks[-1].passes
+    )
 
 
 @pytest.mark.parametrize(

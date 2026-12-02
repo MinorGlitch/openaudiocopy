@@ -6,8 +6,11 @@ from openaudiocopy.core.models.audio import GapPolicy
 from openaudiocopy.core.models.disc import (
     DATA_CODED_PREGAP_SECTORS,
     DiscLayout,
+    DiscTrack,
+    TrackIndex,
     TrackKind,
 )
+from openaudiocopy.core.models.units import SectorAddress
 
 
 def unresolved_audio_layout(
@@ -62,7 +65,9 @@ def without_undetermined_gaps(
     Output is never withheld because a gap could not be read. An audio track
     is treated as having no gap: it keeps the indices that were found, gets no
     INDEX 00 when its pregap is unknown, and is marked so that reports can say
-    nothing was measured.
+    nothing was measured. The disc's first track is the exception: every
+    sector before it belongs to its pregap, which therefore starts at sector
+    zero, as the TOC establishes.
 
     A data track's pregap is where the audio before it ends, and assuming none
     would read data as audio. Its pregap stays unknown. The audio before it is
@@ -77,8 +82,18 @@ def without_undetermined_gaps(
         bounds_audio = preceding is not None and layout.data_after(preceding) == track
 
         if selected and track.kind == TrackKind.AUDIO and open_boundaries:
+            indices = track.indices
+            assumed = not track.indices_complete
+            if index == 0 and not track.pregap_known:
+                indices = _first_pregap(track)
+            elif not track.pregap_known:
+                assumed = True
             track = replace(
-                track, pregap_known=True, indices_complete=True, gap_assumed=True
+                track,
+                indices=indices,
+                pregap_known=True,
+                indices_complete=True,
+                gap_assumed=assumed,
             )
         elif selected and bounds_audio and not track.pregap_known:
             track = replace(track, data_boundary_assumed=True)
@@ -87,18 +102,39 @@ def without_undetermined_gaps(
     return replace(layout, tracks=tuple(tracks))
 
 
+def _first_pregap(track: DiscTrack) -> tuple[TrackIndex, ...]:
+    """The first track's indices with its pregap from sector zero.
+
+    Nothing precedes the first pregap of the disc, so it is not a measurement
+    that is missing: only negative positions remain unknown, as they are after
+    ordinary detection.
+    """
+    if track.start <= 0:
+        return track.indices
+    return (TrackIndex(0, SectorAddress(0)), *track.indices)
+
+
 def assumption_notice(layout: DiscLayout, track_numbers: tuple[int, ...]) -> str:
     """Tell the user which open boundaries were settled, and how."""
     settled = tuple(track for track in layout.tracks if track.number in track_numbers)
-    audio = ", ".join(
-        f"{track.number:02d}" for track in settled if track.kind == TrackKind.AUDIO
+    assumed = tuple(track for track in settled if track.gap_assumed)
+    without_gap = ", ".join(
+        f"{track.number:02d}" for track in assumed if track.pregap_start == track.start
+    )
+    with_gap = ", ".join(
+        f"{track.number:02d}" for track in assumed if track.pregap_start < track.start
     )
 
     sentences = []
-    if audio:
+    if without_gap:
         sentences.append(
-            f"Gaps of tracks {audio} could not be determined; "
+            f"Gaps of tracks {without_gap} could not be determined; "
             "they are treated as having no gap"
+        )
+    if with_gap:
+        sentences.append(
+            f"Higher indices of tracks {with_gap} could not be determined; "
+            "none are recorded"
         )
     sentences.extend(
         f"The pregap of data track {track.number:02d} could not be determined; "

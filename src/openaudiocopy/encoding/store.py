@@ -1,5 +1,6 @@
 """Transactional, application-private encoding state, separate from the CD library."""
 
+import base64
 import json
 import sqlite3
 from collections.abc import Iterator
@@ -74,7 +75,8 @@ CREATE TABLE working (task_id TEXT PRIMARY KEY, path TEXT NOT NULL,
 @dataclass(frozen=True, slots=True)
 class CueDependency:
     destination: Path
-    content: str
+    # The sheet's file content, already in its text encoding.
+    content: bytes
     required_outputs: tuple[Path, ...]
 
 
@@ -302,7 +304,7 @@ class JobStore:
         cues = [
             dict(
                 destination=str(cue.destination),
-                content=cue.content,
+                content=base64.b64encode(cue.content).decode("ascii"),
                 required_outputs=[str(path) for path in cue.required_outputs],
             )
             for cue in batch.cues
@@ -391,7 +393,7 @@ class JobStore:
                     cues=tuple(
                         CueDependency(
                             Path(cue["destination"]),
-                            cue["content"],
+                            base64.b64decode(cue["content"], validate=True),
                             tuple(Path(p) for p in cue["required_outputs"]),
                         )
                         for cue in json.loads(row["cues"])

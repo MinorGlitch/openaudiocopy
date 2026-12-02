@@ -322,9 +322,13 @@ def test_output_failure_keeps_configured_rate(
         backend, tmp_path, SpeedSettings(requested_kbps=8 * CD_RATE_KBPS)
     ).run()
 
-    assert result.phase == JobPhase.FAILED
-    assert result.failure is not None and result.failure.code == "output_io"
+    # The file write error is the item's; the extraction itself completes.
+    assert result.phase == JobPhase.COMPLETED, result.failure
     assert not result.outputs
+    assert result.output_errors
+    assert {error.message for error in result.output_errors} == {
+        "Scripted destination failure"
+    }
     assert backend.rate == 8 * CD_RATE_KBPS
     assert result.drive_control.changes[-1].reason == SpeedReason.RESTORE
     assert result.drive_control.changes[-1].status == ControlStatus.CONFIRMED

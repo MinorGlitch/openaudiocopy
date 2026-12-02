@@ -152,7 +152,7 @@ def test_shifted_commands_are_aligned_and_the_databases_confirm_the_album(
             assert alignment.minimum_shift_frames == min(START_SHIFT_FRAMES)
             assert alignment.maximum_shift_frames == max(START_SHIFT_FRAMES)
             assert alignment.unmatched_reads == 0
-            assert not alignment.out_of_step_ranges
+            assert not recovery.out_of_step_ranges
 
             # A gapless track goes on from the track before it. Any other
             # track takes a position, which the copy of a tested track uses

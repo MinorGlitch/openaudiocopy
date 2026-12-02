@@ -1,0 +1,142 @@
+Exact Audio Copy V1.8 from 15. July 2024
+
+EAC extraction logfile from 1. December 2026, 9:05
+
+The Example Ensemble / Open Horizons · short test disc
+
+Used drive  : Virtual CD drive · Open Horizons · short test disc
+
+Read mode               : Secure
+Utilize accurate stream : Yes
+Defeat audio cache      : No
+Make use of C2 pointers : Yes
+
+Read offset correction                      : 0
+Overread into Lead-In and Lead-Out          : No
+Fill up missing offset samples with silence : No
+Delete leading and trailing silent blocks   : No
+Null samples used in CRC calculations       : Yes
+Used interface                              : Virtual audio disc
+Gap handling                                : Appended to previous track
+
+Used output format : Internal WAV Routines
+Sample format      : 44.100 Hz; 16 Bit; Stereo
+
+
+TOC of the extracted CD
+
+     Track |   Start  |  Length  | Start sector | End sector 
+    ---------------------------------------------------------
+        1  |  0:04.00 |  0:12.00 |       300    |     1199   
+        2  |  0:16.00 |  0:14.00 |      1200    |     2249   
+        3  |  0:30.00 |  0:16.00 |      2250    |     3449   
+        4  |  0:46.00 |  0:13.00 |      3450    |     4424   
+        5  |  0:59.00 |  0:15.00 |      4425    |     5549   
+        6  |  1:14.00 |  0:17.00 |      5550    |     6824   
+
+
+Track  1
+
+     Filename 01 - Track 01.wav
+
+     Pre-gap length  0:00:06.00
+
+     Timing problem 0:00:00 - 0:00:01
+
+     Peak level 11.2 %
+     Extraction speed 6.0 X
+     Track quality 48.2 %
+     Test CRC 3B833F6E
+     Copy CRC 3B833F6E
+     Cannot be verified as accurate (confidence 12)  [5D96897B], AccurateRip returned [FE235BD2]  (AR v2)
+     Copy finished
+
+Track  2
+
+     Filename 02 - Track 02.wav
+
+     Pre-gap length  0:00:02.00
+
+     Peak level 11.2 %
+     Extraction speed 7.0 X
+     Track quality 100.0 %
+     Test CRC C011DADF
+     Copy CRC C011DADF
+     Accurately ripped (confidence 12)  [7F4BFBB7]  (AR v2)
+     Copy OK
+
+Track  3
+
+     Filename 03 - Track 03.wav
+
+     Peak level 11.2 %
+     Extraction speed 8.0 X
+     Track quality 100.0 %
+     Test CRC 673C7D17
+     Copy CRC 673C7D17
+     Accurately ripped (confidence 12)  [4E51EE8B]  (AR v2)
+     Copy OK
+
+Track  4
+
+     Filename 04 - Track 04.wav
+
+     Pre-gap length  0:00:02.00
+
+     Peak level 11.2 %
+     Extraction speed 6.5 X
+     Track quality 100.0 %
+     Test CRC 9A5348DB
+     Copy CRC 9A5348DB
+     Accurately ripped (confidence 12)  [07525705]  (AR v2)
+     Copy OK
+
+Track  5
+
+     Filename 05 - Track 05.wav
+
+     Pre-gap length  0:00:02.00
+
+     Peak level 11.2 %
+     Extraction speed 7.5 X
+     Track quality 100.0 %
+     Test CRC 00F461A4
+     Copy CRC 00F461A4
+     Accurately ripped (confidence 12)  [6AA46287]  (AR v2)
+     Copy OK
+
+Track  6
+
+     Filename 06 - Track 06.wav
+
+     Peak level 11.2 %
+     Extraction speed 8.5 X
+     Track quality 100.0 %
+     Test CRC D6B1A3CB
+     Copy CRC D6B1A3CB
+     Accurately ripped (confidence 12)  [F7C2858E]  (AR v2)
+     Copy OK
+
+
+ 5 track(s) accurately ripped
+ 1 track(s) could not be verified as accurate
+
+Some tracks could not be verified as accurate
+
+There were errors
+
+End of status report
+
+---- CUETools DB Plugin V2.2.6
+
+[CTDB TOCID: thzU9DTCDJC2oTeXQsigcUOePMo-] found
+Track | CTDB Status
+  1   | (12/12) Differs in 23517 samples @00:01:05-00:01:24
+  2   | (12/12) Accurately ripped
+  3   | (12/12) Accurately ripped
+  4   | (12/12) Accurately ripped
+  5   | (12/12) Accurately ripped
+  6   | (12/12) Accurately ripped
+If you are sure that your rip contains errors, you can use CUETools to repair it.
+
+==== Log checksum 86D03850D1C1E82AA842B05E26F7EF114CFE61267FA8325402C504E7C66CD2B2 ====

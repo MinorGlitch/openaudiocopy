@@ -31,12 +31,21 @@ def assumed_gap_notices(
     layout: DiscLayout, track_numbers: tuple[int, ...]
 ) -> tuple[str, ...]:
     """Name each extracted track whose gap was assumed, not detected."""
-    return tuple(
-        f"Track {track.number:02d}: gap detection could not determine its gap "
-        "or higher indices. It was extracted as having none."
-        for track in layout.tracks
-        if track.gap_assumed and track.number in track_numbers
-    )
+    notices = []
+    for track in layout.tracks:
+        if not track.gap_assumed or track.number not in track_numbers:
+            continue
+        if track.pregap_start < track.start:
+            notices.append(
+                f"Track {track.number:02d}: gap detection could not determine "
+                "its higher indices. It was extracted as having none."
+            )
+        else:
+            notices.append(
+                f"Track {track.number:02d}: gap detection could not determine "
+                "its gap or higher indices. It was extracted as having none."
+            )
+    return tuple(notices)
 
 
 def _description(blocks: list[SkippedTurns], track_start: int) -> str:

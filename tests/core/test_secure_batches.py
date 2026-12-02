@@ -41,6 +41,9 @@ class CollectedAudio:
         self.pcm.extend(pcm)
         return len(pcm)
 
+    def skip(self, frames: int) -> None:
+        raise AssertionError("No audio is left out of these reads")
+
 
 def read_fixture(
     destination: Path,

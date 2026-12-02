@@ -56,6 +56,12 @@ class PcmProcessor:
         self.cancel.check()
         return b"".join(blocks)
 
+    def omit(self, frames: int) -> None:
+        """Advance past frames that are left out of the file."""
+        if frames < 0 or self.position + frames > self.frames:
+            raise ValueError("Omitted PCM does not fit the planned processing extent")
+        self.position += frames
+
     def finish(self) -> None:
         self.cancel.check()
         if self.position != self.frames:

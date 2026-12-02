@@ -1,22 +1,21 @@
 """Map an extraction's immutable audio files to independent encoded outputs."""
 
-from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.emphasis import Emphasis, select_regions
 from openaudiocopy.core.models.encoding import EncoderConfiguration, OutputPreset
-from openaudiocopy.core.models.output import AudioFile, CueSheet, OutputMode
+from openaudiocopy.core.models.output import AudioFile, OutputMode
 from openaudiocopy.core.models.processing import ProcessingResult
 from openaudiocopy.core.pcm.checksums import PcmDigest
 from openaudiocopy.core.pcm.emphasis_tags import with_emphasis
 from openaudiocopy.core.planning.emphasis import output_warnings
 from openaudiocopy.core.planning.output_paths import encoded_destination
-from openaudiocopy.outputs.cue import render_cue
+from openaudiocopy.outputs.cue import cue_bytes
 
 from .adapter import adapter_for
-from .emphasis import corrected_cue
+from .cue_sheets import preset_cue_sheet
 from .input import prepare_metadata
 from .model import EncodingRequest, EncodingSnapshot, EncodingStatus, PcmInput
 from .pcm_files import output_location
@@ -97,7 +96,7 @@ class EncodingBatch:
                             destination=self.directory
                             / preset.identifier
                             / cue.filename,
-                            content=render_cue(self._sheet(cue, preset)),
+                            content=cue_bytes(preset_cue_sheet(cue, preset)),
                             required_outputs=tuple(
                                 self._destination(file, preset)
                                 for file in plan.output.files
@@ -144,28 +143,6 @@ class EncodingBatch:
                 self.queue.pcm_files.discard(path)
         self.queue.producer_finished(self.identifier)
 
-    def _sheet(self, sheet: CueSheet, preset: OutputPreset) -> CueSheet:
-        if preset.deemphasis:
-            sheet = corrected_cue(sheet)
-        return replace(
-            sheet,
-            tracks=tuple(
-                replace(
-                    track,
-                    indices=tuple(
-                        replace(
-                            index,
-                            filename=str(
-                                Path(index.filename).with_suffix(preset.extension)
-                            ),
-                        )
-                        for index in track.indices
-                    ),
-                )
-                for track in sheet.tracks
-            ),
-        )
-
     def _destination(self, file: AudioFile, preset: OutputPreset) -> Path:
         return encoded_destination(
             self.directory,
@@ -194,7 +171,7 @@ class EncodingBatch:
             )
         for preset in self.plan.encodings:
             companions = tuple(
-                self._sheet(cue, preset)
+                preset_cue_sheet(cue, preset)
                 for cue in self.plan.output.cue_sheets
                 if self.plan.output.mode == OutputMode.IMAGE
                 and cue.audio_filenames == (file.filename,)

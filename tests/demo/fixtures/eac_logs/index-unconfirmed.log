@@ -1,0 +1,149 @@
+OpenAudioCopy 0.1.0
+
+OpenAudioCopy extraction logfile from 1. December 2026, 9:05
+
+The Example Ensemble / Open Horizons · short test disc
+
+Used drive  : Virtual CD drive · Open Horizons · short test disc
+
+Read mode               : Secure
+Utilize accurate stream : Yes
+Defeat audio cache      : No
+Make use of C2 pointers : Yes
+
+Read offset correction                      : 0
+Overread into Lead-In and Lead-Out          : No
+Fill up missing offset samples with silence : No
+Delete leading and trailing silent blocks   : No
+Null samples used in CRC calculations       : Yes
+Used interface                              : Virtual audio disc
+
+Used output format : Internal WAV Routines
+Sample format      : 44.100 Hz; 16 Bit; Stereo
+
+
+TOC of the extracted CD
+
+     Track |   Start  |  Length  | Start sector | End sector 
+    ---------------------------------------------------------
+        1  |  0:04.00 |  0:12.00 |       300    |     1199   
+        2  |  0:16.00 |  0:14.00 |      1200    |     2249   
+        3  |  0:30.00 |  0:16.00 |      2250    |     3449   
+        4  |  0:46.00 |  0:13.00 |      3450    |     4424   
+        5  |  0:59.00 |  0:15.00 |      4425    |     5549   
+        6  |  1:14.00 |  0:17.00 |      5550    |     6824   
+
+
+Track  1, Index  0
+
+     Peak level 0.0 %
+     Extraction speed 2.0 X
+     Track quality 100.0 %
+     Copy OK
+
+Track  1, Index  1
+
+     Peak level 11.2 %
+     Extraction speed 5.0 X
+     Track quality 100.0 %
+     Copy OK
+
+Track  2, Index  0
+
+     Peak level 0.0 %
+     Extraction speed 1.0 X
+     Track quality 100.0 %
+     Copy OK
+
+Track  2, Index  1
+
+     Peak level 11.2 %
+     Extraction speed 7.0 X
+     Track quality 100.0 %
+     Copy OK
+
+Track  3, Index  1
+
+     Peak level 11.2 %
+     Extraction speed 1.5 X
+     Track quality 100.0 %
+     Copy OK
+
+Track  3, Index  2
+
+     Peak level 11.2 %
+     Extraction speed 5.5 X
+     Track quality 100.0 %
+     Copy OK
+
+Track  4, Index  0
+
+     Peak level 0.0 %
+     Extraction speed 1.0 X
+     Track quality 100.0 %
+     Copy OK
+
+Track  4, Index  1
+
+     Peak level 11.2 %
+     Extraction speed 5.5 X
+     Track quality 100.0 %
+     Copy OK
+
+Track  5, Index  0
+
+     Peak level 0.0 %
+     Extraction speed 1.0 X
+     Track quality 100.0 %
+     Copy OK
+
+Track  5, Index  1
+
+     Peak level 11.2 %
+     Extraction speed 7.5 X
+     Track quality 100.0 %
+     Copy OK
+
+Track  6, Index  1
+
+     Peak level 11.2 %
+     Extraction speed 8.5 X
+     Track quality 100.0 %
+     Copy OK
+
+
+AccurateRip summary
+
+Track  1  accurately ripped (confidence 12)  [4D27EEE6]  (AR v2)
+Track  2  accurately ripped (confidence 12)  [7F4BFBB7]  (AR v2)
+Track  3  not present in database
+Track  4  accurately ripped (confidence 12)  [07525705]  (AR v2)
+Track  5  accurately ripped (confidence 12)  [6AA46287]  (AR v2)
+Track  6  accurately ripped (confidence 12)  [F7C2858E]  (AR v2)
+
+ 5 track(s) accurately ripped
+ 1 track(s) not present in the AccurateRip database
+
+Some tracks could not be verified as accurate
+
+No errors occurred
+
+End of status report
+
+---- CUETools DB verification
+
+[CTDB TOCID: thzU9DTCDJC2oTeXQsigcUOePMo-] found
+Track | CTDB Status
+  1   | (12/12) Accurately ripped
+  2   | (12/12) Accurately ripped
+  3   | (12/12) Accurately ripped
+  4   | (12/12) Accurately ripped
+  5   | (12/12) Accurately ripped
+  6   | (12/12) Accurately ripped
+
+---- OpenAudioCopy
+
+Track  3
+     AccurateRip: matching checksum has zero reported confirmations
+
+==== Log checksum 4381321CA28E5932FE5F82A3F6320E45237BB874A00C97EC9085587CFA8E73F4 ====

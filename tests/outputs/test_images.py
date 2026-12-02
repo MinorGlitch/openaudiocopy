@@ -350,9 +350,11 @@ def test_corrupted_later_image_fails_reread_and_retains_prior_complete_pair(
 
     monkeypatch.setattr("openaudiocopy.outputs.audio.write_wave", corrupt_written_audio)
     result = run_extraction(plan, drive, CancellationToken())
-    assert result.phase == JobPhase.FAILED
-    assert result.failure is not None
-    assert result.failure.code == "output_integrity"
+    # The failed file is reported in its item; the run itself completes.
+    assert result.phase == JobPhase.COMPLETED
+    assert result.failure is None
+    assert [error.path.name for error in result.output_errors] == [damaged_name]
+    assert "     File write error\n" in result_text(result)
     assert [track.status for track in result.tracks] == [
         TrackStatus.WRITTEN,
         TrackStatus.FAILED,
@@ -410,7 +412,8 @@ def test_standalone_saves_each_session_without_audio(tmp_path: Path) -> None:
     assert len(plan.output.cue_sheets) == 2
     for sheet in plan.output.cue_sheets:
         destination = save_cue(sheet, tmp_path / sheet.filename, CancellationToken())
-        assert f"REM SOURCE_SESSION {sheet.session_number}" in destination.read_text()
+        text = destination.read_text()
+        assert f"Audio selection from session {sheet.session_number};" in text
     assert len(list(tmp_path.iterdir())) == 2
     assert not list(tmp_path.glob("*.wav"))
 

@@ -1,72 +1,94 @@
-"""EAC's index sections use one summary per file, without ordinary CRC lines."""
+"""EAC's index report: one block per index file, without names, gaps or CRCs."""
 
-from openaudiocopy.core.jobs.model import FilePassResult, JobResult, PassStatus
-from openaudiocopy.core.models.operation import ReadPass
+from openaudiocopy.core.jobs.model import FilePassResult, JobResult
+from openaudiocopy.core.models.encoding import OutputPreset
 
+from .report_accuraterip import (
+    accuraterip_active,
+    native_accuraterip_notes,
+    native_summary,
+    summary_lines,
+    summary_track_line,
+    track_outcome,
+)
 from .report_data_boundary import data_boundary_lines
-from .report_files import outputs_complete, partial_output_lines, selected_pass
-from .report_metrics import measurement_lines
-from .report_positions import suspicious_positions
-from .report_processing import peak_lines, trim_lines
+from .report_errors import ReportTally
+from .report_items import (
+    Item,
+    item_aborted,
+    length_lines,
+    measured_lines,
+    native_item_notes,
+    position_findings,
+    write_error_lines,
+)
+from .report_native import NativeNotes
 
 
-def index_lines(job: JobResult) -> list[str]:
+def _index_block(
+    job: JobResult,
+    item: Item,
+    preset: OutputPreset | None,
+    tally: ReportTally,
+    notes: NativeNotes,
+) -> list[str]:
+    lines = [item.heading, ""]
+    if job.details is not None:
+        for line in data_boundary_lines(
+            job.details.layout, item.files[0].spans, with_sectors=True
+        ):
+            notes.item(item.heading, line.strip())
+    native_item_notes(job, item, preset, notes)
+
+    positions = position_findings(job, item, tally)
+    lines.extend(positions)
+    if item_aborted(job, item, preset, tally):
+        return lines + ["     Copy aborted"]
+
+    errors, finished = length_lines(job, item, tally)
+    lines.extend(errors)
+    lines.extend(write_error_lines(job, item, preset, tally))
+    lines.extend(measured_lines(job, item, "Track"))
+    finished = finished or bool(positions)
+    lines.append("     Copy finished" if finished else "     Copy OK")
+    return lines
+
+
+def index_report(
+    job: JobResult,
+    preset: OutputPreset | None,
+    tally: ReportTally,
+    notes: NativeNotes,
+) -> list[str]:
     groups: dict[str, list[FilePassResult]] = {}
     for result in job.file_passes:
         groups.setdefault(result.file.filename, []).append(result)
-    correction = job.details.settings.read_offset_frames if job.details else 0
-    lines = []
+
+    lines: list[str] = []
     for passes in groups.values():
         file = passes[0].file
-        result = selected_pass(job, tuple(passes))
         number = file.spans[0].track_number
-        lines += ["", f"Track {number:2d}, Index {file.index_number:2d}", ""]
+        index = file.index_number if file.index_number is not None else 1
+        heading = f"Track {number:2d}, Index {index:2d}"
         track = next(t for t in job.tracks if t.number == number)
-        if job.details is not None:
-            boundary = data_boundary_lines(
-                job.details.layout, file.spans, with_sectors=True
-            )
-            if boundary:
-                lines.extend(boundary)
-                lines.append("")
-        suspicious = False
-        for previous in passes:
-            read = track.pass_result(previous.kind)
-            if read is None:
-                continue
-            if any(
-                missing.start < span.source.end and span.source.start < missing.end
-                for missing in read.missing_ranges
-                for span in file.spans
-            ):
-                lines.append("     Unavailable audio was replaced with silence")
-            positions = suspicious_positions(
-                file, read.recovery.suspicious_ranges, correction
-            )
-            suspicious = suspicious or bool(positions)
-            lines.extend(
-                f"     Suspicious position {position}" for position in positions
-            )
-            if previous.status != PassStatus.COMPLETE:
-                lines.append(
-                    f"     {previous.kind.value} pass: {previous.status.value}"
-                )
+        item = Item(heading, (file,), tuple(passes), (track,))
+        if lines:
+            lines.append("")
+        lines.extend(_index_block(job, item, preset, tally, notes))
 
-        lines.extend(peak_lines(job, tuple(passes)))
-        lines.extend(measurement_lines(job, tuple(passes)))
-        if result is not None:
-            lines.extend(trim_lines(result))
-        lines.extend(partial_output_lines(job, file))
-        outcome = "finished" if suspicious else "OK"
-        if result is not None and result.status == PassStatus.COMPLETE:
-            if result.kind == ReadPass.COPY and outputs_complete(job, file):
-                lines.append(f"     Copy {outcome}")
-                continue
-            if result.kind == ReadPass.TEST:
-                lines.append(f"     Test {outcome}")
-                continue
-            lines.append("     Output was not published")
-        lines.append(
-            "     Copy aborted" if job.operation.writes_audio else "     Test aborted"
-        )
-    return lines
+    lines.append("")
+    outcomes = tuple(
+        outcome
+        for track in job.tracks
+        if (outcome := track_outcome(job, track)) is not None
+    )
+    if accuraterip_active(job):
+        if outcomes:
+            lines += ["", "AccurateRip summary", ""]
+            lines.extend(summary_track_line(outcome) for outcome in outcomes)
+            lines += ["", *summary_lines(outcomes, errors=tally.errors), ""]
+        for track in job.tracks:
+            native_accuraterip_notes(job, f"Track {track.number:2d}", track, notes)
+        native_summary(job, job.tracks, notes)
+    tally.finish(job)
+    return lines + [tally.summary_line(), "", "End of status report"]

@@ -438,6 +438,7 @@ class SecureReader:
             c2_marked_frames=statistics.c2_marked_frames,
             reread_ranges=_merged(statistics.reread),
             suspicious_ranges=_merged(statistics.suspicious),
+            out_of_step_ranges=_merged(statistics.out_of_step),
             displaced_reads=tuple(statistics.displaced),
             alignment=self._alignment_report(),
         )
@@ -454,7 +455,6 @@ class SecureReader:
             unmatched_reads=statistics.unmatched_reads,
             incomplete_reads=statistics.incomplete_reads,
             synchronisations=tuple(statistics.synchronisations),
-            out_of_step_ranges=_merged(statistics.out_of_step),
         )
 
     def read(

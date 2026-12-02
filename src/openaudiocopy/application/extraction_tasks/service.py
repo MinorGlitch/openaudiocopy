@@ -325,6 +325,12 @@ class ExtractionTasks:
                 log_path=previous.log_path
                 if previous and previous.log_path in published
                 else None,
+                preset_logs=tuple(
+                    log for log in previous.preset_logs if log.path in published
+                )
+                if previous
+                else (),
+                output_errors=previous.output_errors if previous else (),
                 tracks=tuple(
                     replace(
                         t,

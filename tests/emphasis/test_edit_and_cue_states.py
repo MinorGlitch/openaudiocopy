@@ -193,7 +193,7 @@ def test_uniform_unresolved_state_survives_untagged_audio_with_cue(
     first = prepare_split(cue, tmp_path, options, cancel)
     result = run_split(first, cancel)
     assert result.status == "Completed", result.error
-    assert f'REM PRE_EMPHASIS "{state.value}"' in result.cue_sheets[0].read_text()
+    assert f"REM PRE_EMPHASIS {state.value}" in result.cue_sheets[0].read_text()
     reopened = prepare_split(result.cue_sheets[0], tmp_path, options, cancel)
     assert tuple(m.emphasis for m in reopened.encoding.metadata) == tuple(
         m.emphasis for m in first.encoding.metadata
@@ -267,7 +267,7 @@ def test_track_boundary_uncertainty_survives_audio_and_cue_roundtrip(
     result = run_split(prepared, cancel)
     assert result.status == "Completed", result.error
     assert result.cue_sheets
-    assert f'REM PRE_EMPHASIS "{state.value}"' in result.cue_sheets[0].read_text()
+    assert f"REM PRE_EMPHASIS {state.value}" in result.cue_sheets[0].read_text()
 
     reopened = prepare_split(result.cue_sheets[0], tmp_path, options, cancel)
     assert tuple(item.emphasis for item in reopened.encoding.metadata) == expected

@@ -117,7 +117,8 @@ def test_acquisition_reads_selected_tracks_and_enriches_cue(tmp_path: Path) -> N
         ("ISRC", "GBABC2600001"),
     )
     text = render_cue(result.plan.output.cue_sheets[0])
-    assert 'CATALOG "1234567890123"' in text and 'ISRC "GBABC2600001"' in text
+    assert "CATALOG 1234567890123\r\n" in text
+    assert "    ISRC GBABC2600001\r\n" in text
     assert result.plan.output.files == plan.output.files
     assert result.plan.output_directory == plan.output_directory
     assert result.plan.total_work == plan.total_work
@@ -250,9 +251,9 @@ def test_virtual_drive_prepares_identifiers_without_network(
 
     text = render_cue(prepared.plan.output.cue_sheets[0])
     if status == MetadataStatus.READ:
-        assert 'CATALOG "5901234123457"' in text
-        assert 'ISRC "GBABC2600002"' in text
-        assert 'ISRC "GBABC2600003"' in text
+        assert "CATALOG 5901234123457\r\n" in text
+        assert "    ISRC GBABC2600002\r\n" in text
+        assert "    ISRC GBABC2600003\r\n" in text
     else:
         assert "CATALOG " not in text and "ISRC " not in text
     assert bool(prepared.notices) == (status == MetadataStatus.UNSUPPORTED)

@@ -117,6 +117,15 @@ def apply_repair(
             staged_log = staging / "repaired.log"
             staged_log.write_bytes(combined_log)
             replacements.append(Replacement(staged_log, log_path, expected[log_path]))
+        # Every preset's log takes the same repair outcome.
+        for index, preset_log in enumerate(context.original.preset_logs):
+            staged_log = staging / f"repaired-{index}.log"
+            staged_log.write_bytes(
+                extend_report(preset_log.path.read_bytes(), text, separate=True)
+            )
+            replacements.append(
+                Replacement(staged_log, preset_log.path, expected[preset_log.path])
+            )
         manifest = destination / context.plan.manifest_filename
         rips = album_rips(manifest.read_bytes())
         album_rip(rips, context.plan.job_id)["repair"] = report

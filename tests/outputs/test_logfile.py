@@ -1,6 +1,7 @@
 """Extraction-log byte conventions, atomic append and explicit UI choices."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -30,9 +31,13 @@ from openaudiocopy.outputs.logfile import (
     report_bytes,
     save_report,
 )
-from openaudiocopy.outputs.report import result_text
+from openaudiocopy.outputs.report import preset_report_text, result_text
+from openaudiocopy.outputs.report_files import album_log_output
 from openaudiocopy.outputs.report_header import header_lines
+from openaudiocopy.outputs.report_native import NativeNotes
 from openaudiocopy.ui.workflows.engine_extraction import EngineResultsDialog
+
+NATIVE_SECTION = "\n---- OpenAudioCopy\n"
 
 
 def test_saved_report_uses_utf16le_bom_crlf_and_display_uses_lf(tmp_path: Path) -> None:
@@ -170,6 +175,20 @@ def test_save_log_honors_append_replace_and_cancel(
         assert path.read_bytes() == report_bytes("New report\n")
 
 
+def test_manual_save_proposes_the_logs_own_name(qtbot: QtBot, tmp_path: Path) -> None:
+    result = JobResult("test-log", JobPhase.COMPLETED, True, (), tmp_path)
+    dialog = EngineResultsDialog(result)
+    qtbot.addWidget(dialog)
+
+    # EAC's name for the log, not a generic application file name.
+    assert dialog.default_log_path() == tmp_path / "Unknown Artist - Unknown Title.log"
+
+    saved = tmp_path / "Artist - Album.log"
+    dialog = EngineResultsDialog(replace(result, log_path=saved))
+    qtbot.addWidget(dialog)
+    assert dialog.default_log_path() == saved
+
+
 def test_append_error_uses_normal_ui_error_message(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -198,7 +217,7 @@ def test_append_error_uses_normal_ui_error_message(
     "mode", [OutputMode.TRACKS, OutputMode.IMAGE, OutputMode.INDICES]
 )
 @pytest.mark.parametrize("keep_wave", [False, True])
-def test_one_failed_output_preset_cannot_be_reported_as_copy_ok(
+def test_one_failed_output_preset_is_a_file_write_error_in_its_own_log(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     mode: OutputMode,
@@ -240,8 +259,19 @@ def test_one_failed_output_preset_cannot_be_reported_as_copy_ok(
     assert all(output.preset in ("flac", None) for output in result.outputs)
     assert all(track.status == TrackStatus.FAILED for track in result.tracks)
     assert any(outcome.status == "Failed" for outcome in result.encodings)
-    text = result_text(result)
-    assert "Copy OK" not in text
+
+    # Each output set has its own log. Only the failing preset's log reports
+    # the file write error; as in EAC, that error alone keeps "Copy OK" but
+    # the report has errors.
+    failing = plan.encodings[1]
+    failed_text = preset_report_text(result, failing).split(NATIVE_SECTION)[0]
+    items = len({read.file.filename for read in result.file_passes})
+    assert failed_text.count("     File write error\n") == items
+    assert "There were errors" in failed_text
+    album_text = result_text(result).split(NATIVE_SECTION)[0]
+    assert "File write error" not in album_text
+    assert "There were errors" in album_text
+    assert "No errors occurred" not in album_text
 
 
 @pytest.mark.parametrize(
@@ -296,7 +326,9 @@ def test_header_records_effective_cache_bypass(
     assert bypasses and set(bypasses) == {expected}
     fields = {
         label.strip(): value.strip()
-        for line in header_lines(result)
+        for line in header_lines(
+            result, album_log_output(result.details), NativeNotes()
+        )
         if ":" in line
         for label, value in [line.split(":", 1)]
     }

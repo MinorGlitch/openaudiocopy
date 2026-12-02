@@ -134,7 +134,7 @@ def test_range_exact_pcm_crc_and_direct_save_path(
     assert result.log_path is not None
     text = read_report(result.log_path)
     assert "Range status and errors" in text
-    assert f"Sectors {start} - {end - 1}" in text
+    assert f"Selected range   (Sectors {start}-{end - 1})\n" in text
     assert f"Test CRC {zlib.crc32(expected):08X}" in text
     assert f"Copy CRC {zlib.crc32(expected):08X}" in text
     assert "Gap handling" not in text
@@ -406,10 +406,17 @@ def test_selected_failure_never_publishes_partial_audio(
     if failure == "write":
         monkeypatch.setattr(runner, "publish_wave", fail_write)
     result = run_extraction(plan, drive, token, progress)
-    assert result.phase == (
-        JobPhase.CANCELLED if failure == "cancel" else JobPhase.FAILED
-    )
+    # A file that cannot be written is reported in its item; the run finishes.
+    expected = {
+        "read": JobPhase.FAILED,
+        "cancel": JobPhase.CANCELLED,
+        "write": JobPhase.COMPLETED,
+    }
+    assert result.phase == expected[failure]
     assert not result.outputs
+    if failure == "write":
+        assert result.output_errors and result.log_path is not None
+        assert "     File write error\n" in read_report(result.log_path)
     assert not list(plan.output_directory.rglob("*.wav"))
     assert all(p.status != PassStatus.READING for p in result.file_passes)
     assert all(t.status != TrackStatus.WRITTEN for t in result.tracks)
@@ -509,7 +516,7 @@ def test_index_log_bounds_suspicious_positions_to_their_file(
     assert result.log_path is not None
     log = read_report(result.log_path)
     gap = log.split("Track  1, Index  0", 1)[1].split("Track  1, Index  1", 1)[0]
-    program = log.split("Track  1, Index  1", 1)[1]
+    program = log.split("Track  1, Index  1", 1)[1].split("End of status report")[0]
     assert "     Suspicious position 0:00:00" in gap.splitlines()
     assert "Suspicious position" not in program
     assert "There were errors" in log

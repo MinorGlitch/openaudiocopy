@@ -10,7 +10,7 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.disc import TrackKind
 from openaudiocopy.core.models.output import AlbumMetadata, CueIndex, CueSheet, CueTrack
 from openaudiocopy.core.models.units import SampleFrameCount, SampleFramePosition
-from openaudiocopy.outputs.cue import render_cue
+from openaudiocopy.outputs.cue import cue_bytes
 
 from .audio import AlbumPcm
 from .catalog import Album
@@ -65,7 +65,7 @@ def create_rip(
             ),
         )
         cue = directory / sheet.filename
-        cue.write_text(render_cue(sheet), encoding="utf-8")
+        cue.write_bytes(cue_bytes(sheet))
         return RipInput((cue,))
     except BaseException:
         shutil.rmtree(directory)

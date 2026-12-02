@@ -20,7 +20,11 @@ from openaudiocopy.core.extraction.secure.reader import (
     SecureReader,
     TakenPosition,
 )
-from openaudiocopy.core.extraction.sequential import ShortReadError, validate_read
+from openaudiocopy.core.extraction.sequential import (
+    ReadPositionError,
+    ShortReadError,
+    validate_read,
+)
 from openaudiocopy.core.extraction.stream import PcmSink, read_track_audio
 from openaudiocopy.core.models.disc import DiscLayout
 from openaudiocopy.core.models.measurements import ReadEffort
@@ -48,7 +52,7 @@ from openaudiocopy.core.verification.accuraterip.service import AccurateRipVerif
 
 from .checksums import checksum_results
 from .control import TrackReadAborted, TrackSkipped
-from .model import PassResult, PassStatus
+from .model import LengthError, PassResult, PassStatus
 from .scheduling import ReadingSchedule
 
 # Passes whose last delivered audio a later pass can go on from. In Test &
@@ -82,6 +86,9 @@ class MeasuredAudio:
         written = self.target.write(pcm)
         self.peak.update(pcm)
         return written
+
+    def skip(self, frames: int) -> None:
+        self.target.skip(frames)
 
 
 class AcquisitionSession:
@@ -298,10 +305,12 @@ def read_pass(
             align_context=secure and plan.settings.secure.align_reads,
         )
         cancel.check()
-        if audio.output.frames != track.frames:
+        # Omitted samples shorten the expected file, as in EAC.
+        expected = track.frames - sum(r.frames for r in audio.omitted_output)
+        if audio.output.frames != expected:
             raise ShortReadError(
                 "Read did not deliver the planned sample count",
-                expected_bytes=track.frames * 4,
+                expected_bytes=expected * 4,
                 actual_bytes=audio.output.frames * 4,
             )
         result = replace(
@@ -311,6 +320,7 @@ def read_pass(
             source_peak=measured.peak.peak,
             checksums=checksum_results(plan, track, audio, kind),
             missing_ranges=audio.missing_output,
+            omitted_ranges=audio.omitted_output,
             accuraterip=(
                 VerificationResult(
                     VerificationStatus.INCOMPLETE,
@@ -342,12 +352,20 @@ def read_pass(
             result = replace(result, status=PassStatus.SKIPPED)
             raise TrackReadAborted(f"Read or sync error: {error}") from error
         result = replace(result, status=PassStatus.FAILED)
+        if isinstance(error, ReadPositionError):
+            result = replace(result, position_failures=(error.source,))
         raise
     except ShortReadError as error:
         if schedule.policy.skip_errors:
             result = replace(result, status=PassStatus.SKIPPED)
             raise TrackReadAborted(f"Incomplete read: {error}") from error
-        result = replace(result, status=PassStatus.FAILED)
+        result = replace(
+            result,
+            status=PassStatus.FAILED,
+            length_error=LengthError.TOO_MANY_SAMPLES
+            if error.excess
+            else LengthError.MISSING_SAMPLES,
+        )
         raise
     except Exception:
         result = replace(result, status=PassStatus.FAILED)

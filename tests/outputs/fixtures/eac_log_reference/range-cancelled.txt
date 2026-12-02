@@ -1,23 +1,17 @@
 Range status and errors
 
-Selected range
+Selected range   (Sectors 0-74)
 
-     Sectors 0 - 74
      Filename /reference/01 - Reference.wav
 
-     Test CRC BD98EE7C
-     Copy pass: Cancelled
      Copy aborted
 
-There were errors
-Extraction cancelled
-
-AccurateRip summary
-
-Track  1  canceled
-
- 1 track(s) canceled
-
-No tracks could be verified as accurate
-
 End of status report
+
+---- OpenAudioCopy
+
+Range
+     Copy pass: Cancelled
+     Test CRC BD98EE7C
+
+Extraction cancelled

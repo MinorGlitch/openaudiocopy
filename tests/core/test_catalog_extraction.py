@@ -246,11 +246,18 @@ def test_catalog_failure_does_not_publish_partial_audio(
         catalog=CatalogSettings(),
     )
     result = run_extraction(plan, source, token)
-    assert result.phase == (
-        JobPhase.CANCELLED if stage == "cancel" else JobPhase.FAILED
-    )
+    # A file that cannot be written is reported in its item; the run finishes.
+    expected = {
+        "cancel": JobPhase.CANCELLED,
+        "read": JobPhase.FAILED,
+        "write": JobPhase.COMPLETED,
+    }
+    assert result.phase == expected[stage]
     assert not result.outputs
     assert not list(tmp_path.rglob("*.wav"))
+    if stage == "write":
+        assert result.output_errors
+        assert result.output_errors[0].message == "Output failed"
 
 
 class AddressedPcm:

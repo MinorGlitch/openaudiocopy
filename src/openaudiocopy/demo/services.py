@@ -12,6 +12,12 @@ from openaudiocopy.external.resources import ResourceClient
 
 from .catalog import ALBUMS, Album, Scenario
 
+# Frozen AccurateRip answers that differ from the clean disc's, by scenario.
+ACCURATERIP_VARIANTS = {
+    Scenario.ACCURATERIP_UNCONFIRMED: "unconfirmed",
+    Scenario.ACCURATERIP_MISMATCH: "mismatch",
+}
+
 
 class DemoTransport:
     """Unknown URLs fail closed: synthetic IDs must never reach public services."""
@@ -58,6 +64,13 @@ def resources(album: Album, scenario: Scenario, cache: ResponseCache) -> Resourc
                 status, body = 404, b""
             elif scenario == Scenario.UNAVAILABLE:
                 status, body = 503, b""
+        variant = ACCURATERIP_VARIANTS.get(scenario)
+        if variant is not None and item["namespace"] == "accuraterip-disc-v1":
+            frozen = json.loads(root.joinpath("accuraterip-variants.json").read_text())
+            entry = frozen[album.key][variant]
+            body = root.joinpath(entry["file"]).read_bytes()
+            if hashlib.sha256(body).hexdigest() != entry["sha256"]:
+                raise ValueError("Bundled AccurateRip data failed its integrity check")
         if (
             scenario == Scenario.OTHER_PRESSING
             and item["namespace"] == "accuraterip-disc-v1"

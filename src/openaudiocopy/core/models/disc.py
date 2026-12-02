@@ -30,8 +30,10 @@ class TrackKind(StrEnum):
 class TrackIndex:
     number: int
     position: SectorAddress
-    # The sector at the position carries no position frame, so the index
-    # begins there or one sector later.
+    # A sector beside the boundary carries no position frame, so the index is
+    # one sector away on one side. An INDEX 00 is placed after that sector and
+    # can begin one sector earlier; a higher index is placed on it and can
+    # begin one sector later.
     approximate: bool = False
 
     def __post_init__(self) -> None:

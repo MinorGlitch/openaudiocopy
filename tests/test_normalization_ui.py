@@ -282,8 +282,11 @@ def test_normalization_log_settings_and_measurement_order(
         < text.index("Normalize to")
         < text.index("Used interface")
     )
+    # EAC's block has no line for padded audio; OpenAudioCopy's section has.
     assert (
-        text.index("Unavailable audio was replaced with silence")
-        < text.index("     Peak level ")
+        text.index("     Peak level ")
         < text.index("Copy CRC")
+        < text.index("End of status report")
+        < text.index("\n---- OpenAudioCopy\n")
+        < text.index("Unavailable audio was replaced with silence")
     )

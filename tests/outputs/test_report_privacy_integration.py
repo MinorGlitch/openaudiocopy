@@ -128,12 +128,14 @@ def test_failed_write_keeps_the_error_but_hides_its_path_in_saved_reports(
         drive.info, drive.layout, [1], {}, tmp_path, private_report_paths=private
     )
     result = run_extraction(plan, drive, CancellationToken())
-    assert result.phase == JobPhase.FAILED and result.failure is not None
-    assert result.failure.message == str(
-        PermissionError(13, "Permission denied", str(secret))
-    )
+
+    # The file write error belongs to its track; the extraction completes.
+    assert result.phase == JobPhase.COMPLETED and result.failure is None
+    message = str(PermissionError(13, "Permission denied", str(secret)))
+    assert [error.message for error in result.output_errors] == [message]
     text = result_text(result)
-    assert "There were errors" in text and "File write error" in text
+    assert "There were errors" in text and "     File write error\n" in text
+    assert (str(secret) in text) is not private
     assert (str(tmp_path) in text) is not private
     assert result.directory is not None
     manifest = report_strings(result.directory / plan.manifest_filename)

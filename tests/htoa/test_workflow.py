@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from support.audio import read_wave
-from support.extraction_jobs import run_extraction
+from support.extraction_jobs import run_extraction, saved_manifest
 
 from openaudiocopy.application.hidden_audio import analyze_hidden_audio
 from openaudiocopy.application.layout import discover_drive_layout
@@ -178,4 +178,10 @@ def test_negative_hidden_audio_preserves_pcm_cue_and_frozen_verification(
     if mode == OutputMode.IMAGE:
         assert job.log_path is not None
         text = job.log_path.read_text(encoding="utf-16")
-        assert "Sectors -150 -" in text
+        # EAC names no sectors for an image; the manifest records where the
+        # image begins, inside the hidden audio before track 01.
+        assert "\nSelected range\n" in text
+        assert "Copy OK" in text
+        manifest = saved_manifest(job)
+        spans = manifest["result"]["file_passes"][0]["file"]["spans"]
+        assert spans[0]["source"]["start"] == -150 * 588

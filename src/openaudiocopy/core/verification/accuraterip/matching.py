@@ -84,11 +84,10 @@ def match_track(
         database.source_sha256,
         database.disc.filename,
         calculated=calculated_checksums(digest),
+        # Database order: EAC's mismatch line quotes the first record.
         references=tuple(
             VerificationReference(checksum=checksum, confidence=confidence)
-            for checksum, confidence in sorted(
-                references.items(), key=lambda item: (-item[1], item[0])
-            )
+            for checksum, confidence in references.items()
         ),
         coverage_complete=True,
     )

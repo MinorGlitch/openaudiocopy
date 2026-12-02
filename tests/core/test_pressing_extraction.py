@@ -104,7 +104,13 @@ def test_other_pressings_preserve_audio_and_both_passes(
     assert bytes(rendered) == pcm(0, TOTAL)
     log = result_text(result)
     assert "accurately ripped" not in log.lower()
-    assert "All tracks match AccurateRip only at the offset of another pressing" in log
+    # EAC's body sees a mismatch at this drive's offset; the match at another
+    # pressing's offset is OpenAudioCopy's own fact.
+    body = log[: log.index("End of status report")]
+    assert "Matches another pressing" not in body
+    assert "No tracks could be verified as accurate\n" in body
+    assert "You may have a different pressing from the one(s) in the database" in body
+    assert "track(s) matching another pressing at a shifted offset" in log
     assert "(AR v1, offset -2939 samples)" in log
     assert "(AR v1, offset +2939 samples)" in log
     saved = saved_manifest(plan)

@@ -1,0 +1,128 @@
+OpenAudioCopy 0.1.0
+
+OpenAudioCopy extraction logfile from 1. December 2026, 9:05
+
+The Example Ensemble / Open Horizons · short test disc
+
+Used drive  : Virtual CD drive · Open Horizons · short test disc
+
+Read mode               : Secure
+Utilize accurate stream : Yes
+Defeat audio cache      : No
+Make use of C2 pointers : Yes
+
+Read offset correction                      : 0
+Overread into Lead-In and Lead-Out          : No
+Fill up missing offset samples with silence : Yes
+Delete leading and trailing silent blocks   : No
+Null samples used in CRC calculations       : Yes
+Used interface                              : Virtual audio disc
+
+Used output format : Internal WAV Routines
+Sample format      : 44.100 Hz; 16 Bit; Stereo
+
+
+TOC of the extracted CD
+
+     Track |   Start  |  Length  | Start sector | End sector 
+    ---------------------------------------------------------
+        1  |  0:04.00 |  0:12.00 |       300    |     1199   
+        2  |  0:16.00 |  0:14.00 |      1200    |     2249   
+        3  |  0:30.00 |  0:16.00 |      2250    |     3449   
+        4  |  0:46.00 |  0:13.00 |      3450    |     4424   
+        5  |  0:59.00 |  0:15.00 |      4425    |     5549   
+        6  |  1:14.00 |  0:17.00 |      5550    |     6824   
+
+
+Range status and errors
+
+Selected range
+
+     Filename Audio image.wav
+
+     Peak level 11.2 %
+     Extraction speed 45.5 X
+     Range quality 100.0 %
+     Test CRC ACA73CA7
+     Copy CRC ACA73CA7
+     Copy OK
+
+No errors occurred
+
+ 
+AccurateRip summary
+ 
+Track  1  cannot be verified as accurate (confidence 12)  [4D27EEE6], AccurateRip returned [A4790188]  (AR v2)
+Track  2  cannot be verified as accurate (confidence 12)  [7F4BFBB7], AccurateRip returned [0B9759AD]  (AR v2)
+Track  3  cannot be verified as accurate (confidence 12)  [4E51EE8B], AccurateRip returned [44567969]  (AR v2)
+Track  4  cannot be verified as accurate (confidence 12)  [07525705], AccurateRip returned [08F9BB68]  (AR v2)
+Track  5  cannot be verified as accurate (confidence 12)  [6AA46287], AccurateRip returned [AED5CD7A]  (AR v2)
+Track  6  cannot be verified as accurate (confidence 12)  [F7C2858E], AccurateRip returned [D9EB34DE]  (AR v2)
+ 
+No tracks could be verified as accurate
+You may have a different pressing from the one(s) in the database
+
+End of status report
+
+---- CUETools DB verification
+
+[CTDB TOCID: thzU9DTCDJC2oTeXQsigcUOePMo-] found
+Track | CTDB Status
+  1   | (12/12) Accurately ripped
+  2   | (12/12) Accurately ripped
+  3   | (12/12) Accurately ripped
+  4   | (12/12) Accurately ripped
+  5   | (12/12) Accurately ripped
+  6   | (12/12) Accurately ripped
+
+---- OpenAudioCopy
+
+Track  1
+     Calculated [FE235BD2]  (AR v1)
+     Calculated [4D27EEE6]  (AR v2)
+     AccurateRip returned [A4790188] (confidence 12)
+     AccurateRip returned [177DB4BC] (confidence 12)
+
+Track  2
+     Calculated [51CD03F7]  (AR v1)
+     Calculated [7F4BFBB7]  (AR v2)
+     AccurateRip returned [0B9759AD] (confidence 12)
+     AccurateRip returned [2511A1ED] (confidence 12)
+
+Track  3
+     Calculated [1E0C2333]  (AR v1)
+     Calculated [4E51EE8B]  (AR v2)
+     AccurateRip returned [44567969] (confidence 12)
+     AccurateRip returned [140BB4D1] (confidence 12)
+
+Track  4
+     Calculated [52A3E132]  (AR v1)
+     Calculated [07525705]  (AR v2)
+     AccurateRip returned [08F9BB68] (confidence 12)
+     AccurateRip returned [5D080D5F] (confidence 12)
+
+Track  5
+     Calculated [F48F9720]  (AR v1)
+     Calculated [6AA46287]  (AR v2)
+     AccurateRip returned [AED5CD7A] (confidence 12)
+     AccurateRip returned [30FE38DD] (confidence 12)
+
+Track  6
+     Calculated [83B16E84]  (AR v1)
+     Calculated [F7C2858E]  (AR v2)
+     AccurateRip returned [D9EB34DE] (confidence 12)
+     AccurateRip returned [AD98DFD4] (confidence 12)
+
+CUETools DB test pass
+     Result: Verified
+     Complete CTDB window matches CRC and verification signatures. CTDB local cache
+     Track  1: (12/12) Accurately ripped
+     Track  2: (12/12) Accurately ripped
+     Track  3: (12/12) Accurately ripped
+     Track  4: (12/12) Accurately ripped
+     Track  5: (12/12) Accurately ripped
+     Track  6: (12/12) Accurately ripped
+
+Warning: Missing offset samples are filled with silence for CUE output to preserve disc indices.
+
+==== Log checksum 2190C239C9628564494BE6C45F489D0B15B2C4573A47B62B9688A65DF7CED1D3 ====

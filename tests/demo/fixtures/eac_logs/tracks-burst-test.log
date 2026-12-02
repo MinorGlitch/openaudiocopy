@@ -1,0 +1,109 @@
+OpenAudioCopy 0.1.0
+
+OpenAudioCopy extraction logfile from 1. December 2026, 9:05
+
+The Example Ensemble / Open Horizons · short test disc
+
+Used drive  : Virtual CD drive · Open Horizons · short test disc
+
+Read mode : Burst
+
+Read offset correction                      : 0
+Overread into Lead-In and Lead-Out          : No
+Fill up missing offset samples with silence : No
+Delete leading and trailing silent blocks   : No
+Null samples used in CRC calculations       : Yes
+Used interface                              : Virtual audio disc
+Gap handling                                : Appended to previous track
+
+Performing a test extraction only
+
+
+TOC of the extracted CD
+
+     Track |   Start  |  Length  | Start sector | End sector 
+    ---------------------------------------------------------
+        1  |  0:04.00 |  0:12.00 |       300    |     1199   
+        2  |  0:16.00 |  0:14.00 |      1200    |     2249   
+        3  |  0:30.00 |  0:16.00 |      2250    |     3449   
+        4  |  0:46.00 |  0:13.00 |      3450    |     4424   
+        5  |  0:59.00 |  0:15.00 |      4425    |     5549   
+        6  |  1:14.00 |  0:17.00 |      5550    |     6824   
+
+
+Track  1
+
+     Filename 01 - Track 01.wav
+
+     Pre-gap length  0:00:06.00
+
+     Peak level 11.2 %
+     Extraction speed 6.0 X
+     Test CRC 698FA0D8
+     Accurately ripped (confidence 12)  [4D27EEE6]  (AR v2)
+     Copy OK
+
+Track  2
+
+     Filename 02 - Track 02.wav
+
+     Pre-gap length  0:00:02.00
+
+     Peak level 11.2 %
+     Extraction speed 7.0 X
+     Test CRC C011DADF
+     Accurately ripped (confidence 12)  [7F4BFBB7]  (AR v2)
+     Copy OK
+
+Track  3
+
+     Filename 03 - Track 03.wav
+
+     Peak level 11.2 %
+     Extraction speed 8.0 X
+     Test CRC 673C7D17
+     Accurately ripped (confidence 12)  [4E51EE8B]  (AR v2)
+     Copy OK
+
+Track  4
+
+     Filename 04 - Track 04.wav
+
+     Pre-gap length  0:00:02.00
+
+     Peak level 11.2 %
+     Extraction speed 6.5 X
+     Test CRC 9A5348DB
+     Accurately ripped (confidence 12)  [07525705]  (AR v2)
+     Copy OK
+
+Track  5
+
+     Filename 05 - Track 05.wav
+
+     Pre-gap length  0:00:02.00
+
+     Peak level 11.2 %
+     Extraction speed 7.5 X
+     Test CRC 00F461A4
+     Accurately ripped (confidence 12)  [6AA46287]  (AR v2)
+     Copy OK
+
+Track  6
+
+     Filename 06 - Track 06.wav
+
+     Peak level 11.2 %
+     Extraction speed 8.5 X
+     Test CRC D6B1A3CB
+     Accurately ripped (confidence 12)  [F7C2858E]  (AR v2)
+     Copy OK
+
+
+All tracks accurately ripped
+
+No errors occurred
+
+End of status report
+
+==== Log checksum A3E8F3CCB15ABCACF8502BFA1FE3907157A67C36E907E42F6D424FFC2DC1000E ====

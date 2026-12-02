@@ -44,6 +44,7 @@ class ProcessingSink:
         self.cancel = cancel
         self.scratch = scratch
         self.input_frames = 0
+        self.omitted_frames = 0
         self.processor = PcmProcessor(file.processing, file.frames, cancel)
         self.source_checksums = PcmChecksums() if file.processing.active else None
         self.source_peak = PeakMeter()
@@ -61,7 +62,7 @@ class ProcessingSink:
         if self.result is not None:
             raise ValueError("PCM processing is already complete")
         frames, partial = divmod(len(pcm), FRAME_BYTES)
-        if partial or self.input_frames + frames > self.file.frames:
+        if partial or self.planned_frames + frames > self.file.frames:
             raise ValueError("PCM does not fit the planned processing extent")
         if self.scratch is None:
             self._write_output(self.processor.process(pcm))
@@ -75,6 +76,22 @@ class ProcessingSink:
         if self.bounds is not None:
             self.bounds.update(pcm)
         return len(pcm)
+
+    @property
+    def planned_frames(self) -> int:
+        """Frames of the planned file that were delivered or left out."""
+        return self.input_frames + self.omitted_frames
+
+    def skip(self, frames: int) -> None:
+        """Leave out unavailable audio; the file becomes that much shorter."""
+        self.cancel.check()
+        if self.result is not None:
+            raise ValueError("PCM processing is already complete")
+        if frames < 0 or self.planned_frames + frames > self.file.frames:
+            raise ValueError("Omitted audio does not fit the planned file")
+        if self.scratch is None:
+            self.processor.omit(frames)
+        self.omitted_frames += frames
 
     def digest(self) -> PcmDigest:
         return self.target.digest()
@@ -90,14 +107,14 @@ class ProcessingSink:
         self.cancel.check()
         if self.result is not None:
             raise ValueError("PCM processing is already complete")
-        if self.input_frames != self.file.frames:
+        if self.planned_frames != self.file.frames:
             raise ValueError(
                 "PCM processing ended before the planned file was complete"
             )
         trim = (
             self.bounds.result()
             if self.bounds is not None
-            else TrimResult(self.file.frames)
+            else TrimResult(SampleFrameCount(self.input_frames))
         )
         gain = normalization_gain(
             self.file.processing.normalization, self.source_peak.peak

@@ -8,7 +8,7 @@ class NamingSettings:
     track: str = "%tracknr2% - %title%"
     folder: str = ""
     image: str = "Audio image"
-    cue: str = "Tracks"
+    cue: str = "%albumtitle%"
     replace_spaces: bool = False
 
 

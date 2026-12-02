@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.devices import DeviceError, DeviceErrorCode, ReadSession
+from openaudiocopy.core.devices import ReadSession
 from openaudiocopy.core.models.audio import MissingSamples
 from openaudiocopy.core.models.units import (
     SampleFrameCount,
@@ -28,10 +28,22 @@ class ExtractedAudio:
     output: PcmDigest
     accuraterip: AccurateRipDigest | None
     missing_output: tuple[SampleRange, ...]
+    omitted_output: tuple[SampleRange, ...] = ()
 
 
 class PcmSink(Protocol):
     def write(self, pcm: bytes) -> int: ...
+
+    def skip(self, frames: int) -> None:
+        """Leave out unavailable frames; later audio keeps its planned file."""
+        ...
+
+
+def _extend(ranges: list[SampleRange], start: int, end: int) -> None:
+    if ranges and ranges[-1].end == start:
+        ranges[-1] = SampleRange(ranges[-1].start, SampleFramePosition(end))
+    else:
+        ranges.append(SampleRange(SampleFramePosition(start), SampleFramePosition(end)))
 
 
 def read_track_audio(
@@ -59,6 +71,7 @@ def read_track_audio(
     """
     checksums = PcmChecksums()
     missing_ranges: list[SampleRange] = []
+    omitted_ranges: list[SampleRange] = []
     received = 0
     block_size = SectorCount(
         min(plan.settings.read_sectors, plan.drive.max_read_sectors)
@@ -137,20 +150,15 @@ def read_track_audio(
 
             selected = block.within(track.audio.output)
 
-            if selected is not None:
+            omit = plan.effective_missing_samples == MissingSamples.OMIT
+            if selected is not None and not selected.observed and omit:
+                end = selected.start + selected.frames
+                _extend(omitted_ranges, selected.start, end)
+                target.skip(selected.frames)
+            elif selected is not None:
                 if not selected.observed:
-                    if plan.settings.missing_samples == MissingSamples.ERROR:
-                        raise DeviceError(
-                            DeviceErrorCode.OUT_OF_RANGE,
-                            "Output needs unavailable stereo sample frames",
-                        )
-
-                    end = SampleFramePosition(selected.start + selected.frames)
-
-                    if missing_ranges and missing_ranges[-1].end == selected.start:
-                        missing_ranges[-1] = SampleRange(missing_ranges[-1].start, end)
-                    else:
-                        missing_ranges.append(SampleRange(selected.start, end))
+                    end = selected.start + selected.frames
+                    _extend(missing_ranges, selected.start, end)
 
                 if target.write(selected.pcm) != len(selected.pcm):
                     raise OSError("Short PCM spool write")
@@ -184,4 +192,5 @@ def read_track_audio(
         checksums.digest(),
         accuraterip.digest() if accuraterip is not None else None,
         tuple(missing_ranges),
+        tuple(omitted_ranges),
     )

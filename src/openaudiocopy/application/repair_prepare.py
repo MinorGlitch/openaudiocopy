@@ -78,6 +78,7 @@ def prepare_repair(
     paths += (plan.output_directory / plan.manifest_filename,)
     if result.log_path is not None:
         paths += (result.log_path,)
+    paths += tuple(log.path for log in result.preset_logs)
     hashes = tuple((path, file_sha256(path, cancel)) for path in dict.fromkeys(paths))
     suspicious = MergedRanges()
     correction = SampleFrameOffset(-plan.settings.read_offset_frames)

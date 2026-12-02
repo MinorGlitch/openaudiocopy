@@ -3,13 +3,14 @@
 import math
 
 from openaudiocopy.core.jobs.model import FilePassResult, JobResult, PassStatus
-from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.models.recovery import ReadMode
 
 from .report_files import incomplete_source, selected_pass
 
 
-def measurement_lines(job: JobResult, passes: tuple[FilePassResult, ...]) -> list[str]:
+def measurement_lines(
+    job: JobResult, passes: tuple[FilePassResult, ...], quality_scope: str
+) -> list[str]:
     result = selected_pass(job, passes)
     if result is None or result.status != PassStatus.COMPLETE:
         return []
@@ -21,6 +22,7 @@ def measurement_lines(job: JobResult, passes: tuple[FilePassResult, ...]) -> lis
         tenths = math.floor(result.file.frames * 10 / (44100 * duration))
         lines.append(f"     Extraction speed {tenths // 10}.{tenths % 10} X")
 
+    # EAC writes the quality of secure reads only.
     details = job.details
     if (
         details is not None
@@ -28,9 +30,6 @@ def measurement_lines(job: JobResult, passes: tuple[FilePassResult, ...]) -> lis
         and not incomplete_source(job, result)
         and (quality := metrics.quality_tenths) is not None
     ):
-        scope = "Track"
-        if details.output_mode in (OutputMode.IMAGE, OutputMode.RANGE):
-            scope = "Range"
-        lines.append(f"     {scope} quality {quality // 10}.{quality % 10} %")
+        lines.append(f"     {quality_scope} quality {quality // 10}.{quality % 10} %")
 
     return lines

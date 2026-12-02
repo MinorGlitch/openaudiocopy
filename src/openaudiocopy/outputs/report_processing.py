@@ -10,12 +10,16 @@ def peak_lines(job: JobResult, passes: tuple[FilePassResult, ...]) -> list[str]:
     if result is None or result.status != PassStatus.COMPLETE or not result.processing:
         return []
     tenths = result.processing.source_peak * 1000 // 32767
-    lines = [f"     Peak level {tenths // 10}.{tenths % 10} %"]
+    return [f"     Peak level {tenths // 10}.{tenths % 10} %"]
+
+
+def peak_notes(job: JobResult, passes: tuple[FilePassResult, ...]) -> list[str]:
+    result = selected_pass(job, passes)
+    if result is None or result.status != PassStatus.COMPLETE or not result.processing:
+        return []
     if incomplete_source(job, result):
-        lines.append(
-            "     Peak measured from delivered audio; source coverage is incomplete"
-        )
-    return lines
+        return ["Peak measured from delivered audio; source coverage is incomplete"]
+    return []
 
 
 def trim_lines(result: FilePassResult) -> list[str]:
@@ -23,7 +27,7 @@ def trim_lines(result: FilePassResult) -> list[str]:
         return []
     trim = result.processing.trim
     return [
-        f"     {result.kind.value}: Removed {trim.leading_frames // 588} leading and "
+        f"{result.kind.value}: Removed {trim.leading_frames // 588} leading and "
         f"{trim.trailing_frames // 588} trailing silent sectors",
-        f"     {result.kind.value}: {trim.frames} output stereo sample frames",
+        f"{result.kind.value}: {trim.frames} output stereo sample frames",
     ]

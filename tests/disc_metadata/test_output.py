@@ -56,20 +56,22 @@ def test_cue_preserves_codes_and_repeated_supported_tags(
         },
     )
     text = "\n".join(render_cue(sheet) for sheet in plan.output.cue_sheets)
-    assert 'CATALOG "1234567890123"' in text
-    assert 'ISRC "GBABC2600001"' in text
-    assert 'ISRC "GBABC2600002"' in text
+    assert "CATALOG 1234567890123\r\n" in text
+    assert "    ISRC GBABC2600001\r\n" in text
+    assert "    ISRC GBABC2600002\r\n" in text
     assert 'TITLE "Album"' in text and 'PERFORMER "Ensemble"' in text
     assert 'REM COMPOSER "One"' in text and 'REM COMPOSER "Two"' in text
     assert 'REM COMMENT "First note"' in text and 'REM COMMENT "Second note"' in text
-    assert 'REM GENRE "Jazz"' in text and 'REM GENRE "Fusion"' in text
+    # EAC's header has one genre, and its comment names the writer.
+    assert "REM GENRE Jazz\r\n" in text and "Fusion" not in text
+    assert "Album note" not in text
 
     no_text = replace(plan, cue_metadata=CueMetadataSettings(include_text=False))
     text = "\n".join(render_cue(sheet) for sheet in no_text.output.cue_sheets)
     assert "TITLE " not in text and "PERFORMER " not in text and "COMPOSER " not in text
-    assert 'CATALOG "1234567890123"' in text
-    assert 'ISRC "GBABC2600001"' in text
-    assert 'REM GENRE "Jazz"' in text and 'REM COMMENT "Album note"' in text
+    assert "CATALOG 1234567890123\r\n" in text
+    assert "    ISRC GBABC2600001\r\n" in text
+    assert "REM GENRE Jazz\r\n" in text and "REM COMMENT " in text
     assert no_text.output.files == plan.output.files
     assert no_text.tracks == plan.tracks
     assert no_text.album == plan.album and no_text.tags == plan.tags
