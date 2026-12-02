@@ -11,7 +11,7 @@ from .report_accuraterip import (
     summary_track_line,
     track_outcome,
 )
-from .report_data_boundary import data_boundary_lines
+from .report_data_boundary import data_boundary_notes
 from .report_errors import ReportTally
 from .report_items import (
     Item,
@@ -34,10 +34,13 @@ def _index_block(
 ) -> list[str]:
     lines = [item.heading, ""]
     if job.details is not None:
-        for line in data_boundary_lines(
-            job.details.layout, item.files[0].spans, with_sectors=True
-        ):
-            notes.item(item.heading, line.strip())
+        data_boundary_notes(
+            job.details.layout,
+            item.files[0].spans,
+            item.heading,
+            notes,
+            with_sectors=True,
+        )
     native_item_notes(job, item, preset, notes)
 
     positions = position_findings(job, item, tally)

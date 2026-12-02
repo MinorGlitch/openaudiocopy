@@ -21,7 +21,8 @@ from openaudiocopy.core.models.units import (
     sector_position,
 )
 
-from .data_boundary import assumed_data_boundary
+from .data_boundary import track_data_boundary_warnings
+from .gap_warnings import assumed_gap_warning
 from .track import PlannedTrack
 
 _TEXT_TAGS = frozenset({"TITLE", "ARTIST", "ALBUM", "ALBUMARTIST", "COMPOSER"})
@@ -105,18 +106,6 @@ def _check_pregap_coverage(files: tuple[AudioFile, ...], track: PlannedTrack) ->
         )
 
 
-def _assumed_gap_warning(source: DiscTrack) -> str:
-    if source.pregap_start < source.start:
-        return (
-            f"Track {source.number:02d}: its higher indices could not be "
-            "determined; none are recorded"
-        )
-    return (
-        f"Track {source.number:02d}: its gap and higher indices could "
-        "not be determined; none are recorded"
-    )
-
-
 def _partial_first_pregap_warning(source: DiscTrack) -> str:
     # Every disc's first pregap begins at sector -150. A negative INDEX 00
     # after it is as far back as discovery could confirm the pregap.
@@ -195,15 +184,10 @@ def plan_cue(
                 "for CUE export"
             )
         _check_pregap_coverage(files, track)
+        # The run's own warnings state these facts in the same words.
         if source.gap_assumed:
-            warnings.append(_assumed_gap_warning(source))
-        data = assumed_data_boundary(layout, source)
-        if data is not None:
-            warnings.append(
-                f"Track {source.number:02d}: the pregap of data track "
-                f"{data.number:02d} was not measured; the track's end before it "
-                "is assumed"
-            )
+            warnings.append(assumed_gap_warning(source))
+        warnings.extend(track_data_boundary_warnings(layout, source))
         warnings.extend(
             f"Track {source.number:02d} INDEX {index.number:02d} is known to "
             "within one sector"

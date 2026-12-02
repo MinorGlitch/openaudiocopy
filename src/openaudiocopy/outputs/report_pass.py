@@ -16,7 +16,7 @@ from .report_accuraterip import (
     summary_lines,
     track_outcome,
 )
-from .report_data_boundary import data_boundary_lines
+from .report_data_boundary import data_boundary_notes
 from .report_errors import ReportTally
 from .report_files import output_path
 from .report_header import gaps_detected, pregap_time
@@ -122,8 +122,9 @@ def _track_block(
             for span in file.spans
             if span.track_number == track.number
         )
-        for line in data_boundary_lines(job.details.layout, spans, with_sectors=True):
-            notes.item(item.heading, line.strip())
+        data_boundary_notes(
+            job.details.layout, spans, item.heading, notes, with_sectors=True
+        )
     native_item_notes(job, item, preset, notes)
     native_accuraterip_notes(job, item.heading, track, notes)
 

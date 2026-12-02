@@ -13,6 +13,7 @@ from openaudiocopy.core.devices import (
     ReadBlock,
     ReadSession,
 )
+from openaudiocopy.core.extraction.block_digests import BlockDigests
 from openaudiocopy.core.extraction.edges import BoundaryReader
 from openaudiocopy.core.extraction.samples import PcmBlock
 from openaudiocopy.core.extraction.secure.reader import (
@@ -218,6 +219,7 @@ def read_pass(
     timing: Callable[[SampleRange, float], None] | None = None,
     effort: Callable[[ReadEffort], None] | None = None,
     speed_control: Callable[[ReadObservation, CancellationToken], bool] | None = None,
+    block_digests: BlockDigests | None = None,
 ) -> None:
     started = time.monotonic()
     schedule = session.schedule
@@ -303,6 +305,7 @@ def read_pass(
             context_session=context_reader,
             # Burst reads are not aligned, so neither is their context.
             align_context=secure and plan.settings.secure.align_reads,
+            block_digests=block_digests,
         )
         cancel.check()
         # Omitted samples shorten the expected file, as in EAC.

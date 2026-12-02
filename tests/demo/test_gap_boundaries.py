@@ -27,6 +27,7 @@ from openaudiocopy.demo.workspace import open_workspace
 from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
 from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.outputs.manifest import manifest_document
+from openaudiocopy.outputs.report import result_text
 
 ALBUM = album_by_key("quick")
 SECOND, THIRD, FOURTH = ALBUM.layout.tracks[1:4]
@@ -124,16 +125,19 @@ def test_an_open_gap_is_extracted_as_none_and_reported(tmp_path: Path) -> None:
 
     assert result.phase == JobPhase.COMPLETED, result.failure
     assumed = [
-        warning for warning in result.warnings if "could not determine" in warning
+        warning for warning in result.warnings if "could not be determined" in warning
     ]
     assert [warning[:9] for warning in assumed] == ["Track 04:"]
     document: Any = manifest_document(plan, result)
     assert assumed[0] in document["result"]["warnings"]
 
+    # The sheet and the run state the assumed gap in the same words, and the
+    # log says it once.
     (sheet,) = result.cue_sheets
     cue = sheet.read_text(encoding="utf-8")
     assert 'REM WARNING "Track 02 INDEX 00 is known to within one sector"' in cue
-    assert "Track 04: its gap and higher indices could not be determined" in cue
+    assert f'REM WARNING "{assumed[0]}"' in cue
+    assert result_text(result).count(assumed[0]) == 1
     # The fourth track is written without the INDEX 00 nothing measured.
     fourth = cue[cue.index("TRACK 04 AUDIO") : cue.index("TRACK 05 AUDIO")]
     assert "INDEX 00" not in fourth and "INDEX 01" in fourth

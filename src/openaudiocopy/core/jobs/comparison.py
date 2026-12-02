@@ -43,6 +43,11 @@ def compare_passes(track: TrackResult) -> PassComparison:
     return PassComparison.MATCH
 
 
+def comparison_warning(track: TrackResult) -> str:
+    """The run's warning about a track whose Test and Copy do not match."""
+    return f"Track {track.number:02d} Test & Copy: {track.comparison.value}"
+
+
 def compare_file_passes(
     passes: tuple[FilePassResult, ...],
     tracks: tuple[TrackResult, ...],

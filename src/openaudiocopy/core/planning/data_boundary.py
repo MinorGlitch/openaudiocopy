@@ -19,37 +19,56 @@ def assumed_data_boundary(layout: DiscLayout, track: DiscTrack) -> DiscTrack | N
     return data
 
 
+def unmeasured_pregap_warning(track_number: int, data_number: int) -> str:
+    """The warning that a data track's pregap after an audio track was not measured."""
+    return (
+        f"Track {track_number:02d}: the pregap of data track "
+        f"{data_number:02d}, which follows it, could not be measured."
+    )
+
+
 def data_boundary_warnings(
     layout: DiscLayout, tracks: tuple[PlannedTrack, ...]
 ) -> tuple[str, ...]:
     """Warn about each planned track whose output ends at an assumed boundary.
 
-    The measured fact and the assumption made from it are separate warnings,
-    so that a reader of the report can tell them apart. An excerpt or range
-    that stops short of the boundary does not depend on the assumption.
+    An excerpt or range that stops short of the boundary does not depend on
+    the assumption.
     """
     warnings = []
     for planned in tracks:
-        track = planned.source
-        data = assumed_data_boundary(layout, track)
+        data = assumed_data_boundary(layout, planned.source)
         if data is None:
             continue
-        end = audio_end_before_data(track, data)
+        end = audio_end_before_data(planned.source, data)
         if end is None or planned.audio.output.end < sector_position(end):
             continue
-
-        warnings.append(
-            f"Track {track.number:02d}: the pregap of data track "
-            f"{data.number:02d}, which follows it, could not be measured."
-        )
-        warnings.append(
-            f"Track {track.number:02d}: assumed to end at sector {end - 1}, "
-            f"{data.start - end} sectors before data track {data.number:02d}. "
-            f"A data track's pregap ends with at least "
-            f"{DATA_CODED_PREGAP_SECTORS} sectors recorded as data. The end of "
-            "the track may hold pregap silence. If this disc's data pregap is "
-            "longer, the end may hold noise or read errors; if it is shorter, "
-            "up to two seconds of audio are missing."
-        )
-
+        warnings.extend(track_data_boundary_warnings(layout, planned.source))
     return tuple(warnings)
+
+
+def track_data_boundary_warnings(
+    layout: DiscLayout, track: DiscTrack
+) -> tuple[str, ...]:
+    """Warn when a track ends at an assumed boundary before a data track.
+
+    The measured fact and the assumption made from it are separate warnings,
+    so that a reader of the report can tell them apart.
+    """
+    data = assumed_data_boundary(layout, track)
+    if data is None:
+        return ()
+    end = audio_end_before_data(track, data)
+    if end is None:
+        return ()
+
+    return (
+        unmeasured_pregap_warning(track.number, data.number),
+        f"Track {track.number:02d}: assumed to end at sector {end - 1}, "
+        f"{data.start - end} sectors before data track {data.number:02d}. "
+        f"A data track's pregap ends with at least "
+        f"{DATA_CODED_PREGAP_SECTORS} sectors recorded as data. The end of "
+        "the track may hold pregap silence. If this disc's data pregap is "
+        "longer, the end may hold noise or read errors; if it is shorter, "
+        "up to two seconds of audio are missing.",
+    )

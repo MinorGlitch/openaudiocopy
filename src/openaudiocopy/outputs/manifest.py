@@ -9,7 +9,9 @@ from openaudiocopy.core.analysis.disc_turns import skipped_turns
 from openaudiocopy.core.jobs.model import JobResult, PassResult, RunDetails, TrackResult
 from openaudiocopy.core.models.checksums import ChecksumResult
 from openaudiocopy.core.models.encoding import AudioTags, OutputPreset
+from openaudiocopy.core.models.output import AudioFile
 from openaudiocopy.core.models.recovery import NO_RECOVERY
+from openaudiocopy.core.models.units import SampleRange
 from openaudiocopy.core.planning.output_paths import album_log_preset
 from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.persistence.documents import (
@@ -19,6 +21,7 @@ from openaudiocopy.persistence.documents import (
 )
 
 from .report_paths import ReportPaths
+from .report_positions import file_positions, sector_bounds
 from .verification import accuraterip_document, ctdb_document
 
 
@@ -137,7 +140,26 @@ def _pass_document(reading: PassResult) -> dict[str, Any]:
     return document
 
 
-def _track_document(track: TrackResult) -> dict[str, Any]:
+def _difference_document(
+    region: SampleRange, files: tuple[AudioFile, ...], correction: int
+) -> dict[str, Any]:
+    """Source frames whose Test and Copy differ, their sectors and file positions."""
+    first, last = sector_bounds(region)
+    return {
+        "start": region.start,
+        "end": region.end,
+        "first_sector": first,
+        "last_sector": last,
+        "files": [
+            {"filename": file.filename, "second": second}
+            for file, second in file_positions(files, region, correction)
+        ],
+    }
+
+
+def _track_document(
+    track: TrackResult, files: tuple[AudioFile, ...], correction: int
+) -> dict[str, Any]:
     return {
         "number": track.number,
         "title": track.title,
@@ -149,6 +171,10 @@ def _track_document(track: TrackResult) -> dict[str, Any]:
         else None,
         "passes": [_pass_document(reading) for reading in track.passes],
         "comparison": track.comparison,
+        "test_copy_differences": [
+            _difference_document(region, files, correction)
+            for region in track.test_copy_differences
+        ],
     }
 
 
@@ -168,6 +194,11 @@ def _log_documents(result: JobResult) -> list[dict[str, Any]]:
 
 
 def _result_document(result: JobResult) -> dict[str, Any]:
+    correction = 0
+    if result.details is not None:
+        correction = result.details.settings.read_offset_frames
+    files = {item.file.filename: item.file for item in result.file_passes}
+
     document: dict[str, Any] = {
         "job_id": result.job_id,
         "phase": result.phase,
@@ -175,7 +206,10 @@ def _result_document(result: JobResult) -> dict[str, Any]:
         "virtual_source": result.virtual_source,
         "offset_description": result.offset_description,
         "details": _run_details(result.details) if result.details is not None else None,
-        "tracks": [_track_document(track) for track in result.tracks],
+        "tracks": [
+            _track_document(track, tuple(files.values()), correction)
+            for track in result.tracks
+        ],
         "file_passes": [
             {
                 "file": asdict(reading.file),

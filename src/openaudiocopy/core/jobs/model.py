@@ -129,6 +129,8 @@ class TrackResult:
     file_range: SampleRange | None = None
     passes: tuple[PassResult, ...] = ()
     comparison: PassComparison = PassComparison.NOT_RUN
+    # Source frames of the comparison blocks whose Test and Copy audio differ.
+    test_copy_differences: tuple[SampleRange, ...] = ()
 
     def pass_result(self, kind: ReadPass) -> PassResult | None:
         return next((p for p in self.passes if p.kind == kind), None)

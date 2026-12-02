@@ -19,6 +19,10 @@ from openaudiocopy.core.devices import (
     DeviceErrorCode,
     EjectSession,
 )
+from openaudiocopy.core.extraction.block_digests import (
+    BlockDigests,
+    differing_ranges,
+)
 from openaudiocopy.core.extraction.drive_control import DriveControl
 from openaudiocopy.core.extraction.processing import ProcessingSink
 from openaudiocopy.core.extraction.routing import FileRouter
@@ -34,6 +38,7 @@ from openaudiocopy.core.models.recovery import (
 )
 from openaudiocopy.core.models.units import (
     FRAMES_PER_SECTOR,
+    SampleRange,
     SectorAddress,
     SectorCount,
 )
@@ -60,7 +65,7 @@ from openaudiocopy.outputs.repair_audio import RepairCapture, begin_capture
 from openaudiocopy.outputs.wave import OutputIntegrityError
 from openaudiocopy.outputs.workspace import JobWorkspace
 
-from .comparison import compare_passes
+from .comparison import compare_passes, comparison_warning
 from .control import (
     ExtractionControl,
     TrackReadAborted,
@@ -135,6 +140,8 @@ class ExtractionJob:
             TrackResult(number=track.source.number, title=track.title)
             for track in plan.tracks
         ]
+        # Each track's Test digests, kept until its Copy compares with them.
+        self._test_blocks: dict[int, dict[SampleRange, bytes]] = {}
         self._file_passes = {
             (file.filename, kind): FilePassResult(file=file, kind=kind)
             for file in plan.output.files
@@ -773,6 +780,10 @@ class ExtractionJob:
         verifier: AccurateRipVerifier,
         measurements: FileMeasurements,
     ) -> None:
+        # Only a Test & Copy compares its passes block by block.
+        digests = None
+        if self.plan.operation == ExtractionOperation.TEST_COPY:
+            digests = BlockDigests()
         read_pass(
             session,
             self.plan,
@@ -795,9 +806,28 @@ class ExtractionJob:
             speed_control=self._drive_control.observe
             if self._drive_control is not None and self._drive_control.observes_recovery
             else None,
+            block_digests=digests,
         )
+        if digests is not None:
+            self._compare_blocks(track.source.number, digests)
         if self._ctdb_verifier is not None:
             self._ctdb_verifier.finish(self.cancel)
+
+    def _compare_blocks(self, number: int, digests: BlockDigests) -> None:
+        """Keep a completed Test's digests, or locate where Copy differs from them."""
+        if self._pass == ReadPass.TEST:
+            self._test_blocks[number] = digests.result()
+            return
+
+        tested = self._test_blocks.pop(number, None)
+        if tested is None:
+            return
+        assert self._current is not None
+        previous = self._results[self._current]
+        self._results[self._current] = replace(
+            previous,
+            test_copy_differences=differing_ranges(tested, digests.result()),
+        )
 
     def _observe_verification_audio(
         self, start: int, pcm: bytes, observed: bool
@@ -834,6 +864,42 @@ class ExtractionJob:
             ):
                 self._results[index] = replace(previous, status=status)
 
+    def _run_warnings(self) -> tuple[str, ...]:
+        """Every warning of the run, each fact once.
+
+        A fact that several sources report is worded alike by each, such as
+        an assumed gap in a CUE sheet and in the run's own notices.
+        """
+        warnings = (
+            self._written_cue_warnings()
+            + self.plan.processing_warnings
+            + tuple(self._warnings)
+            + skipped_turn_notices(tuple(self._results), self.plan.layout)
+            + assumed_gap_notices(
+                self.plan.layout,
+                tuple(track.source.number for track in self.plan.tracks),
+            )
+            + tuple(
+                comparison_warning(track)
+                for track in self._results
+                if self.plan.operation == ExtractionOperation.TEST_COPY
+                and track.comparison != PassComparison.MATCH
+            )
+        )
+        return tuple(dict.fromkeys(warnings))
+
+    def _written_cue_warnings(self) -> tuple[str, ...]:
+        """Warnings about the CUE sheets this run wrote; unwritten ones have none."""
+        written = {path.name for path in self._cue_sheets}
+        return tuple(
+            dict.fromkeys(
+                warning
+                for cue in self.plan.output.cue_sheets
+                if cue.filename in written
+                for warning in cue.warnings
+            )
+        )
+
     def _result(self, phase: JobPhase, failure: JobFailure | None) -> JobResult:
         return JobResult(
             job_id=self.plan.job_id,
@@ -849,20 +915,7 @@ class ExtractionJob:
             outputs=tuple(self._outputs),
             cue_sheets=tuple(self._cue_sheets),
             playlists=tuple(dict.fromkeys(self._playlists)),
-            warnings=self.plan.output.warnings
-            + self.plan.processing_warnings
-            + tuple(self._warnings)
-            + skipped_turn_notices(tuple(self._results), self.plan.layout)
-            + assumed_gap_notices(
-                self.plan.layout,
-                tuple(track.source.number for track in self.plan.tracks),
-            )
-            + tuple(
-                f"Track {track.number:02d} Test & Copy: {track.comparison.value}"
-                for track in self._results
-                if self.plan.operation == ExtractionOperation.TEST_COPY
-                and track.comparison != PassComparison.MATCH
-            ),
+            warnings=self._run_warnings(),
             operation=self.plan.operation,
             details=RunDetails(
                 version=version("openaudiocopy"),

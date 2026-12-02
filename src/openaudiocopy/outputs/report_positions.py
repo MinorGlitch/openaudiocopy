@@ -14,7 +14,11 @@ from collections.abc import Iterable
 
 from openaudiocopy.core.jobs.model import PassResult
 from openaudiocopy.core.models.output import AudioFile
-from openaudiocopy.core.models.units import SAMPLE_RATE, SampleRange
+from openaudiocopy.core.models.units import (
+    FRAMES_PER_SECTOR,
+    SAMPLE_RATE,
+    SampleRange,
+)
 
 TIMING_PROBLEM = "     Timing problem "
 SUSPICIOUS_POSITION = "     Suspicious position "
@@ -24,7 +28,8 @@ TIMING_VALUE = 5
 SUSPICIOUS_VALUE = 1
 
 
-def _time(seconds: int) -> str:
+def position_time(seconds: int) -> str:
+    """Write a position in a file as EAC writes its position runs."""
     hours, remainder = divmod(seconds, 3600)
     minutes, seconds = divmod(remainder, 60)
     return f"{hours}:{minutes:02d}:{seconds:02d}"
@@ -42,6 +47,23 @@ def _file_seconds(
             start = span.file_start + first - span.source.start
             end = span.file_start + last - span.source.start
             yield from range(start // SAMPLE_RATE, (end - 1) // SAMPLE_RATE + 1)
+
+
+def file_positions(
+    files: Iterable[AudioFile], region: SampleRange, correction: int
+) -> list[tuple[AudioFile, int]]:
+    """Return each file that holds source frames, and the second they begin at."""
+    positions = []
+    for file in files:
+        second = next(iter(_file_seconds(file, (region,), correction)), None)
+        if second is not None:
+            positions.append((file, second))
+    return positions
+
+
+def sector_bounds(region: SampleRange) -> tuple[int, int]:
+    """Return the first and last disc sectors that hold source frames."""
+    return region.start // FRAMES_PER_SECTOR, (region.end - 1) // FRAMES_PER_SECTOR
 
 
 def position_map(
@@ -73,8 +95,8 @@ def position_lines(marks: dict[int, int]) -> list[str]:
         index += 1
 
         label = TIMING_PROBLEM if marks[first] == TIMING_VALUE else SUSPICIOUS_POSITION
-        text = _time(first)
+        text = position_time(first)
         if last != first:
-            text += " - " + _time(last)
+            text += " - " + position_time(last)
         lines.append(label + text)
     return lines

@@ -1,6 +1,7 @@
 """Value selection among repeated reads of one block."""
 
 import random
+import struct
 
 import pytest
 
@@ -154,7 +155,7 @@ def test_flagged_reads_leave_the_vote_while_enough_clean_reads_remain() -> None:
     assert selected.confirmed
 
 
-def test_flagged_reads_vote_when_too_few_clean_reads_remain() -> None:
+def test_a_value_only_flagged_reads_confirm_is_kept_as_suspicious() -> None:
     truth = audio(11)
     wrong = with_bytes(truth, {400: truth[400] ^ 0x02})
     frames = len(truth) // 4
@@ -164,7 +165,85 @@ def test_flagged_reads_vote_when_too_few_clean_reads_remain() -> None:
 
     selected = select_audio(reads, masks)
 
+    # Too few unflagged reads remain, so the flagged ones vote. Their value
+    # wins, but the five unflagged reads alone would not confirm it.
     assert selected.pcm == wrong
+    assert suspicious_frames(selected.suspicious) == [100]
+
+
+def test_flagged_reads_that_agree_with_unflagged_ones_still_confirm() -> None:
+    truth = audio(15)
+    frames = len(truth) // 4
+    flagged = bytes(1 if frame == 100 else 0 for frame in range(frames))
+    reads = [truth] * 16
+    masks: list[bytes | None] = [flagged] * 6 + [None] * 10
+
+    selected = select_audio(reads, masks)
+
+    assert selected.pcm == truth
+    assert selected.confirmed
+
+
+CONCEALMENT_SPACING = 24
+
+
+def concealed(pcm: bytes) -> tuple[bytes, list[int]]:
+    """Interpolate one channel of every 24th frame, as a drive conceals CIRC errors.
+
+    Each concealed sample is floor((prev + next) / 2) of the same channel's
+    samples in the clean frames either side. Returns the audio and the frames.
+    """
+    samples = list(struct.unpack(f"<{len(pcm) // 2}h", pcm))
+    frames = list(range(12, len(pcm) // 4 - 1, CONCEALMENT_SPACING))
+    for index, frame in enumerate(frames):
+        sample = frame * 2 + index % 2
+        samples[sample] = (samples[sample - 2] + samples[sample + 2]) // 2
+    return struct.pack(f"<{len(samples)}h", *samples), frames
+
+
+def concealment_masks(frames: list[int], count: int) -> bytes:
+    return bytes(1 if frame in frames else 0 for frame in range(count))
+
+
+def test_concealment_returned_by_ten_of_sixteen_reads_is_confirmed_without_c2() -> None:
+    truth = audio(16)
+    interpolated, frames = concealed(truth)
+    reads = [interpolated] * 10 + [truth] * 6
+
+    selected = select_audio(reads, unmasked(reads))
+
+    # Without C2 nothing tells a concealed value from a read one. This is the
+    # limit a real drive showed: the vote delivers the concealment as clean.
+    assert interpolated != truth
+    assert selected.pcm == interpolated
+    assert selected.confirmed
+
+
+def test_concealment_flagged_on_every_read_is_suspicious() -> None:
+    truth = audio(17)
+    interpolated, frames = concealed(truth)
+    mask = concealment_masks(frames, len(truth) // 4)
+    reads = [interpolated] * 10 + [truth] * 6
+    masks: list[bytes | None] = [mask] * 16
+
+    selected = select_audio(reads, masks)
+
+    # The concealed values keep their majority, but only flagged reads hold
+    # them; every other frame is confirmed.
+    assert selected.pcm == interpolated
+    assert suspicious_frames(selected.suspicious) == frames
+
+
+def test_enough_unflagged_reads_confirm_the_true_value_under_concealment() -> None:
+    truth = audio(18)
+    interpolated, frames = concealed(truth)
+    mask = concealment_masks(frames, len(truth) // 4)
+    reads = [interpolated] * 10 + [truth] * 6
+    masks: list[bytes | None] = [mask] * 10 + [None] * 6
+
+    selected = select_audio(reads, masks)
+
+    assert selected.pcm == truth
     assert selected.confirmed
 
 

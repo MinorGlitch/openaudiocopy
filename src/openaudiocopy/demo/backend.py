@@ -52,6 +52,9 @@ from .sector_damage import (
     LOST_POSITION_FRAMES,
     NO_C2_POINTERS,
     SKIPPED_TURN_FRAMES,
+    Concealment,
+    conceal,
+    concealed_sectors,
     damaged_sectors,
     lost_position_sector,
     read_damaged_sector,
@@ -258,6 +261,9 @@ class DemoConnection:
         self.closed = False
         # How often this connection has read each damaged sector.
         self.attempts: dict[int, int] = {}
+        self.concealment = Concealment(
+            concealed_sectors(backend.scenario, backend.layout)
+        )
         self.reads = 0
         self._tray_locked = False
 
@@ -460,6 +466,7 @@ class DemoConnection:
                     )
                 )
 
+        concealing = self.concealment.visit(start, count)
         blocks = []
         for sector in range(start, start + count):
             cancel.check()
@@ -479,6 +486,8 @@ class DemoConnection:
                     raise
                 if sector == skipped_from:
                     pointers = scratch_pointers()
+                if concealing is not None and sector in self.concealment.sectors:
+                    pcm, pointers = conceal(pcm, concealing)
                 if cached:
                     self.backend.cache[sector] = pcm
                     while len(self.backend.cache) > 16:

@@ -42,6 +42,7 @@ class Scenario(StrEnum):
     REPEATED_ERRORS = "Matching errors in the first two reads"
     CORRELATED_ERRORS = "Repeated wrong values outvote correct reads"
     DAMAGED = "Persistent damage · CTDB repair"
+    CONCEALED = "Concealed by the drive"
     LOST_POSITION = "Drive loses its position in one block"
     SKIPPED_TURN = "Scratch that makes the drive skip back one turn"
     UNREADABLE = "Unreadable sector"

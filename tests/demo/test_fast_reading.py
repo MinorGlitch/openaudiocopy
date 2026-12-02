@@ -18,8 +18,8 @@ from openaudiocopy.demo.backend import DemoBackend
 from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 
-# One scenario for each distinct read behaviour at the probed sectors. The 47
-# scenarios fall into 14 such groups; the other scenarios only change metadata,
+# One scenario for each distinct read behaviour at the probed sectors. The 50
+# scenarios fall into 15 such groups; the other scenarios only change metadata,
 # services or speed handling, and read like one of these. SLOW_REGION reads like
 # CACHED but is what fast mode must not slow down, so it stays too.
 READ_BEHAVIOURS = (
@@ -28,6 +28,7 @@ READ_BEHAVIOURS = (
     Scenario.REPEATED_ERRORS,
     Scenario.CORRELATED_ERRORS,
     Scenario.DAMAGED,
+    Scenario.CONCEALED,
     Scenario.LOST_POSITION,
     Scenario.SKIPPED_TURN,
     Scenario.UNREADABLE,

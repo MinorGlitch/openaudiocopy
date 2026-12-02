@@ -19,6 +19,7 @@ from openaudiocopy.core.pcm.checksums import PcmChecksums, PcmDigest
 from openaudiocopy.core.planning.plan import ExtractionPlan, PlannedTrack
 from openaudiocopy.core.verification.accuraterip.pressings import PressingChecksums
 
+from .block_digests import BlockDigests
 from .samples import PcmBlock, read_samples
 from .verification_context import AlignedContext, read_verification_context
 
@@ -63,11 +64,14 @@ def read_track_audio(
     pressings: PressingChecksums | None = None,
     context_session: ReadSession | None = None,
     align_context: bool = False,
+    block_digests: BlockDigests | None = None,
 ) -> ExtractedAudio:
     """Read a track's required audio and route it to output and checksums.
 
     With `align_context`, the reads were aligned on a drive without accurate
     stream, and the pressing-offset context is aligned to the delivered audio.
+    `block_digests` receives the output audio that was read, at its source
+    frames.
     """
     checksums = PcmChecksums()
     missing_ranges: list[SampleRange] = []
@@ -164,6 +168,13 @@ def read_track_audio(
                     raise OSError("Short PCM spool write")
 
                 checksums.update(selected.pcm)
+                if block_digests is not None and selected.observed:
+                    block_digests.update(
+                        SampleFramePosition(
+                            selected.start + plan.settings.read_offset_frames
+                        ),
+                        selected.pcm,
+                    )
 
             received += block.frames
             progress(SampleFrameCount(received))

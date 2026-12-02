@@ -56,8 +56,12 @@ def virtual_rip(
     selection: SampleRange | None = None,
     encodings: tuple[OutputPreset, ...] = (),
     eac_log_compatibility: bool = False,
+    use_c2: bool | None = None,
 ) -> VirtualRip:
-    """Rip with the workspace's own drive configuration and closed services."""
+    """Rip with the workspace's own drive configuration and closed services.
+
+    `use_c2` overrides the drive configuration's C2 setting.
+    """
     workspace = open_workspace(root / "workspace", album, scenario)
     token = CancellationToken()
     layout = discover_drive_layout(workspace.drive, token).layout
@@ -70,9 +74,12 @@ def virtual_rip(
     gap_policy = GapPolicy.PREVIOUS
     if output_mode != OutputMode.TRACKS:
         gap_policy = GapPolicy.NEXT
+    secure = drive.secure_settings
+    if use_c2 is not None:
+        secure = replace(secure, use_c2=use_c2)
     settings = ExtractionSettings(
         read_mode=read_mode,
-        secure=drive.secure_settings,
+        secure=secure,
         gap_policy=gap_policy,
         use_accuraterip=True,
         use_ctdb=operation.writes_audio,

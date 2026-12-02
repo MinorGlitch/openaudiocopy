@@ -140,7 +140,12 @@ def test_cached_corruption_is_not_accepted_as_independent_agreement(
     result = run_extraction(plan, drive, CancellationToken())
     assert result.phase == JobPhase.COMPLETED
     assert result.tracks[0].comparison == expected
-    assert result.warnings and expected.value in result_text(result)
+    assert f"Track 01 Test & Copy: {expected.value}" in result.warnings
+    # The log states the comparison in the track's own lines, once.
+    stated = f"Test and copy: {expected.value}"
+    if expected == PassComparison.MISMATCH:
+        stated = "Test and copy results do not match"
+    assert result_text(result).count(stated) == 1
 
 
 @pytest.mark.parametrize("offset", [-1, 1])

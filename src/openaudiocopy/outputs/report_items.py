@@ -10,6 +10,7 @@ report's error flag, as in EAC.
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from openaudiocopy.core.jobs.comparison import comparison_warning
 from openaudiocopy.core.jobs.model import (
     FilePassResult,
     JobResult,
@@ -19,7 +20,7 @@ from openaudiocopy.core.jobs.model import (
     TrackResult,
 )
 from openaudiocopy.core.models.encoding import OutputPreset
-from openaudiocopy.core.models.operation import ReadPass
+from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.models.output import AudioFile, OutputSpan
 from openaudiocopy.core.models.recovery import ReadMode
 from openaudiocopy.core.models.units import SampleRange
@@ -35,7 +36,13 @@ from .report_files import (
 from .report_metrics import measurement_lines
 from .report_native import NativeNotes
 from .report_paths import ReportPaths
-from .report_positions import position_lines, position_map
+from .report_positions import (
+    file_positions,
+    position_lines,
+    position_map,
+    position_time,
+    sector_bounds,
+)
 from .report_processing import peak_lines, peak_notes, trim_lines
 
 # EAC omits a CRC whose value is zero.
@@ -198,6 +205,49 @@ def _within(
     return parts
 
 
+def _comparison_notes(
+    job: JobResult, item: Item, track: TrackResult, notes: NativeNotes
+) -> None:
+    """State a track's Test and Copy comparison once, in its item."""
+    if job.operation != ExtractionOperation.TEST_COPY:
+        return
+    if track.comparison == PassComparison.MATCH:
+        return
+
+    # The run's warning says the same. Not run and Incomplete follow from the
+    # passes' own lines or from how the run ended, so they get no line.
+    notes.cover(comparison_warning(track))
+    if track.comparison == PassComparison.MISMATCH:
+        notes.item(item.heading, "Test and copy results do not match")
+    elif track.comparison in (
+        PassComparison.NOT_COMPARABLE,
+        PassComparison.UNCONFIRMED,
+    ):
+        notes.item(item.heading, f"Test and copy: {track.comparison.value}")
+    for line in _difference_lines(job, item, track):
+        notes.item(item.heading, line)
+
+
+def _difference_lines(job: JobResult, item: Item, track: TrackResult) -> list[str]:
+    """Where a track's Test and Copy audio differ in the item's files."""
+    correction = job.details.settings.read_offset_frames if job.details else 0
+    # A heading of one track already names it.
+    prefix = f"Track {track.number:2d}: " if len(item.tracks) > 1 else ""
+
+    lines = []
+    for region in track.test_copy_differences:
+        positions = file_positions(item.files, region, correction)
+        if not positions:
+            continue
+        seconds = min(second for _, second in positions)
+        first, last = sector_bounds(region)
+        lines.append(
+            f"{prefix}Test and Copy differ at {position_time(seconds)} "
+            f"(sectors {first}\u2013{last})"
+        )
+    return lines
+
+
 def native_item_notes(
     job: JobResult, item: Item, preset: OutputPreset | None, notes: NativeNotes
 ) -> None:
@@ -223,8 +273,7 @@ def native_item_notes(
                     f"{read.kind.value}: {frames} unavailable stereo sample frames "
                     "were left out of the file",
                 )
-        if track.comparison == PassComparison.MISMATCH:
-            notes.item(heading, "Test and copy results do not match")
+        _comparison_notes(job, item, track, notes)
 
     for result in item.passes:
         if result.status != PassStatus.COMPLETE:

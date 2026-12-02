@@ -380,8 +380,8 @@ def test_assumed_first_track_indices_are_named_in_the_sheet(tmp_path: Path) -> N
     )
     warnings = _sheet(plan).warnings
     assert (
-        "Track 01: its higher indices could not be determined; none are recorded"
-        in warnings
+        "Track 01: its higher indices could not be determined; it is treated as "
+        "having none" in warnings
     )
 
 

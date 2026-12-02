@@ -240,12 +240,14 @@ def test_the_sixth_track_is_extracted_to_the_assumed_end_and_reported(
         "     Sectors 5550 - 6674\n"
         "     Pre-gap of following data track 07 not measured\n"
     ) in native
-    assert f"Warning: {FACT}" in native and f"Warning: {assumption}" in native
+    # The track's own line states the fact; the warning is left to the manifest.
+    assert FACT not in native and f"Warning: {assumption}" in native
 
     (sheet,) = result.cue_sheets
     cue = sheet.read_text(encoding="utf-8")
     assert "TRACK 06 AUDIO" in cue and "TRACK 07" not in cue
-    assert "the pregap of data track 07 was not measured" in cue
+    assert f'REM WARNING "{FACT}"' in cue
+    assert result.warnings.count(FACT) == 1
 
 
 def test_a_cue_sheet_is_created_in_the_window_after_detection_leaves_the_pregap_open(
@@ -271,4 +273,4 @@ def test_a_cue_sheet_is_created_in_the_window_after_detection_leaves_the_pregap_
     assert all(track.pregap_known for track in drive.layout.tracks[:-1])
     sheet = destination.read_text()
     assert "TRACK 06 AUDIO" in sheet and "TRACK 07" not in sheet
-    assert "the pregap of data track 07 was not measured" in sheet
+    assert f'REM WARNING "{FACT}"' in sheet

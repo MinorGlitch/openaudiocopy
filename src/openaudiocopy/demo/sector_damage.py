@@ -1,17 +1,19 @@
 """Authored damage to single sector reads; the album's clean audio never changes.
 
 Each damage scenario alters what the simulated drive returns for a few sectors,
-depending on how often a connection has read them. Expected audio and service
+depending on how often a connection has read them, or, for concealment, on
+how often it has come back to them. Expected audio and service
 responses always come from the undamaged album.
 """
 
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.disc import DiscLayout
-from openaudiocopy.core.models.units import SECTOR_BYTES
+from openaudiocopy.core.models.units import FRAMES_PER_SECTOR, SECTOR_BYTES
 
 from .catalog import Scenario
 
 FRAME_BYTES = 4
+SAMPLE_BYTES = 2
 C2_POINTER_BYTES = SECTOR_BYTES // 8
 NO_C2_POINTERS = bytes(C2_POINTER_BYTES)
 
@@ -26,6 +28,21 @@ DAMAGE = 0x55
 
 # Stereo frames damaged in every sector of the scattered passage.
 SCATTERED_FRAMES = (50, 51, 53, 54)
+
+# Sectors after the start of the first track that the drive conceals.
+CONCEALED_SECTOR_OFFSETS = range(90, 92)
+# A command that ends or begins this far from the concealed sectors takes the
+# pickup away from them; the next command over them begins another visit.
+CONCEALMENT_DISTANCE = 64
+# Uncorrectable frames are spread by the CIRC interleave: one sample of one
+# frame in this many is interpolated, the channel alternating.
+CONCEALMENT_SPACING = 24
+# Commands of a visit return the true audio when their count leaves this
+# remainder after division by CLEAN_COMMAND_INTERVAL: the second command, then
+# every fifth. The others conceal, so they outvote the true audio 13 or 12 to 3
+# or 4 in every round of 16.
+CLEAN_COMMAND_INTERVAL = 5
+CLEAN_COMMAND_REMAINDER = 2
 
 # A drive that loses its position returns audio from this much later.
 LOST_POSITION_FRAMES = 150
@@ -64,6 +81,94 @@ def damaged_sectors(scenario: Scenario, layout: DiscLayout) -> range:
         )
 
     return range(0)
+
+
+def concealed_sectors(scenario: Scenario, layout: DiscLayout) -> range:
+    """Sectors the drive conceals; empty for every other scenario."""
+    if scenario != Scenario.CONCEALED:
+        return range(0)
+
+    first = layout.tracks[0].start
+    return range(
+        first + CONCEALED_SECTOR_OFFSETS.start, first + CONCEALED_SECTOR_OFFSETS.stop
+    )
+
+
+class Concealment:
+    """Follow a drive's visits to the sectors it conceals.
+
+    An uncorrectable frame is interpolated from its neighbours. Most commands
+    of one visit interpolate the same frames, so a vote confirms them, and the
+    next visit interpolates others. Test and Copy reach the sectors on
+    separate visits and settle on different audio.
+    """
+
+    def __init__(self, sectors: range) -> None:
+        self.sectors = sectors
+        self.visits = 0
+        self._commands = 0
+        self._away = True
+
+    def visit(self, start: int, count: int) -> int | None:
+        """Count one command; return the visit whose frames it conceals.
+
+        None means that the command does not cover the sectors or returns
+        their true audio.
+        """
+        if not self.sectors:
+            return None
+
+        end = start + count
+        if (
+            end <= self.sectors.start - CONCEALMENT_DISTANCE
+            or start >= self.sectors.stop + CONCEALMENT_DISTANCE
+        ):
+            self._away = True
+            return None
+        if end <= self.sectors.start or start >= self.sectors.stop:
+            return None
+
+        if self._away:
+            self.visits += 1
+            self._commands = 0
+            self._away = False
+        self._commands += 1
+        if self._commands % CLEAN_COMMAND_INTERVAL == CLEAN_COMMAND_REMAINDER:
+            return None
+        return self.visits
+
+
+def concealed_frames(visit: int) -> range:
+    """The stereo frames of each concealed sector that a visit interpolates.
+
+    Visits alternate between two sets, half the spacing apart. The first and
+    last frames of a sector are never concealed, so both neighbours lie in it.
+    """
+    first = CONCEALMENT_SPACING // 4 + (visit % 2) * CONCEALMENT_SPACING // 2
+    return range(first, FRAMES_PER_SECTOR - 1, CONCEALMENT_SPACING)
+
+
+def conceal(pcm: bytes, visit: int) -> tuple[bytes, bytes]:
+    """Return a sector with the frames of one visit interpolated, and C2 pointers.
+
+    Each concealed sample is the floor of the mean of the same channel's
+    samples in the frames either side, which the drive read correctly.
+    """
+    data = bytearray(pcm)
+    positions = []
+    for index, frame in enumerate(concealed_frames(visit)):
+        offset = frame * FRAME_BYTES + (index % 2) * SAMPLE_BYTES
+        before = _sample(pcm, offset - FRAME_BYTES)
+        after = _sample(pcm, offset + FRAME_BYTES)
+        data[offset : offset + SAMPLE_BYTES] = ((before + after) // 2).to_bytes(
+            SAMPLE_BYTES, "little", signed=True
+        )
+        positions.extend((offset, offset + 1))
+    return bytes(data), _c2_pointers(tuple(positions))
+
+
+def _sample(pcm: bytes, offset: int) -> int:
+    return int.from_bytes(pcm[offset : offset + SAMPLE_BYTES], "little", signed=True)
 
 
 def lost_position_sector(layout: DiscLayout) -> int:

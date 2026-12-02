@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QTimer, Signal, Slot
+from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QFontDatabase
 from PySide6.QtWidgets import (
     QDialog,
@@ -17,9 +17,11 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -46,6 +48,7 @@ from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.external.ctdb.provider import CTDBProvider
 from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.outputs.report import result_text, save_report
+from openaudiocopy.outputs.report_positions import file_positions, position_time
 from openaudiocopy.playback.audition import Audition, saved_auditions
 from openaudiocopy.playback.service import PlaybackService
 from openaudiocopy.ui.engine_bridge import EngineBridge
@@ -196,6 +199,38 @@ class EngineExtractionDialog(QDialog):
             self.status.addItem(text)
             self.status.scrollToBottom()
             self._last_status = text
+
+    def _warning(self, text: str) -> None:
+        """Add a status entry marked with the style's warning icon."""
+        icon = self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning)
+        item = QListWidgetItem(icon, text)
+        item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, "Warning")
+        self.status.addItem(item)
+        self.status.scrollToBottom()
+        self._last_status = text
+
+    def _test_copy_difference(self, track: TrackResult) -> str:
+        """Say where a track's Test and Copy differ in its own files."""
+        files = tuple(
+            file
+            for file in self.plan.output.files
+            if any(span.track_number == track.number for span in file.spans)
+        )
+        correction = self.plan.settings.read_offset_frames
+        times = []
+        for region in track.test_copy_differences:
+            positions = file_positions(files, region, correction)
+            if positions:
+                seconds = min(second for _, second in positions)
+                times.append(position_time(seconds))
+
+        place = ""
+        if times:
+            place = " at " + ", ".join(dict.fromkeys(times))
+        return (
+            f"Track {track.number:02d}: Test and Copy differ{place}; "
+            "this copy is not confirmed"
+        )
 
     @Slot(object)
     def _progress(self, event: JobProgress) -> None:
@@ -370,6 +405,9 @@ class EngineExtractionDialog(QDialog):
 
         for track in result.tracks:
             self._report_track(track, final=True)
+        for track in result.tracks:
+            if track.test_copy_differences:
+                self._warning(self._test_copy_difference(track))
         if self.plan.output_mode == OutputMode.RANGE:
             for read in result.file_passes:
                 if read.status == PassStatus.COMPLETE and read.digest is not None:

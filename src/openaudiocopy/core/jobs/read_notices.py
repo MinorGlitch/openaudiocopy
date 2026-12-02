@@ -3,6 +3,7 @@
 from openaudiocopy.core.analysis.disc_turns import SkippedTurns, skipped_turns
 from openaudiocopy.core.models.disc import DiscLayout
 from openaudiocopy.core.models.units import FRAMES_PER_SECTOR, SAMPLE_RATE
+from openaudiocopy.core.planning.gap_warnings import assumed_gap_warning
 
 from .model import TrackResult
 
@@ -31,21 +32,11 @@ def assumed_gap_notices(
     layout: DiscLayout, track_numbers: tuple[int, ...]
 ) -> tuple[str, ...]:
     """Name each extracted track whose gap was assumed, not detected."""
-    notices = []
-    for track in layout.tracks:
-        if not track.gap_assumed or track.number not in track_numbers:
-            continue
-        if track.pregap_start < track.start:
-            notices.append(
-                f"Track {track.number:02d}: gap detection could not determine "
-                "its higher indices. It was extracted as having none."
-            )
-        else:
-            notices.append(
-                f"Track {track.number:02d}: gap detection could not determine "
-                "its gap or higher indices. It was extracted as having none."
-            )
-    return tuple(notices)
+    return tuple(
+        assumed_gap_warning(track)
+        for track in layout.tracks
+        if track.gap_assumed and track.number in track_numbers
+    )
 
 
 def _description(blocks: list[SkippedTurns], track_start: int) -> str:

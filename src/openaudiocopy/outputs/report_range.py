@@ -13,7 +13,7 @@ from .report_accuraterip import (
     summary_track_line,
     track_outcome,
 )
-from .report_data_boundary import data_boundary_lines
+from .report_data_boundary import data_boundary_notes
 from .report_errors import ReportTally
 from .report_files import output_path
 from .report_items import (
@@ -70,10 +70,13 @@ def range_report(
             "",
         ]
         if job.details is not None:
-            for line in data_boundary_lines(
-                job.details.layout, file.spans, with_sectors=False
-            ):
-                notes.item(item.heading, line.strip())
+            data_boundary_notes(
+                job.details.layout,
+                file.spans,
+                item.heading,
+                notes,
+                with_sectors=False,
+            )
         native_item_notes(job, item, preset, notes)
 
         positions = position_findings(job, item, tally)

@@ -23,6 +23,8 @@ class NativeNotes:
         self._items: dict[str, list[str]] = {}
         self._summary: list[str] = []
         self._closing: list[str] = []
+        # Run warnings whose fact an item's lines already state.
+        self.covered: set[str] = set()
 
     def setting(self, label: str, value: str) -> None:
         self._settings.append((label, value))
@@ -32,6 +34,10 @@ class NativeNotes:
 
     def item(self, heading: str, line: str) -> None:
         self._items.setdefault(heading, []).append("     " + line)
+
+    def cover(self, warning: str) -> None:
+        """Leave a run warning out: an item's lines state its fact."""
+        self.covered.add(warning)
 
     def summary(self, lines: list[str]) -> None:
         self._summary.extend(lines)
@@ -75,8 +81,11 @@ def closing_notes(job: JobResult, notes: NativeNotes) -> None:
             f"File write error: {paths.file(error.path)}: "
             + paths.diagnostic(error.message)
         )
+    # Each fact is written once: a warning about one item's fact is left to
+    # that item's lines. The manifest keeps every warning.
     for warning in job.warnings:
-        notes.closing(f"Warning: {paths.diagnostic(warning)}")
+        if warning not in notes.covered:
+            notes.closing(f"Warning: {paths.diagnostic(warning)}")
     for path in job.retained_audio:
         notes.closing(f"Retained source audio for encoding retry: {paths.file(path)}")
     for path in job.unappendable_logs:

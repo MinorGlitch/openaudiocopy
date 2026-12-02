@@ -240,15 +240,16 @@ def test_the_job_reads_to_the_assumed_end_and_reports_fact_and_assumption(
         "     Sectors 200 - 449\n"
         "     Pre-gap of following data track 03 not measured\n"
     ) in native
-    assert f"Warning: {FACT}" in native and f"Warning: {ASSUMPTION}" in native
+    # The track's own line states the fact, so the warning says it no more;
+    # the manifest keeps both warnings.
+    assert FACT not in native and f"Warning: {ASSUMPTION}" in native
 
+    # The sheet states both in the run's words, and the run says each once.
     (sheet,) = result.cue_sheets
     cue = sheet.read_text(encoding="utf-8")
     assert "TRACK 02 AUDIO" in cue and "TRACK 03" not in cue
-    assert (
-        'REM WARNING "Track 02: the pregap of data track 03 was not measured; '
-        "the track's end before it is assumed\""
-    ) in cue
+    assert f'REM WARNING "{FACT}"' in cue and f'REM WARNING "{ASSUMPTION}"' in cue
+    assert result.warnings.count(FACT) == result.warnings.count(ASSUMPTION) == 1
 
 
 @pytest.mark.parametrize("policy", [MissingSamples.PAD_SILENCE, MissingSamples.OMIT])

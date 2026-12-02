@@ -4,6 +4,10 @@ The procedure follows Exact Audio Copy's reread recovery. Reads that differ
 grossly from the others leave the vote. A stereo frame is confirmed when one
 value has a clear majority. Every other frame is assembled byte by byte, then
 bit by bit, and reported as suspicious.
+
+A majority that needs reads the drive flagged with C2 keeps its value but is
+not confirmed, which is stricter than Exact Audio Copy: a drive that conceals
+an uncorrectable frame can return the same interpolated value on most reads.
 """
 
 from collections.abc import Sequence
@@ -29,7 +33,7 @@ type Mask = NDArray[np.bool_]
 @dataclass(frozen=True, slots=True)
 class SelectedAudio:
     pcm: bytes
-    # One byte per stereo frame, nonzero where no value had a clear majority.
+    # One byte per stereo frame, nonzero where no value was confirmed.
     suspicious: bytes
 
     @property
@@ -43,7 +47,9 @@ def select_audio(
     """Vote among independent reads of one block.
 
     Each mask holds one value per stereo frame, nonzero where the drive flagged
-    that frame. A flagged read still votes when too few unflagged reads remain.
+    that frame. A flagged read still votes when too few unflagged reads remain,
+    but a value it supports is confirmed only if the unflagged reads alone
+    would confirm it.
     """
     if not reads or len(reads) != len(c2_masks):
         raise ValueError("Voting needs one C2 mask entry per read")
@@ -57,14 +63,15 @@ def select_audio(
 
     octets = np.stack([np.frombuffer(read, dtype=np.uint8) for read in reads])
     frames = octets.view("<u4")
-    voters = _frame_voters(octets, c2_masks)
+    voters, flagged = _frame_voters(octets, c2_masks)
 
     value, support = _most_supported(frames, voters)
     voter_count = voters.sum(axis=0)
-    confirmed = (voter_count >= MINIMUM_VOTERS) & (support >= _majority(voter_count))
+    majority = (voter_count >= MINIMUM_VOTERS) & (support >= _majority(voter_count))
 
+    # A frame with a majority keeps that value, even when it is not confirmed.
     selected = value.astype("<u4")
-    open_frames = np.flatnonzero(~confirmed)
+    open_frames = np.flatnonzero(~majority)
     if open_frames.size:
         columns = (open_frames[:, None] * FRAME_BYTES + np.arange(FRAME_BYTES)).ravel()
         chosen = _vote_octets(
@@ -73,6 +80,7 @@ def select_audio(
         )
         selected.view(np.uint8)[columns] = chosen
 
+    confirmed = majority & ~_needs_flagged_reads(frames, value, voters, flagged)
     return SelectedAudio(
         pcm=selected.tobytes(),
         suspicious=(~confirmed).astype(np.uint8).tobytes(),
@@ -85,8 +93,10 @@ def _majority(voter_count: NDArray[np.intp]) -> NDArray[np.intp]:
     return voter_count // 2 + 2
 
 
-def _frame_voters(octets: NDArray[np.uint8], c2_masks: Sequence[bytes | None]) -> Mask:
-    """Mark which reads vote on each stereo frame."""
+def _frame_voters(
+    octets: NDArray[np.uint8], c2_masks: Sequence[bytes | None]
+) -> tuple[Mask, Mask]:
+    """Mark which reads vote on each stereo frame, and which the drive flagged."""
     read_count, size = octets.shape
     frame_count = size // FRAME_BYTES
 
@@ -103,7 +113,26 @@ def _frame_voters(octets: NDArray[np.uint8], c2_masks: Sequence[bytes | None]) -
 
     unflagged = voters & ~flagged
     enough = unflagged.sum(axis=0) >= MINIMUM_VOTERS
-    return np.where(enough[None, :], unflagged, voters)
+    return np.where(enough[None, :], unflagged, voters), flagged
+
+
+def _needs_flagged_reads(
+    frames: Rows, value: Rows, voters: Mask, flagged: Mask
+) -> Mask:
+    """Mark the frames whose majority value rests on reads flagged with C2.
+
+    That is a value that flagged voters return, and that the unflagged voters
+    alone would not confirm.
+    """
+    returned = (frames == value) & voters
+    flagged_support = (returned & flagged).sum(axis=0)
+
+    unflagged_count = (voters & ~flagged).sum(axis=0)
+    unflagged_support = (returned & ~flagged).sum(axis=0)
+    unflagged_majority = (unflagged_count >= MINIMUM_VOTERS) & (
+        unflagged_support >= _majority(unflagged_count)
+    )
+    return (flagged_support > 0) & ~unflagged_majority
 
 
 def _near_match_group(octets: NDArray[np.uint8]) -> Mask:
