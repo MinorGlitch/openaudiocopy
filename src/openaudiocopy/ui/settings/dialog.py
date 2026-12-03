@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from openaudiocopy.library.export_lines import validate_export_line
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.preferences.catalog import catalog_settings
+from openaudiocopy.preferences.id3 import check_cover_name
 from openaudiocopy.preferences.model import SettingsSource
 from openaudiocopy.preferences.naming import check_naming
 from openaudiocopy.preferences.network import proxy_server
@@ -25,7 +26,7 @@ from openaudiocopy.preferences.normalization import normalization_settings
 from openaudiocopy.ui.storage import default_preferences
 from openaudiocopy.ui.theme import apply_preferences
 
-from . import database, drive, eac, editor
+from . import database, drive, eac, editor, tags
 from .drive_sheet import DrivePages, DriveSheet
 from .outputs import OutputPresetsPage
 from .page import SettingsPage, SettingValue
@@ -59,7 +60,11 @@ PAGE_FACTORIES: dict[SettingsCategory, tuple[tuple[str, PageFactory], ...]] = {
         ("Audio Plugins", eac.audio_plugins),
     ),
     "drive": DRIVE_PAGES,
-    "compression": (("Output Presets", OutputPresetsPage),),
+    "compression": (
+        ("Output Presets", OutputPresetsPage),
+        ("ID3 Tag", tags.id3_tag),
+        ("Comment", tags.comment),
+    ),
     "database": (
         ("Metadata Provider", database.provider),
         ("Proxy", database.proxy),
@@ -165,6 +170,8 @@ class SettingsDialog(QDialog):
                 check_naming(self.settings.snapshot.with_changes(values))
                 catalog_settings(self.settings.snapshot.with_changes(values))
                 normalization_settings(self.settings.snapshot.with_changes(values))
+            if self.category == "compression":
+                check_cover_name(self.settings.snapshot.with_changes(values))
             if self.category == "database":
                 validate_export_line(str(values["database/export_line"]))
                 proxy_server(self.settings.snapshot.with_changes(values))

@@ -9,6 +9,7 @@ from pathlib import Path
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.loudness.model import GainMode
 from openaudiocopy.core.loudness.tags import remove_gain
+from openaudiocopy.core.models.tags import edit_tag_fields
 from openaudiocopy.outputs.cue import write_cue
 
 from .adapter import adapter_for
@@ -74,9 +75,18 @@ class AttemptRunner:
         tags = output_tags(request)
         if isinstance(request.source, PcmInput) or not request.preset.lossless:
             tags = remove_gain(tags)
+        if request.crc_comment and isinstance(request.source, PcmInput):
+            # EAC's CRC comment: the copied track's CRC.
+            crc = request.source.digest.crc32.upper()
+            tags = replace(
+                tags,
+                values=edit_tag_fields(tags.values, {"COMMENT": f"CRC : {crc}"}),
+            )
         metadata = replace(
-            prepare_metadata(tags, request.preset),
+            prepare_metadata(tags, request.preset, request.id3),
             command_fields=command_fields(request),
+            disc_toc=request.disc_toc,
+            encoder_credit=request.encoder_credit,
         )
         adapter.validate_metadata(metadata)
         # A missing mount must not be recreated as an ordinary directory.

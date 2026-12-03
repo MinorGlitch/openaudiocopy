@@ -25,6 +25,7 @@ from openaudiocopy.core.models.encoding import (
     Mp3Settings,
     OutputPreset,
 )
+from openaudiocopy.core.models.id3 import Id3Settings, Id3Text, Id3Version
 from openaudiocopy.core.pcm.checksums import PcmChecksums
 from openaudiocopy.encoding.id3 import grouped_tags, read_metadata
 from openaudiocopy.encoding.input import prepare_metadata
@@ -61,7 +62,9 @@ def test_real_modes_gapless_length_repeated_tags_and_artwork(
         (AudioPicture(PNG, 3, "Front"), AudioPicture(PNG, 4, "Back")),
     )
     token, adapter = CancellationToken(), Mp3Adapter()
-    metadata = prepare_metadata(tags, preset)
+    # ID3v2.4 keeps repeated values apart; v2.3 joins them with /.
+    v24 = Id3Settings(version=Id3Version.V2_4, text=Id3Text.UTF8)
+    metadata = prepare_metadata(tags, preset, v24)
     output = tmp_path / "- 曲 with spaces.mp3"
     validation = adapter.encode(
         source.path,

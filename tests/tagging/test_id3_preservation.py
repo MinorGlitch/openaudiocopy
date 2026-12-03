@@ -1,3 +1,4 @@
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -149,8 +150,9 @@ def test_chapters_follow_audio_when_tag_size_changes(
 def test_nested_chapter_positions_are_relocated_without_changing_other_bytes() -> None:
     from mutagen.id3 import CHAP, CTOC
 
-    from openaudiocopy.audiofiles.tagging.id3 import decode, encode
     from openaudiocopy.audiofiles.tagging.id3_positions import relocate_audio_positions
+    from openaudiocopy.core.models.id3 import Id3Version
+    from openaudiocopy.core.tagging.id3 import parse_tag, tag_header
 
     child = CHAP(
         element_id="nested",
@@ -165,10 +167,15 @@ def test_nested_chapter_positions_are_relocated_without_changing_other_bytes() -
             element_id="root", flags=3, child_element_ids=["nested"], sub_frames=[child]
         )
     )
-    raw = encode(document, 4)
+    stream = BytesIO()
+    document.save(stream, v2_version=4, v1=0, padding=lambda _: 0)
+    (raw,) = parse_tag(stream.getvalue()).frames
     relocated = relocate_audio_positions(raw, 4, 300, 800)
     assert len(relocated) == len(raw)
-    restored = decode(relocated, 4)
+    restored = ID3(
+        BytesIO(tag_header(Id3Version.V2_4, len(relocated)) + relocated),
+        translate=False,
+    )
     chapter = restored["CTOC:root"].sub_frames["CHAP:nested"]
     assert chapter.start_offset == 800
     assert chapter.end_offset == 0xFFFFFFFF
@@ -234,8 +241,8 @@ def test_seek_index_follows_audio_when_tag_size_changes(
 def test_seek_index_refuses_unusable_positions_before_rewriting(
     start: int, bits: int, point_count: int, point_bytes: bytes, flags: int
 ) -> None:
-    from openaudiocopy.audiofiles.tagging.id3 import sync_size
     from openaudiocopy.audiofiles.tagging.id3_positions import relocate_audio_positions
+    from openaudiocopy.core.tagging.id3 import syncsafe
 
     body = (
         start.to_bytes(4, "big")
@@ -244,7 +251,7 @@ def test_seek_index_refuses_unusable_positions_before_rewriting(
         + bytes((bits,))
         + point_bytes
     )
-    raw = b"ASPI" + sync_size(len(body)) + bytes((0, flags)) + body
+    raw = b"ASPI" + syncsafe(len(body)) + bytes((0, flags)) + body
     with pytest.raises(ValueError, match="ID3"):
         relocate_audio_positions(raw, 4, 300, 800)
     assert relocate_audio_positions(raw, 4, 300, 300) == raw

@@ -56,10 +56,12 @@ from openaudiocopy.encoding.batch import EncodingBatch
 from openaudiocopy.encoding.planning import extraction_encoding
 from openaudiocopy.encoding.process import EncoderError
 from openaudiocopy.encoding.queue import EncodingQueue
+from openaudiocopy.images import inspect_image
 from openaudiocopy.outputs.audio import publish_wave
 from openaudiocopy.outputs.cue import write_cue
 from openaudiocopy.outputs.extraction_playlists import publish_wave_playlist
 from openaudiocopy.outputs.pcm import PcmSpool
+from openaudiocopy.outputs.publication import publish_files
 from openaudiocopy.outputs.repair_audio import RepairCapture, begin_capture
 from openaudiocopy.outputs.wave import OutputIntegrityError
 from openaudiocopy.outputs.workspace import JobWorkspace
@@ -154,6 +156,7 @@ class ExtractionJob:
         self._pass = ReadPass.COPY
         self._cue_sheets: list[Path] = []
         self._playlists: list[Path] = []
+        self._cover_images: list[Path] = []
         self._output_errors: list[OutputError] = []
 
         self._started = False
@@ -345,6 +348,7 @@ class ExtractionJob:
                 self.cancel.check()
                 if self.plan.operation.writes_audio:
                     self._publish_remaining_cues()
+                    self._publish_cover()
                     # Kept WAV files share the first preset's sheet and
                     # playlist; WAV files have their own only without presets.
                     if not self.plan.encodings:
@@ -727,6 +731,33 @@ class ExtractionJob:
             )
         )
 
+    def _publish_cover(self) -> None:
+        """EAC's "Write cover image into extraction folder"."""
+        pictures = self.plan.tags.pictures
+        front = next((p for p in pictures if p.role == 3), None) or next(
+            iter(pictures), None
+        )
+        if front is None or not self.plan.cover_name:
+            return
+        try:
+            media_type = inspect_image(front.data).media_type
+        except ValueError as error:
+            self._warnings.append(f"The cover image was not written: {error}")
+            return
+        name = self.plan.cover_filename(media_type)
+        if name is None:
+            return
+        destination = self._workspace.directory / name
+        if destination.exists() or destination.is_symlink():
+            self._warnings.append(
+                f"The cover image was not written: {name} already exists"
+            )
+            return
+        staged = self._workspace.staging / name
+        with staged.open("xb") as target:
+            target.write(front.data)
+        self._cover_images.extend(publish_files(((staged, destination),), self.cancel))
+
     def _publish_remaining_cues(self) -> None:
         if self.plan.encodings:
             return
@@ -913,6 +944,7 @@ class ExtractionJob:
             outputs=tuple(self._outputs),
             cue_sheets=tuple(self._cue_sheets),
             playlists=tuple(dict.fromkeys(self._playlists)),
+            cover_images=tuple(self._cover_images),
             warnings=self._run_warnings(),
             operation=self.plan.operation,
             details=RunDetails(

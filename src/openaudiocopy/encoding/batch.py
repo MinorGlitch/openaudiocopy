@@ -61,7 +61,9 @@ class EncodingBatch:
                     raise ValueError(
                         "Resolve pre-emphasis before exporting a corrected copy"
                     )
-                adapter.validate_metadata(prepare_metadata(plan.tags_for(file), preset))
+                adapter.validate_metadata(
+                    prepare_metadata(plan.tags_for(file), preset, plan.id3)
+                )
             identity = adapter.resolve(preset, cancel)
             self.identities[preset.identifier] = identity
             configurations.append(
@@ -205,6 +207,10 @@ class EncodingBatch:
                     tags=with_emphasis(self.plan.tags_for(file), regions),
                     emphasis=regions,
                     command_fields=self.plan.command_fields_for(file),
+                    id3=self.plan.id3,
+                    crc_comment=self.plan.crc_comment,
+                    disc_toc=self.plan.disc_toc,
+                    encoder_credit=self.plan.encoder_credit,
                     metadata_warnings=output_warnings(
                         regions,
                         corrected=preset.deemphasis,

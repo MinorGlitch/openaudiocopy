@@ -186,6 +186,7 @@ class OutputPresetsPage(SettingsPage):
         self.browse_button.clicked.connect(self._browse)
         self.bundled.clicked.connect(self.program.clear)
         self.test_encoder.clicked.connect(self._test_encoder)
+        self.codec_options.extension.textChanged.connect(self._refresh_tags)
         self.copy_command.clicked.connect(self._copy_command)
         options = self.codec_options
         for signal in (
@@ -303,8 +304,9 @@ class OutputPresetsPage(SettingsPage):
             widget.setEnabled(not wave)
         # A command-line encoder gets its tags and cover through the command
         # line, and nothing reads its files back for ReplayGain.
-        for widget in (self.bundled, self.tags, self.replay_gain):
+        for widget in (self.bundled, self.replay_gain):
             widget.setEnabled(not wave and not command)
+        self._refresh_tags()
         self.test_encoder.setVisible(command)
         bundled = not wave and not command
         self.extra_options.setText(preset.extra_options)
@@ -315,8 +317,12 @@ class OutputPresetsPage(SettingsPage):
             if command
             else "Embed cover artwork"
         )
+        # For a command-line encoder this is EAC's "Add ID3 tag": tags come
+        # through the command line, and an MP3 file can also get an ID3 tag.
+        self.tags.setText("Add ID3 tag" if command else "Write metadata tags")
         self.tags.setToolTip(
-            "Tags reach the file through the command line's placeholders."
+            "Writes an ID3 tag, as set on the ID3 Tag page, before the encoder's "
+            "MP3 file. Other tags come through the command line's placeholders."
             if command
             else ""
         )
@@ -417,3 +423,19 @@ class OutputPresetsPage(SettingsPage):
             return
         self._presets.append(as_command_preset(self._presets[self._index]))
         self._refresh(len(self._presets) - 1)
+
+    def _refresh_tags(self) -> None:
+        """A command-line encoder can add an ID3 tag to MP3 files only."""
+        if not 0 <= self._index < len(self._presets):
+            return
+        settings = self._presets[self._index].settings
+        if isinstance(settings, WaveSettings):
+            enabled = False
+        elif isinstance(settings, CommandSettings):
+            extension = self.codec_options.extension.text().strip().lstrip(".")
+            enabled = extension.lower() == "mp3"
+        else:
+            enabled = True
+        self.tags.setEnabled(enabled)
+        if not enabled:
+            self.tags.setChecked(False)

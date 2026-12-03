@@ -1,86 +1,89 @@
-"""Edit ID3 fields, preserving other frames and updating audio byte positions."""
+"""Edit an MP3's ID3v2 tag, keeping every frame the edit does not touch.
+
+The tag is split and written by the core ID3 writer, in its own version
+(ID3v2.2, v2.3 or v2.4). Edited fields become frames through the same mapping
+encoding uses, and the file is read with the same reader, so Edit Tags and
+encoding write MP3 tags alike. A file without an ID3v2 tag gets one in the ID3
+Tag page's version. An ID3v1 tag at the end of the file is left unchanged.
+"""
 
 from io import BytesIO
 from pathlib import Path
 from typing import Protocol, cast
 
-from mutagen.id3 import APIC, COMM, ID3, TXXX, Frames
+from mutagen.id3 import ID3
 from mutagen.mp3 import MP3
 
-from openaudiocopy.audiofiles.id3_fields import FRAME_FIELDS, TEXT_FRAMES
+from openaudiocopy.audiofiles.id3_fields import FRAME_FIELDS
 from openaudiocopy.audiofiles.mp3 import id3_size
-from openaudiocopy.core.models.encoding import AudioPicture, AudioTags
+from openaudiocopy.core.models.encoding import AudioTags
+from openaudiocopy.core.models.id3 import Id3Settings, Id3Version
+from openaudiocopy.core.tagging.id3 import (
+    MAJOR,
+    V2_2_NAMES,
+    CommentFrame,
+    Frame,
+    RawFrame,
+    id3v2_tag,
+    parse_tag,
+    tag_header,
+)
 from openaudiocopy.core.tagging.model import FieldEdit, TagEdit
-from openaudiocopy.encoding.id3 import grouped_tags, read_metadata
-from openaudiocopy.images import inspect_image
+from openaudiocopy.encoding.id3 import (
+    grouped_tags,
+    id3_values,
+    native_frames,
+    read_metadata,
+)
 
 from .id3_positions import relocate_audio_positions
 from .model import MAX_METADATA_BYTES, PrefixTags
 
 
-class PictureFrame(Protocol):
-    data: bytes
-    type: int
+class _TextFrame(Protocol):
+    text: list[object]
     desc: str
+    lang: str
 
 
-def sync_size(value: int) -> bytes:
-    return bytes((value >> shift & 127) for shift in (21, 14, 7, 0))
+# Fields kept together in one frame, such as TRCK's "3/18".
+PAIRS = (("TRACKNUMBER", "TRACKTOTAL"), ("DISCNUMBER", "DISCTOTAL"))
+PICTURES = "picture"
+V2_2_IDS = {short: long for long, short in V2_2_NAMES.items()}
 
 
-def header(version: int, size: int) -> bytes:
-    return b"ID3" + bytes((version, 0, 0)) + sync_size(size)
+def _frame_id(raw: bytes, version: Id3Version) -> str:
+    if version == Id3Version.V2_2:
+        return V2_2_IDS.get(raw[:3].decode("ascii"), raw[:3].decode("ascii"))
+    return raw[:4].decode("ascii")
 
 
-def frames(prefix: bytes) -> tuple[bytes, ...]:
-    if not prefix:
-        return ()
-    if prefix[3] not in (3, 4) or prefix[4:6] != b"\0\0":
-        raise ValueError("Tag editing supports ID3v2.3/2.4 without tag-level flags")
-    result = []
-    position = 10
-    while position < len(prefix) and prefix[position] != 0:
-        raw = prefix[position : position + 10]
-        if len(raw) != 10 or any(not (48 <= c <= 57 or 65 <= c <= 90) for c in raw[:4]):
-            raise ValueError("Invalid ID3 frame header")
-        if prefix[3] == 4:
-            if any(c & 128 for c in raw[4:8]):
-                raise ValueError("Invalid ID3 frame size")
-            size = sum(
-                c << shift for c, shift in zip(raw[4:8], (21, 14, 7, 0), strict=True)
-            )
-        else:
-            size = int.from_bytes(raw[4:8], "big")
-        end = position + 10 + size
-        if end > len(prefix):
-            raise ValueError("Truncated ID3 frame")
-        result.append(prefix[position:end])
-        position = end
-    if any(prefix[position:]):
-        raise ValueError("Invalid ID3 padding")
-    return tuple(result)
+def _decode(raw: bytes, version: Id3Version) -> ID3:
+    return ID3(
+        BytesIO(tag_header(version, len(raw)) + raw), translate=False, load_v1=False
+    )
 
 
-def decode(raw: bytes, version: int) -> ID3:
-    return ID3(BytesIO(header(version, len(raw)) + raw), translate=False, load_v1=False)
-
-
-def name_for(raw: bytes, version: int) -> str | None:
-    identifier = raw[:4].decode("ascii")
-    names = dict(FRAME_FIELDS)
-    if version == 3:
-        names["TYER"] = "DATE"
-    if identifier in names:
-        return names[identifier]
+def names_for(raw: bytes, version: Id3Version) -> frozenset[str]:
+    """The native fields one existing frame holds."""
+    identifier = _frame_id(raw, version)
+    if identifier in ("TYER", "TDAT", "TIME", "TDRC"):
+        return frozenset({"DATE"})
+    for pair in PAIRS:
+        if identifier == ("TRCK" if pair[0] == "TRACKNUMBER" else "TPOS"):
+            return frozenset(pair)
+    if identifier in FRAME_FIELDS:
+        return frozenset({FRAME_FIELDS[identifier]})
     if identifier == "COMM":
-        return "COMMENT"
+        return frozenset({"COMMENT"})
+    if identifier == "APIC":
+        return frozenset({PICTURES})
     if identifier == "TXXX":
-        document = decode(raw, version)
-        for frame in document.values():
-            name = str(frame.desc).upper()
+        for frame in _decode(raw, version).values():
+            name = str(cast(_TextFrame, frame).desc).upper()
             if name and name.isprintable() and len(name.encode("utf-8")) <= 65536:
-                return name
-    return None
+                return frozenset({name})
+    return frozenset()
 
 
 def inspect(path: Path) -> PrefixTags:
@@ -95,24 +98,12 @@ def inspect(path: Path) -> PrefixTags:
         if stream.tell() >= 128:
             stream.seek(-128, 2)
             legacy = stream.read(3) == b"TAG"
-    tags = []
-    pictures = []
-    version = prefix[3] if prefix else 4
-    for raw in frames(prefix):
-        key = name_for(raw, version)
-        document = decode(raw, version)
-        for frame in document.values():
-            if isinstance(frame, APIC):
-                picture = cast(PictureFrame, frame)
-                pictures.append(
-                    AudioPicture(picture.data, int(picture.type), picture.desc)
-                )
-            elif key is not None:
-                tags.extend((key, str(value)) for value in frame.text)
+    if prefix:
+        parse_tag(prefix)
+    tags, _ = read_metadata(path)
     warnings = []
     if legacy:
         if not prefix:
-            tags = list(read_metadata(path)[0].values)
             warnings.append(
                 "Existing ID3v1 fields will be copied into ID3v2 when tags are "
                 "edited. The older ID3v1 tag remains unchanged."
@@ -122,29 +113,42 @@ def inspect(path: Path) -> PrefixTags:
     info = MP3(path).info
     if info is None:
         raise ValueError("MP3 contains no audio information")
-    return PrefixTags(
-        prefix,
-        size,
-        AudioTags(tuple(tags), tuple(pictures)),
-        info.length,
-        tuple(warnings),
-    )
+    return PrefixTags(prefix, size, tags, info.length, tuple(warnings))
 
 
-def encode(document: ID3, version: int) -> bytes:
-    result = []
-    for frame in document.values():
-        single = ID3()
-        single.add(frame)
-        stream = BytesIO()
-        single.save(stream, v2_version=version, v1=0, v23_sep=None, padding=lambda _: 0)
-        result.extend(frames(stream.getvalue()))
-    return b"".join(result)
+def _comments(
+    items: tuple[bytes, ...], version: Id3Version, values: tuple[str, ...]
+) -> list[Frame]:
+    """Comments keep their existing frames' language and description."""
+    existing = [
+        cast(_TextFrame, frame)
+        for raw in items
+        if _frame_id(raw, version) == "COMM"
+        for frame in _decode(raw, version).values()
+    ]
+    frames: list[Frame] = []
+    position = 0
+    for comment in existing:
+        count = len(comment.text)
+        for value in values[position : position + count]:
+            frames.append(CommentFrame(value, str(comment.desc), str(comment.lang)))
+        position += count
+    used = {str(comment.desc) for comment in existing}
+    for index, value in enumerate(values[position:], start=position):
+        description = f"OAC comment {index + 1}"
+        while description in used:
+            description += "_"
+        frames.append(CommentFrame(value, description))
+    return frames
 
 
-def update(original: PrefixTags, edit: TagEdit) -> bytes:
+def update(
+    original: PrefixTags, edit: TagEdit, settings: Id3Settings
+) -> tuple[bytes, AudioTags, tuple[str, ...]]:
+    """The new tag, the values a reader will find in it, and review notes."""
+    expected = edit.apply(original.tags)
     if edit.empty:
-        return original.prefix
+        return original.prefix, expected, ()
 
     # A new ID3v2 tag takes precedence over ID3v1 in ordinary readers. Carry all
     # untouched legacy fields forward so a title edit does not hide the album.
@@ -157,89 +161,97 @@ def update(original: PrefixTags, edit: TagEdit) -> bytes:
         )
         edit = TagEdit(inherited + edit.fields, edit.pictures)
 
-    version = original.prefix[3] if original.prefix else 4
-    items = frames(original.prefix)
-    names = {field.name for field in edit.fields}
     if any(value == "" for field in edit.fields for value in field.values):
         raise ValueError(
             "MP3 text values cannot be empty. Choose Remove field instead."
         )
-    kept = [
-        raw
-        for raw in items
-        if name_for(raw, version) not in names
-        and not (edit.pictures is not None and raw[:4] == b"APIC")
-    ]
-    document = ID3()
-    old_comments = [
-        frame
-        for raw in items
-        if raw[:4] == b"COMM"
-        for frame in decode(raw, version).values()
-    ]
-    for field in edit.fields:
-        if not field.values:
-            continue
-        if field.name == "COMMENT":
-            position = 0
-            for comment in old_comments:
-                count = len(comment.text)
-                values = field.values[position : position + count]
-                position += count
-                if values:
-                    comment.text = list(values)
-                    document.add(comment)
+    parsed = parse_tag(original.prefix) if original.prefix else None
+    version = (
+        parsed.version if parsed is not None else settings.version or Id3Version.V2_3
+    )
+    items = parsed.frames if parsed is not None else ()
 
-            for index, value in enumerate(field.values[position:], start=position):
-                desc = f"OAC comment {index + 1}"
-                while any(c.desc == desc for c in old_comments):
-                    desc += "_"
-                comment = COMM(encoding=3, lang="eng", desc=desc, text=[value])
-                document.add(comment)
-        elif field.name in TEXT_FRAMES:
-            identifier = TEXT_FRAMES[field.name]
-            if version == 3 and field.name == "DATE":
-                if any(
-                    len(v) != 4 or not v.isascii() or not v.isdecimal()
-                    for v in field.values
-                ):
-                    raise ValueError("ID3v2.3 dates must be four-digit years")
-                identifier = "TYER"
-            document.add(Frames[identifier](encoding=3, text=list(field.values)))
-        else:
-            document.add(TXXX(encoding=3, desc=field.name, text=list(field.values)))
+    # A pair is rewritten together, the half not edited keeping its value.
+    changes = {field.name: field.values for field in edit.fields}
+    rebuilt = set(changes)
+    for pair in PAIRS:
+        if rebuilt & set(pair):
+            rebuilt |= set(pair)
     if edit.pictures is not None:
-        descriptions = [p.description for p in edit.pictures]
-        if len(set(descriptions)) != len(descriptions):
-            raise ValueError(
-                "MP3 artwork needs a different description for each picture"
-            )
-        for picture in edit.pictures:
-            info = inspect_image(picture.data)
-            document.add(
-                APIC(
-                    encoding=3,
-                    mime=info.media_type,
-                    type=picture.role,
-                    desc=picture.description,
-                    data=picture.data,
+        rebuilt.add(PICTURES)
+    kept = tuple(raw for raw in items if not names_for(raw, version) & rebuilt)
+
+    current = grouped_tags(original.tags.values)
+    # In the edit's order, then the other half of an edited pair.
+    order = [*changes, *(name for name in sorted(rebuilt) if name not in changes)]
+    values = tuple(
+        (name, value)
+        for name in order
+        if name not in (PICTURES, "COMMENT")
+        for value in changes.get(name, current.get(name, ()))
+    )
+    edited = Id3Settings(
+        version=version,
+        text=settings.text,
+        track_total=settings.track_total,
+        padding_kb=settings.padding_kb,
+        unsynchronisation=settings.unsynchronisation,
+        separate_values=settings.separate_values,
+        cover=True,
+    )
+    frames = native_frames(values, edit.pictures or (), edited)
+    if "COMMENT" in changes:
+        frames += _comments(items, version, changes["COMMENT"])
+
+    notes: tuple[str, ...] = ()
+    readable = id3_values(expected.values, version, separate=settings.separate_values)
+    if readable != grouped_tags(expected.values):
+        notes = (
+            f"ID3v{version} holds a date as a year or a full date"
+            + ("" if settings.separate_values else ", and joins repeated values with /")
+            + ".",
+        )
+        expected = AudioTags(
+            tuple((name, value) for name, field in readable.items() for value in field),
+            expected.pictures,
+        )
+    return _assemble(kept, frames, edited, original.audio_start), expected, notes
+
+
+def _assemble(
+    kept: tuple[bytes, ...], frames: list[Frame], settings: Id3Settings, old_start: int
+) -> bytes:
+    """Write the tag, moving kept chapter and seek positions with the audio.
+
+    The positions depend on the tag's final length, so the tag is written
+    again until its length no longer changes.
+    """
+    version = settings.version
+    assert version is not None
+    new_start = old_start
+    for _ in range(4):
+        relocated = [
+            RawFrame(
+                relocate_audio_positions(
+                    raw,
+                    MAJOR[version],
+                    old_audio_start=old_start,
+                    new_audio_start=new_start,
                 )
             )
-
-    changed = encode(document, version)
-    new_audio_start = 10 + sum(map(len, kept)) + len(changed)
-    if new_audio_start > MAX_METADATA_BYTES:
-        raise ValueError("ID3 metadata exceeds 32 MiB")
-    data = (
-        b"".join(
-            relocate_audio_positions(
-                raw,
-                version,
-                old_audio_start=original.audio_start,
-                new_audio_start=new_audio_start,
-            )
             for raw in kept
+        ]
+        tag = id3v2_tag(
+            [*relocated, *frames],
+            version,
+            text=settings.text,
+            padding=settings.padding_kb * 1024,
+            unsynchronisation=settings.unsynchronisation,
+            separate_values=settings.separate_values,
         )
-        + changed
-    )
-    return header(version, len(data)) + data
+        if len(tag) > MAX_METADATA_BYTES:
+            raise ValueError("ID3 metadata exceeds 32 MiB")
+        if len(tag) == new_start:
+            return tag
+        new_start = len(tag)
+    raise ValueError("Could not place the audio positions in the new ID3 tag")

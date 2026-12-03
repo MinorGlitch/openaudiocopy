@@ -11,6 +11,12 @@ from openaudiocopy.core.models.catalog import CatalogSettings
 from openaudiocopy.core.models.disc import DiscLayout, DriveInfo, TrackKind
 from openaudiocopy.core.models.drive_speed import SpeedSettings
 from openaudiocopy.core.models.encoding import AudioTags, OutputPreset, validate_presets
+from openaudiocopy.core.models.id3 import (
+    DEFAULT_COMMENT,
+    DEFAULT_ID3,
+    CommentSettings,
+    Id3Settings,
+)
 from openaudiocopy.core.models.naming import (
     DEFAULT_NAMING,
     DEFAULT_NAMING_METADATA,
@@ -49,7 +55,7 @@ from .batches import output_batches
 from .cue import cue_comment
 from .data_boundary import data_boundary_warnings
 from .filenames import output_filename as output_filename
-from .naming import album_values, component, folder_parts, log_name
+from .naming import album_values, component, folder_parts, log_name, render
 from .output import plan_output
 from .output_paths import (
     OutputSet,
@@ -126,6 +132,15 @@ class ExtractionSettings:
             raise ValueError("Unknown audio selection policy")
 
 
+COVER_EXTENSIONS = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/gif": ".gif",
+    "image/bmp": ".bmp",
+    "image/webp": ".webp",
+}
+
+
 @dataclass(frozen=True, slots=True)
 class ExtractionPlan:
     job_id: str
@@ -159,6 +174,12 @@ class ExtractionPlan:
     report_frames: bool = False
     eac_log_compatibility: bool = False
     playlist: PlaylistSettings = PlaylistSettings()
+    # How MP3 files are tagged, and the comment every output file gets.
+    id3: Id3Settings = DEFAULT_ID3
+    comment: CommentSettings = DEFAULT_COMMENT
+    # EAC's "Write cover image into extraction folder": the naming scheme of
+    # the cover file in the album folder, or empty for none.
+    cover_name: str = ""
     output: OutputLayout = field(init=False)
     # The WAV files and each preset's files, with their folders.
     output_sets: tuple[OutputSet, ...] = field(init=False)
@@ -418,6 +439,15 @@ class ExtractionPlan:
         }
         return tuple((path, tracks.get(path, ())) for _, path in self.planned_files())
 
+    def cover_filename(self, media_type: str) -> str | None:
+        """The cover image's file name in the album folder, if one is written."""
+        if not self.cover_name or self.output_mode == OutputMode.RANGE:
+            return None
+        extension = COVER_EXTENSIONS.get(media_type)
+        if extension is None:
+            return None
+        return render(self.cover_name, self._album_values(), self.naming) + extension
+
     @property
     def report_name(self) -> str:
         """Name the log and manifest as EAC names its log.
@@ -603,6 +633,9 @@ def make_plan(
     report_frames: bool = False,
     eac_log_compatibility: bool = False,
     playlist: PlaylistSettings = DEFAULT_PLAYLIST,
+    id3: Id3Settings = DEFAULT_ID3,
+    comment: CommentSettings = DEFAULT_COMMENT,
+    cover_name: str = "",
 ) -> ExtractionPlan:
     if output_mode == OutputMode.RANGE:
         if selection is None:
@@ -650,6 +683,9 @@ def make_plan(
         report_frames=report_frames,
         eac_log_compatibility=eac_log_compatibility,
         playlist=playlist,
+        id3=id3,
+        comment=comment,
+        cover_name=cover_name,
         operation=operation,
         ctdb_file=ctdb_file.expanduser().resolve() if ctdb_file is not None else None,
         drive=drive,

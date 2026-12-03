@@ -136,7 +136,16 @@ def prepare_publication(
             )
         )
     )
+    covers = tuple(
+        dict.fromkeys(
+            (
+                *(task.result.cover_images if task.result else ()),
+                *(mapped(path) for path in current.cover_images),
+            )
+        )
+    )
     files = {mapped(item.path): item.path for item in current.outputs}
+    files.update((mapped(path), path) for path in current.cover_images)
     files.update((mapped(path), path) for path in current.cue_sheets)
     files.update((mapped(path), path) for path in current.playlists)
     repair = current.repair_audio
@@ -162,6 +171,7 @@ def prepare_publication(
         outputs=tuple(outputs.values()),
         cue_sheets=cues,
         playlists=playlists,
+        cover_images=covers,
         encodings=tuple(encodings.values()),
         encoding_tasks=() if complete else current.encoding_tasks,
         retained_audio=() if complete else current.retained_audio,

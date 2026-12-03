@@ -34,6 +34,16 @@ DIRECT = {
     "BeepWhenDone": "general/beep",
     "EjectWhenDone": "general/eject",
     "AskOverwrite": "general/ask_overwrite",
+    # Compression Options → ID3 Tag and Comment.
+    "UseID3V2": "id3/v2",
+    "ID3V2Padding": "id3/padding_kb",
+    "WriteV1Tags": "id3/v1",
+    "UseID3V11": "id3/v1_1",
+    "DoID3Unsync": "id3/unsynchronisation",
+    "AddCoverToID3V2": "id3/cover",
+    "WriteCoverToFolder": "id3/cover_to_folder",
+    "CoverFolder": "id3/cover_name",
+    "ID3CommentFieldText": "comment/text",
     "DetectUPC": "tools/cue_codes",
     "AddCDTextToCUESheet": "tools/cue_cd_text",
     "WriteM3U": "tools/playlist",
@@ -124,6 +134,14 @@ class Mapping:
                 self.convert(source, key, lambda f: f.integer() != 0)
             else:
                 self.convert(source, key, lambda f: f.integer())
+
+        # Without UTF-16, EAC writes Latin-1 and loses other characters;
+        # OpenAudioCopy writes those fields as UTF-16 instead.
+        self.convert(
+            "WriteID3UTF16",
+            "id3/text",
+            lambda f: "utf-16" if f.integer() else "latin-1 or utf-16",
+        )
 
         enums = {
             "NumberReads": (

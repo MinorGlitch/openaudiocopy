@@ -47,7 +47,8 @@ def map_fields(fields: tuple[WireField, ...]) -> ProfileImport:
             continue
         message = {
             "ID3CommentFieldType": (
-                "Comment overrides are unsupported; tags use the output preset."
+                "The comment choice is not imported, since its stored values are "
+                "not established; set it on Compression Options → Comment."
             ),
             "LegacyData": "Legacy storage and runtime flags are omitted.",
             "CredentialBlock": (

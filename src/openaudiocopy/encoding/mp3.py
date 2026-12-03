@@ -1,7 +1,6 @@
 """Typed LAME encoding and independent mpg123/structure/ID3 validation."""
 
 import re
-from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
@@ -10,7 +9,6 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.encoding.extra_options import check_extra_options
 from openaudiocopy.core.models.codec import CodecValidation, ValidationKind
 from openaudiocopy.core.models.encoding import (
-    AudioPicture,
     BitrateMode,
     Mp3Settings,
     OutputPreset,
@@ -20,7 +18,7 @@ from openaudiocopy.core.pcm.checksums import PcmChecksums, PcmDigest
 from openaudiocopy.outputs.replacement import file_sha256
 
 from .adapter import EncoderIdentity
-from .id3 import grouped_tags, read_metadata, validate_metadata, write_metadata
+from .id3 import validate_metadata, verify_metadata, write_metadata
 from .input import EncoderMetadata
 from .process import EncoderError, run_process
 
@@ -112,7 +110,7 @@ class Mp3Adapter:
             cancel,
         )
         cancel.check()
-        write_metadata(destination, tags)
+        write_metadata(destination, tags, frames=expected.frames)
         progress("Checking decoded PCM", 0)
         return Mp3Adapter.verify(
             destination,
@@ -153,16 +151,7 @@ class Mp3Adapter:
             <= 100 - 10 * settings.vbr_quality
         ):
             raise EncoderError("MP3 variable bitrate mode differs from the preset")
-        actual, warnings = read_metadata(path)
-        wanted_pictures = tuple(
-            AudioPicture(p.data, p.role, p.description) for p in tags.pictures
-        )
-        if (
-            warnings
-            or grouped_tags(actual.values) != grouped_tags(tags.values)
-            or Counter(actual.pictures) != Counter(wanted_pictures)
-        ):
-            raise EncoderError("MP3 metadata differs from the encoding plan")
+        verify_metadata(path, tags)
         measured = PcmChecksums()
 
         def consume(block: bytes) -> None:

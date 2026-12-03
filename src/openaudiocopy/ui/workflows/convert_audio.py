@@ -35,6 +35,7 @@ from openaudiocopy.application.conversion.prepare import prepare_conversion
 from openaudiocopy.core.models.formats import audio_filter
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.preferences import Preferences
+from openaudiocopy.preferences.id3 import id3_settings
 from openaudiocopy.preferences.naming import naming_settings
 from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
 
@@ -178,6 +179,7 @@ class ConvertAudioDialog(TaskDialog):
         self._display("working")
         try:
             options = ConversionOptions(
+                id3=id3_settings(self.settings.snapshot),
                 presets=tuple(self.output.currentData()),
                 naming=naming_settings(self.settings.snapshot)
                 if self.use_naming.isChecked()

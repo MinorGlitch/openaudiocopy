@@ -180,10 +180,14 @@ class OutputPreset:
             raise ValueError(
                 "ReplayGain output needs a tagged format with tags enabled"
             )
-        if isinstance(self.settings, CommandSettings) and self.write_tags:
-            raise ValueError(
-                "A command-line encoder gets its tags through its command line"
-            )
+        # A command-line encoder's tags come through its command line; for an
+        # MP3 file OAC can also add an ID3 tag afterwards, EAC's "Add ID3 tag".
+        if (
+            isinstance(self.settings, CommandSettings)
+            and self.write_tags
+            and self.settings.extension.lower() != "mp3"
+        ):
+            raise ValueError("Add ID3 tag is only for MP3 files")
         if not isinstance(self.identifier, str) or not re.fullmatch(
             r"[a-z][a-z0-9_-]{0,47}", self.identifier
         ):

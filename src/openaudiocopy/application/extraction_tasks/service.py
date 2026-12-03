@@ -318,6 +318,9 @@ class ExtractionTasks:
                 playlists=tuple(p for p in previous.playlists if p in published)
                 if previous
                 else (),
+                cover_images=tuple(p for p in previous.cover_images if p in published)
+                if previous
+                else (),
                 encodings=(),
                 encoding_tasks=(),
                 retained_audio=(),

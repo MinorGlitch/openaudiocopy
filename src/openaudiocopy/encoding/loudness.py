@@ -58,6 +58,7 @@ class OutputLoudnessJobs:
                 value.staged,
                 original,
                 tag_changes(value.staged, value.track, album),
+                snapshot.request.id3,
             )
             # Until recorded, this copy is disposable. Reuse one private directory
             # so an interrupted process cannot accumulate copies on later retries.

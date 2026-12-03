@@ -9,6 +9,7 @@ from openaudiocopy.core.cue.model import CueDocument, SplitMode
 from openaudiocopy.core.cue.planning import SplitLayout
 from openaudiocopy.core.jobs.model import OutputFileResult
 from openaudiocopy.core.models.encoding import OutputPreset, validate_presets
+from openaudiocopy.core.models.id3 import DEFAULT_ID3, Id3Settings
 from openaudiocopy.core.models.naming import NamingSettings
 from openaudiocopy.core.models.processing import PcmProcessing, ProcessingResult
 from openaudiocopy.core.pcm.checksums import PcmDigest
@@ -30,6 +31,8 @@ class SplitOptions:
     create_cue: bool = True
     metadata_preference: MetadataPreference = MetadataPreference.EMBEDDED
     private_report_paths: bool = True
+    # How MP3 outputs are tagged.
+    id3: Id3Settings = DEFAULT_ID3
 
     def __post_init__(self) -> None:
         if not isinstance(self.mode, SplitMode):

@@ -137,6 +137,7 @@ def prepare_conversion(
                 batch_id=identifier,
                 metadata_warnings=losses,
                 emphasis=emphasis,
+                id3=options.id3,
             )
             output_tags(request)
             requests.append(request)

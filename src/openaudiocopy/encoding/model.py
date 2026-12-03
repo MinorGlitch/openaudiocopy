@@ -7,6 +7,7 @@ from pathlib import Path
 from openaudiocopy.core.models.codec import CodecValidation
 from openaudiocopy.core.models.emphasis import EmphasisRegion
 from openaudiocopy.core.models.encoding import AudioTags, OutputPreset
+from openaudiocopy.core.models.id3 import DEFAULT_ID3, Id3Settings
 from openaudiocopy.core.models.output import CueSheet
 from openaudiocopy.core.models.processing import ProcessingResult
 from openaudiocopy.core.pcm.checksums import PcmDigest
@@ -87,6 +88,12 @@ class EncodingRequest:
     emphasis: tuple[EmphasisRegion, ...] = ()
     # Values for a command-line encoder's placeholders, beyond the tags.
     command_fields: tuple[tuple[str, str], ...] = ()
+    # How an MP3 file is tagged; whether the comment is the file's CRC; the
+    # disc's table of contents and the encoder credit for ID3 tags.
+    id3: Id3Settings = DEFAULT_ID3
+    crc_comment: bool = False
+    disc_toc: bytes = b""
+    encoder_credit: str = ""
 
 
 @dataclass(frozen=True, slots=True)

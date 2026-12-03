@@ -27,6 +27,7 @@ from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.codec import ValidationKind
 from openaudiocopy.core.models.encoding import BitrateMode, Mp3Settings, OutputPreset
+from openaudiocopy.core.models.id3 import Id3Settings, Id3Text, Id3Version
 from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.models.recovery import ReadMode, RecoveryQuality, SecureSettings
 from openaudiocopy.core.pcm.checksums import PcmDigest
@@ -59,7 +60,14 @@ def test_conversion_and_decompression_preserve_source_and_report_loss(
     queue = EncodingQueue(database=tmp_path / "queue.sqlite3", workers=2)
     try:
         plan = prepare_conversion(
-            (path,), tmp_path, ConversionOptions((OutputPreset(), MP3)), token
+            (path,),
+            tmp_path,
+            # ID3v2.4 keeps repeated values apart; v2.3 joins them with /.
+            ConversionOptions(
+                (OutputPreset(), MP3),
+                id3=Id3Settings(version=Id3Version.V2_4, text=Id3Text.UTF8),
+            ),
+            token,
         )
         result = run_conversion(plan, queue, token)
         assert result.status == "Completed", result.error

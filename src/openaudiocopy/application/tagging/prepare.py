@@ -10,6 +10,7 @@ from openaudiocopy.audiofiles.tagging.adapter import inspect_tags, prepare_tags
 from openaudiocopy.audiofiles.tagging.model import PrefixTags
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.cue.constraints import MAX_CUE_BYTES
+from openaudiocopy.core.models.id3 import DEFAULT_ID3, Id3Settings
 from openaudiocopy.core.models.naming import NamingSettings
 from openaudiocopy.core.tagging.model import TagEdit
 from openaudiocopy.outputs.replacement import file_sha256
@@ -113,6 +114,7 @@ def prepare_changes(
     destination: Path | None = None,
     cue_paths: tuple[Path, ...] = (),
     progress: Progress = lambda *_: None,
+    id3: Id3Settings = DEFAULT_ID3,
 ) -> TagPlan:
     if not files:
         raise ValueError("Choose audio files first")
@@ -141,7 +143,7 @@ def prepare_changes(
                 / name.parent
                 / (name.name + source.path.suffix)
             )
-        prepared = prepare_tags(source.path, target, source.metadata, edit)
+        prepared = prepare_tags(source.path, target, source.metadata, edit, id3)
         prepared_metadata_bytes += prepared.byte_count
         if prepared_metadata_bytes > MAX_BATCH_METADATA_BYTES:
             raise ValueError(

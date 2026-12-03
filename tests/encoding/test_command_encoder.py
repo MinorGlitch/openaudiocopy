@@ -124,8 +124,10 @@ def test_settings_need_dest_an_extension_and_no_replaygain() -> None:
         OutputPreset(
             settings=CommandSettings(), write_tags=False, replay_gain=GainMode.TRACK
         )
-    with pytest.raises(ValueError, match="tags through its command line"):
-        OutputPreset(settings=CommandSettings())
+    # EAC's "Add ID3 tag" is for MP3 files only.
+    OutputPreset(settings=CommandSettings(extension="mp3"), write_tags=True)
+    with pytest.raises(ValueError, match="only for MP3"):
+        OutputPreset(settings=CommandSettings(extension="wv"), write_tags=True)
 
 
 def test_command_presets_are_saved_in_profiles() -> None:

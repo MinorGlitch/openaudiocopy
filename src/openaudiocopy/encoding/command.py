@@ -2,9 +2,10 @@
 
 OAC writes the audio to a temporary WAV file, runs the program with the
 preset's arguments and takes the file it writes at %dest%. As in EAC, the
-exit code is the only check: the file is not decoded, and OAC adds no tags
-of its own. The queue still publishes the file through its journal, so it
-appears whole or not at all.
+exit code is the only check: the file is not decoded. OAC adds no tags of its
+own, except an ID3 tag on an MP3 file when "Add ID3 tag" is ticked. The queue
+still publishes the file through its journal, so it appears whole or not at
+all.
 """
 
 import hashlib
@@ -20,8 +21,9 @@ from openaudiocopy.core.pcm.checksums import PcmDigest
 from openaudiocopy.outputs.wave import write_wave
 
 from .adapter import EncoderIdentity
+from .id3 import write_metadata
 from .input import EncoderMetadata
-from .model import EncodingRequest, EncodingStatus
+from .model import EncodingRequest, EncodingStatus, PcmInput
 from .process import EncoderError, ProcessResult, run_process
 
 # The temporary WAV file the encoder reads, beside the file it writes.
@@ -61,6 +63,8 @@ def command_fields(request: EncodingRequest) -> tuple[tuple[str, str], ...]:
                 tracknr3=f"{number:03d}",
             )
     fields.update(request.command_fields)
+    if request.crc_comment and isinstance(request.source, PcmInput):
+        fields["comment"] = f"CRC : {request.source.digest.crc32.upper()}"
     fields["original"] = str(request.destination)
     return tuple(fields.items())
 
@@ -180,6 +184,9 @@ def encode(
     wave.unlink()
     if cover is not None:
         cover.unlink(missing_ok=True)
+    if preset.write_tags:
+        # EAC's "Add ID3 tag": the tag is put before the encoder's file.
+        write_metadata(destination, tags, frames=expected.frames)
     progress(EncodingStatus.ENCODING, expected.frames)
     # Trusted on its exit code, as in EAC: nothing was decoded to check it.
     return None

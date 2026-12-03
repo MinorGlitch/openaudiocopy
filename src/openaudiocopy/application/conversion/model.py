@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from openaudiocopy.core.models.encoding import OutputPreset, WaveSettings
+from openaudiocopy.core.models.id3 import DEFAULT_ID3, Id3Settings
 from openaudiocopy.core.models.naming import NamingSettings
 from openaudiocopy.encoding.model import EncodingRequest, EncodingSnapshot
 
@@ -21,6 +22,8 @@ class ConversionOptions:
     presets: tuple[OutputPreset, ...] = (OutputPreset(),)
     naming: NamingSettings | None = None
     private_report_paths: bool = True
+    # How MP3 outputs are tagged.
+    id3: Id3Settings = DEFAULT_ID3
 
 
 @dataclass(frozen=True, slots=True)

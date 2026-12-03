@@ -27,6 +27,8 @@ from openaudiocopy.application.tagging.job import apply_changes
 from openaudiocopy.application.tagging.model import TagResult
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.formats import audio_filter, format_for_path
+from openaudiocopy.core.models.id3 import DEFAULT_ID3, Id3Settings
+from openaudiocopy.preferences.id3 import id3_settings
 from openaudiocopy.ui.editor.progress import WorkerProgress
 from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
 
@@ -41,8 +43,11 @@ class LoudnessDialog(TaskDialog):
         parent: QWidget | None = None,
         *,
         cache_path: Path | None = None,
+        id3: Id3Settings = DEFAULT_ID3,
     ) -> None:
         super().__init__(parent)
+        # How new ID3 frames are written, from the ID3 Tag page.
+        self.id3 = id3
         self.setWindowFlag(Qt.WindowType.Window)
         self.paths = paths
         self.cache_path = cache_path
@@ -142,7 +147,9 @@ class LoudnessDialog(TaskDialog):
             return
 
         def work(cancel: CancellationToken) -> TagResult:
-            plan = prepare_gain_tags(result, cancel, self.worker_progress.report)
+            plan = prepare_gain_tags(
+                result, cancel, self.worker_progress.report, self.id3
+            )
             return apply_changes(plan, cancel, self.worker_progress.report)
 
         self.worker_progress.start()
@@ -152,7 +159,9 @@ class LoudnessDialog(TaskDialog):
     def remove(self) -> None:
         self.worker_progress.start()
         self.runner.start(
-            lambda cancel: apply_changes(prepare_removal(self.paths, cancel), cancel)
+            lambda cancel: apply_changes(
+                prepare_removal(self.paths, cancel, self.id3), cancel
+            )
         )
         self._refresh()
 
@@ -212,5 +221,10 @@ def show_loudness(controller: WindowController) -> None:
     if paths and not window.closing:
         cache = controller.persistence.library_location().parent / "loudness.sqlite3"
         window.show_document_window(
-            LoudnessDialog(tuple(Path(p) for p in paths), window, cache_path=cache)
+            LoudnessDialog(
+                tuple(Path(p) for p in paths),
+                window,
+                cache_path=cache,
+                id3=id3_settings(controller.settings.snapshot),
+            )
         )

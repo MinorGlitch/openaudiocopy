@@ -263,6 +263,8 @@ class JobResult:
     file_passes: tuple[FilePassResult, ...] = ()
     drive_control: DriveControlReport = DriveControlReport()
     playlists: tuple[Path, ...] = ()
+    # The cover image written into the album folder, as EAC's ID3 Tag page sets.
+    cover_images: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

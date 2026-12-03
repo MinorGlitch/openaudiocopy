@@ -226,6 +226,7 @@ def prepare_split(
         metadata=tuple(file_tags),
         destination=destination,
         private_report_paths=options.private_report_paths,
+        id3=options.id3,
     )
     return SplitPlan(
         cue_path,

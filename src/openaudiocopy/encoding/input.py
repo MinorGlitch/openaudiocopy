@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from openaudiocopy.core.models.encoding import AudioTags, OutputPreset
+from openaudiocopy.core.models.id3 import DEFAULT_ID3, Id3Settings
 from openaudiocopy.core.models.tags import TagValues
 from openaudiocopy.images import ImageInfo, inspect_image
 
@@ -21,9 +22,16 @@ class EncoderMetadata:
     pictures: tuple[PreparedArtwork, ...] = ()
     # A command-line encoder's placeholder values; other encoders ignore them.
     command_fields: tuple[tuple[str, str], ...] = ()
+    # For ID3 tags: how they are written, the disc's table of contents (MCDI)
+    # and the encoder credit (TENC).
+    id3: Id3Settings = DEFAULT_ID3
+    disc_toc: bytes = b""
+    encoder_credit: str = ""
 
 
-def prepare_metadata(tags: AudioTags, preset: OutputPreset) -> EncoderMetadata:
+def prepare_metadata(
+    tags: AudioTags, preset: OutputPreset, id3: Id3Settings = DEFAULT_ID3
+) -> EncoderMetadata:
     pictures = ()
     if preset.embed_cover:
         pictures = tuple(
@@ -38,4 +46,5 @@ def prepare_metadata(tags: AudioTags, preset: OutputPreset) -> EncoderMetadata:
     return EncoderMetadata(
         values=tags.values if preset.write_tags else (),
         pictures=pictures,
+        id3=id3,
     )

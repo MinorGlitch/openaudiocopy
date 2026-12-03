@@ -1,4 +1,5 @@
 from dataclasses import replace
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -7,8 +8,10 @@ from support.tagging import ID3_INPUT, read_prefix_tags
 
 from openaudiocopy.application.tagging.job import apply_changes
 from openaudiocopy.application.tagging.prepare import prepare_changes, scan_files
-from openaudiocopy.audiofiles.tagging import flac, id3
+from openaudiocopy.audiofiles.tagging import flac
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.models.id3 import Id3Version
+from openaudiocopy.core.tagging.id3 import parse_tag, syncsafe, tag_header
 from openaudiocopy.core.tagging.model import FieldEdit, TagEdit
 
 
@@ -107,9 +110,15 @@ def test_unknown_blocks_and_frames_are_byte_preserved(tagged_file: Path) -> None
             )
         )
         document.add(PRIV(owner="test", data=b"private bytes"))
-        unknown = b"XZZZ" + id3.sync_size(5) + b"\0\0" + b"bytes"
-        data = b"".join(id3.frames(original.prefix)) + id3.encode(document, 4) + unknown
-        prefix = id3.header(4, len(data)) + data
+        unknown = b"XZZZ" + syncsafe(5) + b"\0\0" + b"bytes"
+        stream = BytesIO()
+        document.save(stream, v2_version=4, v1=0, padding=lambda _: 0)
+        data = (
+            b"".join(parse_tag(original.prefix).frames)
+            + b"".join(parse_tag(stream.getvalue()).frames)
+            + unknown
+        )
+        prefix = tag_header(Id3Version.V2_4, len(data)) + data
     tagged_file.write_bytes(prefix + tagged_file.read_bytes()[original.audio_start :])
     before = read_prefix_tags(tagged_file)
     edit = TagEdit((FieldEdit("TITLE", ("New title",)),))
@@ -124,8 +133,8 @@ def test_unknown_blocks_and_frames_are_byte_preserved(tagged_file: Path) -> None
             (k, b) for k, b in flac.blocks(after.prefix) if k != 4
         ]
     else:
-        assert [b for b in id3.frames(before.prefix) if b[:4] != b"TIT2"] == [
-            b for b in id3.frames(after.prefix) if b[:4] != b"TIT2"
+        assert [b for b in parse_tag(before.prefix).frames if b[:4] != b"TIT2"] == [
+            b for b in parse_tag(after.prefix).frames if b[:4] != b"TIT2"
         ]
 
 

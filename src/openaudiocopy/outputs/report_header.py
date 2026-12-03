@@ -195,7 +195,7 @@ def _output_lines(
     # left out rather than given values OpenAudioCopy does not have.
     fields = [
         ("Used output format", "User Defined Encoder"),
-        ("Add ID3 tag", yes_no(preset.codec == "mp3" and preset.write_tags)),
+        ("Add ID3 tag", yes_no(preset.extension == ".mp3" and preset.write_tags)),
         ("Command line compressor", paths.executable(executable)),
     ]
     if options:

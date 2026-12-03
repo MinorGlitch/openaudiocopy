@@ -78,6 +78,24 @@ FIELDS = MappingProxyType(
         "naming/use_various_scheme": Field(False),
         "naming/various_scheme": Field("%tracknr2% - %artist% - %title%"),
         "naming/replace_spaces": Field(False),
+        # Compression Options → ID3 Tag and Comment, as in EAC.
+        "id3/v2": Field(True),
+        "id3/version": Field("2.3", choices=("2.2", "2.3", "2.4")),
+        "id3/padding_kb": Field(0, minimum=0, maximum=1024),
+        "id3/text": Field("utf-16", choices=("latin-1 or utf-16", "utf-16", "utf-8")),
+        "id3/v1": Field(False),
+        "id3/v1_1": Field(False),
+        "id3/track_total": Field(True),
+        "id3/repeated": Field("separate", choices=("separate", "join")),
+        "id3/unsynchronisation": Field(False),
+        "id3/cover": Field(True),
+        "id3/cover_to_folder": Field(False),
+        "id3/cover_name": Field("folder"),
+        "comment/mode": Field(
+            "cd comment",
+            choices=("cd comment", "track number", "crc", "freedb id", "text"),
+        ),
+        "comment/text": Field(""),
         # Character Replacements: EAC's table for the nine characters a
         # filename cannot hold, and three of the user's own.
         "naming/replace/quote": Field("''"),

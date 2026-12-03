@@ -8,6 +8,7 @@ from openaudiocopy.audiofiles.loudness import tag_changes
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.loudness.tags import removal
 from openaudiocopy.core.models.formats import format_for_path
+from openaudiocopy.core.models.id3 import DEFAULT_ID3, Id3Settings
 from openaudiocopy.outputs.replacement import file_sha256
 
 from .scanning import Progress, ScanResult
@@ -17,6 +18,7 @@ def prepare_gain_tags(
     result: ScanResult,
     cancel: CancellationToken,
     progress: Progress = lambda *_: None,
+    id3: Id3Settings = DEFAULT_ID3,
 ) -> TagPlan:
     for file in result.files:
         if file_sha256(file.path, cancel) != file.sha256:
@@ -36,12 +38,16 @@ def prepare_gain_tags(
         },
         cancel,
         progress=progress,
+        id3=id3,
     )
 
 
 def prepare_removal(
     paths: tuple[Path, ...],
     cancel: CancellationToken,
+    id3: Id3Settings = DEFAULT_ID3,
 ) -> TagPlan:
     originals = scan_files(paths, cancel)
-    return prepare_changes(originals, {f.path: removal() for f in originals}, cancel)
+    return prepare_changes(
+        originals, {f.path: removal() for f in originals}, cancel, id3=id3
+    )

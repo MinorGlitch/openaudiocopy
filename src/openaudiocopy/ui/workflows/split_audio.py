@@ -38,6 +38,7 @@ from openaudiocopy.core.models.processing import PcmProcessing
 from openaudiocopy.core.planning.output_paths import primary_set
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.preferences import Preferences
+from openaudiocopy.preferences.id3 import id3_settings
 from openaudiocopy.preferences.naming import naming_settings
 from openaudiocopy.preferences.normalization import normalization_settings
 from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
@@ -197,6 +198,7 @@ class SplitAudioDialog(TaskDialog):
                     "Enable an output preset in Compression Options first."
                 )
             options = SplitOptions(
+                id3=id3_settings(self.settings.snapshot),
                 mode=self.mode,
                 naming=naming_settings(self.settings.snapshot),
                 processing=PcmProcessing(

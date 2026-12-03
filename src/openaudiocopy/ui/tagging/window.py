@@ -34,6 +34,7 @@ from openaudiocopy.application.tagging.prepare import prepare_changes, scan_file
 from openaudiocopy.core.models.naming import NamingSettings
 from openaudiocopy.core.tagging.model import FieldEdit, TagEdit
 from openaudiocopy.preferences import Preferences
+from openaudiocopy.preferences.id3 import id3_settings
 from openaudiocopy.preferences.naming import naming_settings
 from openaudiocopy.ui.editor.progress import WorkerProgress
 from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
@@ -113,6 +114,7 @@ class TagFilesDialog(TaskDialog):
         form.addRow(self.set_field)
 
         defaults = naming_settings(settings.snapshot)
+        self.preferences = settings
         self.rename = QCheckBox("Rename files using tags")
         self.folder = QLineEdit(defaults.folder)
         self.filename = QLineEdit(defaults.track)
@@ -455,6 +457,7 @@ class TagFilesDialog(TaskDialog):
         self.plan = None
         self._operation = "review"
         self.worker_progress.start()
+        id3 = id3_settings(self.preferences.snapshot)
         self.runner.start(
             lambda cancel: prepare_changes(
                 files,
@@ -464,6 +467,7 @@ class TagFilesDialog(TaskDialog):
                 destination=destination,
                 cue_paths=cues,
                 progress=self.worker_progress.report,
+                id3=id3,
             )
         )
         self.controls()

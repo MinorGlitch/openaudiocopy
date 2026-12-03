@@ -3,6 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 
+from openaudiocopy.core.models.id3 import DEFAULT_ID3, Id3Settings
 from openaudiocopy.core.tagging.loudness import invalidate_changed_emphasis
 from openaudiocopy.core.tagging.model import TagEdit
 
@@ -31,7 +32,11 @@ def inspect_tags(path: Path) -> FileTags:
 
 
 def prepare_tags(
-    path: Path, destination: Path, original: FileTags, edit: TagEdit
+    path: Path,
+    destination: Path,
+    original: FileTags,
+    edit: TagEdit,
+    id3_settings: Id3Settings = DEFAULT_ID3,
 ) -> PreparedTags:
     edit, warnings = invalidate_changed_emphasis(original.tags, edit)
     expected = edit.apply(original.tags)
@@ -48,7 +53,8 @@ def prepare_tags(
         return PrefixUpdate(relocated, replace(expected, pictures=pictures), warnings)
     if path.suffix.lower() == ".mp3":
         assert isinstance(original, PrefixTags)
-        return PrefixUpdate(id3.update(original, edit), expected, warnings)
+        prefix, readable, notes = id3.update(original, edit, id3_settings)
+        return PrefixUpdate(prefix, readable, warnings + notes)
     if path.suffix.lower() in (".m4a", ".opus"):
         assert isinstance(original, ContainerTags)
         adapter = mp4 if path.suffix.lower() == ".m4a" else opus

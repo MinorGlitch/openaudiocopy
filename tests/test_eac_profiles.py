@@ -101,7 +101,7 @@ def test_unused_comment_override_is_reported_instead_of_imported(value: int) -> 
 
     assert "tags/comment/mode" not in result.settings.values
     assert any(
-        note.field == "ID3CommentFieldType" and "output preset" in note.message
+        note.field == "ID3CommentFieldType" and "Comment" in note.message
         for note in result.notes
     )
 

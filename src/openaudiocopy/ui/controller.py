@@ -78,6 +78,7 @@ from openaudiocopy.library.model import DiscRecord
 from openaudiocopy.metadata.providers import provider_info
 from openaudiocopy.preferences import Preferences, ProfileStore, SettingsSnapshot
 from openaudiocopy.preferences.catalog import catalog_settings
+from openaudiocopy.preferences.id3 import comment_settings, id3_settings
 from openaudiocopy.preferences.naming import naming_settings
 from openaudiocopy.preferences.network import proxy_server
 from openaudiocopy.preferences.normalization import normalization_settings
@@ -924,6 +925,13 @@ class WindowController(QObject):
                 read_codes=bool(self.settings.get("tools/cue_codes")),
             ),
             cue_encoding=CueEncoding(str(self.settings.get("tools/cue_encoding"))),
+            id3=id3_settings(self.settings.snapshot),
+            comment=comment_settings(self.settings.snapshot),
+            cover_name=(
+                str(self.settings.get("id3/cover_name"))
+                if self.settings.get("id3/cover_to_folder")
+                else ""
+            ),
             album=AlbumMetadata(self.disc.title, self.disc.artist),
             performers={track.number: track.artist for track in self.disc.tracks},
             composers={track.number: track.composer for track in self.disc.tracks},
