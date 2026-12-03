@@ -1,4 +1,4 @@
-"""CFG conversion for native output presets, without legacy command templates."""
+"""CFG conversion for output presets, including command-line encoders."""
 
 from collections.abc import Mapping
 from dataclasses import asdict
@@ -8,6 +8,7 @@ from openaudiocopy.core.loudness.model import GainMode
 from openaudiocopy.core.models.encoding import (
     AlacSettings,
     BitrateMode,
+    CommandSettings,
     FlacSettings,
     Mp3Settings,
     OpusMode,
@@ -46,6 +47,16 @@ def read_preset(values: Mapping[str, object]) -> OutputPreset:
                 mode=OpusMode(data.pop("mode")),
                 bitrate_kbps=cast(int, data.pop("bitrate_kbps")),
                 complexity=cast(int, data.pop("complexity")),
+            )
+        elif codec == "command":
+            settings = CommandSettings(
+                scheme=cast(str, data.pop("scheme")),
+                extension=cast(str, data.pop("extension")),
+                arguments=cast(str, data.pop("arguments")),
+                bitrate_kbps=cast(int, data.pop("bitrate_kbps")),
+                high_quality=cast(bool, data.pop("high_quality")),
+                crc=cast(bool, data.pop("crc")),
+                check_exit_code=cast(bool, data.pop("check_exit_code")),
             )
         else:
             raise ValueError("Unknown output codec")

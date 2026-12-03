@@ -22,6 +22,7 @@ class EncoderError(Exception):
 class ProcessResult:
     stdout: bytes
     stderr: bytes
+    exit_code: int = 0
 
 
 def run_process(
@@ -31,6 +32,7 @@ def run_process(
     cwd: Path | None = None,
     stdout_sink: Callable[[bytes], None] | None = None,
     timeout: float = 3600,
+    check_exit_code: bool = True,
 ) -> ProcessResult:
     cancel.check()
     if not arguments or not Path(arguments[0]).is_absolute():
@@ -109,12 +111,12 @@ def run_process(
         cancel.check()
         if errors:
             raise errors[0]
-        if process.returncode:
+        if process.returncode and check_exit_code:
             detail = outputs[1].decode("utf-8", errors="replace").strip()
             raise EncoderError(
                 f"Encoder exited with code {process.returncode}: {detail}"
             )
-        return ProcessResult(bytes(outputs[0]), bytes(outputs[1]))
+        return ProcessResult(bytes(outputs[0]), bytes(outputs[1]), process.returncode)
     finally:
         terminate()
         for thread in threads:

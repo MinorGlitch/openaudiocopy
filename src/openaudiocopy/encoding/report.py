@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from openaudiocopy.core.models.codec import ValidationKind
+from openaudiocopy.core.models.encoding import CommandSettings
 from openaudiocopy.outputs.manifest import tags_document
 from openaudiocopy.outputs.report_paths import ReportPaths
 
@@ -98,6 +99,11 @@ def write_conversion_report(
             ]
         )
         if task.status == EncodingStatus.COMPLETE and not task.error:
+            if isinstance(request.preset.settings, CommandSettings):
+                lines.append(
+                    "Command-line encoder: its exit code was checked; the "
+                    "output was not decoded."
+                )
             validation = task.validation
             if validation is not None:
                 if validation.kind == ValidationKind.IDENTICAL_PCM:

@@ -19,6 +19,8 @@ class PreparedArtwork:
 class EncoderMetadata:
     values: TagValues = ()
     pictures: tuple[PreparedArtwork, ...] = ()
+    # A command-line encoder's placeholder values; other encoders ignore them.
+    command_fields: tuple[tuple[str, str], ...] = ()
 
 
 def prepare_metadata(tags: AudioTags, preset: OutputPreset) -> EncoderMetadata:

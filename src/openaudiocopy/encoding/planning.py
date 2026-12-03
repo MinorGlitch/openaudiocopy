@@ -5,6 +5,7 @@ from openaudiocopy.core.models.encoding import AudioTags
 from openaudiocopy.core.models.output import AudioFile, OutputMode
 from openaudiocopy.core.models.tags import edit_tag_fields, overlay_tags
 from openaudiocopy.core.planning.emphasis import disc_regions, output_regions
+from openaudiocopy.core.planning.naming import album_values
 from openaudiocopy.core.planning.plan import ExtractionPlan
 
 from .plan import EncodingPlan, FileMetadata
@@ -67,6 +68,57 @@ def extraction_tags(plan: ExtractionPlan, file: AudioFile) -> AudioTags:
     )
 
 
+def extraction_command_fields(
+    plan: ExtractionPlan, file: AudioFile
+) -> tuple[tuple[str, str], ...]:
+    """EAC's placeholder values for a command-line encoder, for one file.
+
+    An image or range is one file named after the album, so its title and
+    artist are the album's.
+    """
+    audio_tracks = sum(t.kind == TrackKind.AUDIO for t in plan.layout.tracks)
+    album = album_values(plan.album, plan.naming_metadata, audio_tracks)
+    fields = {
+        "title": plan.album.title,
+        "artist": plan.album.performer,
+        "composer": plan.naming_metadata.composer,
+    }
+    track = next(
+        (t for t in plan.tracks if t.source.number == file.spans[0].track_number),
+        None,
+    )
+    number = plan.naming_metadata.first_track
+    if track is not None:
+        number += track.source.number - plan.layout.tracks[0].number
+        if plan.output_mode in (
+            OutputMode.TRACKS,
+            OutputMode.INDICES,
+            OutputMode.CATALOG,
+        ):
+            fields.update(
+                title=track.title,
+                artist=track.performer or plan.album.performer,
+                composer=track.composer or plan.naming_metadata.composer,
+            )
+    fields.update(
+        tracknr1=str(number),
+        tracknr2=f"{number:02d}",
+        tracknr3=f"{number:03d}",
+        albumtitle=album["albumtitle"],
+        albumartist=album["albumartist"],
+        albumcomposer=album["albumcomposer"],
+        albuminterpret=album["albuminterpret"],
+        year=album["year"],
+        genre=album["genre"],
+        comment=album["comment"],
+        cddbid=album["cddbid"],
+        cdnumber=album["cdnumber"],
+        totalcds=album["totalcds"],
+        numtracks=album["numtracks"],
+    )
+    return tuple(fields.items())
+
+
 def extraction_encoding(plan: ExtractionPlan) -> EncodingPlan:
     return EncodingPlan(
         output=plan.output,
@@ -76,6 +128,7 @@ def extraction_encoding(plan: ExtractionPlan) -> EncodingPlan:
                 file.filename,
                 extraction_tags(plan, file),
                 output_regions(file, disc_regions(plan.layout)),
+                extraction_command_fields(plan, file),
             )
             for file in plan.output.files
         ),

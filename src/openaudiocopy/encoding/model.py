@@ -85,6 +85,8 @@ class EncodingRequest:
     output_location: OutputLocation | None = None
     metadata_warnings: tuple[str, ...] = ()
     emphasis: tuple[EmphasisRegion, ...] = ()
+    # Values for a command-line encoder's placeholders, beyond the tags.
+    command_fields: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -79,7 +79,7 @@ def encode(
     metadata = prepare_metadata(tags or AudioTags(), preset)
     adapter.validate_metadata(metadata)
     try:
-        return adapter.encode(
+        validation = adapter.encode(
             source,
             path,
             digest.digest(),
@@ -91,6 +91,8 @@ def encode(
         )
     finally:
         source.unlink()
+    assert validation is not None
+    return validation
 
 
 def decode(path: Path, start: int = 0, end: int | None = None) -> bytes:

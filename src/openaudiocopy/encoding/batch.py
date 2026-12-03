@@ -200,6 +200,7 @@ class EncodingBatch:
                     identity=self.identities[preset.identifier],
                     tags=with_emphasis(self.plan.tags_for(file), regions),
                     emphasis=regions,
+                    command_fields=self.plan.command_fields_for(file),
                     metadata_warnings=output_warnings(
                         regions,
                         corrected=preset.deemphasis,

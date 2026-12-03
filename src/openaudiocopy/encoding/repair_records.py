@@ -85,10 +85,21 @@ def complete_repair_records(
         if identifier is None:
             continue
         validation = store.validation(identifier)
-        if validation is None:
+        if validation is None and not _unchecked(store, identifier):
             raise ValueError("Repaired output has no completed codec validation")
-        output["validation"] = asdict(validation)
+        output["validation"] = asdict(validation) if validation else None
 
     items = {item["source"]: item for item in document["items"]}
     _write_record(items[records["report"]], report, cancel)
     _write_record(items[records["manifest"]], album_manifest(rips), cancel)
+
+
+def _unchecked(store: JobStore, identifier: str) -> bool:
+    """A command-line encoder's file, which nothing decodes to check."""
+    from openaudiocopy.core.models.encoding import CommandSettings
+
+    return any(
+        snapshot.identifier == identifier
+        and isinstance(snapshot.request.preset.settings, CommandSettings)
+        for snapshot in store.tasks(include_hidden=True)
+    )

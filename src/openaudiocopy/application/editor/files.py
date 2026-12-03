@@ -168,6 +168,9 @@ def save_audio(
             cancel,
             changed,
         )
+        # The editor saves only formats it decodes again to check.
+        if validation is None:
+            raise ValueError("The saved file was not checked by decoding")
         digest = file_sha256(staged, cancel)
         replace_outputs(
             (Replacement(staged, destination, expected_sha256),), work, cancel

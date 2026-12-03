@@ -12,6 +12,7 @@ from openaudiocopy.core.loudness.tags import remove_gain
 from openaudiocopy.outputs.cue import write_cue
 
 from .adapter import adapter_for
+from .command import command_fields
 from .emphasis import output_tags, render_correction
 from .input import prepare_metadata
 from .loudness import OutputLoudnessJobs
@@ -73,7 +74,10 @@ class AttemptRunner:
         tags = output_tags(request)
         if isinstance(request.source, PcmInput) or not request.preset.lossless:
             tags = remove_gain(tags)
-        metadata = prepare_metadata(tags, request.preset)
+        metadata = replace(
+            prepare_metadata(tags, request.preset),
+            command_fields=command_fields(request),
+        )
         adapter.validate_metadata(metadata)
         # A missing mount must not be recreated as an ordinary directory.
         if not request.source.path.parent.is_dir():
@@ -97,7 +101,8 @@ class AttemptRunner:
                 cancel,
                 change,
             )
-            if corrected:
+            # A command-line encoder's file is not decoded, so it has none.
+            if corrected and validation is not None:
                 validation = replace(validation, deemphasis_applied=True)
             self.publications.store.save_validation(snapshot.identifier, validation)
             if request.preset.replay_gain != GainMode.OFF:

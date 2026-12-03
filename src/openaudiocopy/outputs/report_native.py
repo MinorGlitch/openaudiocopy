@@ -8,6 +8,7 @@ log checkers, so the section never writes a line that starts with them.
 
 from openaudiocopy.core.jobs.model import JobPhase, JobResult
 from openaudiocopy.core.models.codec import ValidationKind
+from openaudiocopy.core.models.encoding import CommandSettings
 
 from .report_paths import ReportPaths
 
@@ -104,6 +105,14 @@ def closing_notes(job: JobResult, notes: NativeNotes) -> None:
         )
         notes.closing(
             "Test/Copy CRCs and database verification describe the original audio."
+        )
+    details = job.details
+    if details is not None and any(
+        isinstance(preset.settings, CommandSettings) for preset in details.presets
+    ):
+        notes.closing(
+            "Command-line encoder output: only its exit code was checked; "
+            "the files were not decoded."
         )
     if any(
         output.validation is not None

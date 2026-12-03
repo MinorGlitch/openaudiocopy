@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 from openaudiocopy.core.loudness.model import GainMode
 from openaudiocopy.core.models.encoding import (
     AlacSettings,
+    CommandSettings,
     FlacSettings,
     Mp3Settings,
     OpusSettings,
@@ -67,6 +68,7 @@ class OutputPresetsPage(SettingsPage):
             ("mp3", "MP3"),
             ("alac", "ALAC"),
             ("opus", "Opus"),
+            ("command", "Command-line encoder…"),
         ):
             action = menu.addAction(label)
             action.triggered.connect(
@@ -91,10 +93,16 @@ class OutputPresetsPage(SettingsPage):
         self.program.setPlaceholderText("Bundled reference FLAC encoder")
         self.browse_button = QPushButton("Browse…")
         self.bundled = QPushButton("Use bundled")
+        self.test_encoder = QPushButton("Test encoder")
+        self.test_encoder.setToolTip(
+            "Compresses a few seconds of music with sample information and shows "
+            "the command line, the encoder's output and its return code."
+        )
         executable = QHBoxLayout()
         executable.addWidget(self.program, 1)
         executable.addWidget(self.browse_button)
         executable.addWidget(self.bundled)
+        executable.addWidget(self.test_encoder)
         self.tags = QCheckBox("Write metadata tags")
         self.cover = QCheckBox("Embed cover artwork")
         self.deemphasis = QCheckBox("Apply de-emphasis to flagged audio")
@@ -148,6 +156,7 @@ class OutputPresetsPage(SettingsPage):
         self.remove.clicked.connect(self._remove)
         self.browse_button.clicked.connect(self._browse)
         self.bundled.clicked.connect(self.program.clear)
+        self.test_encoder.clicked.connect(self._test_encoder)
         self._refresh()
 
     def _save_current(self) -> None:
@@ -213,6 +222,7 @@ class OutputPresetsPage(SettingsPage):
             return
         preset = self._presets[index]
         wave = isinstance(preset.settings, WaveSettings)
+        command = isinstance(preset.settings, CommandSettings)
         self.name.setText(preset.name)
         self.enabled.setChecked(preset.enabled)
         self.codec.setText(
@@ -222,6 +232,7 @@ class OutputPresetsPage(SettingsPage):
                 "mp3": "MP3 (LAME)",
                 "alac": "ALAC (M4A)",
                 "opus": "Opus",
+                "command": "Command-line encoder",
             }[preset.codec]
         )
         self.codec_options.load(preset.settings)
@@ -233,6 +244,7 @@ class OutputPresetsPage(SettingsPage):
                 "mp3": "Bundled LAME encoder",
                 "alac": "Bundled refalac encoder",
                 "opus": "Bundled opusenc encoder",
+                "command": "The encoder program, with its full path",
             }[preset.codec]
         )
         for widget in (
@@ -244,6 +256,21 @@ class OutputPresetsPage(SettingsPage):
             self.replay_gain,
         ):
             widget.setEnabled(not wave)
+        # A command-line encoder gets its tags and cover through the command
+        # line, and nothing reads its files back for ReplayGain.
+        for widget in (self.bundled, self.tags, self.replay_gain):
+            widget.setEnabled(not wave and not command)
+        self.test_encoder.setVisible(command)
+        self.cover.setText(
+            "Pass the cover image (%hascover%, %coverfile%)"
+            if command
+            else "Embed cover artwork"
+        )
+        self.tags.setToolTip(
+            "Tags reach the file through the command line's placeholders."
+            if command
+            else ""
+        )
         self.tags.setChecked(preset.write_tags)
         self.replay_gain.setCurrentIndex(self.replay_gain.findData(preset.replay_gain))
         self.cover.setChecked(preset.embed_cover)
@@ -278,15 +305,19 @@ class OutputPresetsPage(SettingsPage):
         self._presets.append(
             OutputPreset(
                 identifier=codec + "-" + uuid4().hex[:8],
-                name=("Opus" if codec == "opus" else codec.upper()) + " output",
+                name={
+                    "opus": "Opus output",
+                    "command": "Command-line encoder",
+                }.get(codec, codec.upper() + " output"),
                 settings={
                     "wav": WaveSettings,
                     "flac": FlacSettings,
                     "mp3": Mp3Settings,
                     "alac": AlacSettings,
                     "opus": OpusSettings,
+                    "command": CommandSettings,
                 }[codec](),
-                write_tags=codec != "wav",
+                write_tags=codec not in ("wav", "command"),
                 embed_cover=codec != "wav",
             )
         )
@@ -303,3 +334,13 @@ class OutputPresetsPage(SettingsPage):
         )
         if filename:
             self.program.setText(filename)
+
+    def _test_encoder(self) -> None:
+        from .encoder_test import EncoderTestDialog
+
+        if not self._save_before_switch():
+            return
+        preset = self._presets[self._index]
+        dialog = EncoderTestDialog(preset, self)
+        if dialog.exec() and dialog.chosen_bitrate is not None:
+            self.codec_options.command_bitrate.setValue(dialog.chosen_bitrate)

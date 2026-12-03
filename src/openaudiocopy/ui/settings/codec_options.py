@@ -1,18 +1,38 @@
 """Codec-specific controls, kept separate from preset selection and persistence."""
 
-from PySide6.QtWidgets import QComboBox, QFormLayout, QSpinBox, QWidget
+from contextlib import suppress
 
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLineEdit,
+    QMessageBox,
+    QRadioButton,
+    QSpinBox,
+    QWidget,
+)
+
+from openaudiocopy.core.encoding.command_line import PLACEHOLDERS
+from openaudiocopy.core.encoding.command_templates import TEMPLATES, template_for
 from openaudiocopy.core.models.encoding import (
-    AlacSettings,
     BitrateMode,
+    CodecSettings,
+    CommandSettings,
     FlacSettings,
     Mp3Settings,
     OpusMode,
     OpusSettings,
-    WaveSettings,
 )
 
-CodecSettings = FlacSettings | Mp3Settings | AlacSettings | OpusSettings | WaveSettings
+PLACEHOLDER_HELP = (
+    "Placeholders: "
+    + ", ".join(f"%{name}%" for name in PLACEHOLDERS)
+    + ". Text between two %ishigh%, %islow%, %hascover%, %haslyrics% or "
+    "%crcenabled% markers is used only when that holds. %% is a percent sign."
+)
 
 
 class CodecOptions(QWidget):
@@ -46,6 +66,44 @@ class CodecOptions(QWidget):
         self.complexity.setRange(0, 10)
         self.complexity.setToolTip("Higher values spend more encoding time on quality")
 
+        # EAC's External Compression controls, for a command-line encoder.
+        self.scheme = QComboBox()
+        for template in TEMPLATES:
+            self.scheme.addItem(template.name, template.key)
+        self.scheme.setToolTip(
+            "Fills in the extension and command line for this encoder; both "
+            "stay editable."
+        )
+        self.extension = QLineEdit()
+        self.extension.setMaxLength(7)
+        self.extension.setMaximumWidth(80)
+        self.arguments = QLineEdit()
+        self.arguments.setMaxLength(4096)
+        self.arguments.setToolTip(PLACEHOLDER_HELP)
+        self.command_bitrate = QSpinBox()
+        self.command_bitrate.setRange(8, 1411)
+        self.command_bitrate.setSuffix(" kbps")
+        self.command_bitrate.setToolTip("The value of %bitrate%")
+        self.high_quality = QRadioButton("High quality")
+        self.low_quality = QRadioButton("Low quality")
+        quality_group = QButtonGroup(self)
+        quality_group.addButton(self.high_quality)
+        quality_group.addButton(self.low_quality)
+        quality = QWidget()
+        quality_row = QHBoxLayout(quality)
+        quality_row.setContentsMargins(0, 0, 0, 0)
+        quality_row.addWidget(self.high_quality)
+        quality_row.addWidget(self.low_quality)
+        quality_row.addStretch()
+        self.quality_row = quality
+        self.crc = QCheckBox("Use CRC check")
+        self.crc.setToolTip("Turns on text between %crcenabled% markers")
+        self.check_exit_code = QCheckBox("Check for external programs return code")
+        self.check_exit_code.setToolTip(
+            "A nonzero exit code fails the file, showing the command line used. "
+            "This is the only check of the encoder's output."
+        )
+
         self.form = QFormLayout(self)
         self.form.setContentsMargins(0, 0, 0, 0)
         self.form.addRow("Compression level", self.level)
@@ -55,8 +113,16 @@ class CodecOptions(QWidget):
         self.form.addRow("Bitrate mode", self.opus_mode)
         self.form.addRow("Bitrate", self.opus_bitrate)
         self.form.addRow("Encoding complexity", self.complexity)
+        self.form.addRow("Parameter passing scheme", self.scheme)
+        self.form.addRow("Use file extension", self.extension)
+        self.form.addRow("Additional command-line options", self.arguments)
+        self.form.addRow("Bit rate", self.command_bitrate)
+        self.form.addRow("", self.quality_row)
+        self.form.addRow("", self.crc)
+        self.form.addRow("", self.check_exit_code)
 
         self.mode.currentIndexChanged.connect(self._mode_changed)
+        self.scheme.activated.connect(self._scheme_chosen)
         self.load(FlacSettings())
 
     def load(self, settings: CodecSettings) -> None:
@@ -71,7 +137,13 @@ class CodecOptions(QWidget):
             (self.complexity, isinstance(settings, OpusSettings)),
         ):
             self.form.setRowVisible(widget, visible)
-        self.setVisible(isinstance(settings, (FlacSettings, Mp3Settings, OpusSettings)))
+        for widget in self._command_widgets():
+            self.form.setRowVisible(widget, isinstance(settings, CommandSettings))
+        self.setVisible(
+            isinstance(
+                settings, (FlacSettings, Mp3Settings, OpusSettings, CommandSettings)
+            )
+        )
 
         if isinstance(settings, FlacSettings):
             self.level.setValue(settings.compression)
@@ -84,6 +156,61 @@ class CodecOptions(QWidget):
             self.opus_mode.setCurrentIndex(self.opus_mode.findData(settings.mode))
             self.opus_bitrate.setValue(settings.bitrate_kbps)
             self.complexity.setValue(settings.complexity)
+        elif isinstance(settings, CommandSettings):
+            self.scheme.setCurrentIndex(self.scheme.findData(settings.scheme))
+            self.extension.setText(settings.extension)
+            self.arguments.setText(settings.arguments)
+            self.command_bitrate.setValue(settings.bitrate_kbps)
+            self.high_quality.setChecked(settings.high_quality)
+            self.low_quality.setChecked(not settings.high_quality)
+            self.crc.setChecked(settings.crc)
+            self.check_exit_code.setChecked(settings.check_exit_code)
+
+    def _command_widgets(self) -> tuple[QWidget, ...]:
+        return (
+            self.scheme,
+            self.extension,
+            self.arguments,
+            self.command_bitrate,
+            self.quality_row,
+            self.crc,
+            self.check_exit_code,
+        )
+
+    def _scheme_chosen(self) -> None:
+        """Fill in the chosen encoder's extension and command line.
+
+        As in EAC, edited options are replaced only when the user agrees.
+        """
+        template = template_for(str(self.scheme.currentData()))
+        previous = self._settings
+        edited = isinstance(
+            previous, CommandSettings
+        ) and self.arguments.text() not in (
+            "",
+            template_for(previous.scheme).arguments,
+            template.arguments,
+        )
+        if edited:
+            answer = QMessageBox.question(
+                self,
+                "Command-line encoder",
+                "You have selected a different command line encoder!\n\n"
+                "Shall I replace the additional command line parameters?",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                self._remember_scheme()
+                return
+        self.arguments.setText(template.arguments)
+        if template.extension:
+            self.extension.setText(template.extension)
+        self._remember_scheme()
+
+    def _remember_scheme(self) -> None:
+        # An unfinished command line is checked when the preset is saved.
+        if isinstance(self._settings, CommandSettings):
+            with suppress(ValueError):
+                self._settings = self.value()
 
     def value(self) -> CodecSettings:
         if isinstance(self._settings, FlacSettings):
@@ -99,6 +226,16 @@ class CodecOptions(QWidget):
                 mode=OpusMode(self.opus_mode.currentData()),
                 bitrate_kbps=self.opus_bitrate.value(),
                 complexity=self.complexity.value(),
+            )
+        if isinstance(self._settings, CommandSettings):
+            return CommandSettings(
+                scheme=str(self.scheme.currentData()),
+                extension=self.extension.text().strip().lstrip("."),
+                arguments=self.arguments.text(),
+                bitrate_kbps=self.command_bitrate.value(),
+                high_quality=self.high_quality.isChecked(),
+                crc=self.crc.isChecked(),
+                check_exit_code=self.check_exit_code.isChecked(),
             )
         return self._settings
 

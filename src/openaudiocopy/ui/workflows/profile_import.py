@@ -176,7 +176,7 @@ class ProfileImportDialog(TaskDialog):
             self.import_outputs.setText(
                 "Import output presets: "
                 + ", ".join(
-                    f"{p.name} ({p.codec.upper()})" for p in self.incoming.outputs
+                    f"{p.name} ({codec_label(p.codec)})" for p in self.incoming.outputs
                 )
             )
         self.keys = sorted(self.incoming.settings.values)
@@ -293,3 +293,7 @@ class ProfileImportDialog(TaskDialog):
                 ),
             )
         )
+
+
+def codec_label(codec: str) -> str:
+    return "command line" if codec == "command" else codec.upper()

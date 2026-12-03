@@ -1,9 +1,13 @@
-"""Translate recognized encoder semantics, discarding legacy command templates."""
+"""Translate EAC's external encoders into native or command-line presets."""
 
 import shlex
+from collections.abc import Callable
 
+from openaudiocopy.core.encoding.command_line import convert_legacy
+from openaudiocopy.core.encoding.command_templates import template_for
 from openaudiocopy.core.models.encoding import (
     BitrateMode,
+    CommandSettings,
     FlacSettings,
     Mp3Settings,
     OutputPreset,
@@ -16,6 +20,10 @@ from .profile_reader import WireField
 # EAC's "Additional Filename" scheme for the secondary encoder, and its
 # switches. It has no folder setting of its own: the scheme's folders lie
 # below the same base directory as the main scheme's.
+# EAC's parameter passing schemes that have a current encoder template.
+USER_DEFINED_SCHEME = 20
+SCHEME_TEMPLATES = {4: "lame", 7: "oggenc", 16: "mac"}
+
 ADDITIONAL_NAMING = (
     "FileNamingConvention2nd",
     "VariousFileNamingConvention2nd",
@@ -101,27 +109,12 @@ def read_encoding_presets(
                 return field.string() if field else ""
 
             options = text("ExternalEncoderOptions").strip()
+            level = _flac_level(options)
             if (
-                kind.integer() == 20
+                kind.integer() == USER_DEFINED_SCHEME
                 and text("ExternalEncoderExtension").lstrip(".").lower() == "flac"
+                and level is not None
             ):
-                tokens = shlex.split(options)
-                level = 5
-                supported = {
-                    "-V",
-                    "--verify",
-                    "%source%",
-                    "%dest%",
-                    "-o",
-                    "--output-name=%dest%",
-                }
-                for token in tokens:
-                    if token in {f"-{n}" for n in range(9)}:
-                        level = int(token[1:])
-                    elif token in ("--best", "--fast"):
-                        level = 8 if token == "--best" else 0
-                    elif token not in supported:
-                        raise ValueError("Custom FLAC arguments require review")
                 settings = FlacSettings(level)
             elif kind.integer() == 4 and not options:
                 settings = Mp3Settings(
@@ -134,8 +127,8 @@ def read_encoding_presets(
                     )
                 )
             else:
-                raise ValueError(
-                    "Encoder scheme or arguments have no verified native mapping"
+                settings = _command_settings(
+                    kind.integer(), options, number, text, suffix, notes
                 )
             folder = None
             if suffix:
@@ -148,13 +141,13 @@ def read_encoding_presets(
                     enabled=bool(number("UseExternalEncoder")),
                     executable=text("ExternalEncoderProgram"),
                     folder=folder,
+                    write_tags=not isinstance(settings, CommandSettings),
                 )
             )
             notes.append(
                 ImportNote(
                     "Output presets",
-                    "Review the executable path on this computer. "
-                    "Legacy command text was discarded.",
+                    "Review the encoder program's path on this computer.",
                 )
             )
         except (ValueError, UnicodeError) as error:
@@ -164,3 +157,93 @@ def read_encoding_presets(
                 )
             )
     return tuple(presets) if presets else None
+
+
+def _flac_level(options: str) -> int | None:
+    """The compression level of a plain FLAC command line, or None.
+
+    Only a command line the native FLAC preset reproduces exactly is mapped
+    to it; any other stays a command-line encoder.
+    """
+    level = 5
+    supported = {
+        "-V",
+        "--verify",
+        "%source%",
+        "%dest%",
+        "-o",
+        "--output-name=%dest%",
+    }
+    try:
+        tokens = shlex.split(options)
+    except ValueError:
+        return None
+    for token in tokens:
+        if token in {f"-{n}" for n in range(9)}:
+            level = int(token[1:])
+        elif token in ("--best", "--fast"):
+            level = 8 if token == "--best" else 0
+        elif token not in supported:
+            return None
+    return level
+
+
+def _command_settings(
+    scheme: int,
+    options: str,
+    number: Callable[..., int],
+    text: Callable[[str], str],
+    suffix: str,
+    notes: list[ImportNote],
+) -> CommandSettings:
+    """EAC's encoder as a command-line preset, keeping its own command line.
+
+    EAC builds the command line of a named scheme itself. For the schemes
+    with a current encoder, OAC's template takes its place.
+    """
+    source = "ExternalEncoderType" + suffix
+    bitrate = number("ExternalEncodeRate", 192)
+    if not 8 <= bitrate <= 1411:
+        bitrate = 192
+    switches = dict(
+        bitrate_kbps=bitrate,
+        high_quality=bool(number("ExternalEncoderHQ", 1)),
+        crc=bool(number("ExternalEncoderCreateCRC")),
+        check_exit_code=bool(number("ExternalEncoderCheckReturnCode", 1)),
+    )
+    if number("ExternalEncoderID3Tag"):
+        notes.append(
+            ImportNote(
+                "ExternalEncoderID3Tag" + suffix,
+                "EAC added an ID3 tag after compression; OpenAudioCopy passes "
+                "tags only through the command line.",
+            )
+        )
+    if scheme == USER_DEFINED_SCHEME:
+        extension = text("ExternalEncoderExtension").strip().lstrip(".")
+        return CommandSettings(
+            scheme="user",
+            extension=extension,
+            arguments=convert_legacy(options),
+            **switches,
+        )
+    key = SCHEME_TEMPLATES.get(scheme)
+    if key is None:
+        raise ValueError(
+            "This EAC encoder scheme has no current encoder; add a "
+            "command-line encoder for it"
+        )
+    template = template_for(key)
+    notes.append(
+        ImportNote(
+            source,
+            f"EAC's own command line for {template.name} was replaced with "
+            "OpenAudioCopy's template; review its options.",
+        )
+    )
+    return CommandSettings(
+        scheme=template.key,
+        extension=template.extension,
+        arguments=template.arguments,
+        **switches,
+    )

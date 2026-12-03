@@ -9,6 +9,7 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.codec import CodecValidation
 from openaudiocopy.core.models.encoding import (
     AlacSettings,
+    CommandSettings,
     FlacSettings,
     Mp3Settings,
     OpusSettings,
@@ -48,7 +49,7 @@ class CodecAdapter(Protocol):
         identity: EncoderIdentity,
         cancel: CancellationToken,
         progress: Callable[[str, int], None],
-    ) -> CodecValidation: ...
+    ) -> CodecValidation | None: ...
 
     def verify(
         self,
@@ -58,7 +59,7 @@ class CodecAdapter(Protocol):
         preset: OutputPreset,
         cancel: CancellationToken,
         progress: Callable[[int], None],
-    ) -> CodecValidation: ...
+    ) -> CodecValidation | None: ...
 
 
 def adapter_for(preset: OutputPreset) -> CodecAdapter:
@@ -82,4 +83,8 @@ def adapter_for(preset: OutputPreset) -> CodecAdapter:
         from .opus import OpusAdapter
 
         return OpusAdapter()
+    if isinstance(preset.settings, CommandSettings):
+        from .command import CommandAdapter
+
+        return CommandAdapter()
     raise EncoderError(f"Unsupported output codec: {preset.codec}")

@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from openaudiocopy.core.encoding.command_line import TOKEN, check_template
+from openaudiocopy.core.encoding.command_templates import template_for
 from openaudiocopy.core.loudness.model import GainMode
 from openaudiocopy.core.models.formats import format_for_codec
 
@@ -86,13 +88,72 @@ class Mp3Settings:
             raise ValueError("MP3 VBR quality must be between 0 and 9")
 
 
+COMMAND_EXTENSION = re.compile(r"[A-Za-z0-9]{1,7}")
+
+
+@dataclass(frozen=True, slots=True)
+class CommandSettings:
+    """A user's own command-line encoder, like EAC's External Compression.
+
+    OAC writes a temporary WAV file, runs the program with the arguments and
+    takes the file it writes. The file is not decoded and checked, and OAC
+    does not tag it; tags reach it through the arguments' placeholders.
+    """
+
+    # The template the arguments started from (command_templates.TEMPLATES).
+    scheme: str = "user"
+    extension: str = "mp3"
+    arguments: str = "%source% %dest%"
+    # Values for %bitrate%, %ishigh%/%islow% and %crcenabled%.
+    bitrate_kbps: int = 192
+    high_quality: bool = True
+    crc: bool = False
+    # EAC's "Check for external programs return code".
+    check_exit_code: bool = True
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.scheme, str) or not re.fullmatch(
+            r"[a-z0-9_-]{1,32}", self.scheme
+        ):
+            raise ValueError("Unknown command-line encoder scheme")
+        if not isinstance(self.extension, str) or not COMMAND_EXTENSION.fullmatch(
+            self.extension
+        ):
+            raise ValueError(
+                "The file extension needs 1 to 7 letters or digits, without a dot"
+            )
+        if not isinstance(self.arguments, str):
+            raise ValueError("Invalid command-line options")
+        check_template(self.arguments)
+        if not any(m[1].lower() == "dest" for m in TOKEN.finditer(self.arguments)):
+            raise ValueError(
+                "The command line needs %dest%, where the encoder writes its file"
+            )
+        if type(self.bitrate_kbps) is not int or not 8 <= self.bitrate_kbps <= 1411:
+            raise ValueError("The bit rate must be between 8 and 1411 kbps")
+        if any(
+            type(value) is not bool
+            for value in (self.high_quality, self.crc, self.check_exit_code)
+        ):
+            raise ValueError("Command-line encoder switches must be boolean")
+
+
+# A plain union, not a `type` alias: saved records look through it.
+CodecSettings = (
+    FlacSettings
+    | Mp3Settings
+    | WaveSettings
+    | AlacSettings
+    | OpusSettings
+    | CommandSettings
+)
+
+
 @dataclass(frozen=True, slots=True)
 class OutputPreset:
     identifier: str = "flac"
     name: str = "FLAC"
-    settings: (
-        FlacSettings | Mp3Settings | WaveSettings | AlacSettings | OpusSettings
-    ) = field(default_factory=FlacSettings)
+    settings: CodecSettings = field(default_factory=FlacSettings)
     enabled: bool = True
     executable: str = ""
     write_tags: bool = True
@@ -108,10 +169,15 @@ class OutputPreset:
         if not isinstance(self.replay_gain, GainMode):
             raise ValueError("Unknown ReplayGain scan mode")
         if self.replay_gain != GainMode.OFF and (
-            isinstance(self.settings, WaveSettings) or not self.write_tags
+            isinstance(self.settings, (WaveSettings, CommandSettings))
+            or not self.write_tags
         ):
             raise ValueError(
                 "ReplayGain output needs a tagged format with tags enabled"
+            )
+        if isinstance(self.settings, CommandSettings) and self.write_tags:
+            raise ValueError(
+                "A command-line encoder gets its tags through its command line"
             )
         if not isinstance(self.identifier, str) or not re.fullmatch(
             r"[a-z][a-z0-9_-]{0,47}", self.identifier
@@ -126,7 +192,14 @@ class OutputPreset:
             raise ValueError("Output preset needs a valid name")
         if not isinstance(
             self.settings,
-            (FlacSettings, Mp3Settings, WaveSettings, AlacSettings, OpusSettings),
+            (
+                FlacSettings,
+                Mp3Settings,
+                WaveSettings,
+                AlacSettings,
+                OpusSettings,
+                CommandSettings,
+            ),
         ):
             raise ValueError("Unknown codec settings")
         if (
@@ -157,14 +230,20 @@ class OutputPreset:
             return "alac"
         if isinstance(self.settings, OpusSettings):
             return "opus"
+        if isinstance(self.settings, CommandSettings):
+            return "command"
         return "mp3"
 
     @property
     def extension(self) -> str:
+        if isinstance(self.settings, CommandSettings):
+            return "." + self.settings.extension
         return format_for_codec(self.codec).extension
 
     @property
     def lossless(self) -> bool:
+        if isinstance(self.settings, CommandSettings):
+            return template_for(self.settings.scheme).lossless
         return format_for_codec(self.codec).lossless
 
 

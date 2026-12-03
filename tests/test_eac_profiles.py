@@ -16,7 +16,7 @@ def test_complete_profile_matches_known_original_reader_values(version: str) -> 
 
     assert result.settings.get("extraction/recovery_quality") == "high"
     assert result.outputs is None
-    assert any("Encoder scheme" in note.message for note in result.notes)
+    assert any("no current encoder" in note.message for note in result.notes)
     assert result.settings.get("naming/scheme") == "%tracknr2% - %title%"
     assert not result.drives
 
@@ -79,9 +79,18 @@ def test_custom_encoder_extension_is_the_effective_native_extension() -> None:
 
     assert result.outputs is not None
     assert result.outputs[0].codec == "flac"
+    # EAC's Ogg Vorbis scheme becomes OAC's oggenc template, with a note.
     builtin = map_fields((WireField("ExternalEncoderType", (7).to_bytes(4, "little")),))
-    assert builtin.outputs is None
-    assert any("no verified native mapping" in note.message for note in builtin.notes)
+    assert builtin.outputs is not None
+    assert builtin.outputs[0].codec == "command"
+    assert builtin.outputs[0].extension == ".ogg"
+    assert any("template" in note.message for note in builtin.notes)
+    # An encoder with no current program is still left out.
+    obsolete = map_fields(
+        (WireField("ExternalEncoderType", (14).to_bytes(4, "little")),)
+    )
+    assert obsolete.outputs is None
+    assert any("no current encoder" in note.message for note in obsolete.notes)
 
 
 @pytest.mark.parametrize("value", range(5))

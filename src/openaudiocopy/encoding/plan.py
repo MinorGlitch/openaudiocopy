@@ -15,6 +15,8 @@ class FileMetadata:
     filename: str
     tags: AudioTags
     emphasis: tuple[EmphasisRegion, ...] = ()
+    # Values for a command-line encoder's placeholders, by placeholder name.
+    command_fields: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +43,13 @@ class EncodingPlan:
     def tags_for(self, file: AudioFile) -> AudioTags:
         return next(
             item.tags for item in self.metadata if item.filename == file.filename
+        )
+
+    def command_fields_for(self, file: AudioFile) -> tuple[tuple[str, str], ...]:
+        return next(
+            item.command_fields
+            for item in self.metadata
+            if item.filename == file.filename
         )
 
     def emphasis_for(self, file: AudioFile) -> tuple[EmphasisRegion, ...]:
