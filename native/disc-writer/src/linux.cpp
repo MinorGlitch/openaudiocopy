@@ -183,11 +183,11 @@ std::string msf_text(int lba) {
 }
 
 // EAC's Display CD-R Information: disc status, recorded space, disc type and
-// the ATIP lead-in that identifies the disc's manufacturer. Null where the
-// drive gives no answer. `start` and `end` are the ATIP lead-in and lead-out.
-Json details(Drive& drive, bool recordable, int start, int end) {
+// the ATIP lead-in, from which the application names the manufacturer. Null
+// where the drive gives no answer. `start` is the ATIP lead-in.
+Json details(Drive& drive, bool recordable, int start) {
     Json result = {{"status", nullptr}, {"used", nullptr}, {"disc_type", nullptr},
-        {"atip_lead_in", nullptr}, {"manufacturer", nullptr}};
+        {"atip_lead_in", nullptr}};
 
     auto status = burn_disc_get_status(drive.get());
     if (status == BURN_DISC_BLANK) {
@@ -209,16 +209,7 @@ Json details(Drive& drive, bool recordable, int start, int end) {
             (valid & 1) && type[0])
         result["disc_type"] = std::string(type);
 
-    if (recordable && start < 0) {
-        result["atip_lead_in"] = msf_text(start);
-        int m_li = 0, s_li = 0, f_li = 0, m_lo = 0, s_lo = 0, f_lo = 0;
-        burn_lba_to_msf(start, &m_li, &s_li, &f_li);
-        burn_lba_to_msf(end, &m_lo, &s_lo, &f_lo);
-        if (char* name = burn_guess_cd_manufacturer(m_li, s_li, f_li, m_lo, s_lo, f_lo, 0)) {
-            result["manufacturer"] = std::string(name);
-            std::free(name);
-        }
-    }
+    if (recordable && start < 0) result["atip_lead_in"] = msf_text(start);
     return result;
 }
 
@@ -243,7 +234,7 @@ Json inspect(Drive& drive, const std::string& path) {
         {"kind", kind}, {"blank", burn_disc_get_status(drive.get()) == BURN_DISC_BLANK},
         {"erasable", burn_disc_erasable(drive.get()) != 0}, {"capacity", std::max(end, 0)},
         {"speeds", speeds}, {"capabilities", capabilities(drive)},
-        {"details", details(drive, recordable, start, end)}};
+        {"details", details(drive, recordable, start)}};
 }
 
 // Silence for the simulated write of Test CD-R Capacity.

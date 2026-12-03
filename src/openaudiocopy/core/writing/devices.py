@@ -126,6 +126,11 @@ class WritableMedia:
 CAPACITY_TEST_SECTORS = 95 * 60 * 75
 
 
+# As EAC does, the stated overburn capacity keeps one minute in hand below the
+# furthest point the simulated write reached.
+OVERBURN_MARGIN = 4500
+
+
 @dataclass(frozen=True, slots=True)
 class CapacityTest:
     """A simulated write past a disc's nominal capacity, as EAC's Test CD-R
@@ -140,12 +145,15 @@ class CapacityTest:
 
     @property
     def overburn(self) -> int | None:
-        """Sectors that can be written, when the test showed more than nominal."""
-        if self.completed:
-            return self.tested
-        if self.reached > self.nominal:
-            return self.reached
-        return None
+        """The capacity to rely on: the furthest point reached, less one minute."""
+        if self.reached <= OVERBURN_MARGIN:
+            return None
+        return self.reached - OVERBURN_MARGIN
+
+    @property
+    def can_save(self) -> bool:
+        """As in EAC, a result is saved only when it is not below nominal."""
+        return self.overburn is not None and self.overburn >= self.nominal
 
 
 @dataclass(frozen=True, slots=True)

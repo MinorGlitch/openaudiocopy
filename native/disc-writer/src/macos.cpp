@@ -114,7 +114,7 @@ Json inspect(DRDeviceRef device) {
             {"negative_prefix", false}, {"simulation", yes(caps, kDRDeviceCanTestWriteCDKey)},
             {"capacity_test", false}}},
         {"details", {{"status", status}, {"used", used}, {"disc_type", nullptr},
-            {"atip_lead_in", nullptr}, {"manufacturer", nullptr}}}};
+            {"atip_lead_in", nullptr}}}};
 }
 
 struct Exclusive {

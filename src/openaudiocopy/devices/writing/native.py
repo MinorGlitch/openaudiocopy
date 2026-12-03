@@ -19,6 +19,7 @@ from openaudiocopy.core.writing.devices import (
     WriteOptions,
     check_media,
 )
+from openaudiocopy.core.writing.manufacturers import cd_manufacturer
 from openaudiocopy.outputs.replacement import file_sha256
 
 from .protocol import MAX_DIAGNOSTICS, run_helper
@@ -91,6 +92,7 @@ DISC_STATUSES = {
 
 def _details(value: object) -> MediaDetails:
     record = _object(value)
+    atip_lead_in = _optional_text(record.get("atip_lead_in"))
     status = record.get("status")
     if status is not None and status not in DISC_STATUSES:
         raise ValueError("Invalid native disc status")
@@ -99,8 +101,9 @@ def _details(value: object) -> MediaDetails:
         status=None if status is None else DISC_STATUSES[str(status)],
         used=None if used is None else _number(used),
         disc_type=_optional_text(record.get("disc_type")),
-        atip_lead_in=_optional_text(record.get("atip_lead_in")),
-        manufacturer=_optional_text(record.get("manufacturer")),
+        atip_lead_in=atip_lead_in,
+        # One table names manufacturers on every platform.
+        manufacturer=cd_manufacturer(atip_lead_in),
     )
 
 

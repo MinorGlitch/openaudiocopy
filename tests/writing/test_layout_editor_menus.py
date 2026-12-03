@@ -80,6 +80,7 @@ def test_menus_follow_eac_and_keep_oac_commands(qtbot: QtBot, tmp_path: Path) ->
             "---",
             "&Display CD-R Information...",
             "&Test CD-R Capacity...",
+            "&Import EAC CD-R Types...",
             "---",
             "&Quick Erase CD-RW...",
             "&Full Erase CD-RW...",
@@ -161,7 +162,8 @@ def test_native_erase_and_capacity_requests(
     assert test == CapacityTest(
         nominal=359849, tested=CAPACITY_TEST_SECTORS, reached=367000, completed=False
     )
-    assert test.overburn == 367000
+    # The stated overburn keeps one minute in hand, as EAC does.
+    assert test.overburn == 367000 - 4500
 
     unsupported = replace(
         media,
@@ -180,7 +182,6 @@ def test_native_disc_details_are_read_strictly() -> None:
             "used": 120000,
             "disc_type": "CD-DA or CD-ROM",
             "atip_lead_in": "97:24:01",
-            "manufacturer": "Example Media",
         }
     )
     assert details == MediaDetails(
@@ -188,14 +189,13 @@ def test_native_disc_details_are_read_strictly() -> None:
         used=120000,
         disc_type="CD-DA or CD-ROM",
         atip_lead_in="97:24:01",
-        manufacturer="Example Media",
+        manufacturer="Taiyo Yuden Company Limited",
     )
     unknown = {
         "status": None,
         "used": None,
         "disc_type": None,
         "atip_lead_in": None,
-        "manufacturer": None,
     }
     assert native._details(unknown) == MediaDetails()
     with pytest.raises(ValueError):
@@ -217,7 +217,8 @@ def test_cd_r_information_follows_the_virtual_disc(
     assert dialog.values["Free space :"].startswith("80:00.00")
     assert dialog.values["Capacity :"] == dialog.values["Free space :"]
     assert dialog.values["CD manufacturer :"] == "OpenAudioCopy virtual disc"
-    assert dialog.values["Media identifier :"] == "97:00:00"
+    assert dialog.values["ATIP lead-in :"] == "97:00:00"
+    assert dialog.values["Media identifier :"] == ""
     dialog.reject()
 
     # After writing, the disc is finished and its space is used.
@@ -250,14 +251,15 @@ def test_capacity_test_measures_overburn_without_recording(
 
     dialog = window.findChild(CapacityDialog)
     assert dialog is not None and dialog.isVisible()
-    overburn = NOMINAL_SECTORS + OVERBURN_SECTORS
+    overburn = NOMINAL_SECTORS + OVERBURN_SECTORS - 4500
     assert dialog.rows["Nominal capacity :"] == ("80:00.00", "360,000", "703.1")
     assert dialog.rows["Overburn capacity :"] == (
-        "81:40.00",
+        "80:40.00",
         f"{overburn:,}",
-        "717.8",
+        "709.0",
     )
-    assert "past the nominal capacity" in dialog.note.text()
+    assert "81:40.00" in dialog.note.text()
+    assert "01:00.00 in hand" in dialog.note.text()
     assert not window.write_progress.result_prompt.isVisible()
 
     # A simulation records nothing.
@@ -266,15 +268,19 @@ def test_capacity_test_measures_overburn_without_recording(
 
 def test_capacity_notes_say_what_the_test_showed() -> None:
     complete = CapacityTest(
-        nominal=359849, tested=CAPACITY_TEST_SECTORS, reached=0, completed=True
+        nominal=359849,
+        tested=CAPACITY_TEST_SECTORS,
+        reached=CAPACITY_TEST_SECTORS,
+        completed=True,
     )
-    assert complete.overburn == CAPACITY_TEST_SECTORS
-    assert "at least" in capacity_note(complete)
+    assert complete.overburn == CAPACITY_TEST_SECTORS - 4500
+    assert complete.can_save
+    assert "accepted the whole 95:00.00 test" in capacity_note(complete)
 
     refused = CapacityTest(
         nominal=359849, tested=CAPACITY_TEST_SECTORS, reached=0, completed=False
     )
-    assert refused.overburn is None
+    assert refused.overburn is None and not refused.can_save
     assert "could not be measured" in capacity_note(refused)
 
 

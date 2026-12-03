@@ -3,6 +3,7 @@ laid out as in EAC."""
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QGridLayout,
@@ -11,7 +12,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from openaudiocopy.core.writing.devices import CapacityTest, WritableMedia
+from openaudiocopy.core.writing.devices import (
+    OVERBURN_MARGIN,
+    CapacityTest,
+    WritableMedia,
+)
+from openaudiocopy.core.writing.disc_types import MAX_NAME, DiscType, find_disc_type
 
 from .dialogs import cd_time
 
@@ -50,7 +56,13 @@ def _close_buttons(dialog: QDialog) -> QDialogButtonBox:
 class CdrInformationDialog(QDialog):
     """Display CD-R Information, with EAC's fields first."""
 
-    def __init__(self, media: WritableMedia, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        media: WritableMedia,
+        parent: QWidget | None = None,
+        *,
+        saved: DiscType | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("CD Information")
         self.setMinimumWidth(460)
@@ -68,7 +80,8 @@ class CdrInformationDialog(QDialog):
             "CD manufacturer :": details.manufacturer,
             "Write strategy :": WRITE_STRATEGY,
             # OAC additions.
-            "Media identifier :": details.atip_lead_in,
+            "Media identifier :": saved.name if saved else "",
+            "ATIP lead-in :": details.atip_lead_in,
             "Disc :": media.kind,
             "Erasable :": "Yes" if media.erasable else "No",
             "Recorder :": media.recorder.name,
@@ -87,17 +100,27 @@ class CdrInformationDialog(QDialog):
 
 
 class CapacityDialog(QDialog):
-    """CD-R Capacity: nominal and overburn capacity, and who made the disc."""
+    """CD-R Capacity: nominal and overburn capacity, who made the disc, and a
+    name to save this kind of disc under, as in EAC."""
 
     def __init__(
         self,
         test: CapacityTest,
         media: WritableMedia,
+        saved_types: tuple[DiscType, ...] = (),
+        *,
+        can_save: bool = True,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("CD-R Capacity")
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(480)
+        self.test = test
+        self.media = media
+        details = media.details
+        self.saved = find_disc_type(
+            saved_types, test.nominal, details.atip_lead_in, details.manufacturer
+        )
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(16)
@@ -106,14 +129,14 @@ class CapacityDialog(QDialog):
             heading.setAlignment(Qt.AlignmentFlag.AlignRight)
             grid.addWidget(heading, 0, column)
 
+        capacities = [
+            ("Nominal capacity :", test.nominal),
+            ("Overburn capacity :", test.overburn),
+        ]
+        if self.saved is not None:
+            capacities.append(("Saved overburn capacity :", self.saved.overburn))
         self.rows: dict[str, tuple[str, str, str]] = {}
-        for row, (name, sectors) in enumerate(
-            (
-                ("Nominal capacity :", test.nominal),
-                ("Overburn capacity :", test.overburn),
-            ),
-            1,
-        ):
+        for row, (name, sectors) in enumerate(capacities, 1):
             values = ("-", "-", "-")
             if sectors is not None:
                 values = (cd_time(sectors), f"{sectors:,}", megabytes(sectors))
@@ -124,38 +147,89 @@ class CapacityDialog(QDialog):
                 label.setAlignment(Qt.AlignmentFlag.AlignRight)
                 grid.addWidget(label, row, column)
 
-        details = media.details
-        for row, (name, value) in enumerate(
+        # A name for this kind of disc, offering names saved for discs of
+        # the same nominal capacity.
+        self.identifier = QComboBox()
+        self.identifier.setEditable(True)
+        self.identifier.setAccessibleName("Media identifier")
+        names = dict.fromkeys(
+            disc_type.name
+            for disc_type in saved_types
+            if disc_type.nominal == test.nominal
+        )
+        self.identifier.addItems(list(names))
+        line = self.identifier.lineEdit()
+        assert line is not None
+        line.setMaxLength(MAX_NAME)
+        self.identifier.setCurrentText(self.saved.name if self.saved else "")
+
+        row = len(capacities) + 1
+        for offset, (name, widget) in enumerate(
             (
-                ("Manufacturer :", details.manufacturer),
-                ("Media identifier :", details.atip_lead_in),
-            ),
-            3,
+                ("Manufacturer :", _value(details.manufacturer)),
+                ("ATIP lead-in :", _value(details.atip_lead_in)),
+                ("Media identifier :", self.identifier),
+            )
         ):
-            grid.addWidget(QLabel(name), row, 0)
-            grid.addWidget(_value(value), row, 1, 1, 3)
+            grid.addWidget(QLabel(name), row + offset, 0)
+            grid.addWidget(widget, row + offset, 1, 1, 3)
 
         self.note = QLabel(capacity_note(test))
         self.note.setWordWrap(True)
         self.note.setTextFormat(Qt.TextFormat.PlainText)
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        self.save = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        assert self.save is not None
+        self.save.setToolTip("Save this kind of disc under the media identifier.")
+        self.can_save = can_save and test.can_save
+        if not test.can_save:
+            self.save.setToolTip(
+                "Only a result at or above the nominal capacity can be saved."
+            )
 
         layout = QVBoxLayout(self)
         layout.addLayout(grid)
         layout.addWidget(self.note)
-        layout.addWidget(_close_buttons(self))
+        layout.addWidget(self.buttons)
+
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        self.identifier.currentTextChanged.connect(self._update)
+        self._update()
+
+    def _update(self) -> None:
+        assert self.save is not None
+        self.save.setEnabled(
+            self.can_save and bool(self.identifier.currentText().strip())
+        )
+
+    def disc_type(self) -> DiscType:
+        """This kind of disc under the entered name, for saving."""
+        overburn = self.test.overburn
+        assert overburn is not None
+        return DiscType(
+            name=self.identifier.currentText().strip(),
+            manufacturer=self.media.details.manufacturer,
+            nominal=self.test.nominal,
+            overburn=overburn,
+            atip_lead_in=self.media.details.atip_lead_in,
+        )
 
 
 def capacity_note(test: CapacityTest) -> str:
     """What the simulated write showed, in a sentence."""
+    margin = cd_time(OVERBURN_MARGIN)
     if test.completed:
         return (
-            f"The recorder accepted the whole {cd_time(test.tested)} test, so the "
-            "disc holds at least that much."
+            f"The recorder accepted the whole {cd_time(test.tested)} test. The "
+            f"overburn capacity keeps {margin} in hand below that."
         )
     if test.overburn is not None:
         return (
-            f"The recorder stopped accepting the test at {cd_time(test.reached)}, "
-            f"{cd_time(test.reached - test.nominal)} past the nominal capacity."
+            f"The recorder stopped accepting the test at {cd_time(test.reached)}. "
+            f"The overburn capacity keeps {margin} in hand below that, as EAC does."
         )
     return (
         "The recorder refused to simulate writing past the nominal capacity, so "

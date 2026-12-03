@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <imapi2.h>
 #include <wrl/client.h>
+#include <cstdio>
 #include <sstream>
 #include <limits>
 #include "writer.hpp"
@@ -107,7 +108,7 @@ inline void check_disc_information(const BYTE* bytes, ULONG received) {
 inline Json disc_details(const BYTE* bytes, ULONG received) {
     check_disc_information(bytes, received);
     Json result = {{"status", nullptr}, {"used", nullptr}, {"disc_type", nullptr},
-        {"atip_lead_in", nullptr}, {"manufacturer", nullptr}};
+        {"atip_lead_in", nullptr}};
     switch (bytes[2] & 3) {
         case 0: result["status"] = "empty"; result["used"] = 0; break;
         case 1: result["status"] = "open"; break;
@@ -121,6 +122,20 @@ inline Json disc_details(const BYTE* bytes, ULONG received) {
         default: break;
     }
     return result;
+}
+
+// MMC READ TOC/PMA/ATIP in ATIP format with MSF addresses: the start time of
+// the lead-in (bytes 8-10) identifies the disc's manufacturer. Null when the
+// response holds no valid lead-in, as on pressed discs.
+inline Json atip_lead_in(const BYTE* bytes, ULONG received) {
+    if (!bytes || received < 12 || received > 65536) return nullptr;
+    auto declared = static_cast<unsigned>(bytes[0]) * 256 + bytes[1] + 2;
+    if (declared < 12 || declared > received) return nullptr;
+    int minute = bytes[8], second = bytes[9], frame = bytes[10];
+    if (minute < 90 || minute > 99 || second >= 60 || frame >= 75) return nullptr;
+    char text[16];
+    std::snprintf(text, sizeof(text), "%02d:%02d:%02d", minute, second, frame);
+    return std::string(text);
 }
 
 inline LONG disc_capacity(const BYTE* bytes, ULONG received) {

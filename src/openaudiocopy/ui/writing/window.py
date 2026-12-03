@@ -57,8 +57,20 @@ from openaudiocopy.core.writing.devices import (
     WriteOptions,
     WriteProgress,
 )
+from openaudiocopy.core.writing.disc_types import (
+    DiscType,
+    find_disc_type,
+    merge_disc_types,
+    save_disc_type,
+)
 from openaudiocopy.core.writing.editing import move_tracks, place_tracks, remove_points
 from openaudiocopy.core.writing.model import plan_disc
+from openaudiocopy.devices.writing.disc_types import (
+    EAC_MAX_RECORDS,
+    EAC_RECORD,
+    DiscTypeStore,
+    read_eac_disc_types,
+)
 from openaudiocopy.ui.icons import icon
 from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
 
@@ -136,6 +148,8 @@ class WritingWindow(TaskDialog):
         self._close_after_cancel = False
 
         self.cue_path: Path | None = None
+        # Saved CD-R types; the application supplies its store.
+        self.disc_types: DiscTypeStore | None = None
         # Unsaved edits since the layout was created, loaded or saved.
         self.modified = False
         # Where playback starts: the selected row or the clicked graph position.
@@ -463,6 +477,12 @@ class WritingWindow(TaskDialog):
             self._media_information,
         )
         add(recorder, "capacity", "&Test CD-R Capacity...", self._test_capacity)
+        add(
+            recorder,
+            "import_disc_types",
+            "&Import EAC CD-R Types...",
+            self._import_disc_types,
+        )
         recorder.addSeparator()
         add(recorder, "quick_erase", "&Quick Erase CD-RW...", self._quick_erase)
         add(recorder, "erase", "&Full Erase CD-RW...", self._erase)
@@ -581,6 +601,8 @@ class WritingWindow(TaskDialog):
                 enabled = enabled and self.media is not None
             elif key == "capacity":
                 enabled = enabled and self._can_test_capacity()
+            elif key == "import_disc_types":
+                enabled = enabled and self.disc_types is not None
             elif key == "close":
                 enabled = True
             action.setEnabled(enabled)
@@ -641,7 +663,41 @@ class WritingWindow(TaskDialog):
     def _media_information(self) -> None:
         if self.media is None or self.busy:
             return
-        CdrInformationDialog(self.media, self).open()
+        media = self.media
+        details = media.details
+        saved = find_disc_type(
+            self._saved_disc_types(),
+            media.capacity,
+            details.atip_lead_in,
+            details.manufacturer,
+        )
+        CdrInformationDialog(media, self, saved=saved).open()
+
+    def _saved_disc_types(self) -> tuple[DiscType, ...]:
+        """The saved CD-R types, or none when they cannot be read."""
+        if self.disc_types is None:
+            return ()
+        try:
+            return self.disc_types.load()
+        except (OSError, ValueError) as error:
+            self.status.setText(f"Saved CD-R types could not be read: {error}")
+            return ()
+
+    def _save_disc_type(self, saved: DiscType) -> None:
+        store = self.disc_types
+        assert store is not None
+        try:
+            try:
+                types = store.load()
+            except ValueError:
+                # Keep the unreadable file for inspection; start a new list.
+                store.set_aside()
+                types = ()
+            store.save(save_disc_type(types, saved))
+        except (OSError, ValueError) as error:
+            self.status.setText(f"The disc type could not be saved: {error}")
+            return
+        self.status.setText(f"Saved this kind of disc as {saved.name}.")
 
     def _test_capacity(self) -> None:
         media = self.media
@@ -660,7 +716,42 @@ class WritingWindow(TaskDialog):
     def _capacity_tested(self, value: object, media: WritableMedia) -> None:
         assert isinstance(value, CapacityTest)
         self.status.setText("Capacity test finished; nothing was recorded.")
-        CapacityDialog(value, media, self).open()
+        dialog = CapacityDialog(
+            value,
+            media,
+            self._saved_disc_types(),
+            can_save=self.disc_types is not None,
+            parent=self,
+        )
+        dialog.accepted.connect(lambda: self._save_disc_type(dialog.disc_type()))
+        dialog.open()
+
+    def _import_disc_types(self) -> None:
+        store = self.disc_types
+        if store is None or self.busy:
+            return
+        name, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import EAC CD-R Types",
+            "",
+            "EAC CD-R types (CDRTYPES.DAT);;All files (*)",
+        )
+        if not name or self._closing:
+            return
+        try:
+            with Path(name).open("rb") as source:
+                data = source.read(EAC_RECORD.size * EAC_MAX_RECORDS + 1)
+            imported = read_eac_disc_types(data)
+            types = merge_disc_types(store.load(), imported.types)
+            store.save(types)
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(self, "Import EAC CD-R Types", str(error))
+            return
+
+        message = f"Imported {len(imported.types)} CD-R types from EAC."
+        if imported.skipped:
+            message += f" {imported.skipped} could not be used."
+        QMessageBox.information(self, "Import EAC CD-R Types", message)
 
     def _can_test_capacity(self) -> bool:
         media = self.media

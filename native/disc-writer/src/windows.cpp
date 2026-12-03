@@ -45,17 +45,33 @@ LONG blank_capacity(const WindowsRecorder& device) {
     read_disc_information(device, information);
     return disc_capacity(information.data, information.received);
 }
-// Display CD-R Information is a description; a drive that refuses the
-// command still allows writing, so its fields stay unknown.
+Json read_atip_lead_in(const WindowsRecorder& device) {
+    Com<IDiscRecorder2Ex> commands;
+    checked(device.recorder->QueryInterface(IID_PPV_ARGS(commands.GetAddressOf())),
+        "Opening recorder commands");
+    // READ TOC/PMA/ATIP: MSF addresses, ATIP format, 28-byte allocation.
+    BYTE cdb[10] = {0x43, 0x02, 0x04, 0, 0, 0, 0, 0, 28, 0};
+    BYTE sense[18]{};
+    BYTE data[28]{};
+    ULONG fetched = 0;
+    checked(commands->SendCommandGetDataFromDevice(cdb, sizeof(cdb), sense, 10,
+        data, sizeof(data), &fetched), "Reading the disc's ATIP");
+    return atip_lead_in(data, fetched);
+}
+// Display CD-R Information is a description; a drive that refuses these
+// commands still allows writing, so its fields stay unknown.
 Json details(const WindowsRecorder& device) {
+    Json result = {{"status", nullptr}, {"used", nullptr}, {"disc_type", nullptr},
+        {"atip_lead_in", nullptr}};
     try {
         DiscInformation information;
         read_disc_information(device, information);
-        return disc_details(information.data, information.received);
-    } catch (const std::exception&) {
-        return {{"status", nullptr}, {"used", nullptr}, {"disc_type", nullptr},
-            {"atip_lead_in", nullptr}, {"manufacturer", nullptr}};
-    }
+        result = disc_details(information.data, information.received);
+    } catch (const std::exception&) {}
+    try {
+        result["atip_lead_in"] = read_atip_lead_in(device);
+    } catch (const std::exception&) {}
+    return result;
 }
 Json inspect(const WindowsRecorder& device, IDiscFormat2RawCD* format, const std::string& generation) {
     IMAPI_MEDIA_PHYSICAL_TYPE type;

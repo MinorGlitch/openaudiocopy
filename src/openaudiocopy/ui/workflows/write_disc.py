@@ -9,6 +9,7 @@ from openaudiocopy.application.writing.project import OpenProject, open_files
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.demo.catalog import ARTIST
 from openaudiocopy.demo.writing import VirtualWriter, album_files
+from openaudiocopy.devices.writing.disc_types import DiscTypeStore
 from openaudiocopy.ui.settings import SettingsDialog
 from openaudiocopy.ui.writing.job import RecorderJobWindow
 from openaudiocopy.ui.writing.transport import bind_layout_playback
@@ -110,6 +111,10 @@ def show_writing(controller: WindowController) -> None:
         if isinstance(selector.itemData(i), str)
     }
     _apply_layout_options(window, controller)
+    # Beside the drive offsets: the virtual workspace keeps its own list.
+    window.disc_types = DiscTypeStore(
+        controller.drive_offsets.directory.parent / "cdr-types.json"
+    )
     _remember_append_gap(window, controller)
     window.options_requested.connect(lambda: _show_layout_options(window, controller))
     bind_layout_playback(

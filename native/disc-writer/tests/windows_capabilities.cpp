@@ -49,6 +49,14 @@ int main() {
     disc[8] = 0xff;
     require(oac::disc_details(disc, sizeof(disc))["status"] == "open");
     require(oac::disc_details(disc, sizeof(disc))["disc_type"].is_null());
+    // The ATIP lead-in, as the manufacturer is named from it.
+    BYTE atip[28]{};
+    atip[1] = 26;
+    atip[8] = 97; atip[9] = 24; atip[10] = 1;
+    require(oac::atip_lead_in(atip, sizeof(atip)) == "97:24:01");
+    atip[8] = 0;
+    require(oac::atip_lead_in(atip, sizeof(atip)).is_null());
+    require(oac::atip_lead_in(atip, 11).is_null());
     for (auto type : {VT_I4, VT_UI4}) {
         require(oac::numbers(values(type, type, 705)) == std::vector<LONG>{705});
         require(oac::numbers(values(VT_VARIANT, type, 3)) == std::vector<LONG>{3});
