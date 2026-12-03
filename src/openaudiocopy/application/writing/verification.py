@@ -10,7 +10,7 @@ from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.extraction.edges import BoundaryReader
 from openaudiocopy.core.extraction.samples import read_samples
 from openaudiocopy.core.models.audio import MissingSamples
-from openaudiocopy.core.models.disc import TrackKind
+from openaudiocopy.core.models.disc import DiscLayout, TrackKind
 from openaudiocopy.core.models.units import (
     SampleFrameOffset,
     SampleFramePosition,
@@ -23,6 +23,7 @@ from openaudiocopy.core.writing.devices import (
     WriteProgress,
     WriteStage,
 )
+from openaudiocopy.core.writing.model import SESSION_PREGAP, WritePlan
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 
 from ..layout import discover_drive_layout
@@ -77,6 +78,32 @@ def _pregap_for_readback(drive: AudioDrive, cancel: CancellationToken) -> AudioD
     return drive
 
 
+def _written_session_matches(layout: DiscLayout, plan: WritePlan) -> bool:
+    """Whether the disc's last session holds the tracks just written."""
+    if not layout.sessions:
+        return False
+    written = layout.sessions[-1]
+    tracks = tuple(
+        track
+        for track in layout.tracks
+        if written.first_track <= track.number <= written.last_track
+    )
+    return (
+        written.number == plan.session.number
+        and len(layout.sessions) == plan.session.number
+        and written.lead_out == plan.lead_out
+        and len(tracks) == len(plan.tracks)
+        and all(
+            actual.number == planned.number
+            and actual.start == planned.index_one
+            and actual.kind == TrackKind.AUDIO
+            and actual.copy_permitted == planned.metadata.copy_permitted
+            and actual.pre_emphasis == planned.metadata.pre_emphasis
+            for actual, planned in zip(tracks, plan.tracks, strict=True)
+        )
+    )
+
+
 def verify_written_disc(
     disc: PreparedDisc,
     drive: AudioDrive,
@@ -90,28 +117,24 @@ def verify_written_disc(
         raise ValueError("Invalid read correction")
     layout = drive.layout
     plan = disc.plan
-    layout_matches = (
-        layout.lead_out == plan.lead_out
-        and len(layout.sessions) == 1
-        and len(layout.tracks) == len(plan.tracks)
-        and all(
-            actual.number == planned.number
-            and actual.start == planned.index_one
-            and actual.kind == TrackKind.AUDIO
-            and actual.copy_permitted == planned.metadata.copy_permitted
-            and actual.pre_emphasis == planned.metadata.pre_emphasis
-            for actual, planned in zip(layout.tracks, plan.tracks, strict=False)
-        )
-    )
+    layout_matches = _written_session_matches(layout, plan)
     if not layout_matches:
         raise ValueError(
             "The written disc's table of contents differs from the project"
         )
     progress(WriteProgress(WriteStage.VERIFYING))
-    drive = _pregap_for_readback(drive, cancel)
+    if plan.session.first:
+        drive = _pregap_for_readback(drive, cancel)
     layout = drive.layout
-    frames = plan.lead_out * 588
-    program = SampleRange(SampleFramePosition(0), SampleFramePosition(frames))
+
+    # The session's audio from its first track's pregap end, which is sector
+    # zero in the first session. The prepared audio starts at the pregap.
+    origin = plan.session.program * 588
+    start = (plan.session.program + SESSION_PREGAP) * 588
+    program = SampleRange(
+        SampleFramePosition(start), SampleFramePosition(plan.lead_out * 588)
+    )
+    frames = program.frames
     correction = SampleFrameOffset(read_correction)
     missing_frames = 0
 
@@ -132,13 +155,14 @@ def verify_written_disc(
         if leading + trailing >= frames:
             raise ValueError("The sample corrections leave no written audio to compare")
         compared = SampleRange(
-            SampleFramePosition(leading), SampleFramePosition(frames - trailing)
+            SampleFramePosition(program.start + leading),
+            SampleFramePosition(program.end - trailing),
         )
 
         def expected() -> Iterator[bytes]:
             remaining = compared.frames * 4
             with disc.pcm.open("rb") as stream:
-                stream.seek((150 * 588 + compared.start) * 4)
+                stream.seek((compared.start - origin) * 4)
                 while remaining:
                     cancel.check()
                     block = stream.read(min(remaining, 32768))

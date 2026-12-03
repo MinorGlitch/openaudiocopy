@@ -23,6 +23,7 @@ from openaudiocopy.core.writing.devices import (
     WriteOptions,
     WriteProgress,
 )
+from openaudiocopy.devices.writing.disc_types import DiscTypeStore
 from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
 
 from .dialogs import WriteOptionsDialog, WriteProgressDialog
@@ -54,6 +55,8 @@ class RecorderJobWindow(TaskDialog):
         self.last_result: WriteResult | None = None
         self.completion = WriteCompletionAction.LEAVE
         self.beep = False
+        # Saved CD-R types, for the overburn questions before writing.
+        self.disc_types: DiscTypeStore | None = None
         self.recorder_labels: dict[str, str] = {}
         # The recorder to select first, by its identifier.
         self.preferred_recorder: str | None = None
@@ -74,7 +77,8 @@ class RecorderJobWindow(TaskDialog):
         self.media_label = QLabel("No recorder selected")
         self.media_label.setTextFormat(Qt.TextFormat.PlainText)
         self.write_options = WriteOptionsDialog(self)
-        self.write_options.simulate.hide()
+        # A copy is written for real, as the copy's own two steps ask.
+        self.write_options.form.setRowVisible(self.write_options.write_mode, False)
         self.speed = self.write_options.speed
         self.write_offset = self.write_options.write_offset
         self.read_offset = self.write_options.read_offset
@@ -319,6 +323,8 @@ class RecorderJobWindow(TaskDialog):
             codes=self.codes.isChecked(),
             overread=self.overread.isChecked(),
             completion=self.completion,
+            leave_open=self.write_options.leave_open(),
+            first_track=self.write_options.chosen_first_track(),
         )
 
     def written(self, value: object) -> None:

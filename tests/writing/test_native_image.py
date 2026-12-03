@@ -214,3 +214,106 @@ def test_native_helper_accepts_unicode_request_and_audio_paths(
         open_files((source,), token), token, lambda _: None, directory=directory
     ) as prepared:
         NativeWriter().validate(prepared, WriteOptions(), token)
+
+
+def _q(raw: bytes) -> bytes:
+    """The Q subchannel of a rendered sector, from bit 6 of each P-W byte."""
+    return bytes(
+        sum(((raw[2352 + start + bit] >> 6) & 1) << (7 - bit) for bit in range(8))
+        for start in range(0, 96, 8)
+    )
+
+
+def _sector(msf: bytes) -> int:
+    minute, second, frame = (int(f"{value:02x}") for value in msf)
+    return (minute * 60 + second) * 75 + frame - 150
+
+
+def test_a_later_session_left_open_numbers_its_tracks_and_points_onward(
+    tmp_path: Path,
+) -> None:
+    from openaudiocopy.core.writing.model import later_session
+
+    path = tmp_path / "audio.wav"
+    pcm = wave_file(path, 300 * 588)
+    token = CancellationToken()
+    opened = open_files((path, path), token)
+    opened = replace(
+        opened,
+        project=replace(
+            opened.project,
+            tracks=(replace(opened.project.tracks[0], title="Later"),)
+            + opened.project.tracks[1:],
+        ),
+    )
+    session = later_session(lead_in=40000, number=2, first_track=5)
+    options = WriteOptions(leave_open=True)
+    with prepare_disc(
+        opened, token, lambda _: None, directory=tmp_path, session=session
+    ) as disc:
+        plan = plan_message(disc, options)
+        program = session.program
+        lead_in = {
+            "start": session.lead_in,
+            "leave_open": True,
+            "last_lead_out": 359849,
+            "disc_lead_in": -11634,
+            "writing_power": 0xD5,
+        }
+
+        def render_at(sectors: list[int]) -> list[bytes]:
+            values = run_helper(
+                {
+                    "command": "render-sectors",
+                    "plan": plan,
+                    "sectors": sectors,
+                    "lead_in": lead_in,
+                },
+                token,
+                lambda _: None,
+            )
+            assert isinstance(values, list)
+            return [bytes.fromhex(value) for value in values]
+
+        # The program area: the session's first pregap, then tracks 5 and 6.
+        pregap, first, second = render_at([program, program + 150, program + 450])
+        for raw, track, index in ((pregap, 5, 0), (first, 5, 1), (second, 6, 1)):
+            position = decode_position(raw[2352:])
+            assert position is not None
+            assert (position.track, position.index) == (track, index)
+        assert first[:2352] == pcm[:2352]
+
+        # The lead-in cycles through each point three sectors at a time:
+        # tracks 5 and 6, A0, A1, A2, then B0 (later sessions have no C0).
+        points = {}
+        for raw in render_at([session.lead_in + 3 * n for n in range(6)]):
+            q = _q(raw)
+            points[q[2]] = q
+        assert set(points) == {0x05, 0x06, 0xA0, 0xA1, 0xA2, 0xB0}
+        assert points[0xA0][7] == 0x05 and points[0xA1][7] == 0x06
+        assert _sector(points[0xA2][7:10]) == disc.plan.lead_out
+        assert _sector(points[0x05][7:10]) == program + 150
+        onward = points[0xB0]
+        assert onward[0] & 15 == 5
+        # The next session's program area: after this lead-out and a lead-in.
+        assert _sector(onward[3:6]) == disc.plan.lead_out + 2250 + 4500
+        assert onward[6] == 1
+        assert _sector(onward[7:10]) == 359849
+
+        packs = {}
+        for raw in render_at(list(range(session.lead_in, session.lead_in + 8))):
+            bits = 0
+            for symbol in raw[2352:]:
+                bits = (bits << 6) | (symbol & 63)
+            text = bits.to_bytes(72, "big")
+            for offset in range(0, 72, 18):
+                packs[text[offset + 2]] = text[offset : offset + 18]
+        payload = b"".join(packs[key] for key in sorted(packs))
+        decoded = parse_cd_text(
+            (len(payload) + 2).to_bytes(2, "big") + b"\0\0" + payload, (5, 6)
+        )
+        assert not decoded.issues
+        fields = {
+            (field.track, field.name): field.value for field in decoded.blocks[0].fields
+        }
+        assert fields[5, "TITLE"] == "Later"

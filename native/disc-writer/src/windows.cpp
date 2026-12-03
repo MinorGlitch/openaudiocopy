@@ -1,9 +1,10 @@
 #include "windows_common.hpp"
-#include "raw_image.hpp"
+#include "mmc.hpp"
 #include <ocidl.h>
 #include <winioctl.h>
 #include <algorithm>
 #include <functional>
+#include <optional>
 #include <set>
 
 namespace oac {
@@ -27,60 +28,60 @@ std::vector<LONG> sectors_per_second(IDiscFormat2RawCD* format) {
     checked(format->get_SupportedWriteSpeeds(&array), "Reading writing speeds");
     return numbers(array);
 }
-struct DiscInformation {
-    BYTE* data = nullptr;
-    ULONG received = 0;
-    ~DiscInformation() { CoTaskMemFree(data); }
-};
-void read_disc_information(const WindowsRecorder& device, DiscInformation& information) {
-    // Use the recorder's own handle, including while IMAPI owns it exclusively.
-    Com<IDiscRecorder2Ex> commands;
-    checked(device.recorder->QueryInterface(IID_PPV_ARGS(commands.GetAddressOf())),
+Com<IDiscRecorder2Ex> commands(const WindowsRecorder& device) {
+    // The recorder's own handle, usable while IMAPI owns it exclusively.
+    Com<IDiscRecorder2Ex> result;
+    checked(device.recorder->QueryInterface(IID_PPV_ARGS(result.GetAddressOf())),
         "Opening recorder commands");
-    checked(commands->GetDiscInformation(&information.data, &information.received),
+    return result;
+}
+
+mmc::DiscInformation disc_information(const WindowsRecorder& device) {
+    struct Reply {
+        BYTE* data = nullptr;
+        ULONG received = 0;
+        ~Reply() { CoTaskMemFree(data); }
+    } reply;
+    checked(commands(device)->GetDiscInformation(&reply.data, &reply.received),
         "Reading disc information");
+    return mmc::parse_disc_information(reply.data, reply.received);
 }
-LONG blank_capacity(const WindowsRecorder& device) {
-    DiscInformation information;
-    read_disc_information(device, information);
-    return disc_capacity(information.data, information.received);
-}
-Json read_atip_lead_in(const WindowsRecorder& device) {
-    Com<IDiscRecorder2Ex> commands;
-    checked(device.recorder->QueryInterface(IID_PPV_ARGS(commands.GetAddressOf())),
-        "Opening recorder commands");
+
+std::optional<mmc::Atip> atip(const WindowsRecorder& device) {
     // READ TOC/PMA/ATIP: MSF addresses, ATIP format, 28-byte allocation.
     BYTE cdb[10] = {0x43, 0x02, 0x04, 0, 0, 0, 0, 0, 28, 0};
     BYTE sense[18]{};
     BYTE data[28]{};
     ULONG fetched = 0;
-    checked(commands->SendCommandGetDataFromDevice(cdb, sizeof(cdb), sense, 10,
+    checked(commands(device)->SendCommandGetDataFromDevice(cdb, sizeof(cdb), sense, 10,
         data, sizeof(data), &fetched), "Reading the disc's ATIP");
-    return atip_lead_in(data, fetched);
+    return mmc::parse_atip(data, fetched);
 }
+
 // Display CD-R Information is a description; a drive that refuses these
 // commands still allows writing, so its fields stay unknown.
 Json details(const WindowsRecorder& device) {
     Json result = {{"status", nullptr}, {"used", nullptr}, {"disc_type", nullptr},
-        {"atip_lead_in", nullptr}};
+        {"atip_lead_in", nullptr}, {"sessions", 0}, {"last_track", 0}, {"next_lead_in", nullptr}};
+    try { result = mmc::disc_details(disc_information(device)); } catch (const std::exception&) {}
     try {
-        DiscInformation information;
-        read_disc_information(device, information);
-        result = disc_details(information.data, information.received);
-    } catch (const std::exception&) {}
-    try {
-        result["atip_lead_in"] = read_atip_lead_in(device);
+        if (auto value = atip(device)) result["atip_lead_in"] = mmc::msf_text(value->lead_in);
     } catch (const std::exception&) {}
     return result;
 }
+
 Json inspect(const WindowsRecorder& device, IDiscFormat2RawCD* format, const std::string& generation) {
     IMAPI_MEDIA_PHYSICAL_TYPE type;
     checked(format->get_CurrentPhysicalMediaType(&type), "Reading disc type");
     VARIANT_BOOL blank;
     checked(format->get_MediaPhysicallyBlank(&blank), "Reading blank disc state");
-    LONG capacity = 0;
-    if (blank && (type == IMAPI_MEDIA_TYPE_CDR || type == IMAPI_MEDIA_TYPE_CDRW))
-        capacity = blank_capacity(device);
+    // The latest lead-out start, for a blank disc and for one left open.
+    std::int64_t capacity = 0;
+    if (type == IMAPI_MEDIA_TYPE_CDR || type == IMAPI_MEDIA_TYPE_CDRW) {
+        auto information = disc_information(device);
+        if (information.status != mmc::DiscInformation::Status::finished)
+            capacity = information.last_lead_out;
+    }
     std::set<int> speeds;
     for (auto rate : sectors_per_second(format)) if (rate > 0) speeds.insert(static_cast<int>(static_cast<std::int64_t>(rate) * 2352 / 1000));
     SAFEARRAY* sectors = nullptr;
@@ -94,7 +95,12 @@ Json inspect(const WindowsRecorder& device, IDiscFormat2RawCD* format, const std
         {"capacity", capacity}, {"speeds", speeds}, {"capabilities", {
             {"cd_text", raw}, {"codes", raw}, {"indices", raw},
             {"recorded_pregaps", raw}, {"negative_prefix", false}, {"simulation", false},
-            {"capacity_test", false}}},
+            {"capacity_test", false}, {"overburn", false},
+            {"short_tracks", nullptr},
+            // The raw image holds the lead-in: its pointers leave the disc
+            // open and number the tracks. IMAPI names where a later
+            // session starts.
+            {"leave_open", raw}, {"first_track_number", raw}, {"append_session", raw}}},
         {"details", details(device)}};
 }
 
@@ -173,8 +179,24 @@ struct Subscription {
     ~Subscription() { if (cookie) point->Unadvise(cookie); }
 };
 
-void write(IDiscFormat2RawCD* format, const Plan& plan) {
-    auto stream = raw_stream(plan);
+// IMAPI's raw image of the first session starts at its default origin; a
+// later session's starts at the lead-in IMAPI names for it.
+LeadIn session_lead_in(IDiscFormat2RawCD* format, const Plan& plan, bool leave_open) {
+    LONG last_lead_out;
+    checked(format->get_LastPossibleStartOfLeadout(&last_lead_out), "Checking prepared disc capacity");
+    LeadIn lead_in{imapi_lead_in, leave_open, last_lead_out};
+    if (!plan.session.first()) {
+        LONG next;
+        checked(format->get_StartOfNextSession(&next), "Finding the next session");
+        if (next != plan.session.lead_in())
+            throw std::runtime_error("The disc's next session is no longer where it was; inspect it again");
+        lead_in.start = next;
+    }
+    return lead_in;
+}
+
+void write(IDiscFormat2RawCD* format, const Plan& plan, const LeadIn& lead_in) {
+    auto stream = raw_stream(plan, lead_in);
     Com<Events> events;
     events.Attach(new Events(__uuidof(DDiscFormat2RawCDEvents)));
     bool abort_sent = false;
@@ -198,7 +220,9 @@ void write(IDiscFormat2RawCD* format, const Plan& plan) {
     };
     Subscription subscription(format, __uuidof(DDiscFormat2RawCDEvents), events.Get());
     check_cancel();
-    HRESULT result = format->WriteMedia(stream.Get());
+    HRESULT result = plan.session.first()
+        ? format->WriteMedia(stream.Get())
+        : format->WriteMedia2(stream.Get(), static_cast<LONG>(lead_in.start));
     if (FAILED(result) && abort_sent) throw Cancelled();
     checked(result, "Writing audio CD");
     if (!events->failure.empty()) emit({{"event", "warning"}, {"message", events->failure}});
@@ -226,7 +250,9 @@ Json platform_inspect(const std::string& identifier) {
         throw std::runtime_error("The inserted disc changed during inspection");
     return result;
 }
-void platform_validate(const Plan& plan) { RawImage image(plan); }
+void platform_validate(const Plan& plan) {
+    RawImage image(plan, LeadIn{plan.session.first() ? imapi_lead_in : plan.session.lead_in()});
+}
 
 std::string platform_write(const Json& request, const Plan& plan) {
     Apartment apartment;
@@ -238,9 +264,8 @@ std::string platform_write(const Json& request, const Plan& plan) {
     check_media(inspect(device, raw.Get(), media.generation), request, &plan);
     checked(raw->PrepareMedia(), "Preparing recorder");
     struct Release { IDiscFormat2RawCD* value; ~Release() { if (value) value->ReleaseMedia(); } } release{raw.Get()};
-    LONG leadout;
-    checked(raw->get_LastPossibleStartOfLeadout(&leadout), "Checking prepared disc capacity");
-    if (plan.lead_out > leadout)
+    auto lead_in = session_lead_in(raw.Get(), plan, request.at("leave_open").get<bool>());
+    if (plan.lead_out > lead_in.last_lead_out)
         throw std::runtime_error("The disc project exceeds the prepared medium's capacity");
     checked(raw->put_RequestedSectorType(IMAPI_FORMAT2_RAW_CD_SUBCODE_IS_RAW), "Selecting full subchannel recording");
     checked(raw->put_BufferUnderrunFreeDisabled(VARIANT_FALSE), "Enabling buffer protection");
@@ -253,7 +278,7 @@ std::string platform_write(const Json& request, const Plan& plan) {
         if (found == rates.end()) throw std::runtime_error("The writing speed is no longer available");
         checked(raw->SetWriteSpeed(*found, VARIANT_FALSE), "Selecting writing speed");
     }
-    write(raw.Get(), plan);
+    write(raw.Get(), plan, lead_in);
     progress("Finishing disc");
     HRESULT finished = raw->ReleaseMedia();
     release.value = nullptr;

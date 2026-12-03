@@ -111,7 +111,7 @@ def layout_flow(app: QApplication, root: Path, output: Path, mode: str) -> None:
     window.discover()
     wait(app, lambda: not window.busy and window.media is not None)
     window.set_project(open_files((source,), CancellationToken()))
-    window.simulate.setChecked(mode == "simulation")
+    window.write_mode.setCurrentIndex(1 if mode == "simulation" else 0)
     if mode == "success":
         capture(app, window, output, "layout")
     window.write_layout.click()

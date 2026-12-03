@@ -8,6 +8,21 @@
 #include <thread>
 
 namespace {
+// The lead-in an offline render uses: IMAPI's origin for a first session, or
+// what the request names, as a drive would report it.
+oac::LeadIn requested_lead_in(const oac::Json& request, const oac::Plan& plan) {
+    using namespace oac;
+    LeadIn lead_in{plan.session.first() ? imapi_lead_in : plan.session.lead_in()};
+    if (!request.contains("lead_in")) return lead_in;
+    const auto& value = request.at("lead_in");
+    lead_in.start = integer(value, "start", -45000, plan.session.program - 1);
+    lead_in.leave_open = value.at("leave_open").get<bool>();
+    lead_in.last_lead_out = integer(value, "last_lead_out", 0, 100 * 60 * 75);
+    lead_in.disc_lead_in = integer(value, "disc_lead_in", -45000, -1);
+    lead_in.writing_power = static_cast<int>(integer(value, "writing_power", -1, 255));
+    return lead_in;
+}
+
 template <typename Character>
 int serve(int argc, Character** argv) {
     using namespace oac;
@@ -59,7 +74,7 @@ int serve(int argc, Character** argv) {
         } else if (command == "render-sectors") {
             auto plan = parse_plan(request.at("plan"));
             validate_pcm(plan);
-            RawImage image(plan);
+            RawImage image(plan, requested_lead_in(request, plan));
             const auto& requested = request.at("sectors");
             if (!requested.is_array() || requested.size() > 8)
                 throw std::runtime_error("Request up to eight raw sectors at a time");
@@ -67,9 +82,9 @@ int serve(int argc, Character** argv) {
             constexpr char hex[] = "0123456789abcdef";
             for (const auto& position : requested) {
                 Json item = {{"position", position}};
-                auto sector = integer(item, "position", RawImage::first_sector, plan.lead_out + 6749);
+                auto sector = integer(item, "position", image.first_sector(), image.end_sector() - 1);
                 std::array<char, RawImage::block_bytes> block;
-                image.read((sector - RawImage::first_sector) * RawImage::block_bytes, block.data(), block.size());
+                image.read_sectors(sector, 1, block.data());
                 std::string bytes;
                 for (unsigned char value : block) { bytes += hex[value >> 4]; bytes += hex[value & 15]; }
                 result.push_back(bytes);

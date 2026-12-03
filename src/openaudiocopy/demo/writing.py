@@ -19,7 +19,13 @@ from openaudiocopy.core.devices import (
     ReadBlock,
     ReadSession,
 )
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, DriveInfo, TrackIndex
+from openaudiocopy.core.models.disc import (
+    DiscLayout,
+    DiscSession,
+    DiscTrack,
+    DriveInfo,
+    TrackIndex,
+)
 from openaudiocopy.core.models.emphasis import DiscEmphasis
 from openaudiocopy.core.models.units import (
     SampleFrameCount,
@@ -69,6 +75,11 @@ REPORTED_FEATURES = WriteCapabilities(
     negative_prefix=False,
     simulation=True,
     capacity_test=True,
+    overburn=True,
+    short_tracks=True,
+    leave_open=True,
+    append_session=True,
+    first_track_number=True,
 )
 # A synthetic disc identity: the ATIP lead-in of no real manufacturer.
 BLANK_DISC = MediaDetails(
@@ -91,7 +102,24 @@ LATE_CANCEL = (
 )
 
 
-def _layout(plan: WritePlan, identity: str) -> DiscLayout:
+def _layout(plans: list[WritePlan], identity: str) -> DiscLayout:
+    """The table of contents of every session written so far."""
+    tracks = [track for plan in plans for track in _session_tracks(plan)]
+    sessions = tuple(
+        DiscSession(
+            plan.session.number,
+            plan.tracks[0].number,
+            plan.last_track,
+            SectorAddress(plan.lead_out),
+        )
+        for plan in plans
+    )
+    return DiscLayout(
+        identity, tuple(tracks), SectorAddress(plans[-1].lead_out), sessions
+    )
+
+
+def _session_tracks(plan: WritePlan) -> list[DiscTrack]:
     tracks = []
     for index, track in enumerate(plan.tracks):
         end = (
@@ -116,14 +144,40 @@ def _layout(plan: WritePlan, identity: str) -> DiscLayout:
                 copy_permitted=track.metadata.copy_permitted,
             )
         )
-    return DiscLayout(identity, tuple(tracks), SectorAddress(plan.lead_out))
+    return tracks
+
+
+def _written_details(
+    before: MediaDetails, plan: WritePlan, options: WriteOptions
+) -> MediaDetails:
+    """The disc after a session: closed, or left open for the next one."""
+    if not options.leave_open:
+        return replace(
+            before,
+            status=DiscStatus.FINISHED,
+            used=plan.lead_out,
+            sessions=0,
+            last_track=0,
+            next_lead_in=None,
+        )
+    return replace(
+        before,
+        status=DiscStatus.OPEN_SESSION,
+        used=plan.lead_out,
+        sessions=plan.session.number,
+        last_track=plan.last_track,
+        next_lead_in=plan.lead_out + plan.session.lead_out_sectors,
+    )
 
 
 class RecordedDrive:
-    def __init__(self, owner: VirtualWriter, plan: WritePlan, identity: str) -> None:
+    def __init__(
+        self, owner: VirtualWriter, plans: list[WritePlan], identity: str
+    ) -> None:
         self.owner = owner
+        self.plans = tuple(plans)
         self.info = DriveInfo(owner.recorder.identifier, owner.recorder.name, True)
-        self.layout = _layout(plan, identity)
+        self.layout = _layout(plans, identity)
 
     @property
     def insertion_generation(self) -> str:
@@ -156,6 +210,15 @@ class _RecordedSession:
         self.layout = drive.layout
         self.closed = False
 
+    def _session(self, start: int, end: int) -> int:
+        """The session holding sectors start..end; a read stays in one."""
+        for index, plan in enumerate(self.drive.plans):
+            if plan.session.program <= start and end <= plan.lead_out:
+                return index
+        raise DeviceError(
+            DeviceErrorCode.OUT_OF_RANGE, "Read outside the virtual recording"
+        )
+
     def read(
         self,
         start: SectorAddress,
@@ -173,21 +236,24 @@ class _RecordedSession:
                 DeviceErrorCode.UNSUPPORTED,
                 "Recorded image has no C2 or cache commands",
             )
-        if count <= 0 or start < -150 or start + count > self.layout.lead_out:
+        if count <= 0:
             raise DeviceError(
                 DeviceErrorCode.OUT_OF_RANGE, "Read outside the virtual recording"
             )
+        index = self._session(start, start + count)
+        plan = self.drive.plans[index]
         owner = self.drive.owner
-        position = (start + 150) * 588 - owner.read_correction
+        position = (start - plan.session.program) * 588 - owner.read_correction
         frames = count * 588
         leading = min(frames, max(0, -position))
         available = max(
             0,
             min(
-                frames - leading, (self.layout.lead_out + 150) * 588 - max(0, position)
+                frames - leading,
+                (plan.lead_out - plan.session.program) * 588 - max(0, position),
             ),
         )
-        observed = owner.recorded(max(0, position) * 4, available * 4)
+        observed = owner.recorded(max(0, position) * 4, available * 4, session=index)
         if len(observed) != available * 4:
             raise DeviceError(
                 DeviceErrorCode.READ_FAILED, "Virtual recording is truncated"
@@ -217,12 +283,21 @@ class _RecordedSession:
             raise DeviceError(DeviceErrorCode.READ_FAILED, "The read session is closed")
         if c2 or bypass_cache:
             raise DeviceError(DeviceErrorCode.UNSUPPORTED, "Unsupported read option")
-        if count <= 0 or start < -150 or start + count > self.layout.lead_out + 75:
+        plans = self.drive.plans
+        session = next(
+            (
+                plan
+                for plan in plans
+                if plan.session.program <= start < plan.lead_out + 75
+            ),
+            None,
+        )
+        if count <= 0 or session is None or start + count > session.lead_out + 75:
             raise DeviceError(DeviceErrorCode.OUT_OF_RANGE, "Read outside disc edges")
 
         # The written image contains the physical prefix. The simulated lead-out
         # supplies silence, just as the raw writer's lead-out generator does.
-        available = max(0, min(count, self.layout.lead_out - start))
+        available = max(0, min(count, session.lead_out - start))
         pcm = b""
         if available:
             pcm = self.read(start, SectorCount(available), cancel).pcm
@@ -268,7 +343,8 @@ class VirtualWriter:
             BLANK_DISC,
         )
         self.condition = CONDITIONS[0]
-        self.plan: WritePlan | None = None
+        # The sessions written to the inserted disc.
+        self.sessions: list[WritePlan] = []
         self.tray_open = False
 
     @contextmanager
@@ -288,8 +364,9 @@ class VirtualWriter:
             raise ValueError("Unknown recording condition")
         with self.reserve(self.recorder.identifier, cancel):
             self.root.mkdir(parents=True, exist_ok=True)
-            self.path.unlink(missing_ok=True)
-            self.plan = None
+            for index in range(len(self.sessions)):
+                self._session_path(index).unlink(missing_ok=True)
+            self.sessions = []
             self.tray_open = False
             self.condition = condition
             capabilities = REPORTED_FEATURES
@@ -308,10 +385,15 @@ class VirtualWriter:
         cancel.check()
         return (self.recorder,)
 
-    def recorded(self, start: int, size: int) -> bytes:
-        """Bytes of the written disc, from its first pregap sector."""
+    def _session_path(self, index: int) -> Path:
+        if index == 0:
+            return self.path
+        return self.path.with_name(f"recorded-session-{index + 1}.chunks")
+
+    def recorded(self, start: int, size: int, *, session: int = 0) -> bytes:
+        """Bytes of a written session, from its first track's pregap."""
         # The list is read each time: a removed disc must stop reading.
-        chunks = self.path.read_text().split()
+        chunks = self._session_path(session).read_text().split()
         store = self.path.with_name("chunks")
         result = bytearray()
         index = start // CHUNK_BYTES
@@ -363,7 +445,11 @@ class VirtualWriter:
         self.root.mkdir(parents=True, exist_ok=True)
         working = self.path.with_name("pending-disc.chunks")
         warnings = []
-        diagnostics = [f"NOTE virtual: writing {disc.plan.lead_out + 150} sectors"]
+        plan = disc.plan
+        diagnostics = [
+            f"NOTE virtual: writing session {plan.session.number}, "
+            f"{plan.lead_out - plan.session.program} sectors"
+        ]
         if self.condition == SPEED_REFUSED and options.speed_kbps:
             refusal = (
                 "SCSI error condition on command BBh SET CD SPEED: "
@@ -386,9 +472,24 @@ class VirtualWriter:
                 shift = self.write_shift * 4
                 source.seek(max(0, -shift))
                 chunks = _ChunkWriter(output, self.path.with_name("chunks"))
+                # Past its overburn capacity the virtual disc refuses more audio.
+                limit = (
+                    media.capacity + OVERBURN_SECTORS - plan.session.program
+                ) * 2352
                 while done < size:
                     cancel.check()
-                    count = min(65536, size - done)
+                    if done >= limit:
+                        diagnostics.append(
+                            "FATAL virtual: SCSI error on write: "
+                            "[5 21 00] Illegal request. "
+                            "Logical block address out of range."
+                        )
+                        raise RecorderFailure(
+                            "The disc is full: the audio does not fit even past "
+                            "its nominal capacity",
+                            tuple(diagnostics),
+                        )
+                    count = min(65536, size - done, limit - done)
                     if done < shift:
                         block = bytes(min(count, shift - done))
                     else:
@@ -423,17 +524,13 @@ class VirtualWriter:
             if cancel.cancelled:
                 warnings.append(LATE_CANCEL)
             if not options.simulate:
-                working.replace(self.path)
-                self.plan = disc.plan
+                working.replace(self._session_path(len(self.sessions)))
+                self.sessions.append(plan)
                 self.media = replace(
                     self.media,
                     generation=uuid4().hex,
                     blank=False,
-                    details=replace(
-                        self.media.details,
-                        status=DiscStatus.FINISHED,
-                        used=disc.plan.lead_out,
-                    ),
+                    details=_written_details(self.media.details, plan, options),
                 )
             return WriteCompletion(
                 generation=self.media.generation,
@@ -458,7 +555,7 @@ class VirtualWriter:
         # Once started, an erase runs to its end; a later cancel does not stop it.
         progress(WriteProgress(WriteStage.ERASING))
         self.path.unlink(missing_ok=True)
-        self.plan = None
+        self.sessions = []
         self.media = replace(
             self.media, generation=uuid4().hex, blank=True, details=BLANK_DISC
         )
@@ -498,12 +595,12 @@ class VirtualWriter:
         cancel.check()
         if (
             identifier != self.recorder.identifier
-            or self.plan is None
+            or not self.sessions
             or self.media.blank
             or self.tray_open
         ):
             raise ValueError("No recorded virtual disc")
-        return RecordedDrive(self, self.plan, self.media.generation)
+        return RecordedDrive(self, self.sessions, self.media.generation)
 
     def finish(
         self,

@@ -82,7 +82,9 @@ def test_successful_write_keeps_recorder_messages_out_of_the_warnings(
 
     assert result.report is not None
     saved = json.loads(result.report.read_text())
-    assert saved["recorder_diagnostics"] == ["NOTE virtual: writing 450 sectors"]
+    assert saved["recorder_diagnostics"] == [
+        "NOTE virtual: writing session 1, 450 sectors"
+    ]
 
 
 def test_refused_speed_is_reported_without_stopping_the_burn(tmp_path: Path) -> None:

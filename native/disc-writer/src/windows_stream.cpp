@@ -8,11 +8,13 @@ namespace {
 class RawStream final : public IStream {
     std::atomic<ULONG> references_{1};
     Plan plan_;
+    LeadIn lead_in_;
     RawImage image_;
     std::int64_t position_ = 0;
     std::mutex mutex_;
 public:
-    explicit RawStream(const Plan& plan) : plan_(plan), image_(plan) {}
+    RawStream(const Plan& plan, const LeadIn& lead_in)
+        : plan_(plan), lead_in_(lead_in), image_(plan, lead_in) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** value) override {
         if (!value) return E_POINTER;
         *value = nullptr;
@@ -51,7 +53,7 @@ public:
         if (!value) return E_POINTER;
         *value = nullptr;
         std::lock_guard<std::mutex> guard(mutex_);
-        try { auto* copy = new RawStream(plan_); copy->position_ = position_; *value = copy; return S_OK; }
+        try { auto* copy = new RawStream(plan_, lead_in_); copy->position_ = position_; *value = copy; return S_OK; }
         catch (...) { return E_OUTOFMEMORY; }
     }
     HRESULT STDMETHODCALLTYPE Write(const void*, ULONG, ULONG*) override { return STG_E_ACCESSDENIED; }
@@ -63,9 +65,9 @@ public:
     HRESULT STDMETHODCALLTYPE UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return STG_E_INVALIDFUNCTION; }
 };
 } // namespace
-Com<IStream> raw_stream(const Plan& plan) {
+Com<IStream> raw_stream(const Plan& plan, const LeadIn& lead_in) {
     Com<IStream> result;
-    result.Attach(new RawStream(plan));
+    result.Attach(new RawStream(plan, lead_in));
     return result;
 }
 } // namespace oac

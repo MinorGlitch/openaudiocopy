@@ -84,11 +84,12 @@ def test_changed_existing_source_does_not_rebind_old_slices(tmp_path: Path) -> N
     assert opened.project.tracks[0].frames == 600 * 588
 
 
-def test_short_stored_pregap_cannot_silently_create_invalid_program(
+def test_a_stored_pregap_that_leaves_a_short_track_is_reported(
     tmp_path: Path,
 ) -> None:
     token = CancellationToken()
     source = tmp_path / "short.wav"
     wave_file(source, 300 * 588)
-    with pytest.raises(ValueError, match="at least four seconds"):
-        append_files(None, (source,), token, mode="pregaps")
+    opened = append_files(None, (source,), token, mode="pregaps")
+    # As in EAC, the layout keeps it; writing asks before ignoring the limit.
+    assert plan_disc(opened.project).short_tracks == (1,)

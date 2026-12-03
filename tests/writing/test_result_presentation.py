@@ -65,7 +65,7 @@ def test_successful_simulation_has_an_informational_completion(
     wave_file(source, 8 * 44100)
     window, backend = writer(qtbot, tmp_path)
     window.set_project(open_files((source,), CancellationToken()))
-    window.simulate.setChecked(True)
+    window.write_mode.setCurrentIndex(1)
     window.write_layout.click()
     window.write.click()
     qtbot.waitUntil(lambda: not window.busy, timeout=15000)

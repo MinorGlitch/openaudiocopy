@@ -22,41 +22,6 @@ SAFEARRAY* values(VARTYPE container, VARTYPE element, ULONG number) {
     return result;
 }
 int main() {
-    BYTE disc[34]{};
-    disc[1] = 32;
-    disc[21] = 79; disc[22] = 59; disc[23] = 74;
-    require(oac::disc_capacity(disc, sizeof(disc)) == 359849);
-    for (int fault = 0; fault < 3; ++fault) {
-        disc[1] = fault == 0 ? 40 : 32;
-        disc[22] = fault == 1 ? 60 : 59;
-        bool rejected = false;
-        try { oac::disc_capacity(disc, fault == 2 ? 23 : sizeof(disc)); }
-        catch (const std::runtime_error&) { rejected = true; }
-        require(rejected);
-    }
-    // Disc status and type as Display CD-R Information shows them.
-    disc[1] = 32;
-    disc[22] = 59;
-    require(oac::disc_details(disc, sizeof(disc))["status"] == "empty");
-    require(oac::disc_details(disc, sizeof(disc))["used"] == 0);
-    require(oac::disc_details(disc, sizeof(disc))["disc_type"] == "CD-DA or CD-ROM");
-    disc[2] = 0x0e;
-    disc[8] = 0x20;
-    require(oac::disc_details(disc, sizeof(disc))["status"] == "finished");
-    require(oac::disc_details(disc, sizeof(disc))["used"].is_null());
-    require(oac::disc_details(disc, sizeof(disc))["disc_type"] == "CD-ROM XA");
-    disc[2] = 0x01;
-    disc[8] = 0xff;
-    require(oac::disc_details(disc, sizeof(disc))["status"] == "open");
-    require(oac::disc_details(disc, sizeof(disc))["disc_type"].is_null());
-    // The ATIP lead-in, as the manufacturer is named from it.
-    BYTE atip[28]{};
-    atip[1] = 26;
-    atip[8] = 97; atip[9] = 24; atip[10] = 1;
-    require(oac::atip_lead_in(atip, sizeof(atip)) == "97:24:01");
-    atip[8] = 0;
-    require(oac::atip_lead_in(atip, sizeof(atip)).is_null());
-    require(oac::atip_lead_in(atip, 11).is_null());
     for (auto type : {VT_I4, VT_UI4}) {
         require(oac::numbers(values(type, type, 705)) == std::vector<LONG>{705});
         require(oac::numbers(values(VT_VARIANT, type, 3)) == std::vector<LONG>{3});

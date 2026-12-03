@@ -172,7 +172,9 @@ class WritingService:
         try:
             if options.codes:
                 validate_codes(opened.project)
-            check_cd_text_size(plan_disc(opened.project), options)
+            # A disc left open takes the session after its last one.
+            session = media.next_session(options.first_track)
+            check_cd_text_size(plan_disc(opened.project, session), options)
             with prepare_disc(
                 opened,
                 cancel,
@@ -180,6 +182,7 @@ class WritingService:
                 directory=self.root / "working",
                 write_offset=options.write_offset,
                 warning=warnings.append,
+                session=session,
             ) as prepared:
                 details["prepared_sha256"] = prepared.sha256
                 details["written_sha256"] = prepared.written_sha256

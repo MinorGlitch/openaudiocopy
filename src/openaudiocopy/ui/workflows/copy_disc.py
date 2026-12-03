@@ -9,6 +9,7 @@ from openaudiocopy.application.writing.copying import DiscCopyService
 from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.planning.plan import ExtractionSettings
 from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
+from openaudiocopy.devices.writing.disc_types import DiscTypeStore
 from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.ui.writing.copy import CopyDiscWindow
 from openaudiocopy.ui.writing.job import RecorderJobWindow
@@ -99,6 +100,10 @@ def show_copying(controller: WindowController) -> None:
     window.cdtext.setChecked(bool(snapshot.get("drive/writer/write_cd_text")))
     window.codes.setChecked(bool(snapshot.get("drive/writer/write_codes")))
     window.corrections = context.corrections
+    # Beside the drive offsets, as for the CD Layout Editor.
+    window.disc_types = DiscTypeStore(
+        controller.drive_offsets.directory.parent / "cdr-types.json"
+    )
     _show(controller, window)
 
 

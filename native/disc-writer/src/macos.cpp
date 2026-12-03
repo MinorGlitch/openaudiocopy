@@ -1,11 +1,18 @@
+// macOS recorders: DiscRecording writes a first session at once and erases;
+// OpenAudioCopy's own raw writer takes what DiscRecording cannot write
+// exactly: a later session, other track numbers, tracks under four seconds
+// and audio before sector zero.
 #include "writer.hpp"
 #include "macos_cf.hpp"
+#include "macos_scsi.hpp"
+#include "raw_writer.hpp"
 #include <DiscRecording/DiscRecording.h>
 #include <IOKit/IOKitLib.h>
 #include <algorithm>
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <unordered_map>
 
@@ -35,13 +42,17 @@ std::string device_id(DRDeviceRef device) {
     return "macos:" + std::to_string(registry_id(entry.value));
 }
 
-CF<DRDeviceRef> open_device(const std::string& identifier) {
+std::uint64_t registry(const std::string& identifier) {
     if (identifier.rfind("macos:", 0) != 0) throw std::runtime_error("Invalid recorder identity");
     auto decimal = identifier.substr(6);
     if (decimal.empty() || decimal.find_first_not_of("0123456789") != std::string::npos)
         throw std::runtime_error("Invalid recorder identity");
+    return std::stoull(decimal);
+}
+
+CF<DRDeviceRef> open_device(const std::string& identifier) {
     IOObject entry(IOServiceGetMatchingService(kIOMainPortDefault,
-        IORegistryEntryIDMatching(std::stoull(decimal))));
+        IORegistryEntryIDMatching(registry(identifier))));
     if (!entry.value) throw std::runtime_error("Optical device disconnected");
     io_string_t path;
     if (IORegistryEntryGetPath(entry.value, kIOServicePlane, path) != KERN_SUCCESS)
@@ -76,7 +87,26 @@ Json recorder(DRDeviceRef device) {
         {"name", utf8(get(info, kDRDeviceVendorNameKey)) + " " + utf8(get(info, kDRDeviceProductNameKey))}};
 }
 
-Json inspect(DRDeviceRef device) {
+// The drive's raw-writing features and the disc's sessions, read through the
+// MMC interface. Null when another program holds the drive.
+struct MmcFacts {
+    std::optional<mmc::Mastering> mastering;
+    Json details;
+};
+
+MmcFacts mmc_facts(std::uint64_t registry_id) {
+    MmcFacts facts;
+    try {
+        MacTransport transport(registry_id);
+        mmc::Drive drive(transport);
+        facts.mastering = drive.mastering();
+        facts.details = mmc::disc_details(drive.disc_information());
+        if (auto atip = drive.atip()) facts.details["atip_lead_in"] = mmc::msf_text(atip->lead_in);
+    } catch (const std::exception&) {}
+    return facts;
+}
+
+Json inspect(DRDeviceRef device, std::uint64_t registry_id) {
     CF<CFDictionaryRef> info(DRDeviceCopyInfo(device));
     CF<CFDictionaryRef> status(DRDeviceCopyStatus(device));
     auto media = dictionary(get(status, kDRDeviceMediaInfoKey));
@@ -102,19 +132,32 @@ Json inspect(DRDeviceRef device) {
     bool blank = yes(media, kDRDeviceMediaIsBlankKey);
     Json status = blank ? Json("empty") :
         yes(media, kDRDeviceMediaIsAppendableKey) ? Json("open") : Json("finished");
+    bool session_at_once = yes(caps, kDRDeviceCanWriteCDSAOKey);
+    Json capabilities = {
+        {"cd_text", yes(caps, kDRDeviceCanWriteCDTextKey)},
+        {"codes", yes(caps, kDRDeviceCanWriteISRCKey)},
+        {"indices", yes(caps, kDRDeviceCanWriteIndexPointsKey)},
+        {"recorded_pregaps", session_at_once},
+        {"negative_prefix", false}, {"simulation", yes(caps, kDRDeviceCanTestWriteCDKey)},
+        {"capacity_test", false}, {"overburn", false},
+        {"short_tracks", nullptr},
+        // DiscRecording can keep a session-at-once disc open, but has no first
+        // track number and appends only data sessions.
+        {"leave_open", session_at_once}, {"first_track_number", false}, {"append_session", false}};
+    Json details = {{"status", status}, {"used", used}, {"disc_type", nullptr},
+        {"atip_lead_in", nullptr}, {"sessions", 0}, {"last_track", 0}, {"next_lead_in", nullptr}};
+
+    auto facts = mmc_facts(registry_id);
+    if (facts.mastering) capabilities = with_raw(capabilities, *facts.mastering);
+    if (facts.details.is_object()) {
+        facts.details["used"] = used;
+        details = facts.details;
+    }
     return {{"recorder", recorder(device)}, {"generation", media_generation(device)},
         {"kind", kind}, {"blank", blank},
         {"erasable", yes(media, kDRDeviceMediaIsErasableKey)},
         {"capacity", free + used},
-        {"speeds", speeds}, {"capabilities", {
-            {"cd_text", yes(caps, kDRDeviceCanWriteCDTextKey)},
-            {"codes", yes(caps, kDRDeviceCanWriteISRCKey)},
-            {"indices", yes(caps, kDRDeviceCanWriteIndexPointsKey)},
-            {"recorded_pregaps", yes(caps, kDRDeviceCanWriteCDSAOKey)},
-            {"negative_prefix", false}, {"simulation", yes(caps, kDRDeviceCanTestWriteCDKey)},
-            {"capacity_test", false}}},
-        {"details", {{"status", status}, {"used", used}, {"disc_type", nullptr},
-            {"atip_lead_in", nullptr}}}};
+        {"speeds", speeds}, {"capabilities", capabilities}, {"details", details}};
 }
 
 struct Exclusive {
@@ -162,7 +205,7 @@ OSStatus produce(DRTrackRef track, DRTrackMessage message, void* parameter) {
         if (output.requestedAddress < length && (!capacity || !output.buffer))
             throw std::runtime_error("DiscRecording supplied no room for an audio sector");
         auto count = static_cast<UInt32>(std::min<std::uint64_t>(capacity, length - output.requestedAddress));
-        if (count) data.source.read((start + 150) * 2352 + output.requestedAddress,
+        if (count) data.source.read((start + session_pregap) * sector_bytes + output.requestedAddress,
             static_cast<char*>(output.buffer), count);
         output.actCount = count;
         if (output.requestedAddress + count == length) output.flags |= kDRFlagNoMoreData;
@@ -240,22 +283,28 @@ Json platform_discover() {
 
 Json platform_inspect(const std::string& identifier) {
     auto device = open_device(identifier);
-    return inspect(device);
+    return inspect(device, registry(identifier));
 }
 
 void platform_validate(const Plan& plan) {
     if (plan.has_text()) cd_text(plan);
 }
 
-std::string platform_write(const Json& request, const Plan& plan) {
-    auto device = open_device(text(request, "device"));
+namespace {
+void require_generation(DRDeviceRef device, const Json& request) {
+    if (media_generation(device) != request.at("generation").get<std::string>())
+        throw std::runtime_error("The disc was removed or replaced; inspect it again");
+}
+
+void write_session_at_once(DRDeviceRef device, const Json& request, const Plan& plan) {
     Exclusive ownership(device);
-    check_media(inspect(device), request, &plan);
+    require_generation(device, request);
     CF<DRBurnRef> burn(DRBurnCreate(device));
     auto props = properties();
     CFDictionarySetValue(props, kDRBurnStrategyKey, kDRBurnStrategyCDSAO);
     CFDictionarySetValue(props, kDRBurnStrategyIsRequiredKey, kCFBooleanTrue);
-    CFDictionarySetValue(props, kDRBurnAppendableKey, kCFBooleanFalse);
+    CFDictionarySetValue(props, kDRBurnAppendableKey,
+        request.at("leave_open").get<bool>() ? kCFBooleanTrue : kCFBooleanFalse);
     CFDictionarySetValue(props, kDRBurnOverwriteDiscKey, kCFBooleanFalse);
     CFDictionarySetValue(props, kDRBurnVerifyDiscKey, kCFBooleanFalse);
     CFDictionarySetValue(props, kDRSynchronousBehaviorKey, kCFBooleanFalse);
@@ -305,6 +354,20 @@ std::string platform_write(const Json& request, const Plan& plan) {
     check_cancel();
     status_check(DRBurnWriteLayout(burn, tracks), "Starting disc writing");
     wait_burn(burn);
+}
+} // namespace
+
+std::string platform_write(const Json& request, const Plan& plan) {
+    auto identifier = text(request, "device");
+    auto device = open_device(identifier);
+    check_media(inspect(device, registry(identifier)), request, &plan);
+    if (raw_required(plan, false)) {
+        MacTransport transport(registry(identifier));
+        require_generation(device, request);
+        write_raw(transport, plan, raw_write_request(request));
+    } else {
+        write_session_at_once(device, request, plan);
+    }
     return completed_generation([&] { return media_generation(device); });
 }
 
@@ -316,8 +379,9 @@ Json platform_capacity(const Json&) {
 
 void platform_erase(const Json& request) {
     auto device = open_device(text(request, "device"));
+    check_media(inspect(device, registry(text(request, "device"))), request, nullptr);
     Exclusive ownership(device);
-    check_media(inspect(device), request, nullptr);
+    require_generation(device, request);
     CF<DREraseRef> erase(DREraseCreate(device));
     auto props = properties();
     // A quick erase blanks the table of contents only, as EAC's Quick Erase.

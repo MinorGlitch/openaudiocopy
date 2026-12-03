@@ -59,7 +59,6 @@ from openaudiocopy.core.writing.devices import (
 )
 from openaudiocopy.core.writing.disc_types import (
     DiscType,
-    find_disc_type,
     merge_disc_types,
     save_disc_type,
 )
@@ -84,6 +83,7 @@ from .dialogs import (
 from .disc_information import CapacityDialog, CdrInformationDialog
 from .job import notify_written
 from .layout import DiscLayoutView, LayoutTable
+from .limits import ask_write_limits, saved_disc_type
 from .track import IndexDialog, TrackDialog
 
 # EAC's layout editor messages, in its wording.
@@ -168,7 +168,7 @@ class WritingWindow(TaskDialog):
         self.speed = self.write_options.speed
         self.write_offset = self.write_options.write_offset
         self.read_offset = self.write_options.read_offset
-        self.simulate = self.write_options.simulate
+        self.write_mode = self.write_options.write_mode
         self.verify = self.write_options.verify
         self.overread = self.write_options.overread
         self.cdtext = self.write_options.cdtext
@@ -555,7 +555,7 @@ class WritingWindow(TaskDialog):
             self.speed,
             self.write_offset,
             self.read_offset,
-            self.simulate,
+            self.write_mode,
             self.verify,
             self.overread,
             self.cdtext,
@@ -572,7 +572,7 @@ class WritingWindow(TaskDialog):
             idle
             and self.opened is not None
             and self.media is not None
-            and self.media.blank
+            and (self.media.blank or self.media.appendable)
         )
         self.erase.setEnabled(idle and self.media is not None and self.media.erasable)
         self.cancel.setEnabled(self.busy)
@@ -636,11 +636,12 @@ class WritingWindow(TaskDialog):
         if self.busy or self._closing or self.media is None:
             return
         try:
-            plan = plan_disc(self.current_project().project)
+            session = self.media.next_session()
+            plan = plan_disc(self.current_project().project, session)
         except ValueError as error:
             self.status.setText(str(error))
             return
-        self.write_options.describe(self.media, plan.lead_out)
+        self.write_options.describe(self.media, plan)
         self.write_options.open()
 
     def _disc_information(self) -> None:
@@ -663,15 +664,10 @@ class WritingWindow(TaskDialog):
     def _media_information(self) -> None:
         if self.media is None or self.busy:
             return
-        media = self.media
-        details = media.details
-        saved = find_disc_type(
-            self._saved_disc_types(),
-            media.capacity,
-            details.atip_lead_in,
-            details.manufacturer,
-        )
-        CdrInformationDialog(media, self, saved=saved).open()
+        saved, problem = saved_disc_type(self.disc_types, self.media)
+        if problem:
+            self.status.setText(problem)
+        CdrInformationDialog(self.media, self, saved=saved).open()
 
     def _saved_disc_types(self) -> tuple[DiscType, ...]:
         """The saved CD-R types, or none when they cannot be read."""
@@ -1376,7 +1372,7 @@ class WritingWindow(TaskDialog):
             opened = self.current_project()
             options = WriteOptions(
                 speed_kbps=self.speed.currentData(),
-                simulate=self.simulate.isChecked(),
+                simulate=self.write_options.test_write(),
                 verify=self.verify.isChecked(),
                 write_offset=self.write_offset.value(),
                 cd_text=self.cdtext.isChecked(),
@@ -1385,14 +1381,28 @@ class WritingWindow(TaskDialog):
                 uppercase=self.uppercase,
                 include_artist=self.include_artist,
                 completion=self.completion,
+                leave_open=self.write_options.leave_open(),
+                first_track=self.write_options.chosen_first_track(),
             )
             if options.codes:
                 validate_codes(opened.project)
-            check_cd_text_size(plan_disc(opened.project), options)
+            plan = plan_disc(
+                opened.project, self.media.next_session(options.first_track)
+            )
+            check_cd_text_size(plan, options)
         except ValueError as error:
             self.status.setText(str(error))
             self.write_options.error.setText(str(error))
             return
+        disc_type, problem = saved_disc_type(self.disc_types, self.media)
+        if problem:
+            self.status.setText(problem)
+        answers = ask_write_limits(self.write_options, plan, self.media, disc_type)
+        if answers is None:
+            return
+        options = replace(
+            options, short_tracks=answers.short_tracks, overburn=answers.overburn
+        )
         self.write_options.accept()
         self.last_result = None
         self.write_progress.begin(simulated=options.simulate)

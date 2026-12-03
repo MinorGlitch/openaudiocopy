@@ -1,6 +1,7 @@
 """Read once, keep the checked image, and write it to one or more blank discs."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from time import monotonic
 
@@ -31,6 +32,7 @@ from openaudiocopy.core.writing.model import plan_disc
 from openaudiocopy.external.resources import FetchMode
 
 from .job import RecorderJobWindow
+from .limits import ask_write_limits, saved_disc_type
 
 
 class CopyDiscWindow(RecorderJobWindow):
@@ -105,7 +107,7 @@ class CopyDiscWindow(RecorderJobWindow):
             idle
             and self.image is not None
             and self.media is not None
-            and self.media.blank
+            and (self.media.blank or self.media.appendable)
         )
         self.read.setDefault(self.read.isEnabled() and self.image is None)
         self.write.setDefault(self.write.isEnabled())
@@ -279,9 +281,12 @@ class CopyDiscWindow(RecorderJobWindow):
             return
         if not self._accepts_read_problems(image):
             return
-        self.write_options.describe(
-            self.media, plan_disc(image.opened.project).lead_out
-        )
+        try:
+            plan = plan_disc(image.opened.project, self.media.next_session())
+        except ValueError as error:
+            self.status.setText(str(error))
+            return
+        self.write_options.describe(self.media, plan)
         self.write_options.open()
 
     def start_write(self) -> None:
@@ -289,6 +294,23 @@ class CopyDiscWindow(RecorderJobWindow):
         if self.busy or image is None or media is None:
             return
         options = self.options()
+        try:
+            session = media.next_session(options.first_track)
+            plan = plan_disc(image.opened.project, session)
+        except ValueError as error:
+            self.write_options.error.setText(str(error))
+            return
+        disc_type, problem = saved_disc_type(self.disc_types, media)
+        if problem:
+            self.status.setText(problem)
+        answers = ask_write_limits(self.write_options, plan, media, disc_type)
+        if answers is None:
+            return
+        options = replace(
+            options,
+            short_tracks=answers.short_tracks,
+            overburn=answers.overburn,
+        )
         correction = self.read_offset.value()
         accepted = image.receipt in self._accepted_problems
         progress = ProgressThrottle(self.progress_changed.emit)

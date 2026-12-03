@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <sstream>
 #include <limits>
-#include "writer.hpp"
+#include "raw_image.hpp"
 
 namespace oac {
 template<class T> using Com = Microsoft::WRL::ComPtr<T>;
@@ -95,60 +95,6 @@ inline std::vector<LONG> numbers(SAFEARRAY* array) {
     return result;
 }
 
-inline void check_disc_information(const BYTE* bytes, ULONG received) {
-    if (!bytes || received < 24 || received > 65536)
-        throw std::runtime_error("Incomplete disc information");
-    auto declared = static_cast<unsigned>(bytes[0]) * 256 + bytes[1] + 2;
-    if (declared < 24 || declared > received)
-        throw std::runtime_error("Invalid disc information length");
-}
-
-// MMC READ DISC INFORMATION as EAC's Display CD-R Information shows it: disc
-// status (byte 2, bits 0-1) and disc type (byte 8). Null where it says nothing.
-inline Json disc_details(const BYTE* bytes, ULONG received) {
-    check_disc_information(bytes, received);
-    Json result = {{"status", nullptr}, {"used", nullptr}, {"disc_type", nullptr},
-        {"atip_lead_in", nullptr}};
-    switch (bytes[2] & 3) {
-        case 0: result["status"] = "empty"; result["used"] = 0; break;
-        case 1: result["status"] = "open"; break;
-        case 2: result["status"] = "finished"; break;
-        default: break;
-    }
-    switch (bytes[8]) {
-        case 0x00: result["disc_type"] = "CD-DA or CD-ROM"; break;
-        case 0x10: result["disc_type"] = "CD-I"; break;
-        case 0x20: result["disc_type"] = "CD-ROM XA"; break;
-        default: break;
-    }
-    return result;
-}
-
-// MMC READ TOC/PMA/ATIP in ATIP format with MSF addresses: the start time of
-// the lead-in (bytes 8-10) identifies the disc's manufacturer. Null when the
-// response holds no valid lead-in, as on pressed discs.
-inline Json atip_lead_in(const BYTE* bytes, ULONG received) {
-    if (!bytes || received < 12 || received > 65536) return nullptr;
-    auto declared = static_cast<unsigned>(bytes[0]) * 256 + bytes[1] + 2;
-    if (declared < 12 || declared > received) return nullptr;
-    int minute = bytes[8], second = bytes[9], frame = bytes[10];
-    if (minute < 90 || minute > 99 || second >= 60 || frame >= 75) return nullptr;
-    char text[16];
-    std::snprintf(text, sizeof(text), "%02d:%02d:%02d", minute, second, frame);
-    return std::string(text);
-}
-
-inline LONG disc_capacity(const BYTE* bytes, ULONG received) {
-    check_disc_information(bytes, received);
-    // MMC READ DISC INFORMATION: last possible lead-out, binary MSF for CD.
-    int minute = bytes[21], second = bytes[22], frame = bytes[23];
-    if (minute > 99 || second >= 60 || frame >= 75)
-        throw std::runtime_error("Invalid disc lead-out position");
-    LONG sectors = (minute * 60 + second) * 75 + frame - 150;
-    if (sectors <= 0) throw std::runtime_error("Invalid blank disc capacity");
-    return sectors;
-}
-
 struct WindowsRecorder {
     Com<IDiscRecorder2> recorder;
     std::string identifier, name;
@@ -157,5 +103,5 @@ struct WindowsRecorder {
 };
 std::vector<WindowsRecorder> windows_recorders();
 std::string media_generation(const WindowsRecorder& device);
-Com<IStream> raw_stream(const Plan& plan);
+Com<IStream> raw_stream(const Plan& plan, const LeadIn& lead_in);
 } // namespace oac

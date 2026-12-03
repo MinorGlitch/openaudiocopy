@@ -88,10 +88,61 @@ bool Plan::has_codes() const {
     return false;
 }
 
+bool Plan::has_short_tracks() const {
+    return std::any_of(tracks.begin(), tracks.end(), [](const Track& t) { return t.is_short(); });
+}
+
+const std::string& album_text(const Plan& plan, int type) {
+    switch (type) {
+    case text_title: return plan.title;
+    case text_performer: return plan.performer;
+    case text_composer: return plan.composer;
+    default: return plan.catalog;
+    }
+}
+
+const std::string& track_text(const Track& track, int type) {
+    switch (type) {
+    case text_title: return track.title;
+    case text_performer: return track.performer;
+    case text_composer: return track.composer;
+    default: return track.isrc;
+    }
+}
+
+std::vector<int> text_types(const Plan& plan) {
+    std::vector<int> types;
+    if (!plan.has_text()) return types;
+    for (int type : text_pack_types) {
+        bool used = !album_text(plan, type).empty();
+        for (const auto& track : plan.tracks) used = used || !track_text(track, type).empty();
+        if (used) types.push_back(type);
+    }
+    return types;
+}
+
+namespace {
+constexpr std::int64_t last_address = 99 * 60 * 75;
+
+Session parse_session(const Json& input) {
+    Session session;
+    session.number = static_cast<int>(integer(input, "number", 1, 99));
+    session.first_track = static_cast<int>(integer(input, "first_track", 1, 99));
+    session.program = integer(input, "program", -session_pregap, last_address);
+    if (session.first() != (session.program == -session_pregap))
+        throw std::runtime_error("Only the first session starts at sector -150");
+    return session;
+}
+} // namespace
+
 Plan parse_plan(const Json& input) {
     Plan plan;
     plan.pcm = text(input, "pcm", 32768);
-    plan.lead_out = integer(input, "lead_out", 300, 99 * 60 * 75);
+    plan.session = parse_session(input.at("session"));
+    // Tracks under the standard's four seconds only when the user accepted them.
+    const bool short_tracks = input.at("short_tracks").get<bool>();
+    const std::int64_t shortest = short_tracks ? 1 : shortest_track;
+    plan.lead_out = integer(input, "lead_out", plan.session.program + shortest, last_address);
     plan.title = text(input, "title");
     plan.performer = text(input, "performer");
     plan.composer = text(input, "composer");
@@ -99,16 +150,17 @@ Plan parse_plan(const Json& input) {
     if (!plan.catalog.empty() && !std::regex_match(plan.catalog, std::regex("[0-9]{13}")))
         throw std::runtime_error("Invalid media catalog number");
     const auto& tracks = input.at("tracks");
-    if (!tracks.is_array() || tracks.empty() || tracks.size() > 99)
+    if (!tracks.is_array() || tracks.empty() ||
+            plan.session.first_track + tracks.size() - 1 > 99)
         throw std::runtime_error("Invalid track list");
-    std::int64_t cursor = -150;
+    std::int64_t cursor = plan.session.program;
     for (const auto& value : tracks) {
         Track t;
-        t.number = static_cast<int>(plan.tracks.size()) + 1;
-        t.start = integer(value, "start", -150, plan.lead_out);
+        t.number = plan.session.first_track + static_cast<int>(plan.tracks.size());
+        t.start = integer(value, "start", plan.session.program, plan.lead_out);
         t.index_one = integer(value, "index_one", 0, plan.lead_out);
         t.end = integer(value, "end", 0, plan.lead_out);
-        if (t.start != cursor || t.index_one < t.start || t.end - t.index_one < 300)
+        if (t.start != cursor || t.index_one < t.start || t.end - t.index_one < shortest)
             throw std::runtime_error("Track boundaries do not form a valid audio CD");
         auto previous = t.index_one;
         const auto& indices = value.at("indices");
@@ -132,12 +184,15 @@ Plan parse_plan(const Json& input) {
         plan.tracks.push_back(std::move(t));
     }
     if (cursor != plan.lead_out) throw std::runtime_error("Incorrect lead-out position");
+    if (plan.end() > 100 * 60 * 75)
+        throw std::runtime_error("The session's lead-out exceeds the CD address range");
     return plan;
 }
 
 PcmFile::PcmFile(const Plan& plan)
-    : stream_(std::filesystem::u8path(plan.pcm), std::ios::binary),
-      length_((plan.lead_out + 150) * 2352) {
+    : stream_(utf8_path(plan.pcm), std::ios::binary),
+      origin_(plan.session.program),
+      length_((plan.lead_out - plan.session.program) * sector_bytes) {
     if (!stream_) throw std::runtime_error("Cannot open prepared disc audio");
     stream_.seekg(0, std::ios::end);
     if (stream_.tellg() != length_) throw std::runtime_error("Prepared disc audio has changed length");
@@ -153,12 +208,20 @@ void PcmFile::read(std::int64_t position, char* destination, std::size_t bytes) 
         throw std::runtime_error("Cannot read complete prepared disc audio");
 }
 
+void PcmFile::read_sectors(std::int64_t sector, std::int64_t count, char* destination) {
+    read((sector - origin_) * sector_bytes, destination,
+         static_cast<std::size_t>(count * sector_bytes));
+}
+
 void validate_pcm(const Plan& plan) {
     PcmFile source(plan);
-    std::vector<char> prefix(150 * 2352);
-    source.read(0, prefix.data(), prefix.size());
-    if (std::any_of(prefix.begin(), prefix.end(), [](char c) { return c != 0; }))
-        throw std::runtime_error("Exact writing of non-silent negative-sector audio is unavailable");
+}
+
+bool prefix_is_silent(const Plan& plan) {
+    PcmFile source(plan);
+    std::vector<char> prefix(session_pregap * sector_bytes);
+    source.read_sectors(plan.session.program, session_pregap, prefix.data());
+    return std::all_of(prefix.begin(), prefix.end(), [](char c) { return c == 0; });
 }
 
 namespace {
@@ -181,12 +244,25 @@ void check_media(const Json& media, const Json& request, const Plan* plan) {
             throw std::runtime_error("Choose an erasable CD-RW");
         return;
     }
-    if ((media.at("kind") != "CD-R" && media.at("kind") != "CD-RW") ||
-        !media.at("blank").get<bool>())
-        throw std::runtime_error("Choose a blank CD-R or CD-RW");
-    if (integer(media, "capacity", 0, 1000000) < plan->lead_out)
-        throw std::runtime_error("The project exceeds this disc's capacity");
+    if (media.at("kind") != "CD-R" && media.at("kind") != "CD-RW")
+        throw std::runtime_error("Choose a CD-R or CD-RW");
+    if (plan->session.first() != media.at("blank").get<bool>())
+        throw std::runtime_error("The disc changed; inspect it again");
     const auto& caps = media.at("capabilities");
+    if (plan->has_short_tracks() && reported(caps, "short_tracks", false))
+        throw std::runtime_error("This recorder cannot write tracks shorter than 4 seconds");
+    if (!plan->session.first() && !reported(caps, "append_session", true))
+        throw std::runtime_error("This recorder cannot add a session to this disc");
+    if (request.at("leave_open").get<bool>() && reported(caps, "leave_open", false))
+        throw std::runtime_error("This recorder cannot leave the CD open");
+    if (!prefix_is_silent(*plan) && !reported(caps, "negative_prefix", true))
+        throw std::runtime_error("This recorder cannot write audio before sector zero");
+    if (integer(media, "capacity", 0, 1000000) < plan->lead_out) {
+        if (!request.at("overburn").get<bool>())
+            throw std::runtime_error("The project exceeds this disc's capacity");
+        if (!reported(caps, "overburn", true))
+            throw std::runtime_error("This recorder cannot write past the disc's capacity");
+    }
     // A test write runs only on a recorder that positively reports it; anything
     // less could fall through to a real burn.
     if (request.at("simulate").get<bool>() && !reported(caps, "simulation", true))

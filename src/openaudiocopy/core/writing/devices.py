@@ -8,7 +8,8 @@ from typing import Protocol, runtime_checkable
 
 from openaudiocopy.core.control import CancellationToken
 
-from .model import WritePlan
+from .disc_types import DiscType
+from .model import SessionStart, WritePlan, later_session
 
 
 class WriteStage(StrEnum):
@@ -76,6 +77,16 @@ class WriteCapabilities:
     simulation: bool | None
     # A simulated write past the nominal capacity, to measure overburn.
     capacity_test: bool | None
+    # Writing past the nominal capacity when asked to.
+    overburn: bool | None = None
+    # Writing a track under four seconds as it is, without padding it.
+    short_tracks: bool | None = None
+    # EAC's Close mode "Leave CD open": a session the next one can follow.
+    leave_open: bool | None = None
+    # Writing a new session after an open one.
+    append_session: bool | None = None
+    # A first track number other than 1.
+    first_track_number: bool | None = None
 
 
 class DiscStatus(StrEnum):
@@ -102,6 +113,11 @@ class MediaDetails:
     # manufacturer; EAC shows it as the media identifier.
     atip_lead_in: str = ""
     manufacturer: str = ""
+    # For a disc with an open session: the sessions it has, its last track
+    # number and where the next session's lead-in starts.
+    sessions: int = 0
+    last_track: int = 0
+    next_lead_in: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,6 +132,31 @@ class WritableMedia:
     speeds: tuple[int, ...]
     capabilities: WriteCapabilities
     details: MediaDetails = MediaDetails()
+
+    @property
+    def appendable(self) -> bool:
+        """A disc left open, with room the recorder reports for a session."""
+        return (
+            not self.blank
+            and self.details.status == DiscStatus.OPEN_SESSION
+            and self.details.next_lead_in is not None
+            and self.details.sessions > 0
+        )
+
+    def next_session(self, first_track: int | None = None) -> SessionStart:
+        """Where the next session goes; its tracks continue the disc's numbering
+        unless another first track number is chosen."""
+        if self.blank:
+            return SessionStart(first_track=first_track or 1)
+        if not self.appendable:
+            raise ValueError("Choose a blank disc or one left open")
+        details = self.details
+        assert details.next_lead_in is not None
+        return later_session(
+            details.next_lead_in,
+            number=details.sessions + 1,
+            first_track=first_track or details.last_track + 1,
+        )
 
     @property
     def free(self) -> int | None:
@@ -176,6 +217,14 @@ class WriteOptions:
     include_artist: bool = False
     overread: bool = False
     completion: WriteCompletionAction = WriteCompletionAction.LEAVE
+    # Answers to EAC's questions: write tracks under four seconds, and write
+    # past the disc's nominal capacity.
+    short_tracks: bool = False
+    overburn: bool = False
+    # EAC's Close mode and "First track number to be written". None continues
+    # the disc's numbering: 1 on a blank disc.
+    leave_open: bool = False
+    first_track: int | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -198,9 +247,16 @@ class WriteOptions:
                 self.uppercase,
                 self.include_artist,
                 self.overread,
+                self.short_tracks,
+                self.overburn,
+                self.leave_open,
             )
         ):
             raise ValueError("Invalid writing option")
+        if self.first_track is not None and (
+            type(self.first_track) is not int or not 1 <= self.first_track <= 99
+        ):
+            raise ValueError("Invalid first track number")
 
 
 @dataclass(frozen=True, slots=True)
@@ -327,12 +383,47 @@ class WriterBackend(Protocol):
         ...
 
 
+CANNOT_OVERBURN = (
+    "This recorder cannot write past the disc's capacity with OpenAudioCopy"
+)
+CANNOT_WRITE_SHORT = (
+    "This recorder cannot write tracks shorter than 4 seconds with OpenAudioCopy"
+)
+CANNOT_APPEND = (
+    "This recorder cannot add a session to a disc left open with OpenAudioCopy"
+)
+CANNOT_LEAVE_OPEN = "This recorder cannot leave the CD open with OpenAudioCopy"
+CANNOT_NUMBER = (
+    "This recorder cannot start the track numbers elsewhere with OpenAudioCopy"
+)
+
+
 def check_media(media: WritableMedia, plan: WritePlan, options: WriteOptions) -> None:
-    if media.kind not in ("CD-R", "CD-RW") or not media.blank:
-        raise ValueError("Choose a blank CD-R or CD-RW")
-    if media.capacity < plan.lead_out:
-        raise ValueError("The project exceeds this disc's capacity")
+    if media.kind not in ("CD-R", "CD-RW") or not (media.blank or media.appendable):
+        raise ValueError("Choose a blank CD-R or CD-RW, or one left open")
     caps = media.capabilities
+    if plan.session != media.next_session(options.first_track):
+        raise ValueError("The disc changed; its next session is elsewhere")
+    if not plan.session.first and not caps.append_session:
+        raise ValueError(CANNOT_APPEND)
+    if options.leave_open and not caps.leave_open:
+        raise ValueError(CANNOT_LEAVE_OPEN)
+    if plan.session.first_track != media.next_session().first_track and (
+        not caps.first_track_number
+    ):
+        raise ValueError(CANNOT_NUMBER)
+    if plan.short_tracks and not options.short_tracks:
+        raise ValueError(
+            "At least one track is shorter than 4 seconds, which is illegal for "
+            "audio CDs"
+        )
+    if plan.short_tracks and caps.short_tracks is False:
+        raise ValueError(CANNOT_WRITE_SHORT)
+    if media.capacity < plan.lead_out:
+        if not options.overburn:
+            raise ValueError("The project exceeds this disc's capacity")
+        if not caps.overburn:
+            raise ValueError(CANNOT_OVERBURN)
     if options.simulate and not caps.simulation:
         raise ValueError("This recorder cannot simulate this write")
     if options.speed_kbps and options.speed_kbps not in media.speeds:
@@ -366,3 +457,36 @@ def check_media(media: WritableMedia, plan: WritePlan, options: WriteOptions) ->
         and caps.codes is False
     ):
         raise ValueError("This recorder cannot write the project's MCN or ISRC")
+
+
+@dataclass(frozen=True, slots=True)
+class WriteLimits:
+    """Which of EAC's questions come before a write.
+
+    A disc type tested with Test CD-R Capacity may be filled up to its
+    measured overburn capacity without a question; past that, or past the
+    nominal capacity of an untested disc, EAC asks first.
+    """
+
+    short_tracks: tuple[int, ...]
+    past_nominal: bool
+    # The tested type whose overburn capacity the project exceeds.
+    past_tested: DiscType | None
+    past_untested: bool
+
+
+def write_limits(
+    plan: WritePlan, media: WritableMedia, disc_type: DiscType | None
+) -> WriteLimits:
+    past_nominal = plan.lead_out > media.capacity
+    past_tested = (
+        disc_type
+        if disc_type is not None and plan.lead_out > disc_type.overburn
+        else None
+    )
+    return WriteLimits(
+        short_tracks=plan.short_tracks,
+        past_nominal=past_nominal,
+        past_tested=past_tested,
+        past_untested=past_nominal and disc_type is None,
+    )

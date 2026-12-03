@@ -28,6 +28,7 @@ from openaudiocopy.core.writing.devices import (
     WriteProgress,
     WriteStage,
 )
+from openaudiocopy.core.writing.model import SESSION_PREGAP, WritePlan
 
 from .results import write_message
 
@@ -97,7 +98,20 @@ class WriteOptionsDialog(QDialog):
         self.required = QLabel("—")
         self.speed = QComboBox()
         self.speed.addItem("Recorder default", 0)
-        self.simulate = QCheckBox("Test write")
+        self.write_mode = QComboBox()
+        self.write_mode.addItem("No Test Write", False)
+        self.write_mode.addItem("Only Test Write", True)
+        self.first_track = QSpinBox()
+        self.first_track.setRange(1, 99)
+        self.close_mode = QComboBox()
+        self.close_mode.addItem("Close CD", False)
+        self.close_mode.addItem("Leave CD open", True)
+        self.close_mode.setToolTip(
+            "Leave CD open lets another session follow. Audio CD players play "
+            "the first session only."
+        )
+        # The number the disc's next track gets, unless another is chosen.
+        self._continuing = 1
         self.verify = QCheckBox("Read back and compare audio")
         self.verify.setChecked(True)
         self.cdtext = QCheckBox("Write CD-Text")
@@ -122,15 +136,21 @@ class WriteOptionsDialog(QDialog):
         buttons.addButton(self.write, QDialogButtonBox.ButtonRole.ActionRole)
 
         form = QFormLayout()
+        # Kept so a window can hide a row it does not use.
+        self.form = form
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
         form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        form.addRow("Free space on CD", self.available)
-        form.addRow("Space needed", self.required)
-        form.addRow("Write speed", self.speed)
+        # EAC's fields, in its order; OpenAudioCopy's own options follow.
+        form.addRow("Free space on CD :", self.available)
+        form.addRow("Space needed for current job :", self.required)
+        form.addRow("First track number to be written :", self.first_track)
+        form.addRow("Write speed :", self.speed)
+        form.addRow("Write mode :", self.write_mode)
+        form.addRow("Close mode :", self.close_mode)
         layout = QVBoxLayout(self)
         layout.addLayout(form)
-        for option in (self.simulate, self.verify, self.cdtext, self.codes):
+        for option in (self.verify, self.cdtext, self.codes):
             layout.addWidget(option)
         corrections = QGroupBox("Sample offsets")
         correction_form = QFormLayout(corrections)
@@ -156,10 +176,45 @@ class WriteOptionsDialog(QDialog):
         self.offset_note.setText(note)
         self.offset_note.setVisible(bool(note))
 
-    def describe(self, media: WritableMedia | None, sectors: int) -> None:
-        self.available.setText(cd_time(media.capacity) if media else "No writable disc")
-        self.required.setText(cd_time(sectors))
+    def test_write(self) -> bool:
+        return bool(self.write_mode.currentData())
+
+    def leave_open(self) -> bool:
+        return bool(self.close_mode.currentData())
+
+    def chosen_first_track(self) -> int | None:
+        """The first track number, or None to continue the disc's numbering."""
+        value = self.first_track.value()
+        return None if value == self._continuing else value
+
+    def describe(self, media: WritableMedia | None, plan: WritePlan | None) -> None:
+        """The space a session has on the disc, and what this recorder offers.
+
+        Space is counted from the end of the session's first pregap: the whole
+        disc for a first session, and what follows the next lead-in on a disc
+        left open.
+        """
         self.error.clear()
+        if media is None or plan is None:
+            self.available.setText("No writable disc")
+            self.required.setText("—")
+            return
+        audio_start = plan.session.program + SESSION_PREGAP
+        self.available.setText(cd_time(max(0, media.capacity - audio_start)))
+        self.required.setText(cd_time(plan.lead_out - audio_start))
+
+        caps = media.capabilities
+        self._continuing = media.next_session().first_track
+        self.first_track.setValue(self._continuing)
+        self.first_track.setEnabled(bool(caps.first_track_number))
+        self.first_track.setToolTip(
+            ""
+            if caps.first_track_number
+            else "This recorder cannot start the track numbers elsewhere."
+        )
+        self.close_mode.setEnabled(bool(caps.leave_open))
+        if not caps.leave_open:
+            self.close_mode.setCurrentIndex(0)
 
 
 class WriteProgressDialog(QDialog):

@@ -44,6 +44,7 @@ class RecorderLifecycleTests(unittest.TestCase):
                         "plan": {
                             "pcm": str(pcm),
                             "lead_out": 300,
+                            "short_tracks": False,
                             "title": "",
                             "performer": "",
                             "composer": "",

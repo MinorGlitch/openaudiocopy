@@ -16,7 +16,7 @@ from openaudiocopy.core.writing.devices import (
     WriteProgress,
     WriteStage,
 )
-from openaudiocopy.core.writing.model import plan_disc
+from openaudiocopy.core.writing.model import FIRST_SESSION, SessionStart, plan_disc
 from openaudiocopy.outputs.replacement import file_sha256
 
 from .project import OpenProject
@@ -61,8 +61,9 @@ def prepare_disc(
     directory: Path,
     write_offset: int = 0,
     warning: Callable[[str], None] = lambda _: None,
+    session: SessionStart = FIRST_SESSION,
 ) -> Iterator[PreparedDisc]:
-    plan = plan_disc(opened.project)
+    plan = plan_disc(opened.project, session)
     if type(write_offset) is not int or abs(write_offset) > 999999:
         raise ValueError("Invalid writing sample offset")
     sources = {source.name: source for source in opened.sources}
@@ -190,9 +191,9 @@ def _shift(
 ) -> DroppedEdgeFrames:
     """Move the audio by the write correction and drop what leaves the disc.
 
-    A positive correction delays the audio, as EAC's splice does. The recorder
-    writes the silent -150..-1 prefix itself, so that prefix stays in place and
-    audio moved earlier cannot enter it.
+    A positive correction delays the audio, as EAC's splice does. The session's
+    first two seconds are its first track's silent pregap, so they stay in
+    place and audio moved earlier cannot enter them.
     """
     size = source.stat().st_size
     fixed = PREFIX_BYTES if silent_prefix else 0

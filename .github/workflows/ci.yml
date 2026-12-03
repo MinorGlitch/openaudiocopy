@@ -97,7 +97,7 @@ jobs:
       - name: Configure native writer contract tests
         run: cmake -S native/disc-writer -B build/writer-tests -DOAC_WRITER_TESTS=ON
       - name: Build writer lifecycle tests
-        run: cmake --build build/writer-tests --config Release --target writer-lifecycle-tests
+        run: cmake --build build/writer-tests --config Release --target writer-lifecycle-tests writer-mmc-tests writer-raw-tests
       - name: Build Windows writer COM tests
         if: runner.os == 'Windows'
         run: cmake --build build/writer-tests --config Release --target writer-windows-tests

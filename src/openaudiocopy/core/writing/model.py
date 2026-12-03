@@ -105,6 +105,63 @@ class DiscProject:
             )
 
 
+# Four seconds: the shortest track the audio CD standard allows.
+MIN_TRACK_SECTORS = 300
+# The silent pregap before a session's first track.
+SESSION_PREGAP = 150
+# A later session's lead-in, and the lead-out after the first and later sessions.
+LEAD_IN_SECTORS = 4500
+FIRST_LEAD_OUT_SECTORS = 6750
+LATER_LEAD_OUT_SECTORS = 2250
+
+
+@dataclass(frozen=True, slots=True)
+class SessionStart:
+    """Where a session's tracks go on the disc.
+
+    The first session's program area starts at sector -150, with the first
+    track's two-second pregap before sector zero. A later session starts after
+    the previous session's lead-out and its own lead-in.
+    """
+
+    # The first sector of the program area: the first track's pregap.
+    program: int = -SESSION_PREGAP
+    first_track: int = 1
+    number: int = 1
+
+    def __post_init__(self) -> None:
+        _integer(self.first_track, "first track number", minimum=1, maximum=99)
+        _integer(self.number, "session number", minimum=1, maximum=99)
+        _integer(
+            self.program, "session start", minimum=-SESSION_PREGAP, maximum=MAX_SECTORS
+        )
+        if (self.number == 1) != (self.program == -SESSION_PREGAP):
+            raise ValueError("Only the first session starts at sector -150")
+
+    @property
+    def first(self) -> bool:
+        return self.number == 1
+
+    @property
+    def lead_in(self) -> int:
+        """Where a later session's lead-in starts; the drive knows the first's."""
+        return self.program - LEAD_IN_SECTORS
+
+    @property
+    def lead_out_sectors(self) -> int:
+        return FIRST_LEAD_OUT_SECTORS if self.first else LATER_LEAD_OUT_SECTORS
+
+
+FIRST_SESSION = SessionStart()
+
+
+def later_session(lead_in: int, number: int, first_track: int) -> SessionStart:
+    """The session the drive reports room for after an open session."""
+    return SessionStart(
+        program=lead_in + LEAD_IN_SECTORS, first_track=first_track, number=number
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class PlannedTrack:
     number: int
@@ -120,6 +177,14 @@ class PlannedTrack:
     def pregap(self) -> int:
         return self.index_one - self.start
 
+    @property
+    def short(self) -> bool:
+        """Shorter than the four seconds from INDEX 01 the CD standard requires.
+
+        EAC writes such a track when asked to ignore the limit.
+        """
+        return self.end - self.index_one < MIN_TRACK_SECTORS
+
     def index_at(self, sector: int) -> int:
         """The index number in effect at a disc sector inside this track."""
         index = 0
@@ -134,21 +199,43 @@ class WritePlan:
     project: DiscProject
     tracks: tuple[PlannedTrack, ...]
     lead_out: int
+    session: SessionStart = FIRST_SESSION
 
     @property
     def frames(self) -> int:
-        return (self.lead_out + 150) * FRAMES_PER_SECTOR
+        """The session's audio, from its first track's pregap to the lead-out."""
+        return (self.lead_out - self.session.program) * FRAMES_PER_SECTOR
+
+    @property
+    def last_track(self) -> int:
+        return self.tracks[-1].number
+
+    @property
+    def short_tracks(self) -> tuple[int, ...]:
+        return tuple(track.number for track in self.tracks if track.short)
 
 
-def plan_disc(project: DiscProject) -> WritePlan:
+def plan_disc(project: DiscProject, session: SessionStart = FIRST_SESSION) -> WritePlan:
+    """Place a project's tracks on the disc, in the given session.
+
+    The prepared audio is the same in every session; only its addresses move.
+    """
+    if project.prefix and not session.first:
+        raise ValueError(
+            "Audio before the first track can only be written in the first session"
+        )
+    if session.first_track + len(project.tracks) - 1 > 99:
+        raise ValueError("An audio CD's track numbers end at 99")
+
     tracks = []
-    cursor = -150
-    for number, track in enumerate(project.tracks, 1):
+    cursor = session.program
+    for position, track in enumerate(project.tracks):
         pieces = []
         leading = track.pregap * FRAMES_PER_SECTOR
-        if number == 1:
-            pieces.extend(project.prefix or (AudioSlice(None, 0, 150 * 588),))
-            leading += 150 * FRAMES_PER_SECTOR
+        if position == 0:
+            silence = AudioSlice(None, 0, SESSION_PREGAP * FRAMES_PER_SECTOR)
+            pieces.extend(project.prefix or (silence,))
+            leading += SESSION_PREGAP * FRAMES_PER_SECTOR
         if track.pregap:
             pieces.append(AudioSlice(None, 0, track.pregap * 588))
         pieces.extend(track.audio)
@@ -160,13 +247,11 @@ def plan_disc(project: DiscProject) -> WritePlan:
             pieces.append(AudioSlice(None, 0, track.postgap * 588))
         index_one = cursor + (leading + track.index_one) // 588
         end = cursor + sum(piece.frames for piece in pieces) // 588
-        if end - index_one < 300:
-            raise ValueError(f"Track {number:02d} must contain at least four seconds")
         if end > MAX_SECTORS:
             raise ValueError("The disc exceeds the supported CD address range")
         tracks.append(
             PlannedTrack(
-                number=number,
+                number=session.first_track + position,
                 start=cursor,
                 index_one=index_one,
                 end=end,
@@ -177,4 +262,8 @@ def plan_disc(project: DiscProject) -> WritePlan:
             ),
         )
         cursor = end
-    return WritePlan(project=project, tracks=tuple(tracks), lead_out=cursor)
+    if cursor + session.lead_out_sectors > 100 * 60 * 75:
+        raise ValueError("The session's lead-out exceeds the CD address range")
+    return WritePlan(
+        project=project, tracks=tuple(tracks), lead_out=cursor, session=session
+    )

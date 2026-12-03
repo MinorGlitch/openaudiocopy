@@ -11,7 +11,7 @@ class Recorder {
     std::ofstream journal_;
 public:
     explicit Recorder(const Json& request)
-        : journal_(std::filesystem::u8path(text(request, "journal"))) {
+        : journal_(utf8_path(text(request, "journal"))) {
         if (!journal_) throw std::runtime_error("Cannot open test journal");
         record("active");
     }
@@ -22,7 +22,7 @@ public:
 void run(const Json& request, bool abortable) {
     {
         Recorder recorder(request);
-        const auto release = std::filesystem::u8path(text(request, "release"));
+        const auto release = utf8_path(text(request, "release"));
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         const auto stage = abortable ? "Writing" : "Erasing";
         progress(stage);

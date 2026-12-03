@@ -34,6 +34,13 @@ def plan_message(disc: PreparedDisc, options: WriteOptions) -> dict[str, object]
     return {
         "pcm": str(disc.written_pcm),
         "lead_out": disc.plan.lead_out,
+        "session": {
+            "number": disc.plan.session.number,
+            "first_track": disc.plan.session.first_track,
+            "program": disc.plan.session.program,
+        },
+        # Tracks under four seconds, written only when the user said so.
+        "short_tracks": options.short_tracks,
         **album,
         "tracks": [
             {
@@ -104,7 +111,25 @@ def _details(value: object) -> MediaDetails:
         atip_lead_in=atip_lead_in,
         # One table names manufacturers on every platform.
         manufacturer=cd_manufacturer(atip_lead_in),
+        sessions=_count(record.get("sessions", 0), "session count"),
+        last_track=_count(record.get("last_track", 0), "track number"),
+        next_lead_in=_next_lead_in(record.get("next_lead_in")),
     )
+
+
+def _count(value: object, name: str) -> int:
+    if type(value) is not int or not 0 <= value <= 99:
+        raise ValueError(f"Invalid native {name}")
+    return value
+
+
+def _next_lead_in(value: object) -> int | None:
+    """Where an open disc's next session starts; none on other discs."""
+    if value is None:
+        return None
+    if type(value) is not int or not 0 < value < 100 * 60 * 75:
+        raise ValueError("Invalid native session position")
+    return value
 
 
 def _capability(capabilities: dict[str, object], name: str) -> bool | None:
