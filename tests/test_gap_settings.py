@@ -21,6 +21,7 @@ from openaudiocopy.devices.hardware.gap_settings import GapRecord, GapSettingsSt
 from openaudiocopy.devices.hardware.service import HardwareService
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.settings import SettingsDialog
+from openaudiocopy.ui.settings.drive_sheet import DriveSheet
 
 
 def test_store_keys_all_drive_firmware_and_transport_fields(tmp_path: Path) -> None:
@@ -70,8 +71,10 @@ def test_drive_options_apply_and_cancel_preserve_profile_defaults(
     dialog = SettingsDialog(
         "drive",
         settings=preferences,
-        gap_settings=selected,
-        prepare_gap_settings=prepare,
+        drive=DriveSheet(
+            gap_settings=selected,
+            prepare_gap_settings=prepare,
+        ),
     )
     qtbot.addWidget(dialog)
     page = dialog.pages["Gap Detection"]
@@ -86,8 +89,10 @@ def test_drive_options_apply_and_cancel_preserve_profile_defaults(
     rejected = SettingsDialog(
         "drive",
         settings=preferences,
-        gap_settings=selected,
-        prepare_gap_settings=prepare,
+        drive=DriveSheet(
+            gap_settings=selected,
+            prepare_gap_settings=prepare,
+        ),
     )
     qtbot.addWidget(rejected)
     rejected.reject()
@@ -228,8 +233,10 @@ def test_failed_gap_settings_save_does_not_apply_other_dialog_changes(
     dialog = SettingsDialog(
         "drive",
         settings=preferences,
-        gap_settings=GapSettings(),
-        prepare_gap_settings=fail,
+        drive=DriveSheet(
+            gap_settings=GapSettings(),
+            prepare_gap_settings=fail,
+        ),
     )
     qtbot.addWidget(dialog)
     checkbox = dialog.pages["Extraction Method"].controls["c2_errors"]
@@ -316,9 +323,11 @@ def test_second_settings_replace_failure_restores_disk_and_memory(
     dialog = SettingsDialog(
         "drive",
         settings=preferences,
-        gap_settings=previous.settings,
-        prepare_gap_settings=lambda settings: store.prepare(
-            identity, GapRecord(settings)
+        drive=DriveSheet(
+            gap_settings=previous.settings,
+            prepare_gap_settings=lambda settings: store.prepare(
+                identity, GapRecord(settings)
+            ),
         ),
     )
     qtbot.addWidget(dialog)
@@ -356,9 +365,11 @@ def test_successful_settings_apply_updates_both_files_without_revisions(
     dialog = SettingsDialog(
         "drive",
         settings=preferences,
-        gap_settings=previous.settings,
-        prepare_gap_settings=lambda settings: store.prepare(
-            identity, GapRecord(settings)
+        drive=DriveSheet(
+            gap_settings=previous.settings,
+            prepare_gap_settings=lambda settings: store.prepare(
+                identity, GapRecord(settings)
+            ),
         ),
     )
     qtbot.addWidget(dialog)

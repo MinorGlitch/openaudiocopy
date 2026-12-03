@@ -113,7 +113,8 @@ def test_settings_offer_one_current_configuration_for_each_feature(
     assert tuple(database.pages) == ("Metadata Provider", "Proxy", "Export")
     assert tuple(editor.pages) == ("Editor",)
     assert "Additional Filename" not in general.pages
-    assert "Character Replacements" not in general.pages
+    pages = tuple(general.pages)
+    assert pages[pages.index("Filename") + 1] == "Character Replacements"
     assert (
         not {"queue_compressors", "compressor_threads"}
         & general.pages["Tools"].controls.keys()

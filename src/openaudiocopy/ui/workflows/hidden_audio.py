@@ -13,7 +13,6 @@ from openaudiocopy.application.hidden_audio import (
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.disc import TrackKind
 from openaudiocopy.core.models.recovery import ReadMode
-from openaudiocopy.ui.reading_settings import reading_settings
 from openaudiocopy.ui.task_runner import TaskResult
 
 from .gap_silence import GapSilenceDialog
@@ -29,9 +28,7 @@ class HiddenAudioDialog(GapSilenceDialog):
     def __init__(self, controller: WindowController) -> None:
         drive = controller.audio_drive
         assert drive is not None
-        settings = reading_settings(
-            controller.settings, drive, controller.drive_offsets
-        )
+        settings = controller.reading(drive)
         disc = controller.disc
         super().__init__(
             drive,

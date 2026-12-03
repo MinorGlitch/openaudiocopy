@@ -10,11 +10,11 @@ from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.layout.requirements import unresolved_audio_layout
 from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.models.units import SampleRange, SectorAddress, sector_position
-from openaudiocopy.ui.reading_settings import reading_settings
 from openaudiocopy.ui.state import Disc
 from openaudiocopy.ui.storage import preference_directory
 
 from .copy_range import CopyRangeDialog
+from .existing_outputs import NOT_STARTED, ExtractionNotStarted
 
 if TYPE_CHECKING:
     from openaudiocopy.ui.controller import WindowController
@@ -47,7 +47,7 @@ def show_range(controller: WindowController, *, compressed: bool) -> None:
         return
 
     try:
-        reading = reading_settings(controller.settings, drive, controller.drive_offsets)
+        reading = controller.reading(drive)
         dialog = CopyRangeDialog(window, disc_layout=drive.layout)
     except ValueError as error:
         controller._message("Cannot select range", str(error))
@@ -139,6 +139,8 @@ def save_range(
             selection=selected,
             range_name=path.stem,
         )
+    except ExtractionNotStarted:
+        window.profiles.notice.setText(NOT_STARTED)
     except (ValueError, OSError) as error:
         controller._message("Cannot copy range", str(error))
     else:

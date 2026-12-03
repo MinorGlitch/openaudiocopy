@@ -66,6 +66,40 @@ def isolated_extraction_library(
 
 
 @pytest.fixture(autouse=True)
+def extraction_cancel_confirmed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer Yes to "Do you really want to cancel extraction?".
+
+    Many tests cancel or close a running extraction. Tests of the question
+    itself restore `cancel_confirmed` from `engine_extraction`.
+    """
+    from openaudiocopy.ui.workflows import engine_extraction
+
+    monkeypatch.setattr(engine_extraction, "cancel_confirmed", lambda _parent: True)
+
+
+@pytest.fixture(autouse=True)
+def no_system_power_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test must never shut down, restart or hibernate the computer."""
+    from openaudiocopy.application.power import PowerAction, SystemPower
+
+    def refuse(_self: SystemPower, action: PowerAction) -> None:
+        raise AssertionError(f"A test asked the computer to {action.value}")
+
+    monkeypatch.setattr(SystemPower, "perform", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_real_trash(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test must never move files into the user's trash."""
+    from openaudiocopy.ui.workflows import existing_outputs
+
+    def refuse(path: Path) -> None:
+        raise AssertionError(f"A test moved {path} to the trash")
+
+    monkeypatch.setattr(existing_outputs, "move_to_trash", refuse)
+
+
+@pytest.fixture(autouse=True)
 def virtual_drive_timing(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:

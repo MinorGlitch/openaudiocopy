@@ -117,6 +117,10 @@ class OffsetStore:
             raise ValueError("Saved offset belongs to another drive or firmware")
         return record
 
+    def prepare(self, record: DriveOffset) -> tuple[Path, bytes]:
+        """The file that holds this record, for saving it with other settings."""
+        return self.path(record.identity), encode(record)
+
     def save(self, record: DriveOffset) -> None:
         data = encode(record)
         self.directory.mkdir(parents=True, exist_ok=True)

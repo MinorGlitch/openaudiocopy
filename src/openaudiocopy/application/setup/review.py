@@ -1,13 +1,14 @@
 """Validate proposed settings and describe unfinished setup without guessing."""
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.models.naming import NamingMetadata, NamingSettings
+from openaudiocopy.core.models.naming import NamingMetadata
 from openaudiocopy.core.models.output import AlbumMetadata
 from openaudiocopy.core.planning.filenames import named_track
 from openaudiocopy.core.planning.naming import album_values, folder_parts
 from openaudiocopy.encoding.adapter import adapter_for
 from openaudiocopy.encoding.process import EncoderError
 from openaudiocopy.preferences import Profile
+from openaudiocopy.preferences.naming import naming_settings
 
 from .service import SetupDrive
 
@@ -16,11 +17,7 @@ def review(
     profile: Profile, drives: tuple[SetupDrive, ...], cancel: CancellationToken
 ) -> str:
     settings = profile.settings
-    naming = NamingSettings(
-        track=str(settings.get("naming/scheme")),
-        folder=str(settings.get("naming/folder")),
-        replace_spaces=bool(settings.get("naming/replace_spaces")),
-    )
+    naming = naming_settings(settings)
     values = album_values(
         AlbumMetadata(title="Album", performer="Artist"), NamingMetadata(), 12
     )

@@ -7,9 +7,12 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
+from openaudiocopy.core.devices import DeviceError, DeviceErrorCode, EdgeReadSession
 from openaudiocopy.core.extraction.drive_control import DriveControl
+from openaudiocopy.core.layout.edges import edge_regions
+from openaudiocopy.core.models.disc import DiscLayout
 from openaudiocopy.core.models.drive_speed import SpeedSettings
+from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
 from ..drive import HardwareDrive
 from .c2 import detect_support
@@ -19,6 +22,7 @@ from .model import (
     CacheDetection,
     DetectionProgress,
     DriveDetection,
+    Finding,
     Outcome,
     unknown,
 )
@@ -35,7 +39,7 @@ def detect(
     restore_speed: int | None = None,
 ) -> DriveDetection:
     cache = CacheDetection(unknown())
-    stream = support = unknown()
+    stream = support = overread = unknown()
     with drive.inspect(cancel, clock=clock) as session:
         samples = Samples(
             session, cancel, drive.info.max_read_sectors, clock=clock, progress=progress
@@ -101,6 +105,12 @@ def detect(
                 lambda: detect_stream(samples, cache),
                 unknown,
             )
+            overread = attempt(
+                "Reading into lead-in and lead-out",
+                lambda: detect_overread(session, drive.layout, cancel),
+                unknown,
+                seconds=30,
+            )
             session.check_media(cancel)
         finally:
             restored = control.restore()
@@ -126,4 +136,51 @@ def detect(
         accurate_stream=stream,
         c2_support=support,
         selectable_speeds=selectable_speeds,
+        overread=overread,
     )
+
+
+# As EAC does: from two sectors before the disc's start, and three past its end.
+LEAD_IN_START = -2
+LEAD_IN_SECTORS = 20
+LEAD_OUT_BEFORE = 2
+LEAD_OUT_SECTORS = 5
+
+
+def detect_overread(
+    session: object, layout: DiscLayout, cancel: CancellationToken
+) -> Finding:
+    """Read a little into the lead-in and the lead-out.
+
+    Each edge with audio next to it is tested. A drive that reads every tested
+    edge can overread; one that refuses either cannot. A disc whose audio
+    touches neither edge decides nothing.
+    """
+    if not isinstance(session, EdgeReadSession):
+        return Finding(Outcome.NO, "This drive path cannot read outside the tracks.")
+
+    regions = edge_regions(layout)
+    edges = []
+    if regions and regions[0][0] < 0:
+        edges.append(("lead-in", LEAD_IN_START, LEAD_IN_SECTORS))
+    if regions and regions[-1][1] > layout.lead_out:
+        edges.append(("lead-out", layout.lead_out - LEAD_OUT_BEFORE, LEAD_OUT_SECTORS))
+    if not edges:
+        return unknown("This disc has no audio next to the lead-in or lead-out.")
+
+    for name, start, count in edges:
+        cancel.check()
+        try:
+            block = session.read_edge(SectorAddress(start), SectorCount(count), cancel)
+        except DeviceError as error:
+            if error.code in (DeviceErrorCode.MEDIA_CHANGED, DeviceErrorCode.NO_MEDIA):
+                raise
+            return Finding(
+                Outcome.NO, f"The drive did not read into the {name}: {error}", 1
+            )
+        if len(block.pcm) != count * 2352:
+            return Finding(
+                Outcome.NO, f"The drive returned too little audio from the {name}.", 1
+            )
+    names = " and the ".join(name for name, _start, _count in edges)
+    return Finding(Outcome.YES, f"The drive read into the {names}.", len(edges))

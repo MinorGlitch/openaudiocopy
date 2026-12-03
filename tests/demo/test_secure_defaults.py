@@ -21,6 +21,7 @@ from openaudiocopy.devices.hardware.detection.model import (
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.external.http import HttpxTransport
 from openaudiocopy.preferences import Preferences
+from openaudiocopy.ui.drive_options import drive_sheet
 from openaudiocopy.ui.main_window import MainWindow
 
 
@@ -164,14 +165,15 @@ def test_feature_choices_from_drive_options_reach_the_loaded_virtual_drive(
     workspace = controller.virtual_workspace
     assert workspace is not None
     # Until the drive has a detection to save them with, there is no choice.
-    assert controller._prepare_read_features() is None
-    assert not controller._c2_returned()
+    sheet = drive_sheet(controller)
+    assert sheet.detection is None
 
     workspace.capabilities.save(inconclusive_record(workspace))
-    prepare = controller._prepare_read_features()
-    assert prepare is not None
-    assert controller._c2_returned()
-    path, data = prepare(True, False, False)
+    sheet = drive_sheet(controller)
+    assert sheet.detection is not None
+    assert sheet.returns_c2 is not None and sheet.returns_c2(sheet.detection)
+    assert sheet.prepare_detection is not None
+    path, data = sheet.prepare_detection(sheet.detection, True, False, False)
     path.write_bytes(data)
     controller._apply_saved_read_features()
 

@@ -39,7 +39,7 @@ FILE "04 - Small Hours.wav" WAVE
     FLAGS DCP
     INDEX 00 00:00:00
     INDEX 01 00:02:00
-FILE "05 - Between _Stations_.wav" WAVE
+FILE "05 - Between ''Stations''.wav" WAVE
   TRACK 05 AUDIO
     TITLE "Between 'Stations'"
     PERFORMER "The Example Ensemble"

@@ -45,6 +45,8 @@ from .measurement import OffsetMeasurementDialog
 
 class CalibrationWindow(RecorderJobWindow):
     measurement_progressed = Signal(int, int)
+    # A writer offset was saved: the writer's identity and the offset.
+    offset_saved = Signal(object, int)
 
     def __init__(
         self,
@@ -385,5 +387,6 @@ class CalibrationWindow(RecorderJobWindow):
             assert isinstance(value, WriterOffset)
             model = value.identity.model
             self.status.setText(f"Saved {value.frames:+d} samples for {model}.")
+            self.offset_saved.emit(value.identity, value.frames)
 
         self.run("Saving writer correction…", save, accept)

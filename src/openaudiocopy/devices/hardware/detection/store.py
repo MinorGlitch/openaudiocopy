@@ -72,6 +72,12 @@ def encode(record: DriveRecord) -> bytes:
     parser["selectable_speeds"] = {
         "data": RecordCodec(SelectableSpeeds).encode(result.selectable_speeds),
     }
+    if result.overread is not None:
+        parser["overread"] = {
+            "outcome": result.overread.outcome.value,
+            "reason": json.dumps(result.overread.reason),
+            "observations": str(result.overread.observations),
+        }
     text = io.StringIO()
     parser.write(text)
     data = text.getvalue().encode("utf-8")
@@ -101,7 +107,7 @@ def decode(data: bytes) -> DriveRecord:
         if (
             parser.defaults()
             or not required <= set(parser.sections())
-            or set(parser.sections()) - required - {"cache.rule"}
+            or set(parser.sections()) - required - {"cache.rule", "overread"}
         ):
             raise ValueError("Invalid drive settings sections")
 
@@ -171,6 +177,7 @@ def decode(data: bytes) -> DriveRecord:
             accurate_stream=finding("accurate_stream"),
             c2_support=finding("c2_support"),
             selectable_speeds=selectable,
+            overread=finding("overread") if "overread" in parser else None,
             version=int(header["version"]),
         )
         settings = section("settings", ("accurate_stream", "caches_audio", "use_c2"))

@@ -11,6 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QFontDatabase
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from openaudiocopy.application.power import OFFERS, PowerAction
 from openaudiocopy.application.repair_cleanup import (
     CleanupOutcome,
     discard_repair_source,
@@ -63,7 +65,19 @@ from .extraction_timing import ProgressClock, audio_position
 from .result_actions import ResultActions
 
 
+def cancel_confirmed(parent: QWidget) -> bool:
+    """EAC's question before cancelling an extraction."""
+    answer = QMessageBox.question(
+        parent, "Cancel", "Do you really want to cancel extraction?"
+    )
+    return answer == QMessageBox.StandardButton.Yes
+
+
 class EngineExtractionDialog(QDialog):
+    # The run ended and its result is in job_result. As in EAC, the results
+    # follow at once; this window closes with them.
+    run_finished = Signal()
+
     def __init__(
         self,
         plan: ExtractionPlan,
@@ -73,6 +87,7 @@ class EngineExtractionDialog(QDialog):
         *,
         available: Callable[[], bool] | None = None,
         resume_id: str | None = None,
+        power_action: PowerAction | None = None,
     ) -> None:
         super().__init__(parent)
 
@@ -82,6 +97,7 @@ class EngineExtractionDialog(QDialog):
         self.job_result: JobResult | None = None
         self.running = False
         self._dismissed = False
+        self._asking_to_cancel = False
         self._last_status = ""
         self._event: JobProgress | None = None
         self._reported_passes: set[tuple[int, ReadPass]] = set()
@@ -140,6 +156,11 @@ class EngineExtractionDialog(QDialog):
         self.skip_button.setAutoDefault(False)
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.setAutoDefault(False)
+        # Offered when OAC Options → General asks for it, as in EAC.
+        self.power_action = power_action
+        self.power_box: QCheckBox | None = None
+        if power_action is not None:
+            self.power_box = QCheckBox(OFFERS[power_action])
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
@@ -156,6 +177,8 @@ class EngineExtractionDialog(QDialog):
         layout.addLayout(status_row)
         layout.addWidget(self.recovery_label)
         layout.addWidget(self.status, 1)
+        if self.power_box is not None:
+            layout.addWidget(self.power_box)
         buttons = QHBoxLayout()
         buttons.addStretch()
         buttons.addWidget(self.skip_button)
@@ -447,6 +470,7 @@ class EngineExtractionDialog(QDialog):
             and result.operation == ExtractionOperation.TEST
             else result.phase.value
         )
+        self.run_finished.emit()
 
     def skip_track(self) -> None:
         event = self._event
@@ -458,8 +482,10 @@ class EngineExtractionDialog(QDialog):
         ):
             return
         kind = ReadPass.TEST if event.phase == JobPhase.TESTING else ReadPass.COPY
+        # EAC's question. As in EAC, a Test pass skipped in Test & Copy is still
+        # followed by the track's Copy.
         answer = QMessageBox.question(
-            self, "Skip Track", "Skip the current reading pass?"
+            self, "Skip Track", "Do you really want to skip this track?"
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
@@ -474,9 +500,29 @@ class EngineExtractionDialog(QDialog):
         self.cancel_button.setText("Cancelling…")
         self.cancel_button.setEnabled(False)
 
+    def confirm_cancel(self) -> None:
+        """Ask before cancelling, as EAC does; No leaves the extraction running."""
+        if self._asking_to_cancel or self.cancel_button.text() == "Cancelling…":
+            return
+        if getattr(self.parentWidget(), "terminating", False):
+            self.request_cancel()
+            return
+        self._asking_to_cancel = True
+        try:
+            cancel = cancel_confirmed(self)
+        finally:
+            self._asking_to_cancel = False
+        if cancel and self.running:
+            self.request_cancel()
+        elif self.running:
+            # The application may be closing its windows; this one stays.
+            keep_open = getattr(self.parentWidget(), "show_cleanup_problem", None)
+            if callable(keep_open):
+                keep_open(self)
+
     def reject(self) -> None:
         if self.running:
-            self.request_cancel()
+            self.confirm_cancel()
         elif self.job_result is not None:
             self.accept()
         else:
@@ -485,7 +531,7 @@ class EngineExtractionDialog(QDialog):
 
     def done(self, result: int) -> None:
         if self.running:
-            self.request_cancel()
+            self.confirm_cancel()
             return
         self._dismissed = True
         self.timer.stop()
@@ -493,7 +539,7 @@ class EngineExtractionDialog(QDialog):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self.running:
-            self.request_cancel()
+            self.confirm_cancel()
             event.ignore()
         else:
             super().closeEvent(event)

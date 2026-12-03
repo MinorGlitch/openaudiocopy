@@ -37,7 +37,14 @@ def test_components_are_portable(title: str, expected: str) -> None:
 
 @pytest.mark.parametrize(
     "folder",
-    ["../elsewhere", "/absolute", "C:\\escape", "one//two", "a/b/c/d/e", "%missing%"],
+    [
+        "../elsewhere",
+        "/absolute",
+        "C:\\escape",
+        "one//two",
+        "a/b/c/d/e/f/g/h/i",
+        "%missing%",
+    ],
 )
 def test_bad_folder_templates_fail_before_creating_files(
     tmp_path: Path, folder: str
@@ -61,7 +68,8 @@ def test_template_collisions_are_rejected_after_portable_normalization(
     drive = image_drive()
     for titles in (
         {1: "Same", 2: "same"},
-        {1: "a/b", 2: "a\\b"},
+        # EAC's replacements: ":" becomes "-".
+        {1: "a:b", 2: "a-b"},
         {1: "x" * 300 + "a", 2: "x" * 300 + "b"},
     ):
         with pytest.raises(ValueError, match="unique"):
@@ -128,7 +136,7 @@ def test_named_outputs_share_cue_references_and_tag_numbering(
     )
     result = ExtractionJob(plan, drive, CancellationToken()).run()
     assert result.phase == JobPhase.COMPLETED, result.failure
-    assert result.directory == tmp_path / "Artist" / "Album_Name"
+    assert result.directory == tmp_path / "Artist" / "Album,Name"
     for cue in result.cue_sheets:
         for _track, _index, filename, _position in parse_cue(cue.read_text()):
             assert (cue.parent / filename).is_file()

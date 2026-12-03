@@ -47,7 +47,7 @@ FILE "04 - Small Hours.wav" WAVE
     REM COMPOSER ""
     FLAGS DCP
     INDEX 00 00:11:00
-FILE "05 - Between _Stations_.wav" WAVE
+FILE "05 - Between ''Stations''.wav" WAVE
     INDEX 01 00:00:00
 FILE "06 - Northern Lights, and a title longer than EAC's eighty bytes and a title longer than EAC's eighty bytes.wav" WAVE
   TRACK 06 AUDIO

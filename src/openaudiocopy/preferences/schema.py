@@ -35,6 +35,14 @@ FIELDS = MappingProxyType(
         "general/show_status": Field(True),
         "general/beep": Field(False),
         "general/eject": Field(False),
+        # Ask before a rip replaces a file; unticked, OAC refuses to start.
+        "general/ask_overwrite": Field(False),
+        # EAC's "On extraction offer the possibility to": the extraction window
+        # then offers to shut down, restart or hibernate when it finishes.
+        "general/offer_power_action": Field(False),
+        "general/power_action": Field(
+            "shutdown", choices=("shutdown", "restart", "hibernate")
+        ),
         "tools/create_cue": Field(False),
         "tools/cue_codes": Field(False),
         "tools/cue_cd_text": Field(True),
@@ -70,6 +78,23 @@ FIELDS = MappingProxyType(
         "naming/use_various_scheme": Field(False),
         "naming/various_scheme": Field("%tracknr2% - %artist% - %title%"),
         "naming/replace_spaces": Field(False),
+        # Character Replacements: EAC's table for the nine characters a
+        # filename cannot hold, and three of the user's own.
+        "naming/replace/quote": Field("''"),
+        "naming/replace/backslash": Field("-"),
+        "naming/replace/slash": Field(","),
+        "naming/replace/colon": Field("-"),
+        "naming/replace/question": Field(""),
+        "naming/replace/asterisk": Field("x"),
+        "naming/replace/less": Field("["),
+        "naming/replace/greater": Field("]"),
+        "naming/replace/bar": Field("!"),
+        "naming/replace/custom1_character": Field(""),
+        "naming/replace/custom1_text": Field(""),
+        "naming/replace/custom2_character": Field(""),
+        "naming/replace/custom2_text": Field(""),
+        "naming/replace/custom3_character": Field(""),
+        "naming/replace/custom3_text": Field(""),
         "catalog/length": Field(15, minimum=0, maximum=9999),
         "catalog/start": Field(60, minimum=0, maximum=9999),
         "catalog/fade_in": Field(2, minimum=0, maximum=9999),
@@ -91,7 +116,8 @@ FIELDS = MappingProxyType(
         "drive/offset/combined_samples": Field(0, minimum=-999999, maximum=999999),
         "drive/offset/overread": Field(False),
         # The read rate to request in kB/s; 0 selects the drive's automatic mode.
-        "drive/offset/speed_kbps": Field(0, minimum=0, maximum=65534),
+        # 0 is Automatic and -1 EAC's Current, which sends no speed command.
+        "drive/offset/speed_kbps": Field(0, minimum=-1, maximum=65534),
         "drive/offset/reduce_speed": Field(True),
         "drive/offset/accuraterip": Field(True),
         "verification/online": Field(True),

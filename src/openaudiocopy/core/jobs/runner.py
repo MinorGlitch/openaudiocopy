@@ -336,6 +336,8 @@ class ExtractionJob:
                         except (TrackReadAborted, TrackReadFailed) as error:
                             aborted = str(error)
                         except TrackSkipped:
+                            # As the existing log evidence shows for EAC, a
+                            # skipped Test is followed by the track's Copy.
                             pass
 
                 self._current = None

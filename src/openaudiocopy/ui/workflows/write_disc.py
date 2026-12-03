@@ -124,6 +124,8 @@ def show_writing(controller: WindowController) -> None:
     )
     if workspace is not None:
         _virtual_controls(window, workspace, workspace.writer)
+    # The general values until a recorder's disc is checked; that recorder's
+    # own CD-Text, UPC/ISRC and overread choices then apply.
     snapshot = controller.settings.snapshot
     window.overread.setChecked(bool(snapshot.get("drive/offset/overread")))
     window.cdtext.setChecked(bool(snapshot.get("drive/writer/write_cd_text")))

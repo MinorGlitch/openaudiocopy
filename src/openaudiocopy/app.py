@@ -47,7 +47,7 @@ def main() -> int:
     apply_preferences(settings)
     window = MainWindow(demo=False, settings=settings)
 
-    with shutdown_on_signals(window.close):
+    with shutdown_on_signals(window.close_for_signal):
         if args.virtual_disc or args.demo:
             window.controller.load_virtual(
                 args.virtual_album,

@@ -1,6 +1,8 @@
 """Settings edits must be reversible and controls must reflect their dependencies."""
 
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import cast
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
@@ -16,8 +18,11 @@ from PySide6.QtWidgets import (
 from pytestqt.qtbot import QtBot
 
 from openaudiocopy.core.models.recovery import SecureSettings
+from openaudiocopy.devices.hardware.detection.model import DriveRecord
 from openaudiocopy.preferences import Preferences
+from openaudiocopy.preferences.fields import SettingValue
 from openaudiocopy.ui.settings import SettingsDialog
+from openaudiocopy.ui.settings.drive_sheet import DriveSheet
 
 
 @pytest.fixture
@@ -315,6 +320,7 @@ def test_speed_selection_offers_nominal_requests_until_the_drive_is_detected(
     qtbot.addWidget(dialog)
 
     assert speed_choices(dialog) == [
+        ("Current", -1),
         ("Automatic", 0),
         ("1×", 176),
         ("2×", 352),
@@ -339,13 +345,14 @@ def test_speed_selection_lists_the_speeds_the_drive_reported(
     preferences.update({"drive/offset/speed_kbps": 704})
 
     dialog = SettingsDialog(
-        "drive", settings=preferences, selectable_speeds=(1765, 2823, 4234)
+        "drive", settings=preferences, drive=DriveSheet(selectable_speeds=SPEEDS)
     )
     qtbot.addWidget(dialog)
 
     # The saved 4x request stays selected and is marked: this drive answers
     # it with its lowest speed.
     assert speed_choices(dialog) == [
+        ("Current", -1),
         ("Automatic", 0),
         ("4× (704 kB/s), not offered by this drive", 704),
         ("10× (1765 kB/s)", 1765),
@@ -359,10 +366,30 @@ def test_speed_selection_lists_the_speeds_the_drive_reported(
 
     assert preferences.get("drive/offset/speed_kbps") == 1765
     reopened = SettingsDialog(
-        "drive", settings=preferences, selectable_speeds=(1765, 2823, 4234)
+        "drive", settings=preferences, drive=DriveSheet(selectable_speeds=SPEEDS)
     )
     qtbot.addWidget(reopened)
-    assert len(speed_choices(reopened)) == 4
+    assert len(speed_choices(reopened)) == 5
+
+
+SPEEDS = (1765, 2823, 4234)
+# Stands for a saved detection; the sheet reads it only through the drive's
+# functions below.
+RECORD = cast(DriveRecord, object())
+
+
+def detected_drive(
+    features: SecureSettings,
+    prepare: Callable[..., tuple[Path, bytes]],
+    *,
+    returns_c2: bool,
+) -> DriveSheet:
+    return DriveSheet(
+        detection=RECORD,
+        features=lambda _record: features,
+        returns_c2=lambda _record: returns_c2,
+        prepare_detection=lambda _record, *boxes: prepare(*boxes),
+    )
 
 
 def feature_boxes(dialog: SettingsDialog) -> dict[str, QCheckBox]:
@@ -391,9 +418,11 @@ def test_feature_boxes_of_a_detected_drive_are_the_users_to_change(
     dialog = SettingsDialog(
         "drive",
         settings=preferences,
-        hardware_settings=SecureSettings(align_reads=False, bypass_cache=True),
-        prepare_read_features=prepare,
-        c2_returned=True,
+        drive=detected_drive(
+            SecureSettings(align_reads=False, bypass_cache=True),
+            prepare,
+            returns_c2=True,
+        ),
     )
     qtbot.addWidget(dialog)
     boxes = feature_boxes(dialog)
@@ -424,11 +453,11 @@ def test_unchanged_feature_boxes_write_nothing(
     dialog = SettingsDialog(
         "drive",
         settings=preferences,
-        hardware_settings=SecureSettings(
-            align_reads=False, bypass_cache=True, use_c2=True
+        drive=detected_drive(
+            SecureSettings(align_reads=False, bypass_cache=True, use_c2=True),
+            prepare,
+            returns_c2=True,
         ),
-        prepare_read_features=prepare,
-        c2_returned=True,
     )
     qtbot.addWidget(dialog)
     assert feature_boxes(dialog)["c2_errors"].isChecked()
@@ -443,8 +472,11 @@ def test_c2_cannot_be_chosen_on_a_drive_that_does_not_return_it(
     dialog = SettingsDialog(
         "drive",
         settings=preferences,
-        hardware_settings=SecureSettings(align_reads=False, bypass_cache=True),
-        prepare_read_features=lambda *_boxes: (tmp_path / "drive.cfg", b""),
+        drive=detected_drive(
+            SecureSettings(align_reads=False, bypass_cache=True),
+            lambda *_boxes: (tmp_path / "drive.cfg", b""),
+            returns_c2=False,
+        ),
     )
     qtbot.addWidget(dialog)
     boxes = feature_boxes(dialog)
@@ -454,17 +486,40 @@ def test_c2_cannot_be_chosen_on_a_drive_that_does_not_return_it(
     assert not boxes["c2_errors"].isChecked()
 
 
-def test_feature_boxes_are_locked_until_the_drive_has_a_detection(
-    qtbot: QtBot, preferences: Preferences
+def test_only_accurate_stream_is_chosen_before_the_drive_has_a_detection(
+    qtbot: QtBot, preferences: Preferences, tmp_path: Path
 ) -> None:
     preferences.update({"drive/extraction/mode": "secure"})
+    saved: list[dict[str, object]] = []
+
+    def prepare_values(values: Mapping[str, SettingValue]) -> tuple[Path, bytes]:
+        saved.append(dict(values))
+        return tmp_path / "drive-settings.cfg", b"saved\n"
+
     dialog = SettingsDialog(
-        "drive",
-        settings=preferences,
-        hardware_settings=SecureSettings(align_reads=False, bypass_cache=True),
+        "drive", settings=preferences, drive=DriveSheet(prepare_values=prepare_values)
     )
     qtbot.addWidget(dialog)
+    boxes = feature_boxes(dialog)
 
-    for box in feature_boxes(dialog).values():
-        assert not box.isEnabled()
-        assert "Detect Read Features" in box.toolTip()
+    # Cache handling needs the cache size detection measures, and C2 is
+    # offered once detection finds the drive returns it.
+    assert boxes["accurate_stream"].isEnabled()
+    for key in ("audio_cache", "c2_errors"):
+        assert not boxes[key].isEnabled()
+        assert "Detect Read Features" in boxes[key].toolTip()
+
+    # Choosing Burst and back to Secure keeps those two locked.
+    method = dialog.pages["Extraction Method"].controls
+    burst, secure = method["burst"], method["secure"]
+    assert isinstance(burst, QRadioButton) and isinstance(secure, QRadioButton)
+    burst.setChecked(True)
+    secure.setChecked(True)
+    assert boxes["accurate_stream"].isEnabled()
+    assert not boxes["audio_cache"].isEnabled()
+
+    boxes["accurate_stream"].setChecked(False)
+    dialog.accept()
+    assert saved[-1]["drive/extraction/accurate_stream"] is False
+    # The drive's own values do not change the general ones.
+    assert preferences.get("drive/extraction/accurate_stream") is True

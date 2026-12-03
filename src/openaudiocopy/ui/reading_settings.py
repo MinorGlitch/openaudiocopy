@@ -9,7 +9,7 @@ from openaudiocopy.core.models.recovery import ReadMode, RecoveryQuality, Secure
 from openaudiocopy.core.models.units import SampleFrameOffset
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.offsets.store import OffsetStore
-from openaudiocopy.preferences import Preferences
+from openaudiocopy.preferences.model import SettingsSource
 from openaudiocopy.preferences.reading import read_speed
 
 
@@ -25,7 +25,7 @@ class ReadingSettings:
 
 
 def reading_settings(
-    preferences: Preferences,
+    preferences: SettingsSource,
     drive: AudioDrive,
     offsets: OffsetStore,
     *,
@@ -53,17 +53,26 @@ def reading_settings(
     )
     description = "Manual extraction setting"
     if isinstance(drive, HardwareDrive):
-        saved = offsets.load(drive.identity)
-        correction = SampleFrameOffset(
-            saved.frames if saved is not None and saved.frames is not None else 0
-        )
-        description = (
-            saved.description
-            if saved is not None
-            else "Unconfigured drive; zero correction applied"
-        )
+        if preferences.get("drive/offset/mode") == "combined":
+            # The combined read/write correction replaces the read offset; a
+            # recorder set this way writes without a separate write offset.
+            description = "Combined read/write offset for this drive"
+        else:
+            saved = offsets.load(drive.identity)
+            correction = SampleFrameOffset(
+                saved.frames if saved is not None and saved.frames is not None else 0
+            )
+            description = (
+                saved.description
+                if saved is not None
+                else "Unconfigured drive; zero correction applied"
+            )
+        # Detected features are configured on the drive. Without detection
+        # only the drive's own Accurate Stream choice applies: bypassing the
+        # cache needs the cache size detection measures, and C2 is offered
+        # only once detection has found that the drive returns it.
         features = drive.secure_settings or SecureSettings(
-            align_reads=False, bypass_cache=False
+            align_reads=not accurate_stream, bypass_cache=False
         )
         secure = replace(features, quality=secure.quality)
 

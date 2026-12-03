@@ -45,6 +45,8 @@ class MainWindow(QMainWindow):
 
         self.active_dialog: QDialog | None = None
         self.document_windows: list[QDialog] = []
+        # Closing because of a process signal; see close_for_signal.
+        self.terminating = False
         self._dialog_media_id: str | None = None
         self._previous_dialogs: dict[QDialog, tuple[QDialog | None, str | None]] = {}
         self._close_pending = False
@@ -214,6 +216,12 @@ class MainWindow(QMainWindow):
     @property
     def closing(self) -> bool:
         return self._close_pending
+
+    def close_for_signal(self) -> None:
+        """Close for SIGINT or SIGTERM: a running extraction stops without
+        asking, since nobody may be there to answer."""
+        self.terminating = True
+        self.close()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._close_pending = True

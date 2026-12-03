@@ -20,8 +20,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from openaudiocopy.preferences import Preferences
 from openaudiocopy.preferences.fields import SettingValue
+from openaudiocopy.preferences.model import SettingsSource
 from openaudiocopy.preferences.schema import FIELDS
 from openaudiocopy.ui.availability import (
     IMPLEMENTED_SETTINGS,
@@ -40,7 +40,7 @@ class Binding:
 class SettingsPage(QWidget):
     """Read edited values when the user saves, not on each keystroke."""
 
-    def __init__(self, settings: Preferences, prefix: str) -> None:
+    def __init__(self, settings: SettingsSource, prefix: str) -> None:
         super().__init__()
 
         self.settings = settings

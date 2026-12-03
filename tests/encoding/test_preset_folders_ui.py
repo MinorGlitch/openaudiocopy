@@ -52,7 +52,9 @@ def test_disabling_the_first_preset_makes_the_next_one_primary(
     assert not page.own_folder.isEnabled()
 
 
-@pytest.mark.parametrize("template", ["%nosuchtoken%", "../Outside", "a/b/c/d/e"])
+@pytest.mark.parametrize(
+    "template", ["%nosuchtoken%", "../Outside", "a/b/c/d/e/f/g/h/i"]
+)
 def test_an_invalid_folder_template_is_refused(
     qtbot: QtBot, tmp_path: Path, template: str
 ) -> None:

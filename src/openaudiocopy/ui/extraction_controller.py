@@ -1,14 +1,18 @@
 """Launch extraction views and present every result through one guarded path."""
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QTimer
+from shiboken6 import isValid
 
 from openaudiocopy.application.extraction_records import ExtractionRecords
 from openaudiocopy.application.extraction_tasks.model import ExtractionTask
+from openaudiocopy.application.power import PowerAction
 from openaudiocopy.core.devices import AudioDrive
-from openaudiocopy.core.jobs.model import JobResult
+from openaudiocopy.core.jobs.model import JobPhase, JobResult
 from openaudiocopy.core.planning.plan import ExtractionPlan
+from openaudiocopy.demo.power import VirtualPower
 from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.ui.extraction_context import ExtractionContext
 from openaudiocopy.ui.workflows.engine_extraction import (
@@ -16,9 +20,16 @@ from openaudiocopy.ui.workflows.engine_extraction import (
     EngineResultsDialog,
 )
 from openaudiocopy.ui.workflows.extraction_tasks import ExtractionTasksDialog
+from openaudiocopy.ui.workflows.power_warning import PowerWarningDialog
 
 if TYPE_CHECKING:
     from openaudiocopy.ui.controller import WindowController
+
+
+def close_progress(dialog: EngineExtractionDialog) -> None:
+    """Close a finished run's progress window, unless the user already has."""
+    if isValid(dialog) and dialog.isVisible() and not dialog.running:
+        dialog.accept()
 
 
 class ExtractionController(QObject):
@@ -107,26 +118,67 @@ class ExtractionController(QObject):
                 and owner.workspaces.current is workspace
             ),
             resume_id=resume_id,
+            power_action=(
+                PowerAction(str(owner.settings.get("general/power_action")))
+                if owner.settings.get("general/offer_power_action")
+                else None
+            ),
         )
         show_status = bool(owner.settings.get("general/show_status"))
 
-        def finished() -> None:
+        def run_finished() -> None:
             result = dialog.job_result
             if result is not None:
+                # As in EAC, the results follow at once; the progress window
+                # stays behind them and closes with them.
                 self._present(
                     result,
                     dialog.plan,
                     dialog.context,
                     automatic=True,
                     show_status=show_status,
+                    closed=lambda: close_progress(dialog),
                 )
+                action = dialog.power_action
+                box = dialog.power_box
+                if (
+                    action is not None
+                    and box is not None
+                    and box.isChecked()
+                    and result.phase != JobPhase.CANCELLED
+                ):
+                    self._power_after(action)
 
-        dialog.finished.connect(finished)
+        dialog.run_finished.connect(run_finished)
         owner.window.show_dialog(dialog)
         # Playback releases the drive first only when this operation reads a disc.
         if resume_id is not None or not owner.playback.handoff(dialog.start):
             QTimer.singleShot(0, dialog, dialog.start)
         return dialog
+
+    def _power_after(self, action: PowerAction) -> None:
+        """EAC's countdown, then shut down, restart or hibernate."""
+        owner = self.owner
+
+        def show() -> None:
+            if owner.window.closing:
+                return
+            warning = PowerWarningDialog(action, owner.window)
+
+            def act() -> None:
+                try:
+                    owner.power.perform(action)
+                except OSError as error:
+                    owner._message(warning.windowTitle(), str(error))
+                    return
+                if isinstance(owner.power, VirtualPower):
+                    owner.window.profiles.notice.setText(owner.power.describe(action))
+
+            warning.accepted.connect(act)
+            owner.window.show_dialog(warning)
+
+        # After the results window, so the countdown is on top of it.
+        QTimer.singleShot(0, owner.window, show)
 
     def _present(
         self,
@@ -136,6 +188,7 @@ class ExtractionController(QObject):
         *,
         automatic: bool,
         show_status: bool = True,
+        closed: Callable[[], None] | None = None,
     ) -> None:
         owner = self.owner
         if owner.window.closing:
@@ -157,6 +210,9 @@ class ExtractionController(QObject):
             dialog.cleanup_failed.connect(
                 lambda _error: owner.window.show_cleanup_problem(dialog)
             )
+            # Without a status report the progress window stays, showing OK.
+            if closed is not None and visible:
+                dialog.finished.connect(lambda _result: closed())
             owner.window.show_dialog(dialog, visible=visible)
             if not visible:
                 dialog.reject()

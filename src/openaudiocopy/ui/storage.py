@@ -5,6 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import QStandardPaths
 
 from openaudiocopy.preferences import Preferences
+from openaudiocopy.preferences.model import SettingsSource
 
 
 def default_directory(key: str) -> Path:
@@ -21,7 +22,7 @@ def default_directory(key: str) -> Path:
     return Path(root) / suffix
 
 
-def preference_directory(settings: Preferences, key: str) -> Path:
+def preference_directory(settings: SettingsSource, key: str) -> Path:
     value = settings.get(key)
     if not isinstance(value, str):
         raise TypeError(f"Expected a directory preference: {key}")

@@ -55,6 +55,11 @@ class DrivePreset:
             raise ValueError("Invalid assigned device identity")
 
 
+# Something settings can be read from: saved preferences, or a snapshot such
+# as one drive's values over the general ones.
+type SettingsSource = Preferences | SettingsSnapshot
+
+
 @dataclass(frozen=True, slots=True)
 class Profile:
     name: str

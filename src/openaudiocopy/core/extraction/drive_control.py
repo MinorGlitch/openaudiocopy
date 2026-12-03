@@ -95,7 +95,8 @@ class DriveControl:
                 self.notice("The drive's current read speed could not be determined.")
 
         requested = self.settings.requested_kbps
-        self.set_speed(requested, SpeedReason.SELECTED, cancel)
+        if not self.settings.keep_current:
+            self.set_speed(requested, SpeedReason.SELECTED, cancel)
         if self.settings.reduce_speed and self.current is not None:
             try:
                 # Rates feature detection found are confirmed for this session;
@@ -113,15 +114,26 @@ class DriveControl:
                 # GET SPEED reports a current rate, not the previous request or
                 # automatic mode. Reapply our known selection, never that snapshot.
                 selected = self.set_speed(
-                    requested,
+                    self._selection(),
                     SpeedReason.SELECTED,
                     CancellationToken(),
                 )
             if self.current is not None and self._available_rates:
-                automatic = requested is None and selected.command_accepted
+                automatic = (
+                    requested is None
+                    and not self.settings.keep_current
+                    and selected.command_accepted
+                )
                 self._policy = self._policy_factory(
                     self.current, self._available_rates, automatic
                 )
+
+    def _selection(self) -> int | None:
+        """The speed to return to: the selected one, or with "Current" the
+        drive's speed before this job (automatic when it was unknown)."""
+        if self.settings.keep_current:
+            return self.initial.current_kbps if self.initial is not None else None
+        return self.settings.requested_kbps
 
     def _probe(self, rate: int, cancel: CancellationToken) -> int | None:
         result = self.set_speed(rate, SpeedReason.DISCOVERY, cancel)
@@ -296,12 +308,11 @@ class DriveControl:
             self._policy.finish()
         if not self._needs_restore:
             return True
-        selected = self.settings.requested_kbps
         # A cancelled job still owns this session until cleanup finishes. The
         # session's media check prevents applying the old setting to a new disc.
         try:
             restored = self.set_speed(
-                selected, SpeedReason.RESTORE, CancellationToken()
+                self._selection(), SpeedReason.RESTORE, CancellationToken()
             )
         except DeviceError:
             self.notice("The configured read speed could not be restored.")

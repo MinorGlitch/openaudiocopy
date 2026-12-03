@@ -32,12 +32,20 @@ class SpeedSettings:
     requested_kbps: int | None = None
     spin_up: bool = False
     reduce_speed: bool = False
+    # EAC's "Current": send no speed command, and return to the drive's own
+    # speed after any change.
+    keep_current: bool = False
 
     def __post_init__(self) -> None:
         if self.requested_kbps is not None:
             validate_rate(self.requested_kbps)
-        if type(self.spin_up) is not bool or type(self.reduce_speed) is not bool:
+        if any(
+            type(value) is not bool
+            for value in (self.spin_up, self.reduce_speed, self.keep_current)
+        ):
             raise ValueError("Drive preparation settings must be boolean")
+        if self.keep_current and self.requested_kbps is not None:
+            raise ValueError("Keeping the current speed requests no rate")
 
 
 class SpeedReason(StrEnum):

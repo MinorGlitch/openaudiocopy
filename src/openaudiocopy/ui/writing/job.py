@@ -55,6 +55,8 @@ class RecorderJobWindow(TaskDialog):
         self.completion = WriteCompletionAction.LEAVE
         self.beep = False
         self.recorder_labels: dict[str, str] = {}
+        # The recorder to select first, by its identifier.
+        self.preferred_recorder: str | None = None
         self.corrections: Callable[
             [Recorder, CancellationToken], RecorderCorrections
         ] = lambda *_: RecorderCorrections()
@@ -251,6 +253,16 @@ class RecorderJobWindow(TaskDialog):
                 self.recorder_labels.get(recorder.identifier, recorder.name), recorder
             )
         index = self.recorder.findData(previous)
+        if index < 0 and self.preferred_recorder is not None:
+            index = next(
+                (
+                    row
+                    for row in range(self.recorder.count())
+                    if getattr(self.recorder.itemData(row), "identifier", None)
+                    == self.preferred_recorder
+                ),
+                -1,
+            )
         if index >= 0:
             self.recorder.setCurrentIndex(index)
         self.recorder.blockSignals(False)
@@ -284,6 +296,9 @@ class RecorderJobWindow(TaskDialog):
         self.write_offset.setValue(corrections.write)
         self.read_offset.setValue(corrections.read)
         self.completion = corrections.completion
+        self.cdtext.setChecked(corrections.cd_text)
+        self.codes.setChecked(corrections.codes)
+        self.overread.setChecked(corrections.overread)
         self.speed.clear()
         self.speed.addItem("Recorder default", 0)
         for rate in media.speeds:

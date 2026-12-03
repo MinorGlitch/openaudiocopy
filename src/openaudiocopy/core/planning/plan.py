@@ -404,6 +404,20 @@ class ExtractionPlan:
                 files.append((item, item.relative(name)))
         return tuple(files)
 
+    def planned_outputs(self) -> tuple[tuple[PurePosixPath, tuple[int, ...]], ...]:
+        """Each file the plan writes, below the chosen folder, with its tracks.
+
+        A CUE sheet or playlist holds no track of its own.
+        """
+        tracks = {
+            item.relative(item.filename(file.filename)): tuple(
+                span.track_number for span in file.spans
+            )
+            for item in self.output_sets
+            for file in self.output.files
+        }
+        return tuple((path, tracks.get(path, ())) for _, path in self.planned_files())
+
     @property
     def report_name(self) -> str:
         """Name the log and manifest as EAC names its log.
@@ -421,6 +435,7 @@ class ExtractionPlan:
             self.album.performer,
             self.album.title,
             replace_spaces=self.naming.replace_spaces,
+            replacements=self.naming.replacements,
         )
 
     @property

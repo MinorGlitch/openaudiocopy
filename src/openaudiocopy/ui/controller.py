@@ -20,6 +20,7 @@ from openaudiocopy.application.cue_export import (
     standalone_cue_sheets,
 )
 from openaudiocopy.application.extraction_records import ExtractionRecords
+from openaudiocopy.application.power import PowerControl, SystemPower
 from openaudiocopy.application.setup import SetupService
 from openaudiocopy.core.cue.model import SplitMode
 from openaudiocopy.core.devices import AudioDrive
@@ -43,7 +44,7 @@ from openaudiocopy.core.models.output import (
     OutputMode,
 )
 from openaudiocopy.core.models.playlist import PlaylistSettings
-from openaudiocopy.core.models.recovery import ReadMode, SecureSettings
+from openaudiocopy.core.models.recovery import ReadMode
 from openaudiocopy.core.models.tags import edit_tag_fields, overlay_tags
 from openaudiocopy.core.models.units import SampleRange
 from openaudiocopy.core.planning.audio import track_audio_ranges
@@ -54,16 +55,17 @@ from openaudiocopy.core.planning.plan import (
 )
 from openaudiocopy.core.planning.requirements import ExtractionLayoutRequirements
 from openaudiocopy.demo.catalog import Scenario, album_by_key
+from openaudiocopy.demo.power import VirtualPower
 from openaudiocopy.demo.workspace import DemoWorkspace, open_workspace
+from openaudiocopy.devices.drive_settings import DriveSettingsStore
 from openaudiocopy.devices.hardware import HardwareService
-from openaudiocopy.devices.hardware.detection.model import DriveRecord, Outcome
+from openaudiocopy.devices.hardware.detection.model import DriveRecord
 from openaudiocopy.devices.hardware.detection.store import CapabilityStore
 from openaudiocopy.devices.hardware.detection.strategy import (
-    chosen_options,
     configure,
 )
 from openaudiocopy.devices.hardware.drive import HardwareDrive
-from openaudiocopy.devices.hardware.gap_settings import GapRecord, GapSettingsStore
+from openaudiocopy.devices.hardware.gap_settings import GapSettingsStore
 from openaudiocopy.devices.names import DriveNames
 from openaudiocopy.devices.offsets.store import OffsetStore
 from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
@@ -74,7 +76,7 @@ from openaudiocopy.external.proxy import ProxyRoute, ProxyServer
 from openaudiocopy.external.resources import ResourceClient
 from openaudiocopy.library.model import DiscRecord
 from openaudiocopy.metadata.providers import provider_info
-from openaudiocopy.preferences import Preferences, ProfileStore
+from openaudiocopy.preferences import Preferences, ProfileStore, SettingsSnapshot
 from openaudiocopy.preferences.catalog import catalog_settings
 from openaudiocopy.preferences.naming import naming_settings
 from openaudiocopy.preferences.network import proxy_server
@@ -93,7 +95,7 @@ from openaudiocopy.ui.models.tracks import Column
 from openaudiocopy.ui.persistence_controller import PersistenceController
 from openaudiocopy.ui.playback_controller import PlaybackController
 from openaudiocopy.ui.proxy_password import ProxyPasswordPrompt
-from openaudiocopy.ui.reading_settings import reading_settings
+from openaudiocopy.ui.reading_settings import ReadingSettings, reading_settings
 from openaudiocopy.ui.settings import ConfigurationWizard, SettingsDialog
 from openaudiocopy.ui.settings.provider_options import (
     PROVIDER_OPTIONS,
@@ -123,6 +125,12 @@ from openaudiocopy.ui.workflows.drive_features import DriveFeaturesDialog
 from openaudiocopy.ui.workflows.drive_offset import DriveOffsetDialog
 from openaudiocopy.ui.workflows.engine_extraction import (
     EngineExtractionDialog,
+)
+from openaudiocopy.ui.workflows.existing_outputs import (
+    NOT_STARTED,
+    ExtractionNotStarted,
+    ask_about_existing,
+    replace_existing,
 )
 from openaudiocopy.ui.workflows.extended_information import (
     ExtendedInformationDialog,
@@ -183,6 +191,10 @@ class WindowController(QObject):
         )
         self.accuraterip = AccurateRipProvider(self.resources)
         self.drive_offsets = OffsetStore(self.settings.path.parent / "drive-offsets")
+        # Drive Options values saved for each drive; see devices/drive_settings.py.
+        self.drive_settings = DriveSettingsStore(
+            self.settings.path.parent / "drive-settings"
+        )
         self.ctdb = CTDBProvider(self.resources)
         self.engine = EngineBridge(self)
         self.workspaces = WorkspaceServices(self.engine, self)
@@ -193,6 +205,10 @@ class WindowController(QObject):
         self._normal_resources = self.resources
         self._normal_library_path = library_path
         self._normal_offsets = self.drive_offsets
+        self._normal_drive_settings = self.drive_settings
+        # Shutting down after an extraction; the virtual workspace only reports it.
+        self.power: PowerControl = SystemPower()
+        self._normal_power = self.power
         self.virtual_workspace: DemoWorkspace | None = None
         self._pending_virtual: tuple[str, Scenario] | None = None
         self._virtual_selection = QTimer(self)
@@ -425,74 +441,18 @@ class WindowController(QObject):
         if command in handlers:
             handlers[command]()
         elif command.startswith("settings_"):
-            from openaudiocopy.devices.writing.offsets import WriterOffset
-            from openaudiocopy.ui.workflows.recorders import writer_offsets
+            from openaudiocopy.ui.drive_options import drive_sheet
 
-            gap_store = self._gap_store()
-            writer_store = writer_offsets(self)
-            identity = (
-                self.audio_drive.identity
-                if isinstance(self.audio_drive, HardwareDrive)
-                else None
-            )
-            try:
-                gap_record = (
-                    gap_store.load(identity) if command == "settings_drive" else None
-                )
-                writer_record = (
-                    writer_store.load(identity) if command == "settings_drive" else None
-                )
-            except (ValueError, OSError) as error:
-                self._message("Drive Options", str(error))
-                return
-            gap_settings = (
-                gap_record.settings if gap_record is not None else self._gap_defaults()
-            )
-
-            def prepare_gaps(settings: GapSettings) -> tuple[Path, bytes]:
-                assert identity is not None
-                return gap_store.prepare(
-                    identity,
-                    GapRecord(settings, gap_record.preferred if gap_record else None),
-                )
-
-            def prepare_writer(frames: int) -> tuple[Path, bytes]:
-                assert identity is not None
-                return writer_store.prepare(
-                    WriterOffset(identity=identity, frames=frames)
-                )
-
-            def calibrate_writer() -> None:
-                dialog.reject()
-                QTimer.singleShot(0, lambda: show_writer_calibration(self))
-
-            def inspect_writer() -> None:
-                from openaudiocopy.ui.workflows.recorders import show_recorder_features
-
-                show_recorder_features(self, modal=True)
-
+            category = command.removeprefix("settings_")
+            drive = None
+            if category == "drive":
+                try:
+                    drive = drive_sheet(self)
+                except (ValueError, OSError) as error:
+                    self._message("Drive Options", str(error))
+                    return
             dialog = SettingsDialog(
-                command.removeprefix("settings_"),
-                self.window,
-                settings=self.settings,
-                hardware_features=self.show_drive_features,
-                hardware_offset=self.show_drive_offset,
-                offset_frames=self._hardware_offset_frames(),
-                selectable_speeds=self._selectable_speeds(),
-                prepare_read_features=self._prepare_read_features(),
-                c2_returned=self._c2_returned(),
-                gap_settings=gap_settings,
-                prepare_gap_settings=prepare_gaps if identity is not None else None,
-                writer_calibration=calibrate_writer,
-                writer_features=inspect_writer,
-                writer_offset_frames=writer_record.frames if writer_record else None,
-                prepare_writer_offset=prepare_writer if identity is not None else None,
-                hardware_settings=(
-                    self.audio_drive.secure_settings
-                    or SecureSettings(align_reads=False, bypass_cache=False)
-                    if isinstance(self.audio_drive, HardwareDrive)
-                    else None
-                ),
+                category, self.window, settings=self.settings, drive=drive
             )
             dialog.accepted.connect(self.refresh_metadata_provider)
             dialog.accepted.connect(self._apply_saved_read_features)
@@ -571,6 +531,12 @@ class WindowController(QObject):
             workspace.capabilities if workspace else self._normal_capabilities
         )
         self.drive_offsets = workspace.offsets if workspace else self._normal_offsets
+        self.drive_settings = (
+            DriveSettingsStore(workspace.offsets.directory.parent / "drive-settings")
+            if workspace
+            else self._normal_drive_settings
+        )
+        self.power = VirtualPower() if workspace else self._normal_power
         self.accuraterip = AccurateRipProvider(self.resources)
         self.ctdb = CTDBProvider(self.resources)
 
@@ -674,10 +640,15 @@ class WindowController(QObject):
         self.window.show_dialog(dialog)
 
     def show_drive_features(
-        self, *, on_complete: Callable[[], None] | None = None
+        self,
+        *,
+        on_complete: Callable[[], None] | None = None,
+        stage: Callable[[DriveRecord], None] | None = None,
     ) -> None:
+        """Open Detect Read Features. With `stage`, from Drive Options, Apply
+        hands the result to the sheet instead of saving it."""
         if self.playback.handoff(
-            lambda: self.show_drive_features(on_complete=on_complete)
+            lambda: self.show_drive_features(on_complete=on_complete, stage=stage)
         ):
             return
         if self.workspaces.busy or self.window.closing:
@@ -690,7 +661,9 @@ class WindowController(QObject):
             drive,
             self.drive_capabilities,
             self.window,
-            restore_speed=read_speed(self.settings).requested_kbps,
+            restore_speed=read_speed(self.drive_snapshot(drive)).requested_kbps,
+            stage=stage,
+            start=True,
         )
 
         def apply() -> None:
@@ -732,7 +705,7 @@ class WindowController(QObject):
         if not isinstance(drive, HardwareDrive):
             return True
 
-        reading = reading_settings(self.settings, drive, self.drive_offsets)
+        reading = self.reading(drive)
         if reading.mode != ReadMode.SECURE or drive.info.supports_fresh_reads:
             return True
 
@@ -798,13 +771,25 @@ class WindowController(QObject):
             self._apply_library_record(record)
         self.insertion.loaded(known=record is not None)
 
-    def _selectable_speeds(self) -> tuple[int, ...] | None:
-        """The loaded drive's own read rates, once feature detection found them."""
-        record = self._detected_features()
-        if record is None or record.detection.selectable_speeds is None:
-            return None
+    def drive_snapshot(self, drive: AudioDrive | None = None) -> SettingsSnapshot:
+        """Drive Options values for a drive: its own, over the general ones."""
+        if drive is None:
+            drive = self.audio_drive
+        identity = drive.identity if isinstance(drive, HardwareDrive) else None
+        try:
+            values = self.drive_settings.load(identity)
+        except (OSError, ValueError) as error:
+            self.window.profiles.notice.setText(
+                f"This drive's own settings could not be read: {error}"
+            )
+            values = {}
+        return self.settings.snapshot.with_changes(values)
 
-        return record.detection.selectable_speeds.rates
+    def reading(self, drive: AudioDrive, *, cue_only: bool = False) -> ReadingSettings:
+        """How to read from a drive, with its own Drive Options values."""
+        return reading_settings(
+            self.drive_snapshot(drive), drive, self.drive_offsets, cue_only=cue_only
+        )
 
     def _detected_features(self) -> DriveRecord | None:
         """The loaded drive's saved detection, when there is a readable one."""
@@ -815,56 +800,11 @@ class WindowController(QObject):
         except OSError:
             return None
 
-    def _c2_returned(self) -> bool:
-        """Whether the loaded drive's detection found that it returns C2."""
-        record = self._detected_features()
-        drive = self.audio_drive
-        if record is None or not isinstance(drive, HardwareDrive):
-            return False
-        declared = drive.declared_features
-        return record.detection.c2_support.outcome == Outcome.YES or (
-            declared is not None and declared.use_c2
-        )
-
-    def _prepare_read_features(
-        self,
-    ) -> Callable[[bool, bool, bool], tuple[Path, bytes]] | None:
-        """Let Drive Options save the feature boxes of a detected drive."""
-        record = self._detected_features()
-        drive = self.audio_drive
-        if record is None or not isinstance(drive, HardwareDrive):
-            return None
-        declared = drive.declared_features
-
-        def prepare(
-            accurate_stream: bool, caches_audio: bool, use_c2: bool
-        ) -> tuple[Path, bytes]:
-            options = chosen_options(
-                record,
-                accurate_stream=accurate_stream,
-                caches_audio=caches_audio,
-                use_c2=use_c2,
-                declared=declared,
-            )
-            return self.drive_capabilities.prepare(replace(record, options=options))
-
-        return prepare
-
     def _apply_saved_read_features(self) -> None:
         """Hand feature choices saved in Drive Options to the loaded drive."""
         record = self._detected_features()
         if record is not None and isinstance(self.audio_drive, HardwareDrive):
             self.audio_drive = configure(self.audio_drive, record)
-
-    def _hardware_offset_frames(self) -> int | None:
-        if not isinstance(self.audio_drive, HardwareDrive):
-            return None
-        try:
-            record = self.drive_offsets.load(self.audio_drive.identity)
-        except OSError, ValueError:
-            # Keep configuration accessible so an invalid record can be repaired.
-            return 0
-        return record.frames if record is not None and record.frames is not None else 0
 
     def show_drive_offset(self) -> None:
         if self.playback.handoff(self.show_drive_offset):
@@ -900,6 +840,7 @@ class WindowController(QObject):
         cue_only: bool = False,
         compressed: bool = False,
         operation: ExtractionOperation = ExtractionOperation.COPY,
+        kept: frozenset[int] = frozenset(),
     ) -> ExtractionPlan:
         drive = self.audio_drive
         if drive is None:
@@ -908,18 +849,14 @@ class WindowController(QObject):
         if self.workspaces.busy:
             raise RuntimeError("An extraction is already running")
 
+        # Tracks whose existing files the user chose to keep are not read.
         selected = [
             track.number
             for track in self.disc.tracks
-            if image or cue_only or track.checked
+            if (image or cue_only or track.checked) and track.number not in kept
         ]
         titles = {track.number: track.title for track in self.disc.tracks}
-        reading = reading_settings(
-            self.settings,
-            drive,
-            self.drive_offsets,
-            cue_only=cue_only,
-        )
+        reading = self.reading(drive, cue_only=cue_only)
         settings = ExtractionSettings(
             read_offset_frames=reading.correction,
             offset_description=reading.offset_description,
@@ -933,7 +870,9 @@ class WindowController(QObject):
                 if self.settings.get("extraction/fill_missing_samples")
                 else MissingSamples.OMIT
             ),
-            use_accuraterip=bool(self.settings.get("drive/offset/accuraterip")),
+            use_accuraterip=bool(
+                self.drive_snapshot(drive).get("drive/offset/accuraterip")
+            ),
             use_ctdb=operation.writes_audio
             and bool(self.settings.get("verification/ctdb")),
             allow_ctdb_repair=operation.writes_audio
@@ -1049,19 +988,37 @@ class WindowController(QObject):
         compressed: bool = False,
         operation: ExtractionOperation = ExtractionOperation.COPY,
     ) -> EngineExtractionDialog:
-        plan = self._plan_output(
-            destination,
-            image=image,
-            output_mode=output_mode,
-            selection=selection,
-            range_name=range_name,
-            cue=operation.writes_audio
-            and output_mode
-            not in (OutputMode.RANGE, OutputMode.INDICES, OutputMode.CATALOG)
-            and (image or bool(self.settings.get("tools/create_cue"))),
-            compressed=compressed,
-            operation=operation,
-        )
+        """Start extracting.
+
+        Raises ExtractionNotStarted when the user keeps the existing files.
+        """
+
+        def planned(kept: frozenset[int] = frozenset()) -> ExtractionPlan:
+            return self._plan_output(
+                destination,
+                image=image,
+                output_mode=output_mode,
+                selection=selection,
+                range_name=range_name,
+                cue=operation.writes_audio
+                and output_mode
+                not in (OutputMode.RANGE, OutputMode.INDICES, OutputMode.CATALOG)
+                and (image or bool(self.settings.get("tools/create_cue"))),
+                compressed=compressed,
+                operation=operation,
+                kept=kept,
+            )
+
+        plan = planned()
+        if self.settings.get("general/ask_overwrite"):
+            decision = ask_about_existing(self.window, plan)
+            if decision is None or decision.kept >= {
+                track.source.number for track in plan.tracks
+            }:
+                raise ExtractionNotStarted
+            if decision.kept:
+                plan = planned(decision.kept)
+            replace_existing(decision.replaced)
         drive = self.audio_drive
         assert drive is not None
         records = ExtractionRecords(
@@ -1469,7 +1426,7 @@ class WindowController(QObject):
             try:
                 if not self.prepare_secure_read(lambda: self._extract(command)):
                     return
-                reading = reading_settings(self.settings, drive, self.drive_offsets)
+                reading = self.reading(drive)
                 requirements = ExtractionLayoutRequirements(
                     gap_policy=GapPolicy.NEXT
                     if image or indices
@@ -1519,6 +1476,8 @@ class WindowController(QObject):
                         operation=operation,
                         compressed=command.endswith("_compressed"),
                     )
+                except ExtractionNotStarted:
+                    self.window.profiles.notice.setText(NOT_STARTED)
                 except ValueError as error:
                     self._message("Cannot plan extraction", str(error))
                 else:
@@ -1589,7 +1548,7 @@ class WindowController(QObject):
             return
 
         try:
-            settings = reading_settings(self.settings, drive, self.drive_offsets)
+            settings = self.reading(drive)
         except (OSError, ValueError) as error:
             self._message("Test Gaps On Silence", str(error))
             return

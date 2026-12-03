@@ -1350,6 +1350,9 @@ class WritingWindow(TaskDialog):
         self.write_offset.setValue(corrections.write)
         self.read_offset.setValue(corrections.read)
         self.completion = corrections.completion
+        self.cdtext.setChecked(corrections.cd_text)
+        self.codes.setChecked(corrections.codes)
+        self.overread.setChecked(corrections.overread)
         self._media(media)
 
     def _media(self, value: object) -> None:

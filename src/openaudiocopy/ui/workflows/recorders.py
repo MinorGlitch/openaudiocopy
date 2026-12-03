@@ -52,6 +52,7 @@ def recording_context(controller: WindowController) -> RecordingContext:
     hardware = workspace.hardware if workspace else controller.hardware
     offsets = writer_offsets(controller)
     read_offsets = controller.drive_offsets
+    drive_settings = controller.drive_settings
 
     if workspace is not None:
         backend = workspace.writer
@@ -99,16 +100,33 @@ def recording_context(controller: WindowController) -> RecordingContext:
     ) -> RecorderCorrections:
         # Missing identity prevents calibration persistence, not ordinary writing.
         drive = lookup_identity(recorder.identifier, token)
+        # In the virtual workspace the loaded virtual drive and the virtual
+        # recorder are one burner: the drive's Drive Options cover both.
+        settings_identity = drive
+        if workspace is not None and drive == VIRTUAL_RECORDER:
+            settings_identity = workspace.backend.hardware_identity
+        values = controller.settings.snapshot.with_changes(
+            drive_settings.load(settings_identity)
+        )
         saved = offsets.load(drive)
+        write = saved.frames if saved is not None else 0
         read = read_correction(drive) if drive is not None else None
+        if values.get("drive/offset/mode") == "combined":
+            # The combined read/write correction is applied when reading, so
+            # writing with this drive adds no separate write offset.
+            write = 0
+            read = int(values.get("drive/offset/combined_samples"))
         # Shared profiles, even assigned to a device path, do not establish which
         # recorder and firmware a correction was measured or entered for.
         return RecorderCorrections(
-            write=saved.frames if saved is not None else 0,
+            write=write,
             read=read if read is not None else 0,
             completion=WriteCompletionAction(
-                str(controller.settings.get("drive/writer/eject_mode"))
+                str(values.get("drive/writer/eject_mode"))
             ),
+            cd_text=bool(values.get("drive/writer/write_cd_text")),
+            codes=bool(values.get("drive/writer/write_codes")),
+            overread=bool(values.get("drive/offset/overread")),
         )
 
     def readers(token: CancellationToken) -> tuple[Recorder, ...]:
@@ -137,8 +155,14 @@ def recording_context(controller: WindowController) -> RecordingContext:
 
 
 def show_recorder_features(
-    controller: WindowController, *, modal: bool = False
+    controller: WindowController,
+    *,
+    modal: bool = False,
+    recorder: str | None = None,
+    detected: Callable[[bool | None, bool | None], None] | None = None,
 ) -> None:
+    """Open Recorder Features. From Drive Options it opens on that drive's
+    recorder and reports whether it writes CD-Text and UPC/ISRC."""
     from PySide6.QtCore import QTimer
 
     from openaudiocopy.ui.writing.features import RecorderFeaturesWindow
@@ -160,6 +184,21 @@ def show_recorder_features(
         for i in range(selector.count())
         if isinstance(selector.itemData(i), str)
     }
+    window.preferred_recorder = recorder
+
+    def finished(_result: int) -> None:
+        chosen = window.recorder.currentData()
+        media = window.media
+        if (
+            detected is None
+            or media is None
+            or not isinstance(chosen, Recorder)
+            or chosen.identifier != recorder
+        ):
+            return
+        detected(media.capabilities.cd_text, media.capabilities.codes)
+
+    window.finished.connect(finished)
     if modal:
         controller.window.show_dialog(window)
     else:

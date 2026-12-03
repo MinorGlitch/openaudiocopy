@@ -8,8 +8,8 @@ from PySide6.QtCore import QTimer
 from openaudiocopy.application.writing.copying import DiscCopyService
 from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.planning.plan import ExtractionSettings
+from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
 from openaudiocopy.external.resources import FetchMode
-from openaudiocopy.ui.reading_settings import reading_settings
 from openaudiocopy.ui.writing.copy import CopyDiscWindow
 from openaudiocopy.ui.writing.job import RecorderJobWindow
 
@@ -20,7 +20,9 @@ if TYPE_CHECKING:
     from openaudiocopy.ui.controller import WindowController
 
 
-def _show(controller: WindowController, window: RecorderJobWindow) -> None:
+def _show(
+    controller: WindowController, window: RecorderJobWindow, *, modal: bool = False
+) -> None:
     window.beep = bool(controller.settings.get("general/beep"))
     selector = controller.window.drive.selector
     window.recorder_labels = {
@@ -30,7 +32,10 @@ def _show(controller: WindowController, window: RecorderJobWindow) -> None:
     }
     if controller.virtual_workspace is not None:
         virtual_media_controls(window, controller.virtual_workspace.writer)
-    controller.window.show_document_window(window)
+    if modal:
+        controller.window.show_dialog(window)
+    else:
+        controller.window.show_document_window(window)
     QTimer.singleShot(0, window.discover)
 
 
@@ -60,9 +65,7 @@ def show_copying(controller: WindowController) -> None:
         drive = controller.audio_drive
         if drive is None:
             raise ValueError("Load the source CD in the main window")
-        settings = reading_settings(
-            controller.settings, drive, controller.drive_offsets
-        )
+        settings = controller.reading(drive)
         return drive, ExtractionSettings(
             read_offset_frames=settings.correction,
             read_mode=settings.mode,
@@ -71,7 +74,9 @@ def show_copying(controller: WindowController) -> None:
             overread=settings.overread,
             speed=settings.speed,
             policy=settings.policy,
-            use_accuraterip=bool(controller.settings.get("drive/offset/accuraterip")),
+            use_accuraterip=bool(
+                controller.drive_snapshot(drive).get("drive/offset/accuraterip")
+            ),
             use_ctdb=bool(controller.settings.get("verification/ctdb")),
             lock_tray=bool(controller.settings.get("extraction/lock_tray")),
         )
@@ -87,15 +92,23 @@ def show_copying(controller: WindowController) -> None:
         controller.window,
         mode=FetchMode.ONLINE,
     )
-    window.corrections = context.corrections
+    # The general values until a recorder's disc is checked; that recorder's
+    # own CD-Text, UPC/ISRC and overread choices then apply.
     snapshot = controller.settings.snapshot
     window.overread.setChecked(bool(snapshot.get("drive/offset/overread")))
     window.cdtext.setChecked(bool(snapshot.get("drive/writer/write_cd_text")))
     window.codes.setChecked(bool(snapshot.get("drive/writer/write_codes")))
+    window.corrections = context.corrections
     _show(controller, window)
 
 
-def show_writer_calibration(controller: WindowController) -> None:
+def show_writer_calibration(
+    controller: WindowController,
+    *,
+    saved: Callable[[HardwareIdentity, int], None] | None = None,
+) -> None:
+    """Open the offset test CD window. With `saved`, it opens over Drive
+    Options and reports each writer offset it saves."""
     from openaudiocopy.ui.writing.calibration import CalibrationWindow
 
     if controller.window.closing:
@@ -118,4 +131,6 @@ def show_writer_calibration(controller: WindowController) -> None:
         parent=controller.window,
     )
     window.corrections = context.corrections
-    _show(controller, window)
+    if saved is not None:
+        window.offset_saved.connect(saved)
+    _show(controller, window, modal=saved is not None)

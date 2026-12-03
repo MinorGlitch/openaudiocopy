@@ -33,6 +33,7 @@ DIRECT = {
     "ShowExtractionStatus": "general/show_status",
     "BeepWhenDone": "general/beep",
     "EjectWhenDone": "general/eject",
+    "AskOverwrite": "general/ask_overwrite",
     "DetectUPC": "tools/cue_codes",
     "AddCDTextToCUESheet": "tools/cue_cd_text",
     "WriteM3U": "tools/playlist",

@@ -6,7 +6,8 @@ Hardware detection and settings are bound by the owning dialog.
 from PySide6.QtWidgets import QComboBox, QPushButton, QSpinBox
 
 from openaudiocopy.core.models.drive_speed import CD_RATE_KBPS
-from openaudiocopy.preferences import Preferences
+from openaudiocopy.preferences.model import SettingsSource
+from openaudiocopy.preferences.reading import AUTOMATIC_SPEED, CURRENT_SPEED
 from openaudiocopy.ui.availability import mark_unimplemented
 from openaudiocopy.ui.drive_speeds import speed_label, speed_multiple
 
@@ -22,15 +23,16 @@ NOMINAL_SPEEDS = tuple(
 def speed_options(
     selected: int, selectable: tuple[int, ...] | None
 ) -> list[tuple[str, int]]:
-    """Automatic, then the drive's rates or the nominal requests, lowest first.
+    """Current and Automatic, then the drive's rates or the nominal requests,
+    lowest first. Current, as in EAC, leaves the drive's speed alone.
 
     A saved request stays in the list when the drive does not offer it, so
     that opening the dialog never changes it.
     """
-    options = [("Automatic", 0)]
+    options = [("Current", CURRENT_SPEED), ("Automatic", AUTOMATIC_SPEED)]
     offered = NOMINAL_SPEEDS if selectable is None else selectable
     rates = set(offered)
-    if selected:
+    if selected > 0:
         rates.add(selected)
 
     for rate in sorted(rates):
@@ -57,7 +59,7 @@ def show_selectable_speeds(page: SettingsPage, selectable: tuple[int, ...]) -> N
     control.setToolTip("The speeds this drive reported in Detect Read Features.")
 
 
-def extraction_method(settings: Preferences) -> SettingsPage:
+def extraction_method(settings: SettingsSource) -> SettingsPage:
     page = SettingsPage(settings, "drive/extraction")
     group, selected = page.radio_group("mode", 1)
 
@@ -99,14 +101,14 @@ def extraction_method(settings: Preferences) -> SettingsPage:
     return page.finish()
 
 
-def drive(settings: Preferences) -> SettingsPage:
+def drive(settings: SettingsSource) -> SettingsPage:
     page = SettingsPage(settings, "drive/read")
     page.check("spin_up", "Spin up drive before extraction")
 
     return page.finish()
 
 
-def offset(settings: Preferences) -> SettingsPage:
+def offset(settings: SettingsSource) -> SettingsPage:
     page = SettingsPage(settings, "drive/offset")
     group, selected = page.radio_group("mode", 0)
 
@@ -148,7 +150,7 @@ def offset(settings: Preferences) -> SettingsPage:
     return page.finish()
 
 
-def gaps(settings: Preferences) -> SettingsPage:
+def gaps(settings: SettingsSource) -> SettingsPage:
     page = SettingsPage(settings, "drive/gaps")
     page.form(
         (
@@ -176,7 +178,7 @@ def gaps(settings: Preferences) -> SettingsPage:
     return page.finish()
 
 
-def writer(settings: Preferences) -> SettingsPage:
+def writer(settings: SettingsSource) -> SettingsPage:
     page = SettingsPage(settings, "drive/writer")
     # Not a preference: the dialog fills and saves it for the selected drive.
     offset = QSpinBox()

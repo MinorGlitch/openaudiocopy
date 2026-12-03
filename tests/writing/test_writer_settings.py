@@ -2,7 +2,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtWidgets import QCheckBox, QPushButton
 from pytestqt.qtbot import QtBot
 from support.playback_ui import close, window_for
 from support.writing import wave_file
@@ -14,7 +14,11 @@ from openaudiocopy.demo.writing import VirtualWriter
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.writing.offsets import WriterOffset, WriterOffsetOrigin
 from openaudiocopy.ui.settings.dialog import SettingsDialog
-from openaudiocopy.ui.workflows.recorders import recording_context, writer_offsets
+from openaudiocopy.ui.workflows.recorders import (
+    VIRTUAL_RECORDER,
+    recording_context,
+    writer_offsets,
+)
 from openaudiocopy.ui.writing.calibration import CalibrationWindow
 from openaudiocopy.ui.writing.window import WritingWindow
 
@@ -145,7 +149,7 @@ def test_changed_recorder_never_reuses_another_drives_correction(
         close(qtbot, window)
 
 
-def test_settings_calibration_releases_modal_before_opening_document(
+def test_offset_test_cd_opens_over_drive_options_and_keeps_its_edits(
     qtbot: QtBot, tmp_path: Path
 ) -> None:
     window, _ = window_for(qtbot, tmp_path)
@@ -153,14 +157,31 @@ def test_settings_calibration_releases_modal_before_opening_document(
         window.controller.execute("settings_drive")
         dialog = window.active_dialog
         assert isinstance(dialog, SettingsDialog)
+        spin_up = dialog.pages["Drive"].controls["spin_up"]
+        assert isinstance(spin_up, QCheckBox)
+        spin_up.setChecked(True)
+
         button = dialog.findChild(QPushButton, "writer_calibration")
         assert button is not None and button.isEnabled()
         button.click()
-        qtbot.waitUntil(lambda: bool(window.document_windows))
-        calibration = window.document_windows[-1]
+        calibration = window.active_dialog
         assert isinstance(calibration, CalibrationWindow)
-        assert not calibration.isModal()
+        # Drive Options stays open with its unsaved edits.
+        assert dialog.isVisible() and spin_up.isChecked()
         qtbot.waitUntil(lambda: not calibration.busy and calibration.media is not None)
-        assert window.active_dialog is None
+
+        # A writer offset the calibration saves for this drive reaches the sheet.
+        drive = window.controller.audio_drive
+        assert isinstance(drive, HardwareDrive)
+        calibration.offset_saved.emit(VIRTUAL_RECORDER, 7)
+        assert dialog.writer_offset is not None
+        assert dialog.writer_offset.value() == 0
+        calibration.offset_saved.emit(drive.identity, 42)
+        assert dialog.writer_offset is not None
+        assert dialog.writer_offset.value() == 42
+        calibration.reject()
+        qtbot.waitUntil(lambda: window.active_dialog is dialog)
+        dialog.accept()
+        assert window.controller.drive_snapshot().get("drive/read/spin_up") is True
     finally:
         close(qtbot, window)

@@ -47,9 +47,17 @@ class WriteCompletionAction(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class RecorderCorrections:
+    """A recorder's own Drive Options values, applied when its disc is checked."""
+
     write: int = 0
     read: int = 0
     completion: WriteCompletionAction = WriteCompletionAction.LEAVE
+    # EAC's "Drive is able to write CD-Text" and "... UPC/ISRC": what the
+    # write options start with for this recorder.
+    cd_text: bool = False
+    codes: bool = False
+    # Overread into lead-in and lead-out when reading the written disc back.
+    overread: bool = False
 
 
 @dataclass(frozen=True, slots=True)

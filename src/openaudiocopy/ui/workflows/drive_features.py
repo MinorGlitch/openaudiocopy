@@ -3,9 +3,10 @@
 Technical diagnostics and overrides belong to the secondary details dialog.
 """
 
+from collections.abc import Callable
 from dataclasses import replace
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -45,11 +46,16 @@ class DriveFeaturesDialog(TaskDialog):
         parent: QWidget | None = None,
         *,
         restore_speed: int | None = None,
+        stage: Callable[[DriveRecord], None] | None = None,
+        start: bool = False,
     ) -> None:
         super().__init__(parent)
         self.drive = drive
         self.store = store
         self.restore_speed = restore_speed
+        # From Drive Options, Apply hands the result to the open sheet, which
+        # saves it with OK, as EAC does.
+        self.stage = stage
         self.record: DriveRecord | None = None
         self.configured_drive: HardwareDrive | None = None
         # A source that guarantees its C2 pointers starts with them in use.
@@ -70,6 +76,8 @@ class DriveFeaturesDialog(TaskDialog):
                 ("cache", "Caching:"),
                 ("stream", "Accurate Stream:"),
                 ("c2", "C2 Error Info:"),
+                # OAC addition: EAC checks this when detecting the read offset.
+                ("overread", "Overread Lead-In/Out:"),
             )
         ):
             label = QLabel(text)
@@ -154,6 +162,10 @@ class DriveFeaturesDialog(TaskDialog):
             self.status.setText("Previously detected drive features.")
             self.wait_notice.setText("Choose Apply to use these results.")
         self._show_results()
+        if start:
+            # As in EAC, opening the window starts detecting, unless it was
+            # closed first.
+            QTimer.singleShot(0, self, self._start_when_open)
         self._controls()
 
     def _controls(self) -> None:
@@ -174,8 +186,13 @@ class DriveFeaturesDialog(TaskDialog):
             ("cache", result.cache.caching),
             ("stream", result.accurate_stream),
             ("c2", result.c2_support),
+            ("overread", result.overread),
         ):
             value = self.result_values[key]
+            if finding is None:
+                value.setText("Not tested")
+                value.setToolTip("Run detection again to test it.")
+                continue
             value.setText(
                 {
                     Outcome.YES: "Yes",
@@ -212,6 +229,10 @@ class DriveFeaturesDialog(TaskDialog):
 
     def _details_closed(self) -> None:
         self._details = None
+
+    def _start_when_open(self) -> None:
+        if self.isVisible():
+            self.start_detection()
 
     def start_detection(self) -> None:
         if self.busy:
@@ -257,6 +278,10 @@ class DriveFeaturesDialog(TaskDialog):
         if self.busy or self.record is None:
             return
         record = replace(self.record, options=self._choices)
+        if self.stage is not None:
+            self.stage(record)
+            self.accept()
+            return
         try:
             configured = configure(self.drive, record)
             self.store.save(record)

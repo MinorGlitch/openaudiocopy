@@ -3,18 +3,27 @@
 Platform-specific Windows Autostart and ASPI controls are omitted.
 """
 
+from pathlib import PurePath
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFormLayout,
+    QGridLayout,
     QGroupBox,
     QLabel,
     QLineEdit,
     QWidget,
 )
 
+from openaudiocopy.application.power import can_hibernate
 from openaudiocopy.core.models.naming import NamingSettings
-from openaudiocopy.core.planning.naming import render
+from openaudiocopy.core.planning.naming import render, split_scheme
 from openaudiocopy.preferences import Preferences
+from openaudiocopy.preferences.naming import (
+    CUSTOM_REPLACEMENTS,
+    REPLACED_CHARACTERS,
+    character_replacements,
+)
 from openaudiocopy.ui.availability import mark_unimplemented
 
 from .page import SettingsPage, enabled_by, indented
@@ -106,6 +115,21 @@ def general(settings: Preferences) -> SettingsPage:
     page.check("show_status", "Show status dialog after extraction", True)
     page.check("beep", "Beep after extraction finished")
     page.check("eject", "Eject CD after extraction finished")
+    page.check("ask_overwrite", "Ask before overwriting files")
+
+    offer = page.check("offer_power_action", "On extraction offer the possibility to")
+    powers, power = page.radio_group("power_action", 0)
+    choices = [
+        page.radio(powers, "shutdown", "shut down the computer", 0, power),
+        page.radio(powers, "restart", "restart the computer", 1, power),
+        page.radio(powers, "hibernate", "hibernate the computer", 2, power),
+    ]
+    if not can_hibernate():
+        choices[2].setEnabled(False)
+        choices[2].setToolTip("This system cannot be hibernated by OpenAudioCopy.")
+    for choice in choices:
+        indented(page, choice)
+    enabled_by(offer, *choices[: 3 if can_hibernate() else 2])
 
     return page.finish()
 
@@ -280,13 +304,17 @@ def filename(settings: Preferences) -> SettingsPage:
 
     def update_preview() -> None:
         template = various_scheme.text() if various.isChecked() else scheme.text()
+        values = {key.strip("%"): value for key, value in FILENAME_EXAMPLE.items()}
+        naming = NamingSettings(
+            replace_spaces=underscores.isChecked(),
+            replacements=character_replacements(settings),
+        )
+        # A backslash in the scheme starts a folder, as in EAC.
+        folder, track = split_scheme(template)
+        parts = [*folder.split("/"), track] if folder else [track]
 
         try:
-            name = render(
-                template,
-                {key.strip("%"): value for key, value in FILENAME_EXAMPLE.items()},
-                NamingSettings(replace_spaces=underscores.isChecked()),
-            )
+            name = str(PurePath(*(render(part, values, naming) for part in parts)))
         except ValueError as error:
             name = str(error)
         example.setText(name)
@@ -297,6 +325,47 @@ def filename(settings: Preferences) -> SettingsPage:
     underscores.toggled.connect(update_preview)
     update_preview()
 
+    return page.finish()
+
+
+def replacements(settings: Preferences) -> SettingsPage:
+    page = SettingsPage(settings, "naming/replace")
+    page.label(
+        "Replace the following characters in filenames by the given replacement strings"
+    )
+
+    table = QWidget()
+    grid = QGridLayout(table)
+    grid.setContentsMargins(0, 4, 0, 4)
+    grid.setColumnStretch(2, 1)
+    for row, (character, name) in enumerate(REPLACED_CHARACTERS):
+        shown = QLabel(character)
+        shown.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        text = page.field(name)
+        text.setMaxLength(32)
+        grid.addWidget(shown, row, 0)
+        grid.addWidget(QLabel("by"), row, 1)
+        grid.addWidget(text, row, 2)
+
+    # The user's own replacements: any other character and its text.
+    first = len(REPLACED_CHARACTERS)
+    for slot in range(1, CUSTOM_REPLACEMENTS + 1):
+        character = page.field(f"custom{slot}_character")
+        character.setMaxLength(1)
+        character.setMaximumWidth(36)
+        character.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        text = page.field(f"custom{slot}_text")
+        text.setMaxLength(32)
+        grid.addWidget(character, first + slot, 0)
+        grid.addWidget(QLabel("by"), first + slot, 1)
+        grid.addWidget(text, first + slot, 2)
+    grid.setRowMinimumHeight(first, 8)
+    page.content.addWidget(table)
+
+    page.label(
+        'e.g. "AC/DC" becomes "AC,DC". Album and track information is changed '
+        "this way wherever it becomes part of a file or folder name."
+    )
     return page.finish()
 
 

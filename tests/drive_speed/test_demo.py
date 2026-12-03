@@ -25,6 +25,7 @@ from openaudiocopy.devices.hardware.detection.run import detect
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.external.http import HttpxTransport
 from openaudiocopy.preferences import Preferences
+from openaudiocopy.ui.drive_options import drive_sheet
 from openaudiocopy.ui.main_window import MainWindow
 
 # Reductions and accelerations requested while Test and Copy read the album.
@@ -236,7 +237,7 @@ def test_feature_detection_finds_the_virtual_drives_speeds_for_speed_selection(
     controller.load_virtual("quick", scenario)
     drive = controller.audio_drive
     assert isinstance(drive, HardwareDrive)
-    assert controller._selectable_speeds() is None
+    assert drive_sheet(controller).selectable_speeds is None
 
     token = CancellationToken()
     now = 0.0
@@ -253,4 +254,4 @@ def test_feature_detection_finds_the_virtual_drives_speeds_for_speed_selection(
     assert result.selectable_speeds is not None
     assert result.selectable_speeds.rates == rates
     assert not result.selectable_speeds.detail
-    assert controller._selectable_speeds() == rates
+    assert drive_sheet(controller).selectable_speeds == rates

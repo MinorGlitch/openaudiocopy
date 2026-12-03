@@ -16,6 +16,7 @@ from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.main_window import MainWindow
 from openaudiocopy.ui.settings import SettingsDialog
+from openaudiocopy.ui.settings.drive_sheet import DriveSheet
 from openaudiocopy.ui.workflows.drive_offset import DriveOffsetDialog
 
 
@@ -83,12 +84,27 @@ def test_saved_hardware_offset_overrides_profile_in_plan(
     assert "manual" in extraction.plan.settings.offset_description
     assert extraction.context.mode == FetchMode.ONLINE
     extraction.reject()
+    typed: list[int] = []
+
+    def prepare(frames: int) -> tuple[Path, bytes]:
+        typed.append(frames)
+        return tmp_path / "typed-offset.cfg", b"typed\n"
+
     settings = SettingsDialog(
-        "drive", settings=preferences, hardware_offset=lambda: None, offset_frames=-6
+        "drive",
+        settings=preferences,
+        drive=DriveSheet(
+            configure_offset=lambda: None,
+            read_offset=-6,
+            prepare_read_offset=prepare,
+        ),
     )
     qtbot.addWidget(settings)
     control = settings.pages["Offset / Speed"].controls["read_samples"]
     assert isinstance(control, QSpinBox)
-    assert control.value() == -6 and not control.isEnabled()
+    # As in EAC, the drive's offset can be typed; it is saved as its own.
+    assert control.value() == -6 and control.isEnabled()
+    control.setValue(30)
     settings.accept()
+    assert typed == [30]
     assert preferences.get("drive/offset/read_samples") == 99

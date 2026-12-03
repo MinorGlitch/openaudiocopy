@@ -2,6 +2,22 @@
 
 from dataclasses import dataclass
 
+# Characters a filename cannot hold on every system OAC writes to.
+FORBIDDEN_CHARACTERS = '"\\/:?*<>|'
+
+# EAC's default Character Replacements, in the order its page lists them.
+DEFAULT_REPLACEMENTS: tuple[tuple[str, str], ...] = (
+    ('"', "''"),
+    ("\\", "-"),
+    ("/", ","),
+    (":", "-"),
+    ("?", ""),
+    ("*", "x"),
+    ("<", "["),
+    (">", "]"),
+    ("|", "!"),
+)
+
 
 @dataclass(frozen=True, slots=True)
 class NamingSettings:
@@ -10,6 +26,9 @@ class NamingSettings:
     image: str = "Audio image"
     cue: str = "%albumtitle%"
     replace_spaces: bool = False
+    # Applied to album and track information placed in a file or folder name;
+    # each character becomes its replacement text.
+    replacements: tuple[tuple[str, str], ...] = DEFAULT_REPLACEMENTS
 
 
 @dataclass(frozen=True, slots=True)

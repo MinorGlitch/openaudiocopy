@@ -169,6 +169,9 @@ class DriveDetection:
     c2_support: Finding
     # None when the drive's speed could not be set or read back.
     selectable_speeds: SelectableSpeeds | None = None
+    # Whether the drive reads into the lead-in and lead-out, as EAC checks
+    # for its Overread box. None for results saved before this was tested.
+    overread: Finding | None = None
     version: int = DETECTOR_VERSION
 
     def __post_init__(self) -> None:
