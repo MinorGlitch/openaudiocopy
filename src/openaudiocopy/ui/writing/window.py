@@ -49,6 +49,7 @@ from openaudiocopy.core.disc_metadata.text_codes import language_name
 from openaudiocopy.core.writing.cd_text import check_cd_text_size
 from openaudiocopy.core.writing.codes import code_issues, validate_codes
 from openaudiocopy.core.writing.devices import (
+    CapacityTest,
     Recorder,
     RecorderCorrections,
     WritableMedia,
@@ -68,11 +69,12 @@ from .dialogs import (
     WriteProgressDialog,
     cd_time,
 )
+from .disc_information import CapacityDialog, CdrInformationDialog
 from .job import notify_written
 from .layout import DiscLayoutView, LayoutTable
 from .track import IndexDialog, TrackDialog
 
-# EAC's layout editor messages.
+# EAC's layout editor messages, in its wording.
 NEW_LAYOUT = (
     "Creating a new layout will delete the current layout!\n\n"
     "Do you really want to continue?"
@@ -184,7 +186,7 @@ class WritingWindow(TaskDialog):
         self.options.setToolTip("CD-Text and copy flag options for the layout editor")
         self.virtual_disc_button = QPushButton("Virtual disc…")
         self.virtual_disc_button.hide()
-        self.erase = QPushButton("Erase CD-RW…", self)
+        self.erase = QPushButton("Full Erase CD-RW…", self)
         self.erase.hide()
         self.media_label = QLabel("No recorder selected")
         self.media_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -385,10 +387,12 @@ class WritingWindow(TaskDialog):
         super().done(result)
 
     def _menus(self) -> QMenuBar:
+        # EAC's menus: its wording, order and separators. OAC adds
+        # shortcuts, Save Project, Move Track Up/Down and Full Erase.
         bar = QMenuBar(self)
-        file = bar.addMenu("File")
-        layout = bar.addMenu("Layout")
-        recorder = bar.addMenu("CD-R")
+        file = bar.addMenu("&File")
+        layout = bar.addMenu("&Layout")
+        recorder = bar.addMenu("&CD-R")
         assert file is not None and layout is not None and recorder is not None
 
         def add(
@@ -405,38 +409,63 @@ class WritingWindow(TaskDialog):
                 action.setShortcut(QKeySequence(shortcut))
             self.menu_actions[key] = action
 
-        add(file, "new", "New CUE Sheet", self._new, "Ctrl+N")
-        add(file, "open", "Load CUE Sheet / Project…", self._open_project, "Ctrl+O")
-        add(file, "save_cue", "Save CUE Sheet…", self._save_cue, "Ctrl+S")
-        add(file, "edit_cue", "Edit CUE Sheet…", self._edit_cue)
-        add(file, "save_project", "Save Project…", self._save_project, "Ctrl+Shift+S")
+        add(file, "new", "&New CUE Sheet", self._new, "Ctrl+N")
         file.addSeparator()
-        add(file, "close", "Close", self.reject, "Ctrl+W")
-        add(layout, "append", "Append Files as New Tracks…", self._add_files)
+        add(file, "open", "&Load CUE Sheet / Project...", self._open_project, "Ctrl+O")
+        add(file, "save_cue", "&Save CUE Sheet...", self._save_cue, "Ctrl+S")
+        add(
+            file,
+            "save_project",
+            "Save &Project...",
+            self._save_project,
+            "Ctrl+Shift+S",
+        )
+        file.addSeparator()
+        add(file, "edit_cue", "&Edit CUE Sheet...", self._edit_cue)
+        file.addSeparator()
+        add(file, "close", "E&xit", self.reject, "Ctrl+W")
+
+        add(
+            layout,
+            "append",
+            "Append Files As New Track (Index &1)...",
+            self._add_files,
+        )
         add(
             layout,
             "append_pregaps",
-            "Append Files as New Tracks (INDEX 00 + 01)…",
+            "Append Files As New Track (Index &0 && 1)...",
             lambda: self._add_files(mode="pregaps"),
         )
         add(
             layout,
             "append_indices",
-            "Append Files as New Indices…",
+            "Append Files As New &Index...",
             lambda: self._add_files(mode="indices"),
         )
-        add(layout, "append_gap", "Add 2 Second Gap on Append", lambda: None)
+        layout.addSeparator()
+        add(layout, "edit", "&Edit Selected Indices...", self._properties)
+        add(layout, "remove", "Delete Selected I&ndices", self._remove)
+        add(layout, "up", "Move Track &Up", lambda: self._move(-1))
+        add(layout, "down", "Move Track &Down", lambda: self._move(1))
+        layout.addSeparator()
+        add(layout, "information", "Edit &CD Information...", self._disc_information)
+        layout.addSeparator()
+        add(layout, "append_gap", "&Add 2 Second Gap On Append", lambda: None)
         self.menu_actions["append_gap"].setCheckable(True)
-        layout.addSeparator()
-        add(layout, "edit", "Edit Selected Track / Index…", self._properties)
-        add(layout, "remove", "Delete Selected Track / Index", self._remove)
-        add(layout, "up", "Move Track Up", lambda: self._move(-1))
-        add(layout, "down", "Move Track Down", lambda: self._move(1))
-        layout.addSeparator()
-        add(layout, "information", "Edit CD Information…", self._disc_information)
-        add(recorder, "media", "Display CD-R Information…", self._media_information)
-        add(recorder, "write", "Write CD…", self._show_write_options)
-        add(recorder, "erase", "Erase CD-RW…", self._erase)
+
+        add(recorder, "write", "&Write CD...", self._show_write_options)
+        recorder.addSeparator()
+        add(
+            recorder,
+            "media",
+            "&Display CD-R Information...",
+            self._media_information,
+        )
+        add(recorder, "capacity", "&Test CD-R Capacity...", self._test_capacity)
+        recorder.addSeparator()
+        add(recorder, "quick_erase", "&Quick Erase CD-RW...", self._quick_erase)
+        add(recorder, "erase", "&Full Erase CD-RW...", self._erase)
         return bar
 
     def run(
@@ -478,6 +507,8 @@ class WritingWindow(TaskDialog):
             self.write_progress.finish(
                 self.status.text(),
                 success=success,
+                # The capacity result has its own window.
+                show_result=not (success and isinstance(result.value, CapacityTest)),
                 write_result=result.value
                 if isinstance(result.value, WriteResult)
                 else None,
@@ -544,10 +575,12 @@ class WritingWindow(TaskDialog):
                 enabled = enabled and single
             elif key == "write":
                 enabled = self.write.isEnabled()
-            elif key == "erase":
+            elif key in ("erase", "quick_erase"):
                 enabled = self.erase.isEnabled()
             elif key == "media":
                 enabled = enabled and self.media is not None
+            elif key == "capacity":
+                enabled = enabled and self._can_test_capacity()
             elif key == "close":
                 enabled = True
             action.setEnabled(enabled)
@@ -608,15 +641,35 @@ class WritingWindow(TaskDialog):
     def _media_information(self) -> None:
         if self.media is None or self.busy:
             return
+        CdrInformationDialog(self.media, self).open()
+
+    def _test_capacity(self) -> None:
         media = self.media
-        lines = [
-            media.recorder.name,
-            f"Disc: {media.kind}",
-            f"State: {'Blank' if media.blank else 'Recorded'}",
-            f"Capacity: {cd_time(media.capacity)}",
-            f"Erasable: {'Yes' if media.erasable else 'No'}",
-        ]
-        QMessageBox.information(self, "CD-R Information", "\n".join(lines))
+        if media is None or self.busy or not self._can_test_capacity():
+            return
+        speed = self.speed.currentData()
+        self.write_progress.begin("Determine CD-R Capacity", simulated=True)
+        self.run(
+            "Testing capacity…",
+            lambda token: self.service.test_capacity(
+                media, speed, token, self.progress_changed.emit
+            ),
+            lambda value: self._capacity_tested(value, media),
+        )
+
+    def _capacity_tested(self, value: object, media: WritableMedia) -> None:
+        assert isinstance(value, CapacityTest)
+        self.status.setText("Capacity test finished; nothing was recorded.")
+        CapacityDialog(value, media, self).open()
+
+    def _can_test_capacity(self) -> bool:
+        media = self.media
+        return (
+            media is not None
+            and media.blank
+            and media.kind in ("CD-R", "CD-RW")
+            and media.capabilities.capacity_test is True
+        )
 
     def _selected_rows(self) -> list[int]:
         """Selected list rows, in order."""
@@ -792,7 +845,7 @@ class WritingWindow(TaskDialog):
                     track.metadata.title,
                     f"{index:02d}",
                     cd_time(start),
-                    ("-" if relative < 0 else "") + cd_time(abs(relative)),
+                    cd_time(relative),
                     cd_time(end - start),
                     source,
                     " · ".join(flags),
@@ -1220,6 +1273,7 @@ class WritingWindow(TaskDialog):
             f"{value.capacity / 4500:.1f} min"
         )
         self.status.clear()
+        self._controls()
 
     def start_write(self) -> None:
         if self.busy or self._closing or self.media is None:
@@ -1288,15 +1342,24 @@ class WritingWindow(TaskDialog):
             self.media_label.setText("Refresh to check the recorded disc")
 
     def _erase(self) -> None:
+        self._erase_disc(quick=False)
+
+    def _quick_erase(self) -> None:
+        self._erase_disc(quick=True)
+
+    def _erase_disc(self, *, quick: bool) -> None:
         if self.media is None or self.busy:
             return
-        if not self._confirm("Erase CD-RW", ERASE_DISC):
+        title = "Quick Erase CD-RW" if quick else "Full Erase CD-RW"
+        if not self._confirm(title, ERASE_DISC):
             return
         media = self.media
-        self.write_progress.begin("Erase CD-RW")
+        self.write_progress.begin(title)
         self.run(
             "Erasing…",
-            lambda token: self.service.erase(media, token, self.progress_changed.emit),
+            lambda token: self.service.erase(
+                media, token, self.progress_changed.emit, quick=quick
+            ),
             self._erased,
         )
 

@@ -69,6 +69,15 @@ def _apply_layout_options(window: WritingWindow, controller: WindowController) -
     window.include_artist = bool(settings.get("write/include_artist"))
 
 
+def _remember_append_gap(window: WritingWindow, controller: WindowController) -> None:
+    """Layout → Add 2 Second Gap On Append keeps its state between sessions."""
+    action = window.menu_actions["append_gap"]
+    action.setChecked(bool(controller.settings.get("write/append_gap")))
+    action.toggled.connect(
+        lambda checked: controller.settings.update({"write/append_gap": checked})
+    )
+
+
 def _show_layout_options(window: WritingWindow, controller: WindowController) -> None:
     """EAC's Options... button: the Write page, which holds the editor's options."""
     if window.busy:
@@ -101,6 +110,7 @@ def show_writing(controller: WindowController) -> None:
         if isinstance(selector.itemData(i), str)
     }
     _apply_layout_options(window, controller)
+    _remember_append_gap(window, controller)
     window.options_requested.connect(lambda: _show_layout_options(window, controller))
     bind_layout_playback(
         window,

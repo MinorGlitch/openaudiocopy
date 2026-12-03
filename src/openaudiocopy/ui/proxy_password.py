@@ -2,7 +2,7 @@
 
 Web requests run in worker threads. The prompt opens on the GUI thread while
 the requesting worker waits, still able to cancel. The dialog follows EAC's
-Proxy Authentification prompt, with Cancel added.
+proxy password prompt, with Cancel added.
 """
 
 from collections.abc import Callable

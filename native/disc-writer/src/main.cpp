@@ -91,6 +91,8 @@ int serve(int argc, Character** argv) {
         } else if (command == "erase") {
             platform_erase(request);
             emit({{"event", "result"}, {"value", {{"complete", true}}}});
+        } else if (command == "capacity") {
+            emit({{"event", "result"}, {"value", platform_capacity(request)}});
         } else {
             throw std::runtime_error("Unknown writing command");
         }

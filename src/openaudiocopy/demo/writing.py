@@ -26,6 +26,9 @@ from openaudiocopy.core.models.units import (
     SectorCount,
 )
 from openaudiocopy.core.writing.devices import (
+    CapacityTest,
+    DiscStatus,
+    MediaDetails,
     PreparedDisc,
     Progress,
     Recorder,
@@ -63,7 +66,20 @@ REPORTED_FEATURES = WriteCapabilities(
     recorded_pregaps=True,
     negative_prefix=False,
     simulation=True,
+    capacity_test=True,
 )
+# A synthetic disc identity: the ATIP lead-in of no real manufacturer.
+BLANK_DISC = MediaDetails(
+    status=DiscStatus.EMPTY,
+    used=0,
+    disc_type="CD-DA or CD-ROM",
+    atip_lead_in="97:00:00",
+    manufacturer="OpenAudioCopy virtual disc",
+)
+NOMINAL_SECTORS = 360000
+# How far past its nominal capacity the virtual disc accepts a simulated write.
+OVERBURN_SECTORS = 7500
+
 # A recorder that reports its write mode but nothing about CD-Text or codes.
 UNDETERMINED_FEATURES = replace(REPORTED_FEATURES, cd_text=None, codes=None)
 
@@ -244,9 +260,10 @@ class VirtualWriter:
             "CD-RW",
             True,
             True,
-            360000,
+            NOMINAL_SECTORS,
             (706, 1411, 2822),
             REPORTED_FEATURES,
+            BLANK_DISC,
         )
         self.condition = CONDITIONS[0]
         self.plan: WritePlan | None = None
@@ -280,8 +297,9 @@ class VirtualWriter:
                 self.media,
                 generation=uuid4().hex,
                 blank=True,
-                capacity=1 if condition == CONDITIONS[3] else 360000,
+                capacity=1 if condition == CONDITIONS[3] else NOMINAL_SECTORS,
                 capabilities=capabilities,
+                details=BLANK_DISC,
             )
 
     def discover(self, cancel: CancellationToken) -> tuple[Recorder, ...]:
@@ -368,7 +386,16 @@ class VirtualWriter:
                         output.write(bytes([value[0] ^ 1]))
                 working.replace(self.path)
                 self.plan = disc.plan
-                self.media = replace(self.media, generation=uuid4().hex, blank=False)
+                self.media = replace(
+                    self.media,
+                    generation=uuid4().hex,
+                    blank=False,
+                    details=replace(
+                        self.media.details,
+                        status=DiscStatus.FINISHED,
+                        used=disc.plan.lead_out,
+                    ),
+                )
             return WriteCompletion(
                 generation=self.media.generation,
                 warnings=tuple(warnings),
@@ -378,7 +405,12 @@ class VirtualWriter:
             working.unlink(missing_ok=True)
 
     def erase(
-        self, media: WritableMedia, cancel: CancellationToken, progress: Progress
+        self,
+        media: WritableMedia,
+        cancel: CancellationToken,
+        progress: Progress,
+        *,
+        quick: bool,
     ) -> None:
         cancel.check()
         if media != self.media or not media.erasable:
@@ -388,7 +420,40 @@ class VirtualWriter:
         progress(WriteProgress(WriteStage.ERASING))
         self.path.unlink(missing_ok=True)
         self.plan = None
-        self.media = replace(self.media, generation=uuid4().hex, blank=True)
+        self.media = replace(
+            self.media, generation=uuid4().hex, blank=True, details=BLANK_DISC
+        )
+
+    def test_capacity(
+        self,
+        media: WritableMedia,
+        sectors: int,
+        speed_kbps: int,
+        cancel: CancellationToken,
+        progress: Progress,
+    ) -> CapacityTest:
+        """A simulated write that the virtual disc accepts up to its overburn
+        limit. Nothing is recorded."""
+        del speed_kbps
+        cancel.check()
+        if media != self.media:
+            raise ValueError("The virtual medium changed")
+        if not media.blank:
+            raise ValueError("Insert a blank CD-R or CD-RW to test its capacity")
+
+        limit = media.capacity + OVERBURN_SECTORS
+        reached = 0
+        step = max(1, sectors // 50)
+        while reached < min(sectors, limit):
+            cancel.check()
+            reached = min(reached + step, sectors, limit)
+            progress(WriteProgress(WriteStage.TESTING_CAPACITY, reached, sectors))
+        return CapacityTest(
+            nominal=media.capacity,
+            tested=sectors,
+            reached=reached,
+            completed=reached >= sectors,
+        )
 
     def load(self, identifier: str, cancel: CancellationToken) -> AudioDrive:
         cancel.check()

@@ -95,16 +95,26 @@ Json inspect(DRDeviceRef device) {
             if (value > 0) speeds.push_back(value);
         }
     }
+    // DiscRecording reports free and used blocks; together they are the
+    // disc's capacity, as the other platforms report it.
+    auto free = static_cast<std::int64_t>(numeric(get(media, kDRDeviceMediaBlocksFreeKey)));
+    auto used = static_cast<std::int64_t>(numeric(get(media, kDRDeviceMediaBlocksUsedKey)));
+    bool blank = yes(media, kDRDeviceMediaIsBlankKey);
+    Json status = blank ? Json("empty") :
+        yes(media, kDRDeviceMediaIsAppendableKey) ? Json("open") : Json("finished");
     return {{"recorder", recorder(device)}, {"generation", media_generation(device)},
-        {"kind", kind}, {"blank", yes(media, kDRDeviceMediaIsBlankKey)},
+        {"kind", kind}, {"blank", blank},
         {"erasable", yes(media, kDRDeviceMediaIsErasableKey)},
-        {"capacity", static_cast<std::int64_t>(numeric(get(media, kDRDeviceMediaBlocksFreeKey)))},
+        {"capacity", free + used},
         {"speeds", speeds}, {"capabilities", {
             {"cd_text", yes(caps, kDRDeviceCanWriteCDTextKey)},
             {"codes", yes(caps, kDRDeviceCanWriteISRCKey)},
             {"indices", yes(caps, kDRDeviceCanWriteIndexPointsKey)},
             {"recorded_pregaps", yes(caps, kDRDeviceCanWriteCDSAOKey)},
-            {"negative_prefix", false}, {"simulation", yes(caps, kDRDeviceCanTestWriteCDKey)}}}};
+            {"negative_prefix", false}, {"simulation", yes(caps, kDRDeviceCanTestWriteCDKey)},
+            {"capacity_test", false}}},
+        {"details", {{"status", status}, {"used", used}, {"disc_type", nullptr},
+            {"atip_lead_in", nullptr}, {"manufacturer", nullptr}}}};
 }
 
 struct Exclusive {
@@ -298,13 +308,21 @@ std::string platform_write(const Json& request, const Plan& plan) {
     return completed_generation([&] { return media_generation(device); });
 }
 
+Json platform_capacity(const Json&) {
+    // DiscRecording burns only within the capacity it reports, so it cannot
+    // measure overburn.
+    throw std::runtime_error("Testing a disc's capacity is not available on macOS");
+}
+
 void platform_erase(const Json& request) {
     auto device = open_device(text(request, "device"));
     Exclusive ownership(device);
     check_media(inspect(device), request, nullptr);
     CF<DREraseRef> erase(DREraseCreate(device));
     auto props = properties();
-    CFDictionarySetValue(props, kDREraseTypeKey, kDREraseTypeComplete);
+    // A quick erase blanks the table of contents only, as EAC's Quick Erase.
+    CFDictionarySetValue(props, kDREraseTypeKey,
+        request.at("quick").get<bool>() ? kDREraseTypeQuick : kDREraseTypeComplete);
     DREraseSetProperties(erase, props);
     check_cancel();
     status_check(DREraseStart(erase), "Starting CD-RW erasure");

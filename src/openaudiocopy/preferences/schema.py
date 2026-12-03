@@ -77,6 +77,8 @@ FIELDS = MappingProxyType(
         "write/uppercase": Field(False),
         "write/include_artist": Field(False),
         "write/disable_copy_flag": Field(True),
+        # Layout → Add 2 Second Gap On Append, remembered between sessions.
+        "write/append_gap": Field(False),
         "drive/extraction/mode": Field("burst", choices=("secure", "burst")),
         "drive/extraction/accurate_stream": Field(True),
         "drive/extraction/audio_cache": Field(True),

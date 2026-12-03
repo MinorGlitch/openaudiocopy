@@ -292,7 +292,7 @@ def test_columns_show_relative_positions_and_file_numbers(
     }
     assert relative == {
         (0, 1): "00:00.00",
-        (1, 0): "-00:02.00",
+        (1, 0): "−00:02.00",
         (1, 1): "00:00.00",
         (1, 2): "00:04.00",
     }

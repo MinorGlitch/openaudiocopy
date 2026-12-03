@@ -128,6 +128,7 @@ IMPLEMENTED_SETTINGS = frozenset(
         "catalog/fade_in",
         "catalog/fade_out",
         "write/uppercase",
+        "write/append_gap",
         "write/include_artist",
         "write/disable_copy_flag",
         "drive/writer/eject_mode",

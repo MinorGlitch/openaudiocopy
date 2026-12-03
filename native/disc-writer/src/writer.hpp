@@ -68,4 +68,5 @@ void platform_validate(const Plan& plan);
 Json platform_inspect(const std::string& device);
 std::string platform_write(const Json& request, const Plan& plan);
 void platform_erase(const Json& request);
+Json platform_capacity(const Json& request);
 } // namespace oac

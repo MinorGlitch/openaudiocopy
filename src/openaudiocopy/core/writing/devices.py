@@ -19,6 +19,7 @@ class WriteStage(StrEnum):
     CANCELLING = "Cancelling"
     VERIFYING = "Verifying"
     ERASING = "Erasing"
+    TESTING_CAPACITY = "Testing capacity"
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +66,34 @@ class WriteCapabilities:
     recorded_pregaps: bool | None
     negative_prefix: bool | None
     simulation: bool | None
+    # A simulated write past the nominal capacity, to measure overburn.
+    capacity_test: bool | None
+
+
+class DiscStatus(StrEnum):
+    """The disc status of MMC READ DISC INFORMATION, in EAC's words."""
+
+    EMPTY = "Empty"
+    OPEN_SESSION = "Open Session"
+    FINISHED = "Finished"
+
+
+@dataclass(frozen=True, slots=True)
+class MediaDetails:
+    """What the recorder reports about the disc beyond what writing needs.
+
+    None and empty text mean the recorder gave no answer.
+    """
+
+    status: DiscStatus | None = None
+    # Sectors already recorded.
+    used: int | None = None
+    # The disc type field, such as "CD-DA or CD-ROM" or "CD-ROM XA".
+    disc_type: str = ""
+    # The ATIP lead-in start as MM:SS:FF. It identifies the disc's
+    # manufacturer; EAC shows it as the media identifier.
+    atip_lead_in: str = ""
+    manufacturer: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,9 +103,49 @@ class WritableMedia:
     kind: str
     blank: bool
     erasable: bool
+    # The disc's nominal capacity in sectors, recorded or not.
     capacity: int
     speeds: tuple[int, ...]
     capabilities: WriteCapabilities
+    details: MediaDetails = MediaDetails()
+
+    @property
+    def free(self) -> int | None:
+        """Sectors still available for writing, when the recorder says."""
+        if self.details.status == DiscStatus.FINISHED:
+            return 0
+        if self.blank:
+            return self.capacity
+        if self.details.used is None or not self.capacity:
+            return None
+        return max(0, self.capacity - self.details.used)
+
+
+# EAC's Test CD-R Capacity simulates a 95-minute write; a disc's real capacity
+# lies between its nominal size and that.
+CAPACITY_TEST_SECTORS = 95 * 60 * 75
+
+
+@dataclass(frozen=True, slots=True)
+class CapacityTest:
+    """A simulated write past a disc's nominal capacity, as EAC's Test CD-R
+    Capacity does. Nothing is recorded."""
+
+    nominal: int
+    # Sectors the simulated write asked for, and the furthest it reached.
+    tested: int
+    reached: int
+    # The whole simulated write was accepted.
+    completed: bool
+
+    @property
+    def overburn(self) -> int | None:
+        """Sectors that can be written, when the test showed more than nominal."""
+        if self.completed:
+            return self.tested
+        if self.reached > self.nominal:
+            return self.reached
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,7 +292,23 @@ class WriterBackend(Protocol):
         media: WritableMedia,
         cancel: CancellationToken,
         progress: Progress,
-    ) -> None: ...
+        *,
+        quick: bool,
+    ) -> None:
+        """Blank a CD-RW: quickly (the table of contents only, as EAC's Quick
+        Erase does) or completely."""
+        ...
+
+    def test_capacity(
+        self,
+        media: WritableMedia,
+        sectors: int,
+        speed_kbps: int,
+        cancel: CancellationToken,
+        progress: Progress,
+    ) -> CapacityTest:
+        """Simulate writing `sectors` of silence to find the real capacity."""
+        ...
 
 
 def check_media(media: WritableMedia, plan: WritePlan, options: WriteOptions) -> None:

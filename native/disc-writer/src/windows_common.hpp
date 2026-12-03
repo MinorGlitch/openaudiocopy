@@ -94,12 +94,37 @@ inline std::vector<LONG> numbers(SAFEARRAY* array) {
     return result;
 }
 
-inline LONG disc_capacity(const BYTE* bytes, ULONG received) {
+inline void check_disc_information(const BYTE* bytes, ULONG received) {
     if (!bytes || received < 24 || received > 65536)
         throw std::runtime_error("Incomplete disc information");
     auto declared = static_cast<unsigned>(bytes[0]) * 256 + bytes[1] + 2;
     if (declared < 24 || declared > received)
         throw std::runtime_error("Invalid disc information length");
+}
+
+// MMC READ DISC INFORMATION as EAC's Display CD-R Information shows it: disc
+// status (byte 2, bits 0-1) and disc type (byte 8). Null where it says nothing.
+inline Json disc_details(const BYTE* bytes, ULONG received) {
+    check_disc_information(bytes, received);
+    Json result = {{"status", nullptr}, {"used", nullptr}, {"disc_type", nullptr},
+        {"atip_lead_in", nullptr}, {"manufacturer", nullptr}};
+    switch (bytes[2] & 3) {
+        case 0: result["status"] = "empty"; result["used"] = 0; break;
+        case 1: result["status"] = "open"; break;
+        case 2: result["status"] = "finished"; break;
+        default: break;
+    }
+    switch (bytes[8]) {
+        case 0x00: result["disc_type"] = "CD-DA or CD-ROM"; break;
+        case 0x10: result["disc_type"] = "CD-I"; break;
+        case 0x20: result["disc_type"] = "CD-ROM XA"; break;
+        default: break;
+    }
+    return result;
+}
+
+inline LONG disc_capacity(const BYTE* bytes, ULONG received) {
+    check_disc_information(bytes, received);
     // MMC READ DISC INFORMATION: last possible lead-out, binary MSF for CD.
     int minute = bytes[21], second = bytes[22], frame = bytes[23];
     if (minute > 99 || second >= 60 || frame >= 75)

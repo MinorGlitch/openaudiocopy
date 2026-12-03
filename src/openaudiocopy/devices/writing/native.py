@@ -7,6 +7,9 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.writing.cd_text import disc_text
 from openaudiocopy.core.writing.codes import validate_codes
 from openaudiocopy.core.writing.devices import (
+    CapacityTest,
+    DiscStatus,
+    MediaDetails,
     PreparedDisc,
     Progress,
     Recorder,
@@ -70,6 +73,37 @@ def _boolean(value: object) -> bool:
     return value
 
 
+def _optional_text(value: object) -> str:
+    """Text the recorder may leave out (null)."""
+    if value is None:
+        return ""
+    if not isinstance(value, str) or len(value) > 256:
+        raise ValueError("Invalid native disc description")
+    return value
+
+
+DISC_STATUSES = {
+    "empty": DiscStatus.EMPTY,
+    "open": DiscStatus.OPEN_SESSION,
+    "finished": DiscStatus.FINISHED,
+}
+
+
+def _details(value: object) -> MediaDetails:
+    record = _object(value)
+    status = record.get("status")
+    if status is not None and status not in DISC_STATUSES:
+        raise ValueError("Invalid native disc status")
+    used = record.get("used")
+    return MediaDetails(
+        status=None if status is None else DISC_STATUSES[str(status)],
+        used=None if used is None else _number(used),
+        disc_type=_optional_text(record.get("disc_type")),
+        atip_lead_in=_optional_text(record.get("atip_lead_in")),
+        manufacturer=_optional_text(record.get("manufacturer")),
+    )
+
+
 def _capability(capabilities: dict[str, object], name: str) -> bool | None:
     if name not in capabilities:
         raise ValueError("Invalid native recorder capability")
@@ -125,6 +159,7 @@ class NativeWriter:
                     for name in WriteCapabilities.__dataclass_fields__
                 }
             ),
+            details=_details(result.get("details")),
         )
 
     def validate(
@@ -178,7 +213,12 @@ class NativeWriter:
         )
 
     def erase(
-        self, media: WritableMedia, cancel: CancellationToken, progress: Progress
+        self,
+        media: WritableMedia,
+        cancel: CancellationToken,
+        progress: Progress,
+        *,
+        quick: bool,
     ) -> None:
         if media.kind != "CD-RW" or not media.erasable:
             raise ValueError("Choose an erasable CD-RW")
@@ -187,9 +227,42 @@ class NativeWriter:
                 "command": "erase",
                 "device": media.recorder.identifier,
                 "generation": media.generation,
+                "quick": quick,
             },
             cancel,
             progress,
         )
         if _object(result).get("complete") is not True:
             raise ValueError("The recorder did not complete erasing")
+
+    def test_capacity(
+        self,
+        media: WritableMedia,
+        sectors: int,
+        speed_kbps: int,
+        cancel: CancellationToken,
+        progress: Progress,
+    ) -> CapacityTest:
+        if media.capabilities.capacity_test is not True:
+            raise ValueError("This recorder cannot test a disc's capacity")
+        if media.kind not in ("CD-R", "CD-RW") or not media.blank:
+            raise ValueError("Insert a blank CD-R or CD-RW to test its capacity")
+        result = _object(
+            run_helper(
+                {
+                    "command": "capacity",
+                    "device": media.recorder.identifier,
+                    "generation": media.generation,
+                    "sectors": sectors,
+                    "speed_kbps": speed_kbps,
+                },
+                cancel,
+                progress,
+            )
+        )
+        return CapacityTest(
+            nominal=media.capacity,
+            tested=sectors,
+            reached=_number(result.get("reached")),
+            completed=_boolean(result.get("complete")),
+        )

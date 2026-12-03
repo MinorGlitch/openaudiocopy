@@ -1,6 +1,7 @@
 """Database Options: EAC's freedb / Database Options sheet (F12).
 
-Metadata Provider, Proxy and Export follow EAC 1.8's pages. Work offline is OAC's addition to the provider page.
+Metadata Provider, Proxy and Export follow EAC 1.8's pages. Work offline is
+OAC's addition to the provider page.
 """
 
 from PySide6.QtCore import Qt

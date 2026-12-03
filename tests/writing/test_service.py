@@ -36,7 +36,9 @@ def test_virtual_write_verify_erase_and_simulate(tmp_path: Path) -> None:
     assert not tuple((tmp_path / "jobs" / "working").iterdir())
     stale = service.write(opened, media, WriteOptions(), token, lambda _: None)
     assert not stale.written and "changed" in stale.error
-    service.erase(service.inspect(backend.recorder, token), token, lambda _: None)
+    service.erase(
+        service.inspect(backend.recorder, token), token, lambda _: None, quick=False
+    )
     assert backend.media.blank and not backend.path.exists()
 
 

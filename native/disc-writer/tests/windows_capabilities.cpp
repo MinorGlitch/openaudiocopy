@@ -34,6 +34,21 @@ int main() {
         catch (const std::runtime_error&) { rejected = true; }
         require(rejected);
     }
+    // Disc status and type as Display CD-R Information shows them.
+    disc[1] = 32;
+    disc[22] = 59;
+    require(oac::disc_details(disc, sizeof(disc))["status"] == "empty");
+    require(oac::disc_details(disc, sizeof(disc))["used"] == 0);
+    require(oac::disc_details(disc, sizeof(disc))["disc_type"] == "CD-DA or CD-ROM");
+    disc[2] = 0x0e;
+    disc[8] = 0x20;
+    require(oac::disc_details(disc, sizeof(disc))["status"] == "finished");
+    require(oac::disc_details(disc, sizeof(disc))["used"].is_null());
+    require(oac::disc_details(disc, sizeof(disc))["disc_type"] == "CD-ROM XA");
+    disc[2] = 0x01;
+    disc[8] = 0xff;
+    require(oac::disc_details(disc, sizeof(disc))["status"] == "open");
+    require(oac::disc_details(disc, sizeof(disc))["disc_type"].is_null());
     for (auto type : {VT_I4, VT_UI4}) {
         require(oac::numbers(values(type, type, 705)) == std::vector<LONG>{705});
         require(oac::numbers(values(VT_VARIANT, type, 3)) == std::vector<LONG>{3});

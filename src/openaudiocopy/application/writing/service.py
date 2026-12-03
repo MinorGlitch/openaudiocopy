@@ -13,6 +13,8 @@ from openaudiocopy.core.devices import AudioDrive, DeviceError, DeviceErrorCode
 from openaudiocopy.core.writing.cd_text import check_cd_text_size
 from openaudiocopy.core.writing.codes import validate_codes
 from openaudiocopy.core.writing.devices import (
+    CAPACITY_TEST_SECTORS,
+    CapacityTest,
     MediaGenerationDrive,
     Progress,
     Recorder,
@@ -109,10 +111,28 @@ class WritingService:
             return self.backend.inspect(recorder, cancel)
 
     def erase(
-        self, media: WritableMedia, cancel: CancellationToken, progress: Progress
+        self,
+        media: WritableMedia,
+        cancel: CancellationToken,
+        progress: Progress,
+        *,
+        quick: bool,
     ) -> None:
         with self.reserve(media.recorder.identifier, cancel):
-            self.backend.erase(media, cancel, progress)
+            self.backend.erase(media, cancel, progress, quick=quick)
+
+    def test_capacity(
+        self,
+        media: WritableMedia,
+        speed_kbps: int,
+        cancel: CancellationToken,
+        progress: Progress,
+    ) -> CapacityTest:
+        """EAC's Test CD-R Capacity: a simulated 95-minute write of silence."""
+        with self.reserve(media.recorder.identifier, cancel):
+            return self.backend.test_capacity(
+                media, CAPACITY_TEST_SECTORS, speed_kbps, cancel, progress
+            )
 
     def write(
         self,

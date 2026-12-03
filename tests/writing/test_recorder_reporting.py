@@ -156,7 +156,7 @@ def test_cancel_during_erase_reports_the_erase_that_completed(tmp_path: Path) ->
             cancel.cancel()
 
     # An erase cannot be interrupted; it returns normally, without JobCancelled.
-    service.erase(backend.media, cancel, progress)
+    service.erase(backend.media, cancel, progress, quick=False)
     assert backend.media.blank and not backend.path.exists()
 
 

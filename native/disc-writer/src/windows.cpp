@@ -27,15 +27,35 @@ std::vector<LONG> sectors_per_second(IDiscFormat2RawCD* format) {
     checked(format->get_SupportedWriteSpeeds(&array), "Reading writing speeds");
     return numbers(array);
 }
-LONG blank_capacity(const WindowsRecorder& device) {
+struct DiscInformation {
+    BYTE* data = nullptr;
+    ULONG received = 0;
+    ~DiscInformation() { CoTaskMemFree(data); }
+};
+void read_disc_information(const WindowsRecorder& device, DiscInformation& information) {
     // Use the recorder's own handle, including while IMAPI owns it exclusively.
     Com<IDiscRecorder2Ex> commands;
     checked(device.recorder->QueryInterface(IID_PPV_ARGS(commands.GetAddressOf())),
         "Opening recorder commands");
-    struct Buffer { BYTE* data = nullptr; ~Buffer() { CoTaskMemFree(data); } } buffer;
-    ULONG received = 0;
-    checked(commands->GetDiscInformation(&buffer.data, &received), "Reading blank disc capacity");
-    return disc_capacity(buffer.data, received);
+    checked(commands->GetDiscInformation(&information.data, &information.received),
+        "Reading disc information");
+}
+LONG blank_capacity(const WindowsRecorder& device) {
+    DiscInformation information;
+    read_disc_information(device, information);
+    return disc_capacity(information.data, information.received);
+}
+// Display CD-R Information is a description; a drive that refuses the
+// command still allows writing, so its fields stay unknown.
+Json details(const WindowsRecorder& device) {
+    try {
+        DiscInformation information;
+        read_disc_information(device, information);
+        return disc_details(information.data, information.received);
+    } catch (const std::exception&) {
+        return {{"status", nullptr}, {"used", nullptr}, {"disc_type", nullptr},
+            {"atip_lead_in", nullptr}, {"manufacturer", nullptr}};
+    }
 }
 Json inspect(const WindowsRecorder& device, IDiscFormat2RawCD* format, const std::string& generation) {
     IMAPI_MEDIA_PHYSICAL_TYPE type;
@@ -57,7 +77,9 @@ Json inspect(const WindowsRecorder& device, IDiscFormat2RawCD* format, const std
         {"blank", blank != VARIANT_FALSE}, {"erasable", type == IMAPI_MEDIA_TYPE_CDRW},
         {"capacity", capacity}, {"speeds", speeds}, {"capabilities", {
             {"cd_text", raw}, {"codes", raw}, {"indices", raw},
-            {"recorded_pregaps", raw}, {"negative_prefix", false}, {"simulation", false}}}};
+            {"recorded_pregaps", raw}, {"negative_prefix", false}, {"simulation", false},
+            {"capacity_test", false}}},
+        {"details", details(device)}};
 }
 
 struct ProtectedMedia {
@@ -223,6 +245,12 @@ std::string platform_write(const Json& request, const Plan& plan) {
     return completed_generation([&] { return media_generation(device); });
 }
 
+Json platform_capacity(const Json&) {
+    // IMAPI writes audio only up to the capacity it reports and cannot
+    // simulate a write, so it cannot measure overburn.
+    throw std::runtime_error("Testing a disc's capacity is not available on Windows");
+}
+
 void platform_erase(const Json& request) {
     Apartment apartment;
     auto device = open_device(text(request, "device"));
@@ -235,7 +263,10 @@ void platform_erase(const Json& request) {
     Awake awake;
     auto erase = create<IDiscFormat2Erase, MsftDiscFormat2Erase>();
     checked(erase->put_Recorder(device.recorder.Get()), "Selecting CD-RW recorder");
-    checked(erase->put_FullErase(VARIANT_TRUE), "Selecting complete erasure");
+    // A quick erase blanks the table of contents only, as EAC's Quick Erase.
+    auto quick = request.at("quick").get<bool>();
+    checked(erase->put_FullErase(quick ? VARIANT_FALSE : VARIANT_TRUE),
+        quick ? "Selecting quick erasure" : "Selecting complete erasure");
     BString name(L"OpenAudioCopy");
     checked(erase->put_ClientName(name.value), "Setting erasing application");
     Com<Events> events;

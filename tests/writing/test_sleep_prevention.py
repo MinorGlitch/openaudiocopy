@@ -328,6 +328,7 @@ def test_only_a_real_burn_prevents_sleep(
             recorded_pregaps=True,
             negative_prefix=False,
             simulation=True,
+            capacity_test=False,
         ),
     )
     requests: list[dict[str, object]] = []

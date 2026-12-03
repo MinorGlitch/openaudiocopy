@@ -195,7 +195,7 @@ def test_preflight_does_not_silently_downgrade_simulation() -> None:
         erasable=False,
         capacity=360000,
         speeds=(706,),
-        capabilities=WriteCapabilities(True, True, True, True, False, False),
+        capabilities=WriteCapabilities(True, True, True, True, False, False, False),
     )
     with pytest.raises(ValueError, match="simulate"):
         check_media(media, plan_disc(project), WriteOptions(simulate=True))

@@ -11,6 +11,7 @@
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <set>
@@ -166,9 +167,59 @@ Json capabilities(Drive& drive) {
     // so both follow that mode. MMC has no capability bit for writing MCN or
     // ISRC through the cue sheet.
     Json codes = nullptr;
+    bool simulation = drive.info[0].write_simulate != 0;
     return {{"cd_text", cd_text}, {"codes", codes},
         {"indices", session_at_once}, {"recorded_pregaps", session_at_once},
-        {"negative_prefix", false}, {"simulation", drive.info[0].write_simulate != 0}};
+        {"negative_prefix", false}, {"simulation", simulation},
+        {"capacity_test", simulation}};
+}
+
+std::string msf_text(int lba) {
+    int minute = 0, second = 0, frame = 0;
+    burn_lba_to_msf(lba, &minute, &second, &frame);
+    char text[16];
+    std::snprintf(text, sizeof(text), "%02d:%02d:%02d", minute, second, frame);
+    return text;
+}
+
+// EAC's Display CD-R Information: disc status, recorded space, disc type and
+// the ATIP lead-in that identifies the disc's manufacturer. Null where the
+// drive gives no answer. `start` and `end` are the ATIP lead-in and lead-out.
+Json details(Drive& drive, bool recordable, int start, int end) {
+    Json result = {{"status", nullptr}, {"used", nullptr}, {"disc_type", nullptr},
+        {"atip_lead_in", nullptr}, {"manufacturer", nullptr}};
+
+    auto status = burn_disc_get_status(drive.get());
+    if (status == BURN_DISC_BLANK) {
+        result["status"] = "empty";
+        result["used"] = 0;
+    } else if (status == BURN_DISC_APPENDABLE || status == BURN_DISC_FULL) {
+        result["status"] = status == BURN_DISC_FULL ? "finished" : "open";
+        if (auto* disc = burn_drive_get_disc(drive.get())) {
+            result["used"] = std::max(0, burn_disc_get_sectors(disc));
+            burn_disc_free(disc);
+        }
+    }
+
+    char type[80]{};
+    char bar_code[9]{};
+    unsigned int disc_id = 0;
+    int application = 0, valid = 0;
+    if (burn_disc_get_cd_info(drive.get(), type, &disc_id, bar_code, &application, &valid) > 0 &&
+            (valid & 1) && type[0])
+        result["disc_type"] = std::string(type);
+
+    if (recordable && start < 0) {
+        result["atip_lead_in"] = msf_text(start);
+        int m_li = 0, s_li = 0, f_li = 0, m_lo = 0, s_lo = 0, f_lo = 0;
+        burn_lba_to_msf(start, &m_li, &s_li, &f_li);
+        burn_lba_to_msf(end, &m_lo, &s_lo, &f_lo);
+        if (char* name = burn_guess_cd_manufacturer(m_li, s_li, f_li, m_lo, s_lo, f_lo, 0)) {
+            result["manufacturer"] = std::string(name);
+            std::free(name);
+        }
+    }
+    return result;
 }
 
 Json inspect(Drive& drive, const std::string& path) {
@@ -177,7 +228,8 @@ Json inspect(Drive& drive, const std::string& path) {
     require(burn_disc_get_profile(drive.get(), &profile, name), "Cannot identify disc type");
     std::string kind = profile == 8 ? "CD-ROM" :
         profile == 9 ? "CD-R" : profile == 10 ? "CD-RW" : "Other";
-    if (kind == "CD-R" || kind == "CD-RW") {
+    bool recordable = kind == "CD-R" || kind == "CD-RW";
+    if (recordable) {
         require(burn_disc_read_atip(drive.get()), "Cannot read disc capacity");
         require(burn_drive_get_start_end_lba(drive.get(), &start, &end, 0), "Cannot read disc capacity");
     }
@@ -190,7 +242,33 @@ Json inspect(Drive& drive, const std::string& path) {
     return {{"recorder", describe(drive.info[0])}, {"generation", generation(path)},
         {"kind", kind}, {"blank", burn_disc_get_status(drive.get()) == BURN_DISC_BLANK},
         {"erasable", burn_disc_erasable(drive.get()) != 0}, {"capacity", std::max(end, 0)},
-        {"speeds", speeds}, {"capabilities", capabilities(drive)}};
+        {"speeds", speeds}, {"capabilities", capabilities(drive)},
+        {"details", details(drive, recordable, start, end)}};
+}
+
+// Silence for the simulated write of Test CD-R Capacity.
+struct Silence {
+    std::int64_t remaining, length;
+};
+int read_silence(burn_source* source, unsigned char* buffer, int bytes) {
+    auto& silence = *static_cast<Silence*>(source->data);
+    if (bytes < 0) return -1;
+    auto count = static_cast<int>(std::min<std::int64_t>(bytes, silence.remaining));
+    std::memset(buffer, 0, static_cast<std::size_t>(count));
+    silence.remaining -= count;
+    return count;
+}
+burn_source* silence_source(std::int64_t sectors) {
+    auto data = std::make_unique<Silence>(Silence{sectors * 2352, sectors * 2352});
+    auto* result = static_cast<burn_source*>(std::calloc(1, sizeof(burn_source)));
+    if (!result) throw std::bad_alloc();
+    result->refcount = 1;
+    result->data = data.release();
+    result->read = read_silence;
+    result->get_size = [](burn_source* s) -> off_t { return static_cast<Silence*>(s->data)->length; };
+    result->set_size = [](burn_source* s, off_t n) { return n == static_cast<Silence*>(s->data)->length ? 1 : 0; };
+    result->free_data = [](burn_source* s) { delete static_cast<Silence*>(s->data); };
+    return result;
 }
 
 struct Audio {
@@ -477,6 +555,74 @@ std::string platform_write(const Json& request, const Plan& plan) {
     return completed_generation([&] { return generation(path); });
 }
 
+// EAC's Test CD-R Capacity: a simulated (laser off) session-at-once write of
+// silence, allowed past the nominal capacity. Where the drive stops accepting
+// it is the disc's real capacity. Nothing is recorded, so it can be cancelled.
+Json platform_capacity(const Json& request) {
+    Library library;
+    Journal journal;
+    auto path = device_path(text(request, "device"));
+    Drive drive(path);
+    auto media = inspect(drive, path);
+    if (media.at("generation") != request.at("generation"))
+        throw std::runtime_error("The disc was removed or replaced; inspect it again");
+    if ((media.at("kind") != "CD-R" && media.at("kind") != "CD-RW") || !media.at("blank").get<bool>())
+        throw std::runtime_error("Insert a blank CD-R or CD-RW to test its capacity");
+    if (!drive.info[0].write_simulate)
+        throw std::runtime_error("This recorder cannot simulate writing");
+    auto sectors = integer(request, "sectors", 300, 99 * 60 * 75);
+
+    Disc disc(burn_disc_create(), burn_disc_free);
+    Session session(burn_session_create(), burn_session_free);
+    NativeTrack track(burn_track_create(), burn_track_free);
+    if (!disc || !session || !track) throw std::bad_alloc();
+    require(burn_disc_add_session(disc.get(), session.get(), BURN_POS_END), "Cannot add session");
+    burn_track_define_data(track.get(), 0, 0, 0, BURN_AUDIO);
+    Source input(silence_source(sectors), burn_source_free);
+    if (burn_track_set_source(track.get(), input.get()) != BURN_SOURCE_OK)
+        throw std::runtime_error("Cannot attach the test audio");
+    require(burn_session_add_track(session.get(), track.get(), BURN_POS_END), "Cannot add track");
+
+    Options options(burn_write_opts_new(drive.get()), burn_write_opts_free);
+    if (!options) throw std::bad_alloc();
+    require(burn_write_opts_set_write_type(options.get(), BURN_WRITE_SAO, BURN_BLOCK_SAO), "Session-at-once writing is unavailable");
+    // Only a simulation may run here: a real write past the capacity would
+    // ruin the disc.
+    require(burn_write_opts_set_simulate(options.get(), 1), "Test writing is unavailable");
+    burn_write_opts_set_multi(options.get(), 0);
+    burn_write_opts_set_underrun_proof(options.get(), 1);
+    // libburn 1.5.6 and later let a forced write exceed the announced capacity.
+    burn_write_opts_set_force(options.get(), 1);
+    burn_drive_set_speed(drive.get(), 0, static_cast<int>(integer(request, "speed_kbps", 0, 1000000)));
+    char reasons[BURN_REASONS_LEN]{};
+    if (burn_precheck_write(options.get(), disc.get(), reasons, 0) <= 0)
+        throw std::runtime_error(std::string("Recorder cannot simulate this write: ") + reasons);
+
+    check_cancel();
+    burn_disc_write(options.get(), disc.get());
+    std::int64_t reached = 0;
+    bool abort_sent = false;
+    for (;;) {
+        burn_progress state{};
+        auto phase = burn_drive_get_status(drive.get(), &state);
+        journal.forward();
+        if (phase == BURN_DRIVE_IDLE) break;
+        if (cancelled.load() && !abort_sent) {
+            burn_drive_cancel(drive.get());
+            abort_sent = true;
+        }
+        if (phase == BURN_DRIVE_WRITING && state.sectors > 0)
+            reached = std::max<std::int64_t>(reached,
+                std::clamp<std::int64_t>(static_cast<std::int64_t>(state.start_sector) + state.sector, 0, sectors));
+        progress(abort_sent ? "Cancelling" : "Testing capacity", reached, sectors);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    journal.forward();
+    bool complete = burn_drive_wrote_well(drive.get()) != 0;
+    if (abort_sent && !complete) throw Cancelled();
+    return {{"reached", complete ? sectors : reached}, {"complete", complete}};
+}
+
 void platform_erase(const Json& request) {
     Library library;
     Journal journal;
@@ -484,7 +630,8 @@ void platform_erase(const Json& request) {
     Drive drive(path);
     check_media(inspect(drive, path), request, nullptr);
     check_cancel();
-    burn_disc_erase(drive.get(), 0);
+    // A fast blank erases the table of contents only, as EAC's Quick Erase.
+    burn_disc_erase(drive.get(), request.at("quick").get<bool>() ? 1 : 0);
     wait_erase(drive, journal);
 }
 } // namespace oac
