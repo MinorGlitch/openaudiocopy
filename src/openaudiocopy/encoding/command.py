@@ -28,6 +28,8 @@ from .process import EncoderError, ProcessResult, run_process
 
 # The temporary WAV file the encoder reads, beside the file it writes.
 SOURCE_NAME = ".encoder-input.wav"
+# %lyricsfile%: UTF-8 text, where EAC writes the Windows code page.
+LYRICS_NAME = ".encoder-lyrics.txt"
 COVER_SUFFIXES = {"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif"}
 
 # Placeholder values found in ordinary tags, for files that do not come
@@ -40,6 +42,7 @@ TAG_FIELDS = {
     "ALBUMARTIST": "albumartist",
     "GENRE": "genre",
     "COMMENT": "comment",
+    "LYRICS": "lyrics",
     "DISCNUMBER": "cdnumber",
     "DISCTOTAL": "totalcds",
     "TRACKTOTAL": "numtracks",
@@ -107,6 +110,7 @@ def run(
     fields: Mapping[str, str],
     cover: Path | None,
     cancel: CancellationToken,
+    lyrics: Path | None = None,
 ) -> tuple[tuple[str, ...], ProcessResult]:
     """Run the encoder once; the command line and what the program returned."""
     settings = _settings(preset)
@@ -114,6 +118,7 @@ def run(
     original = values.pop("original", str(destination))
     values["bitrate"] = str(settings.bitrate_kbps)
     values["coverfile"] = str(cover) if cover is not None else ""
+    values["lyricsfile"] = str(lyrics) if lyrics is not None else ""
     arguments = (
         str(identity.executable),
         *expand(
@@ -125,6 +130,7 @@ def run(
                 fields=values,
                 high_quality=settings.high_quality,
                 crc=settings.crc,
+                lyrics=lyrics is not None,
                 cover=cover is not None,
             ),
         ),
@@ -165,6 +171,10 @@ def encode(
         lambda n: progress(EncodingStatus.ENCODING, n),
     )
 
+    fields = dict(tags.command_fields)
+    fields["trackcrc"] = expected.crc32.upper()
+
+    # The cover and lyrics are given to the encoder as files beside the WAV.
     cover = None
     if tags.pictures:
         picture = tags.pictures[0]
@@ -172,18 +182,24 @@ def encode(
             ".encoder-cover" + COVER_SUFFIXES.get(picture.info.media_type, ".img")
         )
         cover.write_bytes(picture.data)
-    fields = dict(tags.command_fields)
-    fields["trackcrc"] = expected.crc32.upper()
-
-    arguments, _result = run(preset, identity, wave, destination, fields, cover, cancel)
+    lyrics = None
+    if fields.get("lyrics"):
+        lyrics = work / LYRICS_NAME
+        lyrics.write_text(fields["lyrics"], encoding="utf-8")
+    try:
+        arguments, _result = run(
+            preset, identity, wave, destination, fields, cover, cancel, lyrics
+        )
+    finally:
+        for extra in (cover, lyrics):
+            if extra is not None:
+                extra.unlink(missing_ok=True)
     if not destination.is_file() or destination.stat().st_size == 0:
         raise EncoderError(
             "The encoder wrote no file at %dest%.\n\n"
             f"Command line: {command_line(arguments)}"
         )
     wave.unlink()
-    if cover is not None:
-        cover.unlink(missing_ok=True)
     if preset.write_tags:
         # EAC's "Add ID3 tag": the tag is put before the encoder's file.
         write_metadata(destination, tags, frames=expected.frames)

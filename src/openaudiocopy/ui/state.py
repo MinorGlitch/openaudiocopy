@@ -37,6 +37,8 @@ class Track:
     test_crc: str = ""
     copy_status: str = ""
     peak: str = ""
+    # The TOC's pre-emphasis flag; None when the disc did not say.
+    pre_emphasis: bool | None = None
     extended: str = ""
     tags: TagValues = ()
     output_range: SampleRange | None = None

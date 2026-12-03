@@ -39,6 +39,15 @@ class CommentFrame:
 
 
 @dataclass(frozen=True, slots=True)
+class LyricsFrame:
+    """Unsynchronised lyrics (USLT), laid out like a comment."""
+
+    text: str
+    description: str = ""
+    language: str = "eng"
+
+
+@dataclass(frozen=True, slots=True)
 class PictureFrame:
     data: bytes
     mime: str
@@ -65,7 +74,13 @@ class BinaryFrame:
 
 
 type Frame = (
-    TextFrame | UserTextFrame | CommentFrame | PictureFrame | BinaryFrame | RawFrame
+    TextFrame
+    | UserTextFrame
+    | CommentFrame
+    | LyricsFrame
+    | PictureFrame
+    | BinaryFrame
+    | RawFrame
 )
 
 # ID3v2.2's names for the frames OpenAudioCopy writes.
@@ -95,6 +110,7 @@ V2_2_NAMES = {
     "TDAT": "TDA",
     "TXXX": "TXX",
     "COMM": "COM",
+    "USLT": "ULT",
     "APIC": "PIC",
     "MCDI": "MCI",
 }
@@ -158,7 +174,12 @@ def _dates(frame: TextFrame, version: Id3Version) -> list[TextFrame]:
 
 
 def _payload(
-    frame: TextFrame | UserTextFrame | CommentFrame | PictureFrame | BinaryFrame,
+    frame: TextFrame
+    | UserTextFrame
+    | CommentFrame
+    | LyricsFrame
+    | PictureFrame
+    | BinaryFrame,
     policy: Id3Text,
     version: Id3Version,
     separate: bool,
@@ -176,10 +197,10 @@ def _payload(
             + _terminator(encoding)
             + _text(frame.values, encoding, version, separate)
         )
-    if isinstance(frame, CommentFrame):
+    if isinstance(frame, CommentFrame | LyricsFrame):
         encoding = _encoding((frame.description, frame.text), policy, version)
         language = frame.language.encode("latin-1")[:3].ljust(3, b" ")
-        return "COMM", (
+        return "COMM" if isinstance(frame, CommentFrame) else "USLT", (
             bytes([encoding])
             + language
             + _encode(frame.description, encoding)

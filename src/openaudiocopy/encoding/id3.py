@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Protocol, cast
 
 from mutagen._constants import GENRES
-from mutagen.id3 import APIC, COMM, ID3, TXXX, ID3NoHeaderError
+from mutagen.id3 import APIC, COMM, ID3, TXXX, USLT, ID3NoHeaderError
 
 from openaudiocopy.audiofiles.id3_fields import FRAME_FIELDS, TEXT_FRAMES
 from openaudiocopy.core.models.encoding import AudioPicture, AudioTags
@@ -22,6 +22,7 @@ from openaudiocopy.core.tagging.id3 import (
     BinaryFrame,
     CommentFrame,
     Frame,
+    LyricsFrame,
     PictureFrame,
     TextFrame,
     UserTextFrame,
@@ -36,6 +37,12 @@ from .process import EncoderError
 
 class _TextFrame(Protocol):
     text: list[object]
+    desc: str
+    lang: str
+
+
+class _LyricsFrame(Protocol):
+    text: str
     desc: str
     lang: str
 
@@ -113,6 +120,10 @@ def native_frames(
             for index, value in enumerate(values):
                 description = "" if index == 0 else f"Comment {index + 1:04d}"
                 frames.append(CommentFrame(value, description))
+        elif key == "LYRICS":
+            for index, value in enumerate(values):
+                description = "" if index == 0 else f"Lyrics {index + 1:04d}"
+                frames.append(LyricsFrame(value, description))
         else:
             frames.append(UserTextFrame(key, tuple(values)))
 
@@ -244,6 +255,7 @@ def _read(document: ID3) -> tuple[EncoderMetadata, tuple[str, ...]]:
     pictures = []
     unsupported = []
     comments = []
+    lyrics: list[_LyricsFrame] = []
     for frame in document.values():
         key = FRAME_FIELDS.get(frame.FrameID)
         if frame.FrameID in TECHNICAL_FRAMES:
@@ -268,6 +280,8 @@ def _read(document: ID3) -> tuple[EncoderMetadata, tuple[str, ...]]:
                 unsupported.append("TXXX")
         elif isinstance(frame, COMM):
             comments.append(cast(_TextFrame, frame))
+        elif isinstance(frame, USLT):
+            lyrics.append(cast(_LyricsFrame, frame))
         elif isinstance(frame, APIC):
             picture = cast(_PictureFrame, frame)
             pictures.append(
@@ -282,6 +296,8 @@ def _read(document: ID3) -> tuple[EncoderMetadata, tuple[str, ...]]:
             unsupported.append(frame.FrameID)
     for frame in sorted(comments, key=lambda f: f.desc):
         tags.extend(("COMMENT", str(value)) for value in frame.text)
+    for frame in sorted(lyrics, key=lambda f: f.desc):
+        tags.append(("LYRICS", str(frame.text)))
     warnings = []
     if unsupported or document.unknown_frames:
         warnings.append(
@@ -295,6 +311,11 @@ def _read(document: ID3) -> tuple[EncoderMetadata, tuple[str, ...]]:
         for f in comments
     ):
         warnings.append("Comment language and description fields will not be copied.")
+    generated_lyrics = {f"Lyrics {index:04d}" for index in range(2, 257)}
+    if any(
+        f.lang != "eng" or (f.desc and f.desc not in generated_lyrics) for f in lyrics
+    ):
+        warnings.append("Lyrics language and description fields will not be copied.")
     return EncoderMetadata(tuple(tags), tuple(pictures)), tuple(warnings)
 
 

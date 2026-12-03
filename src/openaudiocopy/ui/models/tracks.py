@@ -1,5 +1,6 @@
 """Editable track table with independent checked and highlighted track state."""
 
+from collections.abc import Callable
 from enum import IntEnum
 
 from PySide6.QtCore import (
@@ -10,6 +11,9 @@ from PySide6.QtCore import (
     Signal,
 )
 
+from openaudiocopy.core.encoding.estimates import SECTOR_BYTES, estimated_bytes
+from openaudiocopy.core.models.encoding import OutputPreset
+from openaudiocopy.core.models.tags import tag_text
 from openaudiocopy.ui.state import Track, format_frames
 
 Index = QModelIndex | QPersistentModelIndex
@@ -17,25 +21,32 @@ ROOT_INDEX = QModelIndex()
 
 
 class Column(IntEnum):
+    """EAC's columns in its order, then OpenAudioCopy's own."""
+
     TRACK = 0
     TITLE = 1
     ARTIST = 2
-    START = 3
-    LENGTH = 4
-    GAP = 5
-    SIZE = 6
-    COMPRESSED = 7
-    COPY_CRC = 8
-    TEST_CRC = 9
-    COPY_STATUS = 10
-    PEAK = 11
-    COMPOSER = 12
+    COMPOSER = 3
+    LYRICS = 4
+    START = 5
+    LENGTH = 6
+    GAP = 7
+    SIZE = 8
+    COMPRESSED = 9
+    COPY_CRC = 10
+    TEST_CRC = 11
+    CRC = 12
+    PRE_EMPHASIS = 13
+    COPY_STATUS = 14
+    PEAK = 15
 
 
 HEADERS = (
     "Track",
     "Title",
     "Artist",
+    "Composer",
+    "Lyrics",
     "Start",
     "Length",
     "Gap",
@@ -43,10 +54,12 @@ HEADERS = (
     "Compr. Size",
     "Read CRC",
     "Test CRC",
+    "CRC",
+    "Pre-Emphasis",
     "Copy Status",
     "Peak",
-    "Composer",
 )
+MEGABYTE = 1048576
 EDITABLE = {Column.TITLE: "title", Column.ARTIST: "artist", Column.COMPOSER: "composer"}
 
 
@@ -58,6 +71,8 @@ class TrackModel(QAbstractTableModel):
 
         self.tracks: list[Track] = []
         self.number_offset = 0
+        # The output preset Compr. Size is estimated for, when there is one.
+        self.output_preset: Callable[[], OutputPreset | None] = lambda: None
 
     def replace(self, tracks: list[Track]) -> None:
         self.beginResetModel()
@@ -136,12 +151,33 @@ class TrackModel(QAbstractTableModel):
                     if track.gap_frames is None
                     else format_frames(track.gap_frames)
                 )
+            case Column.LYRICS:
+                # EAC leaves the cell empty; its first line shows which tracks
+                # have lyrics.
+                return tag_text(track.tags, "LYRICS").partition("\n")[0]
             case Column.SIZE:
-                return f"{track.display_length_frames * 2352 / 1048576:.2f} MB"
+                return _megabytes(track.display_length_frames * SECTOR_BYTES)
+            case Column.COMPRESSED:
+                preset = self.output_preset()
+                size = (
+                    None
+                    if preset is None
+                    else estimated_bytes(preset, track.display_length_frames)
+                )
+                return "" if size is None else _megabytes(size)
             case Column.COPY_CRC:
                 return track.copy_crc
             case Column.TEST_CRC:
                 return track.test_crc
+            case Column.CRC:
+                # EAC's check of the two passes: OK when they agree, # when not.
+                if not track.copy_crc or not track.test_crc:
+                    return ""
+                return "OK" if track.copy_crc == track.test_crc else "#"
+            case Column.PRE_EMPHASIS:
+                if track.pre_emphasis is None:
+                    return ""
+                return "Yes" if track.pre_emphasis else "No"
             case Column.COPY_STATUS:
                 return track.copy_status
             case Column.PEAK:
@@ -151,9 +187,14 @@ class TrackModel(QAbstractTableModel):
 
     def flags(self, index: Index) -> Qt.ItemFlag:
         if not index.isValid():
-            return Qt.ItemFlag.NoItemFlags
+            # Rows are dropped between tracks, never onto one.
+            return Qt.ItemFlag.ItemIsDropEnabled
 
-        flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+        flags = (
+            Qt.ItemFlag.ItemIsEnabled
+            | Qt.ItemFlag.ItemIsSelectable
+            | Qt.ItemFlag.ItemIsDragEnabled
+        )
 
         if index.column() in EDITABLE:
             flags |= Qt.ItemFlag.ItemIsEditable
@@ -232,13 +273,44 @@ class TrackModel(QAbstractTableModel):
         if field is None:
             return
 
+        self.reorder(
+            sorted(
+                self.tracks,
+                key=lambda track: getattr(track, field),
+                reverse=order == Qt.SortOrder.DescendingOrder,
+            )
+        )
+
+    def move_rows(self, rows: list[int], before: int) -> None:
+        """Move rows, keeping their order, to just before row `before`.
+
+        As in EAC, a moved track keeps its own number; only the list order
+        changes, as with Sort and Shuffle.
+        """
+        moving = [self.tracks[row] for row in sorted(set(rows))]
+        if not moving or not 0 <= before <= len(self.tracks):
+            return
+        ahead = [
+            track for track in self.tracks[:before] if not _contains(moving, track)
+        ]
+        behind = [
+            track for track in self.tracks[before:] if not _contains(moving, track)
+        ]
+        self.reorder([*ahead, *moving, *behind])
+
+    def reorder(self, tracks: list[Track]) -> None:
+        """Show the same tracks in a new order.
+
+        The list is changed in place, since the disc holds the same list.
+        Checkmarks, highlighted rows and the current cell stay on their track.
+        """
+        if sorted(map(id, tracks)) != sorted(map(id, self.tracks)):
+            raise ValueError("A new order must hold the same tracks")
+
         self.layoutAboutToBeChanged.emit()
         old_indices = self.persistentIndexList()
         old_rows = [self.tracks[index.row()] for index in old_indices]
-        self.tracks.sort(
-            key=lambda track: getattr(track, field),
-            reverse=order == Qt.SortOrder.DescendingOrder,
-        )
+        self.tracks[:] = tracks
         positions = {id(track): row for row, track in enumerate(self.tracks)}
         self.changePersistentIndexList(
             old_indices,
@@ -248,3 +320,16 @@ class TrackModel(QAbstractTableModel):
             ],
         )
         self.layoutChanged.emit()
+
+    def supportedDropActions(self) -> Qt.DropAction:
+        return Qt.DropAction.MoveAction
+
+
+def _megabytes(size: int) -> str:
+    # Hundredths of a MiB, cut off rather than rounded, as EAC shows them.
+    hundredths = size * 100 // MEGABYTE
+    return f"{hundredths // 100}.{hundredths % 100:02d} MB"
+
+
+def _contains(tracks: list[Track], track: Track) -> bool:
+    return any(item is track for item in tracks)

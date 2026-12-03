@@ -314,3 +314,49 @@ def test_eac_user_defined_encoders_are_imported_with_their_command_line() -> Non
     assert preset.settings.bitrate_kbps == 320
     assert not preset.settings.high_quality and preset.settings.check_exit_code
     assert preset.executable == "C:\\Tools\\wavpack.exe" and not preset.write_tags
+
+
+@pytest.mark.parametrize("lyrics", ["Line one\nLíne two", ""])
+def test_lyrics_reach_the_command_line_and_a_text_file(
+    tmp_path: Path, lyrics: str
+) -> None:
+    import sys
+
+    from support.encoding import pcm_input
+
+    from openaudiocopy.core.control import CancellationToken
+    from openaudiocopy.encoding.command import LYRICS_NAME, encode, resolve
+    from openaudiocopy.encoding.input import EncoderMetadata
+
+    # The "encoder" copies the lyrics file, or writes "none", to %dest%.
+    script = (
+        "import shutil, sys; "
+        "shutil.copy(sys.argv[1], sys.argv[2]) if len(sys.argv) > 2 "
+        "else open(sys.argv[1], 'w').write('none')"
+    )
+    preset = OutputPreset(
+        executable=sys.executable,
+        write_tags=False,
+        settings=CommandSettings(
+            extension="txt",
+            arguments=f'-c "{script}" %haslyrics%%lyricsfile%%haslyrics% %dest%',
+        ),
+    )
+    source = pcm_input(tmp_path / "source")
+    destination = tmp_path / "out" / "track.txt"
+    destination.parent.mkdir()
+    cancel = CancellationToken()
+    tags = EncoderMetadata(command_fields=(("lyrics", lyrics),) if lyrics else ())
+
+    encode(
+        source.path,
+        destination,
+        source.digest,
+        tags,
+        preset,
+        resolve(preset, cancel),
+        cancel,
+        lambda *_: None,
+    )
+    assert destination.read_text(encoding="utf-8") == (lyrics or "none")
+    assert not (destination.parent / LYRICS_NAME).exists()

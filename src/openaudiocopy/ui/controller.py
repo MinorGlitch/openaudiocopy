@@ -34,7 +34,7 @@ from openaudiocopy.core.layout.requirements import (
 from openaudiocopy.core.layout.settings import GapAccuracy, GapMethod, GapSettings
 from openaudiocopy.core.models.audio import GapPolicy, MissingSamples
 from openaudiocopy.core.models.disc import DiscLayout, TrackKind
-from openaudiocopy.core.models.encoding import AudioTags
+from openaudiocopy.core.models.encoding import AudioTags, OutputPreset
 from openaudiocopy.core.models.naming import NamingMetadata
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.models.output import (
@@ -45,7 +45,7 @@ from openaudiocopy.core.models.output import (
 )
 from openaudiocopy.core.models.playlist import PlaylistSettings
 from openaudiocopy.core.models.recovery import ReadMode
-from openaudiocopy.core.models.tags import edit_tag_fields, overlay_tags
+from openaudiocopy.core.models.tags import edit_tag_fields, overlay_tags, tag_text
 from openaudiocopy.core.models.units import SampleRange
 from openaudiocopy.core.planning.audio import track_audio_ranges
 from openaudiocopy.core.planning.plan import (
@@ -141,6 +141,7 @@ from openaudiocopy.ui.workflows.gap_silence import GapSilenceDialog
 from openaudiocopy.ui.workflows.hardware import HardwareDialog
 from openaudiocopy.ui.workflows.hidden_audio import show_hidden_audio
 from openaudiocopy.ui.workflows.layout_discovery import LayoutDiscoveryDialog
+from openaudiocopy.ui.workflows.lyrics import LyricsDialog
 from openaudiocopy.ui.workflows.range_extraction import show_range
 from openaudiocopy.ui.workflows.split_audio import show_split
 from openaudiocopy.ui.workspace_services import WorkspaceServices
@@ -236,6 +237,8 @@ class WindowController(QObject):
         self.hidden_audio = HiddenAudioController(self)
         self.workspaces.changed.connect(self.media.refresh_controls)
         self.workspaces.changed.connect(self._refresh_numbering)
+        self.window.table.lyrics_requested.connect(self._edit_lyrics)
+        self.window.model.output_preset = self._estimated_preset
 
         self._refresh_profiles()
         self.refresh_metadata_provider()
@@ -457,6 +460,8 @@ class WindowController(QObject):
             )
             dialog.accepted.connect(self.refresh_metadata_provider)
             dialog.accepted.connect(self._apply_saved_read_features)
+            # Compr. Size follows the output presets.
+            dialog.accepted.connect(self.window.model.refresh)
             self.window.show_dialog(dialog)
         elif command.startswith("range_"):
             self._copy_range(compressed=command.endswith("_compressed"))
@@ -750,6 +755,7 @@ class WindowController(QObject):
                             if source.pregap_known
                             else None
                         ),
+                        pre_emphasis=source.emphasis.toc,
                     )
                     for source in drive.layout.tracks
                     if source.kind == TrackKind.AUDIO
@@ -1838,11 +1844,30 @@ class WindowController(QObject):
             media_id=self.audio_drive.layout.media_id if self.audio_drive else None,
         )
 
+    def _estimated_preset(self) -> OutputPreset | None:
+        """The first output preset Copy Compressed writes, for Compr. Size."""
+        return next((p for p in self.settings.output_presets if p.enabled), None)
+
+    def _edit_lyrics(self, row: int) -> None:
+        if not 0 <= row < len(self.window.model.tracks):
+            return
+        track = self.window.model.tracks[row]
+        dialog = LyricsDialog(tag_text(track.tags, "LYRICS"), self.window)
+
+        def save() -> None:
+            # The dialog is modal over this disc, but its track may be gone.
+            if not any(item is track for item in self.window.model.tracks):
+                return
+            track.tags = edit_tag_fields(track.tags, {"LYRICS": dialog.lyrics()})
+            self.window.model.refresh()
+
+        dialog.accepted.connect(save)
+        self.window.show_dialog(dialog)
+
     def _shuffle(self) -> None:
-        tracks = list(self.disc.tracks)
-        random.Random(42).shuffle(tracks)
-        self.disc.tracks = tracks
-        self.window.model.replace(tracks)
+        tracks = list(self.window.model.tracks)
+        random.shuffle(tracks)
+        self.window.model.reorder(tracks)
 
     def _clear_metadata(self) -> None:
         """EAC's Clear Actual CD Information, confirmed with a base name."""
@@ -1970,6 +1995,7 @@ class WindowController(QObject):
             apply_preferences(self.settings)
             self.playback.apply_preferences()
             self.refresh_metadata_provider()
+            self.window.model.refresh()
 
     def _delete_profile(self) -> None:
         name = self.window.profiles.selector.currentText()

@@ -176,8 +176,10 @@ def test_grid_and_selected_total_follow_output_policy_without_changing_toc(
         assert window.model.data(
             window.model.index(row, Column.LENGTH)
         ) == format_frames(length)
+        # Hundredths of a MiB, cut off as EAC shows them.
+        hundredths = length * 2352 * 100 // 1048576
         assert window.model.data(window.model.index(row, Column.SIZE)) == (
-            f"{length * 2352 / 1048576:.2f} MB"
+            f"{hundredths // 100}.{hundredths % 100:02d} MB"
         )
     assert format_frames(sum(lengths)) in window.profiles.status.text()
     window.model.check_rows([0], False)

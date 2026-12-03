@@ -23,6 +23,7 @@ _TEXT = {
     "GENRE": "\xa9gen",
     "DATE": "\xa9day",
     "COMMENT": "\xa9cmt",
+    "LYRICS": "\xa9lyr",
     "COPYRIGHT": "cprt",
     "ENCODER": "\xa9too",
 }

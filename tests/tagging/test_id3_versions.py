@@ -121,3 +121,24 @@ def test_pictures_are_replaced_through_the_shared_mapping(
     )
     pictures = read_prefix_tags(tagged_file).tags.pictures
     assert [(p.role, p.description) for p in pictures] == [(4, "Back")]
+
+
+@ID3_INPUT
+@pytest.mark.parametrize("version", list(Id3Version))
+def test_lyrics_are_unsynchronised_lyrics_frames(
+    tagged_file: Path, version: Id3Version
+) -> None:
+    retag(tagged_file, id3v2_tag((TextFrame("TIT2", ("x",)),), version))
+    lyrics = "First line\nSecond líne"
+    edit(tagged_file, TagEdit((FieldEdit("LYRICS", (lyrics,)),)))
+
+    frame = "ULT" if version == Id3Version.V2_2 else "USLT"
+    assert frame.encode() in read_prefix_tags(tagged_file).prefix
+    document = ID3(tagged_file)
+    assert document.getall("USLT")[0].text == lyrics
+    tags = grouped_tags(read_prefix_tags(tagged_file).tags.values)
+    assert tags["LYRICS"] == (lyrics,)
+
+    # Edited again, the old lyrics frame is replaced, not kept beside.
+    edit(tagged_file, TagEdit((FieldEdit("LYRICS", ("New",)),)))
+    assert [f.text for f in ID3(tagged_file).getall("USLT")] == ["New"]

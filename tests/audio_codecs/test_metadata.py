@@ -113,3 +113,11 @@ def test_prepared_artwork_counts_actual_container_size(
     # Replacing the picture again must not count both the old and new image.
     replaced = prepare_tags(path, path, inspect_tags(path), edit)
     assert replaced.byte_count < 16 * 1024 * 1024
+
+
+def test_alac_lyrics_use_itunes_lyrics_atom(tmp_path: Path) -> None:
+    path = tmp_path / "audio.m4a"
+    lyrics = "First line\nSecond line"
+    encode(path, ALAC, pcm(588), AudioTags((("LYRICS", lyrics),)))
+    assert MP4(path)["\xa9lyr"] == [lyrics]
+    assert grouped_tags(inspect_tags(path).tags.values)["LYRICS"] == (lyrics,)

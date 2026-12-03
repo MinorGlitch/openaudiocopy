@@ -76,6 +76,8 @@ def names_for(raw: bytes, version: Id3Version) -> frozenset[str]:
         return frozenset({FRAME_FIELDS[identifier]})
     if identifier == "COMM":
         return frozenset({"COMMENT"})
+    if identifier == "USLT":
+        return frozenset({"LYRICS"})
     if identifier == "APIC":
         return frozenset({PICTURES})
     if identifier == "TXXX":

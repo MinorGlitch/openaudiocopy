@@ -6,8 +6,16 @@ from PySide6.QtCore import (
     QModelIndex,
     QPersistentModelIndex,
     Qt,
+    Signal,
 )
-from PySide6.QtGui import QColor, QKeyEvent, QMouseEvent, QPalette, QWheelEvent
+from PySide6.QtGui import (
+    QColor,
+    QDropEvent,
+    QKeyEvent,
+    QMouseEvent,
+    QPalette,
+    QWheelEvent,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -20,6 +28,9 @@ from openaudiocopy.ui.models.tracks import Column, TrackModel
 
 
 class TrackView(QTableView):
+    # A click on a track's Lyrics cell, as in EAC, by row.
+    lyrics_requested = Signal(int)
+
     def __init__(self, model: TrackModel) -> None:
         super().__init__()
 
@@ -35,6 +46,14 @@ class TrackView(QTableView):
             | QAbstractItemView.EditTrigger.EditKeyPressed
         )
 
+        # Tracks are dragged to a new place in the list, as in EAC.
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setDragDropOverwriteMode(False)
+        self.setDropIndicatorShown(True)
+
         self.setShowGrid(True)
         self.setAlternatingRowColors(True)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
@@ -48,13 +67,36 @@ class TrackView(QTableView):
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.horizontalHeader().setMinimumSectionSize(45)
 
-        widths = (76, 244, 172, 112, 100, 100, 100, 110, 100, 100, 120, 80, 170)
+        widths = (
+            76,
+            244,
+            172,
+            170,
+            120,
+            112,
+            100,
+            100,
+            100,
+            110,
+            100,
+            100,
+            50,
+            100,
+            120,
+            80,
+        )
 
         for column, width in enumerate(widths):
             self.setColumnWidth(column, width)
 
         self.setItemDelegateForColumn(Column.TRACK, TrackCheckDelegate(self))
         self._update_grid_style()
+
+        self.clicked.connect(self._clicked)
+
+    def _clicked(self, index: QModelIndex) -> None:
+        if index.column() == Column.LYRICS:
+            self.lyrics_requested.emit(index.row())
 
     def _update_grid_style(self) -> None:
         # Use one opaque border color for Qt's grid and header sections. Native
@@ -140,6 +182,31 @@ class TrackView(QTableView):
             moved |= scrollbar.value() != before
 
         event.setAccepted(moved)
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        if event.source() is not self:
+            event.ignore()
+            return
+
+        rows = self.selected_rows()
+        target = self.indexAt(event.position().toPoint())
+        position = self.dropIndicatorPosition()
+        if not target.isValid() or position == self.DropIndicatorPosition.OnViewport:
+            before = self.track_model.rowCount()
+        elif position == self.DropIndicatorPosition.BelowItem:
+            before = target.row() + 1
+        elif position == self.DropIndicatorPosition.OnItem and target.row() > max(
+            rows, default=-1
+        ):
+            # Dropped onto a later track, the dragged track takes its place.
+            before = target.row() + 1
+        else:
+            before = target.row()
+        self.track_model.move_rows(rows, before)
+
+        # The model has moved the rows; the view must not remove anything.
+        event.setDropAction(Qt.DropAction.IgnoreAction)
+        event.accept()
 
     def selected_rows(self) -> list[int]:
         return [index.row() for index in self.selectionModel().selectedRows()]
