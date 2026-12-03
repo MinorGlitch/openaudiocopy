@@ -5,7 +5,6 @@ and %dest% in place of the working files, so it cannot drift from what runs.
 """
 
 from dataclasses import replace
-from pathlib import Path
 from uuid import uuid4
 
 from openaudiocopy.core.encoding.command_templates import CODEC_TEMPLATES, template_for
@@ -23,6 +22,7 @@ ADAPTERS = {
     "alac": AlacAdapter,
     "opus": OpusAdapter,
 }
+BUNDLED_NAMES = {"flac": "flac", "mp3": "lame", "alac": "refalac", "opus": "opusenc"}
 # The FLAC preview's stand-in for the tag and artwork files OAC writes.
 FLAC_TAGS = ("--tag-from-file=NAME=<file>…", "--picture=<file>…")
 
@@ -51,8 +51,8 @@ def command_preview(preset: OutputPreset) -> tuple[str, ...] | None:
     adapter = ADAPTERS.get(preset.codec)
     if adapter is None:
         return None
-    # A bundled program is shown by its name; its folder is OAC's own.
-    program = preset.executable or Path(bundled_program(preset.codec)).name
+    # A bundled program is shown by its name, which needs no installed copy.
+    program = preset.executable or BUNDLED_NAMES[preset.codec]
     tags = FLAC_TAGS if preset.codec == "flac" and preset.write_tags else ()
     return adapter.command(preset, program, "%source%", "%dest%", tags)
 
