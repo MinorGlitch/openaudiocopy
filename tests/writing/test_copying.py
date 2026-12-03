@@ -32,12 +32,11 @@ from openaudiocopy.core.writing.copying import (
 )
 from openaudiocopy.core.writing.devices import WriteOptions
 from openaudiocopy.core.writing.model import plan_disc
-from openaudiocopy.demo.audio import AlbumPcm
 from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.demo.workspace import open_workspace
 from openaudiocopy.demo.writing import CONDITIONS, VirtualWriter
 from openaudiocopy.devices.hardware.drive import HardwareDrive
-from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
+from openaudiocopy.devices.virtual import MemoryPcm, PcmSource, VirtualDrive
 from openaudiocopy.outputs.logfile import read_report
 
 
@@ -97,7 +96,7 @@ def test_complete_copy_preserves_pcm_gaps_indices_and_flags(
 ) -> None:
     token = CancellationToken()
     source = source_disc(tmp_path / "source")
-    expected = source.path.read_bytes()
+    expected = source.recorded_bytes()
     expected_layout = source.load(source.recorder.identifier, token).layout
     destination = source if same_drive else VirtualWriter(tmp_path / "destination")
     writer = WritingService(
@@ -125,7 +124,7 @@ def test_complete_copy_preserves_pcm_gaps_indices_and_flags(
         copied, destination.media, WriteOptions(), token, lambda _: None
     )
     assert result.written and result.verification_status == "Matched", result.error
-    assert destination.path.read_bytes() == expected
+    assert destination.recorded_bytes() == expected
     assert copied.image.exists()
     discard_copy(copied, token)
     assert not copied.image.exists() and not copied.receipt.exists()
@@ -278,13 +277,13 @@ def copy_service(tmp_path: Path) -> tuple[DiscCopyService, VirtualWriter]:
 
 def sector_zero_source(
     root: Path, scenario: Scenario
-) -> tuple[HardwareDrive, AlbumPcm]:
+) -> tuple[HardwareDrive, PcmSource]:
     """Load the virtual album whose first track starts at sector zero."""
     workspace = open_workspace(root / "workspace", album_by_key("zero"), scenario)
     return workspace.drive, workspace.backend.source
 
 
-def authored_pcm(source: AlbumPcm, layout: DiscLayout) -> bytes:
+def authored_pcm(source: PcmSource, layout: DiscLayout) -> bytes:
     frames = SampleFrameCount(layout.lead_out * 588)
     return source.read(SampleFramePosition(0), frames)
 
@@ -320,7 +319,7 @@ def test_first_track_at_sector_zero_is_copied_without_positions_before_it(
     result = service.write(image, recorder.media, WriteOptions(), token, lambda _: None)
     assert result.written and result.verification_status == "Matched", result.error
     # The recorder supplies the silent prefix before sector zero.
-    assert recorder.path.read_bytes() == bytes(150 * 2352) + expected
+    assert recorder.recorded_bytes() == bytes(150 * 2352) + expected
 
 
 def test_unread_prefix_is_settled_only_for_a_first_track_at_sector_zero() -> None:
@@ -414,7 +413,7 @@ def test_samples_the_read_offset_puts_out_of_reach_are_copied_as_silence(
 
     result = service.write(image, recorder.media, WriteOptions(), token, lambda _: None)
     assert result.written and result.verification_status == "Matched", result.error
-    assert recorder.path.read_bytes() == bytes(150 * 2352) + expected
+    assert recorder.recorded_bytes() == bytes(150 * 2352) + expected
 
 
 def test_a_readable_disc_edge_is_copied_without_silence(tmp_path: Path) -> None:

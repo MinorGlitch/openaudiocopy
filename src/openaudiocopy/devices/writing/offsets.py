@@ -4,11 +4,12 @@ import configparser
 import hashlib
 import io
 import json
+import re
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from openaudiocopy.core.writing.calibration import SEARCH_FRAMES, validate_test_id
+from openaudiocopy.core.writing.offset_test_disc import MEASURE_LIMIT
 from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
 from openaudiocopy.preferences.commit import save_group
 
@@ -52,12 +53,13 @@ class WriterOffset:
             self.reader_identity, HardwareIdentity
         ):
             raise ValueError("A calibrated writer correction needs its test and reader")
-        validate_test_id(self.test_id)
+        if not re.fullmatch(r"[a-f0-9]{32}", self.test_id):
+            raise ValueError("Invalid offset test identifier")
         if type(self.read_correction) is not int or abs(self.read_correction) > 999999:
             raise ValueError("Calibration needs a known reader correction")
         if (
             type(self.measured_frames) is not int
-            or abs(self.measured_frames) > SEARCH_FRAMES
+            or abs(self.measured_frames) > MEASURE_LIMIT
         ):
             raise ValueError("Invalid measured test displacement")
         if self.frames != self.read_correction - self.measured_frames:

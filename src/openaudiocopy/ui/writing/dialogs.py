@@ -290,6 +290,10 @@ class WriteProgressDialog(QDialog):
             self.progress.setRange(0, 0)
         seconds = self.clock.elapsed() // 1000 if self.clock.isValid() else 0
         self.elapsed.setText(f"{seconds // 60:02d}:{seconds % 60:02d}")
+        # As in EAC, the remaining time follows from the time so far.
+        if value.total and value.completed and value.stage in RECORDING_STAGES:
+            left = seconds * (value.total - value.completed) // value.completed
+            self.remaining.setText(f"{left // 60:02d}:{left % 60:02d}")
 
     def finish(
         self,

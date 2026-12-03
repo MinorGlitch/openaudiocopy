@@ -185,12 +185,18 @@ def writer(settings: SettingsSource) -> SettingsPage:
     offset.setObjectName("writer_offset")
     offset.setRange(-999999, 999999)
     offset.setMaximumWidth(100)
-    page.row("Write samples offset", offset)
-
-    calibrate = QPushButton("Create / Measure Offset Test CD…")
-    calibrate.setObjectName("writer_calibration")
-    calibrate.setEnabled(False)
-    page.content.addWidget(calibrate)
+    # As in EAC, the test CD is written with the offset beside it.
+    create = QPushButton("Create Offset Test CD")
+    create.setObjectName("create_offset_test_cd")
+    create.setEnabled(False)
+    create.setToolTip(
+        "Writes an offset test CD with this write offset; the CD is filled with "
+        "noise. Written with 0, it gives the combined read/write offset of this "
+        "writer and a reader through Detect read sample offset correction. "
+        "Written with the correct write offset, it gives any reader's own "
+        "read offset."
+    )
+    page.row(offset, "Write samples offset", create)
     page.content.addSpacing(20)
 
     page.label("After burning finished")

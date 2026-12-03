@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 
 from openaudiocopy.core.layout.settings import GapSettings
 from openaudiocopy.core.models.recovery import SecureSettings
-from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
 from openaudiocopy.devices.hardware.detection.model import DriveRecord, Outcome
 from openaudiocopy.devices.hardware.detection.strategy import (
     chosen_options,
@@ -28,9 +27,9 @@ type Prepared = tuple[Path, bytes]
 
 def drive_sheet(controller: WindowController) -> DriveSheet:
     """Drive Options for the loaded drive, or the general values without one."""
-    from openaudiocopy.ui.workflows.copy_disc import show_writer_calibration
     from openaudiocopy.ui.workflows.recorders import (
         show_recorder_features,
+        write_offset_test_cd,
         writer_offsets,
     )
 
@@ -88,13 +87,6 @@ def drive_sheet(controller: WindowController) -> DriveSheet:
     def prepare_writer(frames: int) -> Prepared:
         return writer_store.prepare(WriterOffset(identity=identity, frames=frames))
 
-    def calibrate_writer(saved: Callable[[int], None]) -> None:
-        def offset_saved(writer: HardwareIdentity, frames: int) -> None:
-            if writer == identity:
-                saved(frames)
-
-        show_writer_calibration(controller, saved=offset_saved)
-
     # The recorder that is this drive; in the virtual workspace the virtual
     # recorder stands for the loaded virtual drive.
     recorder = (
@@ -102,6 +94,9 @@ def drive_sheet(controller: WindowController) -> DriveSheet:
         if workspace is not None
         else drive.info.identifier
     )
+
+    def create_offset_test_cd(write_offset: int) -> None:
+        write_offset_test_cd(controller, recorder, write_offset)
 
     def detect_write_features(
         detected: Callable[[bool | None, bool | None], None],
@@ -138,6 +133,6 @@ def drive_sheet(controller: WindowController) -> DriveSheet:
         prepare_gap_settings=prepare_gaps,
         writer_offset=writer_record.frames if writer_record else None,
         prepare_writer_offset=prepare_writer,
-        calibrate_writer=calibrate_writer,
+        create_offset_test_cd=create_offset_test_cd,
         detect_write_features=detect_write_features,
     )

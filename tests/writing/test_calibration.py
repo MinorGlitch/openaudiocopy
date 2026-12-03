@@ -1,4 +1,5 @@
 import hashlib
+import json
 import struct
 import wave
 from dataclasses import replace
@@ -13,6 +14,7 @@ from openaudiocopy.application.writing.calibration import (
     CalibrationMeasurement,
     calibrated_offset,
     create_test_disc,
+    is_offset_test_disc,
     load_test_disc,
     measure_test_disc,
     write_test_disc,
@@ -20,17 +22,22 @@ from openaudiocopy.application.writing.calibration import (
 from openaudiocopy.application.writing.project import open_files
 from openaudiocopy.application.writing.service import WritingService
 from openaudiocopy.core.control import CancellationToken, JobCancelled
-from openaudiocopy.core.writing.calibration import (
-    SEARCH_FRAMES,
-    TEST_FRAMES,
-    WINDOW_FRAMES,
-    WINDOW_STARTS,
-    WindowMatch,
-    combined_offset,
-    match_window,
-    pattern_pcm,
-)
+from openaudiocopy.core.identifiers import cddb_id
+from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
+from openaudiocopy.core.models.units import SectorAddress
 from openaudiocopy.core.writing.devices import WriteOptions
+from openaudiocopy.core.writing.offset_test_disc import (
+    DISC_ID,
+    MARKER_BYTE,
+    MARKER_SECTOR,
+    SEARCH_SECTOR,
+    SEARCH_SECTORS,
+    TEST_SECTORS,
+    MarkerSearch,
+    offset_test_pcm,
+    pattern_block,
+    search_marker,
+)
 from openaudiocopy.demo.writing import CONDITIONS, VirtualWriter
 from openaudiocopy.devices.hardware.service import HardwareService
 from openaudiocopy.devices.writing.offsets import (
@@ -42,54 +49,52 @@ from openaudiocopy.devices.writing.offsets import (
 )
 
 
-def test_pattern_is_addressed_quiet_and_matches_independent_hash_blocks() -> None:
-    test_id = "b4" * 16
-    seed = b"OpenAudioCopy writer calibration 1\0" + bytes.fromhex(test_id)
-    raw = hashlib.shake_256(seed + bytes(8)).digest(4096)
-    reference = b"".join(
-        struct.pack("<h", sample[0] // 32) for sample in struct.iter_unpack("<h", raw)
+def test_the_disc_is_eacs_offset_test_cd() -> None:
+    # One track whose CDDB ID is EAC's "EAC Offset CD".
+    layout = DiscLayout(
+        "offset-test",
+        (DiscTrack(1, SectorAddress(0), SectorAddress(TEST_SECTORS)),),
+        SectorAddress(TEST_SECTORS),
     )
-    assert pattern_pcm(test_id, 0, 1024) == reference
-    whole = pattern_pcm(test_id, 1000, 4000)
-    chunks = b"".join(
-        pattern_pcm(test_id, first, 100) for first in range(1000, 5000, 100)
-    )
-    assert whole == chunks
-    assert max(abs(v[0]) for v in struct.iter_unpack("<h", whole)) <= 1024
-    assert whole != pattern_pcm("a5" * 16, 1000, 4000)
+    assert cddb_id(layout) == DISC_ID == 0x0206C501
+    assert is_offset_test_disc(layout)
 
-
-@pytest.mark.parametrize("shift", [-SEARCH_FRAMES, -47, 0, 113, SEARCH_FRAMES])
-def test_bounded_match_includes_both_limits(shift: int) -> None:
-    test_id = "43" * 16
-    start = WINDOW_STARTS[0]
-    observed = pattern_pcm(
-        test_id,
-        start - SEARCH_FRAMES - shift,
-        WINDOW_FRAMES + 2 * SEARCH_FRAMES,
-    )
-    assert match_window(test_id, start, observed).shifts == (shift,)
-
-
-def test_missing_duplicate_and_disagreeing_windows_are_inconclusive() -> None:
-    test_id = "43" * 16
-    start = WINDOW_STARTS[0]
-    window = pattern_pcm(test_id, start, WINDOW_FRAMES)
-    duplicated = bytearray((WINDOW_FRAMES + 2 * SEARCH_FRAMES) * 4)
-    duplicated[0 : len(window)] = window
-    duplicated[-len(window) :] = window
-    assert len(match_window(test_id, start, bytes(duplicated)).shifts) == 2
-    assert not match_window(test_id, start, bytes(len(duplicated))).shifts
-    assert combined_offset((WindowMatch(start, (47,)),)) is None
+    # EAC's generator, seeded with 555: 26 sectors of samples from 0 to 31.
+    block = pattern_block()
+    assert len(block) == 26 * 2352
+    first = [12, 22, 24, 10, 4, 22, 0, 2, 28, 14, 23, 18, 1, 20, 27, 6]
+    assert list(block[:32:2]) == first
+    assert set(block[1::2]) == {0} and max(block[::2]) <= 31
     assert (
-        combined_offset(
-            tuple(
-                WindowMatch(position, (shift,))
-                for position, shift in zip(WINDOW_STARTS, (1, 1, 2), strict=True)
-            )
-        )
-        is None
+        hashlib.sha256(block).hexdigest()
+        == "806c2cd9d0f6ed42e3140bc22d88bf596bf15e78f8998b5f3c19c41328d962b4"
     )
+
+    # 156 silent sectors from the pregap: sectors 0 to 5 of the track.
+    assert offset_test_pcm(0, 6 * 588) == bytes(6 * 2352)
+    assert offset_test_pcm(6 * 588, 26 * 588) == block
+    assert offset_test_pcm(32 * 588 + 7, 100) == block[28:428]
+    # The marker sits in the block starting at sector 111,104 only.
+    marker = offset_test_pcm(MARKER_SECTOR * 588 + MARKER_BYTE // 4, 9)
+    assert list(marker[::2]) == list(range(32, 68, 2))
+    later = offset_test_pcm((MARKER_SECTOR + 26) * 588 + MARKER_BYTE // 4, 9)
+    assert later == block[5 * 2352 + MARKER_BYTE : 5 * 2352 + MARKER_BYTE + 36]
+
+
+@pytest.mark.parametrize("offset", [-11000, -667, -6, 0, 6, 30, 667, 12000])
+def test_eacs_search_finds_the_offset(offset: int) -> None:
+    window = offset_test_pcm(SEARCH_SECTOR * 588 - offset, SEARCH_SECTORS * 588)
+    assert search_marker(window) == MarkerSearch(offset=offset, confirmed=True)
+
+
+def test_a_missing_marker_or_a_damaged_read_gives_no_offset() -> None:
+    window = offset_test_pcm(SEARCH_SECTOR * 588, SEARCH_SECTORS * 588)
+    assert search_marker(bytes(len(window))) == MarkerSearch(None, False)
+    damaged = bytearray(window)
+    damaged[100] ^= 1
+    assert search_marker(bytes(damaged)) == MarkerSearch(0, False)
+    with pytest.raises(ValueError, match="incomplete"):
+        search_marker(window[:-4])
 
 
 @pytest.mark.parametrize(
@@ -136,14 +141,15 @@ def test_damaged_test_audio_does_not_establish_calibration(
         CancellationToken(),
     )
     assert measured.combined_frames is None
-    with pytest.raises(ValueError, match="consistent"):
+    with pytest.raises(ValueError, match="does not match"):
         calibrated_offset(burned, measured)
 
 
-def test_cancelled_measurement_does_not_publish_partial_windows(
+def test_cancelled_measurement_reads_nothing(
     burned: BurnedCalibrationDisc,
 ) -> None:
     token = CancellationToken()
+    token.cancel()
     with pytest.raises(JobCancelled):
         measure_test_disc(
             burned,
@@ -151,21 +157,20 @@ def test_cancelled_measurement_does_not_publish_partial_windows(
             identity("Fixture reader"),
             0,
             token,
-            lambda *_: token.cancel(),
         )
 
 
-def test_restart_receipt_and_changed_test_rejection(
+def test_restart_receipt_and_older_test_discs(
     burned: BurnedCalibrationDisc,
 ) -> None:
     token = CancellationToken()
     loaded = load_test_disc(burned.test.receipt, token)
     assert loaded == burned
-    path = loaded.test.project.sources[0].audio.path
-    with path.open("r+b") as stream:
-        stream.seek(100)
-        stream.write(b"changed")
-    with pytest.raises(ValueError, match="changed"):
+    # A receipt for OAC's earlier test disc, which EAC could not measure.
+    document = json.loads(burned.test.receipt.read_text())
+    document["pattern"] = 1
+    burned.test.receipt.write_text(json.dumps(document))
+    with pytest.raises(ValueError, match="write a new one"):
         load_test_disc(burned.test.receipt, token)
 
 
@@ -239,7 +244,7 @@ def test_identity_changes_and_different_tests_cannot_redirect_calibration(
         writer_identity=burned.test.writer_identity,
         reader_identity=reader,
         read_correction=0,
-        windows=tuple(WindowMatch(start, (113,)) for start in WINDOW_STARTS),
+        search=MarkerSearch(offset=113, confirmed=True),
     )
     with pytest.raises(ValueError, match="different test"):
         calibrated_offset(burned, measurement)
@@ -295,16 +300,18 @@ def test_calibration_and_corrected_write_through_virtual_recorder(
     store.save(saved)
     assert store.load(recorder_identity) == saved
 
-    # Both ends have enough authored silence for the finite disc's offset shift.
-    # The comparison still covers every program-area frame, including those ends.
+    # A later disc written with the measured correction reads back exactly.
+    # Both ends have silence for the offset shift; the comparison still
+    # covers every program-area frame.
+    frames = 900 * 588
     source = tmp_path / "next-disc.wav"
     expected = (
         bytes(1000 * 4)
-        + struct.pack("<hh", 1200, -2200) * (TEST_FRAMES - 2000)
+        + struct.pack("<hh", 1200, -2200) * (frames - 2000)
         + bytes(1000 * 4)
     )
     with wave.open(str(source), "wb") as audio:
-        audio.setparams((2, 2, 44100, TEST_FRAMES, "NONE", "not compressed"))
+        audio.setparams((2, 2, 44100, frames, "NONE", "not compressed"))
         audio.writeframes(expected)
     backend.insert(CONDITIONS[0], token)
     completed = service.write(

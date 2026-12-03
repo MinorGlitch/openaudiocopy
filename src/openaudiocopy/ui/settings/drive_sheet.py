@@ -55,11 +55,12 @@ class DriveSheet:
     gap_settings: GapSettings | None = None
     prepare_gap_settings: Callable[[GapSettings], Prepared] | None = None
 
-    # Writer: its saved offset and saving a typed one; the offset test CD and
-    # Detect Write Features, each opened with a function receiving the result.
+    # Writer: its saved offset and saving a typed one; writing the offset
+    # test CD with a write offset; Detect Write Features, opened with a
+    # function receiving the result.
     writer_offset: int | None = None
     prepare_writer_offset: Callable[[int], Prepared] | None = None
-    calibrate_writer: Callable[[Callable[[int], None]], None] | None = None
+    create_offset_test_cd: Callable[[int], None] | None = None
     detect_write_features: (
         Callable[[Callable[[bool | None, bool | None], None]], None] | None
     ) = None
@@ -237,12 +238,12 @@ class DrivePages:
             else "Select an identified drive to save its writer correction."
         )
 
-        calibrate = self.writer.findChild(QPushButton, "writer_calibration")
-        assert calibrate is not None
-        calibration = self.sheet.calibrate_writer
-        calibrate.setEnabled(calibration is not None)
-        if calibration is not None:
-            calibrate.clicked.connect(lambda: calibration(self.writer_calibrated))
+        create = self.writer.findChild(QPushButton, "create_offset_test_cd")
+        assert create is not None
+        write_test = self.sheet.create_offset_test_cd
+        create.setEnabled(write_test is not None)
+        if write_test is not None:
+            create.clicked.connect(lambda: write_test(offset.value()))
 
         features = self.writer.findChild(QPushButton, "writer_features")
         assert features is not None
@@ -250,11 +251,6 @@ class DrivePages:
         features.setEnabled(detect is not None)
         if detect is not None:
             features.clicked.connect(lambda: detect(self.write_features_detected))
-
-    def writer_calibrated(self, frames: int) -> None:
-        """The offset test CD saved this drive's writer offset."""
-        self.writer_offset_saved = frames
-        self.writer_offset.setValue(frames)
 
     def write_features_detected(self, cd_text: bool | None, codes: bool | None) -> None:
         """Detect Write Features ticks what the recorder reports it can write."""

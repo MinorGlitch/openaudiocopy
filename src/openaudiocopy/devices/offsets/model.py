@@ -13,6 +13,8 @@ class OffsetOrigin(StrEnum):
     MANUAL = "manual"
     PUBLISHED = "published lookup"
     CALIBRATED = "calibrated"
+    # EAC's offset test CD, read as EAC's Detect read sample offset does.
+    TEST_CD = "offset test CD"
 
 
 @dataclass(frozen=True, slots=True)

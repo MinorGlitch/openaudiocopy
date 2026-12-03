@@ -1,37 +1,55 @@
-"""Bounded test audio and restartable receipts for completed calibration burns."""
+"""EAC's offset test CD as a writable project, and receipts for its burns.
+
+The audio is made on demand while the disc is prepared, so no test file is
+kept. A receipt records which recorder wrote the disc, with what write
+offset, so the disc can be measured later, here or on another reader.
+"""
 
 import json
 import re
-import wave
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from uuid import uuid4
 
+from openaudiocopy.audiofiles.metadata import FileMetadata
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.writing.calibration import (
-    PATTERN_VERSION,
-    TEST_FRAMES,
-    pattern_pcm,
-    validate_test_id,
-)
+from openaudiocopy.core.models.encoding import AudioTags
 from openaudiocopy.core.writing.devices import WriteOptions
 from openaudiocopy.core.writing.model import AudioSlice, DiscProject, DiscTrack
+from openaudiocopy.core.writing.offset_test_disc import (
+    DISC_NAME,
+    TEST_FRAMES,
+    offset_test_pcm,
+)
 from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
-from openaudiocopy.outputs.replacement import file_sha256
 from openaudiocopy.persistence.documents import report_header, require_document
 from openaudiocopy.persistence.records import require_record_fields
 from openaudiocopy.preferences.commit import save_group
 
 from .project import OpenProject
 from .service import WriteResult
-from .sources import DiscSource, inspect_source
+from .sources import DiscSource, GeneratedAudio
 
 RECEIPT_NAME = "calibration.json"
-SOURCE_NAME = "offset-test.wav"
+PATTERN = "eac-offset-cd"
 MAX_RECEIPT_BYTES = 65536
 
 
-def _project(source: DiscSource) -> OpenProject:
+def validate_test_id(test_id: str) -> None:
+    if not isinstance(test_id, str) or not re.fullmatch(r"[a-f0-9]{32}", test_id):
+        raise ValueError("Invalid offset test identifier")
+
+
+def offset_test_project() -> OpenProject:
+    """EAC's offset test CD: one track of its generated audio."""
+    source = DiscSource(
+        audio=GeneratedAudio(
+            path=Path(DISC_NAME), frames=TEST_FRAMES, render=offset_test_pcm
+        ),
+        frames=TEST_FRAMES,
+        metadata=FileMetadata(AudioTags()),
+    )
     return OpenProject(
         project=DiscProject(
             tracks=(
@@ -40,7 +58,7 @@ def _project(source: DiscSource) -> OpenProject:
                     title="Offset test",
                 ),
             ),
-            title="OpenAudioCopy offset test",
+            title=DISC_NAME,
         ),
         sources=(source,),
     )
@@ -48,33 +66,24 @@ def _project(source: DiscSource) -> OpenProject:
 
 @dataclass(frozen=True, slots=True)
 class CalibrationDisc:
+    """One test burn: its receipt folder and the recorder that writes it."""
+
     test_id: str
     writer_identity: HardwareIdentity
-    project: OpenProject
-    source_sha256: str
+    directory: Path
 
     def __post_init__(self) -> None:
         validate_test_id(self.test_id)
         if not isinstance(self.writer_identity, HardwareIdentity):
             raise ValueError("Offset test needs a recorder identity")
-        if not isinstance(self.source_sha256, str) or not re.fullmatch(
-            r"[a-f0-9]{64}", self.source_sha256
-        ):
-            raise ValueError("Offset test needs its complete source digest")
-        if len(self.project.sources) != 1:
-            raise ValueError("Offset test needs one complete audio source")
-        source = self.project.sources[0]
-        if (
-            source.frames != TEST_FRAMES
-            or source.conversion
-            or source.audio.path.name != SOURCE_NAME
-            or self.project != _project(source)
-        ):
-            raise ValueError("Offset test layout was changed")
+
+    @property
+    def project(self) -> OpenProject:
+        return offset_test_project()
 
     @property
     def receipt(self) -> Path:
-        return self.project.sources[0].audio.path.parent / RECEIPT_NAME
+        return self.directory / RECEIPT_NAME
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,10 +109,9 @@ def save_test_receipt(
 ) -> None:
     payload = {
         **report_header("write-offset-test"),
-        "pattern": PATTERN_VERSION,
+        "pattern": PATTERN,
         "test_id": test.test_id,
         "recorder": asdict(test.writer_identity),
-        "source_sha256": test.source_sha256,
         "options": asdict(options) if options is not None else None,
         "result": asdict(result) if result is not None else None,
     }
@@ -122,56 +130,17 @@ def create_test_disc(
     test_id = uuid4().hex
     root = directory / f"test-{test_id}"
     root.mkdir(parents=True, exist_ok=False)
-    path = root / SOURCE_NAME
+    test = CalibrationDisc(
+        test_id=test_id, writer_identity=writer_identity, directory=root
+    )
     try:
-        with path.open("xb") as stream, wave.open(stream, "wb") as audio:
-            audio.setparams((2, 2, 44100, TEST_FRAMES, "NONE", "not compressed"))
-            for start in range(0, TEST_FRAMES, 16384):
-                cancel.check()
-                audio.writeframesraw(
-                    pattern_pcm(test_id, start, min(16384, TEST_FRAMES - start))
-                )
-        test = CalibrationDisc(
-            test_id=test_id,
-            writer_identity=writer_identity,
-            project=_project(inspect_source(path, cancel)),
-            source_sha256=file_sha256(path, cancel),
-        )
         save_test_receipt(test)
-        return test
     except BaseException:
-        try:
-            path.unlink(missing_ok=True)
+        # Keep the preparation failure, not a cleanup error.
+        with suppress(OSError):
             root.rmdir()
-        except OSError:
-            pass  # Keep the preparation/cancellation failure, not a cleanup error.
         raise
-
-
-def check_test_disc(test: CalibrationDisc, cancel: CancellationToken) -> None:
-    source = test.project.sources[0]
-    if source.audio.path.stat().st_size != TEST_FRAMES * 4 + 44:
-        raise ValueError("Offset test audio changed length")
-    if file_sha256(source.audio.path, cancel) != test.source_sha256:
-        raise ValueError("Offset test audio changed")
-    position = 0
-
-    def compare(block: bytes) -> None:
-        nonlocal position
-        cancel.check()
-        frames = len(block) // 4
-        # Sources can choose a larger decode buffer than the pattern generator.
-        for first in range(0, frames, 16384):
-            count = min(16384, frames - first)
-            if block[first * 4 : (first + count) * 4] != pattern_pcm(
-                test.test_id, position + first, count
-            ):
-                raise ValueError("Offset test audio does not match its receipt")
-        position += frames
-
-    source.decode(cancel, compare)
-    if position != TEST_FRAMES:
-        raise ValueError("Offset test audio is incomplete")
+    return test
 
 
 def load_test_disc(path: Path, cancel: CancellationToken) -> BurnedCalibrationDisc:
@@ -186,18 +155,13 @@ def load_test_disc(path: Path, cancel: CancellationToken) -> BurnedCalibrationDi
         require_document(
             payload,
             "write-offset-test",
-            fields={
-                "writer",
-                "pattern",
-                "test_id",
-                "recorder",
-                "source_sha256",
-                "options",
-                "result",
-            },
+            fields={"writer", "pattern", "test_id", "recorder", "options", "result"},
         )
-        if payload["pattern"] != PATTERN_VERSION:
-            raise ValueError("Unsupported offset test pattern")
+        if payload["pattern"] != PATTERN:
+            raise ValueError(
+                "This test disc was written before OpenAudioCopy wrote EAC's "
+                "offset test CD; write a new one"
+            )
         if payload["result"] is None or payload["options"] is None:
             raise ValueError("This offset test has not been written successfully")
         require_record_fields(WriteOptions, payload["options"])
@@ -218,15 +182,11 @@ def load_test_disc(path: Path, cancel: CancellationToken) -> BurnedCalibrationDi
         if result_values["report"] is not None:
             result_values["report"] = Path(result_values["report"])
         result = WriteResult(**result_values)
-        source = inspect_source(receipt.parent / SOURCE_NAME, cancel)
         test = CalibrationDisc(
             test_id=payload["test_id"],
             writer_identity=HardwareIdentity(**payload["recorder"]),
-            project=_project(source),
-            source_sha256=payload["source_sha256"],
+            directory=receipt.parent,
         )
-        burned = BurnedCalibrationDisc(test=test, result=result)
-        check_test_disc(test, cancel)
-        return burned
+        return BurnedCalibrationDisc(test=test, result=result)
     except (KeyError, TypeError, UnicodeError) as error:
         raise ValueError("Malformed offset test receipt") from error

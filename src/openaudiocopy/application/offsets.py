@@ -18,6 +18,7 @@ from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
 from openaudiocopy.external.resources import FetchMode
 
 from .calibration import measure_offset
+from .writing.calibration import is_offset_test_disc, read_offset_test
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,3 +93,36 @@ def calibrate_offset(
             "Save these results, then use another unrelated album."
         )
     return OffsetUpdate(updated, detail)
+
+
+def measure_with_test_cd(
+    drive: HardwareDrive,
+    record: DriveOffset,
+    cancel: CancellationToken,
+) -> OffsetUpdate:
+    """EAC's Detect read sample offset with its offset test CD.
+
+    The value is the drive's read offset when the CD was written with the
+    writer's correct write offset. On a CD written with no write offset it is
+    the combined read/write offset of the writer and this drive, for Drive
+    Options' combined correction.
+    """
+    if drive.identity != record.identity:
+        raise ValueError("Drive identity differs from offset settings")
+    if not is_offset_test_disc(drive.layout):
+        raise ValueError("Insert an offset test CD")
+    search = read_offset_test(drive, cancel)
+    if search.offset is None:
+        raise ValueError("Found CD: EAC Offset CD. Passage Not Found.")
+    if not search.confirmed:
+        raise ValueError(
+            "Found CD: EAC Offset CD. The marker was found, but the read does "
+            "not match the test CD; no offset was taken."
+        )
+    updated = replace(record, frames=search.offset, origin=OffsetOrigin.TEST_CD)
+    return OffsetUpdate(
+        updated,
+        f"Found CD: EAC Offset CD. Sample offset: {search.offset:+d}. Written "
+        "with no write offset, this is the combined read/write offset of the "
+        "writer and this drive.",
+    )

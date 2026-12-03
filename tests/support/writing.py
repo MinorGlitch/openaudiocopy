@@ -16,16 +16,22 @@ from openaudiocopy.application.writing.calibration import (
 from openaudiocopy.application.writing.service import WritingService
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
-from openaudiocopy.core.models.units import SectorAddress
-from openaudiocopy.core.writing.calibration import (
-    TEST_FRAMES,
-    TEST_SECTORS,
-    WINDOW_STARTS,
+from openaudiocopy.core.models.units import (
+    SampleFrameCount,
+    SampleFramePosition,
+    SectorAddress,
 )
 from openaudiocopy.core.writing.devices import WriteOptions
+from openaudiocopy.core.writing.offset_test_disc import (
+    MARKER_BYTE,
+    MARKER_SECTOR,
+    TEST_FRAMES,
+    TEST_SECTORS,
+    offset_test_pcm,
+)
 from openaudiocopy.demo.writing import VirtualWriter
 from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
-from openaudiocopy.devices.virtual import MemoryPcm, VirtualDrive
+from openaudiocopy.devices.virtual import VirtualDrive
 from openaudiocopy.ui.writing.window import WritingWindow
 
 
@@ -56,29 +62,50 @@ def burned(tmp_path: Path) -> BurnedCalibrationDisc:
     return result
 
 
+class ShiftedTestDisc:
+    """EAC's offset test CD as a reader returns it, `shift` samples later.
+
+    The audio is made on demand, so no test reads a whole disc into memory.
+    """
+
+    def __init__(self, shift: int, *, damaged: bool = False) -> None:
+        self.shift = shift
+        # A changed sample right after the marker, inside EAC's search.
+        self.damaged = (
+            (MARKER_SECTOR * 588 + MARKER_BYTE // 4 + 20 + shift) * 4
+            if damaged
+            else None
+        )
+
+    def read(self, start: SampleFramePosition, count: SampleFrameCount) -> bytes:
+        first = int(start) - self.shift
+        begin = max(first, 0)
+        end = min(first + int(count), TEST_FRAMES)
+        pcm = bytearray(max(0, begin - first) * 4)
+        if end > begin:
+            pcm += offset_test_pcm(begin, end - begin)
+        pcm += bytes(int(count) * 4 - len(pcm))
+        if self.damaged is not None:
+            offset = self.damaged - int(start) * 4
+            if 0 <= offset < len(pcm):
+                pcm[offset] ^= 0x7F
+        return bytes(pcm)
+
+
 def shifted_drive(
     burned: BurnedCalibrationDisc,
     shift: int,
     *,
     damaged: bool = False,
 ) -> VirtualDrive:
-    with wave.open(str(burned.test.project.sources[0].audio.path), "rb") as source:
-        original = source.readframes(TEST_FRAMES)
-    if shift >= 0:
-        pcm = (bytes(shift * 4) + original)[: len(original)]
-    else:
-        pcm = original[-shift * 4 :] + bytes(-shift * 4)
-    if damaged:
-        changed = bytearray(pcm)
-        for start in WINDOW_STARTS:
-            changed[(start + shift) * 4] ^= 0x7F
-        pcm = bytes(changed)
     layout = DiscLayout(
         "written-test",
         (DiscTrack(1, SectorAddress(0), SectorAddress(TEST_SECTORS)),),
         SectorAddress(TEST_SECTORS),
     )
-    return VirtualDrive(layout, MemoryPcm(pcm), identifier="virtual:reader")
+    return VirtualDrive(
+        layout, ShiftedTestDisc(shift, damaged=damaged), identifier="virtual:reader"
+    )
 
 
 def writer(qtbot: QtBot, root: Path) -> tuple[WritingWindow, VirtualWriter]:

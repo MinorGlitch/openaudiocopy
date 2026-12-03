@@ -77,7 +77,7 @@ def measure(qtbot: QtBot, window: CalibrationWindow) -> None:
     qtbot.waitUntil(lambda: not window.busy, timeout=15000)
     assert window.measurement is not None, window.status.text()
     assert not window.measurement_progress.running
-    assert window.measurement_progress.sections.text() == "3 of 3"
+    assert window.measurement_progress.sections.text() == "1 of 1"
     assert window.measurement_progress.close_button.text() == "OK"
 
 
@@ -281,7 +281,7 @@ def test_analysis_cancel_waits_for_the_reader_without_closing_calibration(
     window.measure.click()
     qtbot.waitUntil(entered.is_set)
     analysis = window.measurement_progress
-    assert analysis.sections.text() == "0 of 3"
+    assert analysis.sections.text() == "0 of 1"
     analysis.close()
     assert analysis.isVisible()
     qtbot.waitUntil(lambda: not window.busy)

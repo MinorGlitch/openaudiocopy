@@ -30,7 +30,6 @@ from openaudiocopy.application.writing.progress import ProgressThrottle
 from openaudiocopy.application.writing.service import WritingService
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import AudioDrive
-from openaudiocopy.core.writing.calibration import WINDOW_STARTS
 from openaudiocopy.core.writing.devices import (
     Recorder,
     WriteOptions,
@@ -347,7 +346,7 @@ class CalibrationWindow(RecorderJobWindow):
             )
 
         self.job_progress.hide()
-        self.measurement_progress.begin(len(WINDOW_STARTS))
+        self.measurement_progress.begin(1)
         self.run("Reading offset test…", measure, self._measured)
 
     def _measured(self, value: object) -> None:
@@ -365,8 +364,12 @@ class CalibrationWindow(RecorderJobWindow):
         self.writer_correction.setText(
             "—" if writer is None else f"{writer:+d} samples"
         )
-        if combined is None:
-            self.status.setText("Could not determine a consistent offset.")
+        if value.search.offset is None:
+            self.status.setText("Passage Not Found")
+        elif combined is None:
+            self.status.setText(
+                "The marker was found, but the read does not match the test disc."
+            )
         elif writer is None:
             self.status.setText("Set the reader correction before saving.")
         else:

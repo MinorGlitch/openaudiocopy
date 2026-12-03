@@ -120,7 +120,7 @@ def write_and_read(
 
     def load(_identifier: str, cancel: CancellationToken) -> AudioDrive:
         reader.snapshot = replace(reader.snapshot, generation=writer.media.generation)
-        reader.raw = writer.path.read_bytes()[150 * 2352 :]
+        reader.raw = writer.recorded_bytes()[150 * 2352 :]
         if fault == "damaged":
             reader.raw = bytes((reader.raw[0] ^ 1,)) + reader.raw[1:]
         drive = hardware.load(reader.info.identifier, cancel)
@@ -199,11 +199,7 @@ def test_readback_rejects_a_replacement_with_matching_audio(tmp_path: Path) -> N
     def replacement(identifier: str, cancel: CancellationToken) -> AudioDrive:
         # The written disc is damaged. A clean replacement has the same TOC,
         # so only its insertion identity distinguishes it before comparison.
-        with backend.path.open("r+b") as image:
-            image.seek(150 * 2352 + 1000)
-            value = image.read(1)
-            image.seek(-1, 1)
-            image.write(bytes([value[0] ^ 1]))
+        backend.flip_recorded_byte(150 * 2352 + 1000)
         backend.media = replace(backend.media, generation=uuid4().hex)
         return backend.load(identifier, cancel)
 

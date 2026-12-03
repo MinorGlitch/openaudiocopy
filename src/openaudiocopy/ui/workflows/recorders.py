@@ -204,3 +204,21 @@ def show_recorder_features(
     else:
         controller.window.show_document_window(window)
     QTimer.singleShot(0, window.discover)
+
+
+def write_offset_test_cd(
+    controller: WindowController, recorder: str, write_offset: int
+) -> None:
+    """Drive Options → Writer → Create Offset Test CD, over the open sheet."""
+    from openaudiocopy.ui.writing.offset_test_cd import OffsetTestCdWriter
+
+    if controller.window.closing:
+        return
+    context = recording_context(controller)
+    parent = controller.window.active_dialog or controller.window
+    corrections = context.corrections(Recorder(recorder, ""), CancellationToken())
+    writer = OffsetTestCdWriter(
+        context.service, recorder, write_offset, corrections.completion, parent
+    )
+    writer.finished.connect(writer.deleteLater)
+    writer.start()

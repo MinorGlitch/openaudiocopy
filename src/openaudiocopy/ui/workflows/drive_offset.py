@@ -19,7 +19,9 @@ from openaudiocopy.application.offsets import (
     OffsetUpdate,
     calibrate_offset,
     lookup_offset,
+    measure_with_test_cd,
 )
+from openaudiocopy.application.writing.calibration import is_offset_test_disc
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.offsets.model import DriveOffset, OffsetOrigin
 from openaudiocopy.devices.offsets.store import OffsetStore
@@ -137,6 +139,12 @@ class DriveOffsetDialog(TaskDialog):
             and self.record is not None
             and (self.record.frames is not None or bool(self.record.calibrations))
         )
+        # EAC's offset test CD is measured instead of looked up.
+        self.calibrate_button.setText(
+            "Measure with offset test CD"
+            if is_offset_test_disc(self.drive.layout)
+            else "Calibrate using this CD"
+        )
         if self.record is None:
             self.summary.setText("Unavailable: drive identity is incomplete")
         elif self.record.frames is None:
@@ -170,6 +178,13 @@ class DriveOffsetDialog(TaskDialog):
         if self.busy or self.record is None:
             return
         record, mode = self.record, self._mode()
+        if is_offset_test_disc(self.drive.layout):
+            self.status.setText("Searching Passage...")
+            self.runner.start(
+                lambda cancel: measure_with_test_cd(self.drive, record, cancel)
+            )
+            self._refresh()
+            return
         self.status.setText("Retrieving calibration records…")
         self.runner.start(
             lambda cancel: calibrate_offset(

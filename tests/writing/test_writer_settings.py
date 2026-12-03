@@ -2,24 +2,27 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QCheckBox, QPushButton
+from PySide6.QtWidgets import QCheckBox, QMessageBox, QPushButton
 from pytestqt.qtbot import QtBot
 from support.playback_ui import close, window_for
 from support.writing import wave_file
 
+from openaudiocopy.application.writing.calibration import (
+    is_offset_test_disc,
+    read_offset_test,
+)
 from openaudiocopy.application.writing.project import open_files
 from openaudiocopy.application.writing.service import WritingService
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.writing.offset_test_disc import MarkerSearch
 from openaudiocopy.demo.writing import VirtualWriter
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.writing.offsets import WriterOffset, WriterOffsetOrigin
 from openaudiocopy.ui.settings.dialog import SettingsDialog
 from openaudiocopy.ui.workflows.recorders import (
-    VIRTUAL_RECORDER,
     recording_context,
     writer_offsets,
 )
-from openaudiocopy.ui.writing.calibration import CalibrationWindow
 from openaudiocopy.ui.writing.window import WritingWindow
 
 
@@ -149,10 +152,14 @@ def test_changed_recorder_never_reuses_another_drives_correction(
         close(qtbot, window)
 
 
-def test_offset_test_cd_opens_over_drive_options_and_keeps_its_edits(
-    qtbot: QtBot, tmp_path: Path
+def test_create_offset_test_cd_writes_eacs_disc_with_the_typed_offset(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     window, _ = window_for(qtbot, tmp_path)
+    messages: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox, "information", lambda _parent, _title, text: messages.append(text)
+    )
     try:
         window.controller.execute("settings_drive")
         dialog = window.active_dialog
@@ -161,26 +168,29 @@ def test_offset_test_cd_opens_over_drive_options_and_keeps_its_edits(
         assert isinstance(spin_up, QCheckBox)
         spin_up.setChecked(True)
 
-        button = dialog.findChild(QPushButton, "writer_calibration")
-        assert button is not None and button.isEnabled()
+        # As in EAC, the test CD uses the offset typed beside the button,
+        # saved or not.
+        assert dialog.writer_offset is not None
+        dialog.writer_offset.setValue(30)
+        button = dialog.findChild(QPushButton, "create_offset_test_cd")
+        assert button is not None and button.text() == "Create Offset Test CD"
         button.click()
-        calibration = window.active_dialog
-        assert isinstance(calibration, CalibrationWindow)
-        # Drive Options stays open with its unsaved edits.
+        qtbot.waitUntil(lambda: bool(messages), timeout=60000)
+        assert messages == ["The offset test CD has been written."]
         assert dialog.isVisible() and spin_up.isChecked()
-        qtbot.waitUntil(lambda: not calibration.busy and calibration.media is not None)
 
-        # A writer offset the calibration saves for this drive reaches the sheet.
-        drive = window.controller.audio_drive
-        assert isinstance(drive, HardwareDrive)
-        calibration.offset_saved.emit(VIRTUAL_RECORDER, 7)
-        assert dialog.writer_offset is not None
-        assert dialog.writer_offset.value() == 0
-        calibration.offset_saved.emit(drive.identity, 42)
-        assert dialog.writer_offset is not None
-        assert dialog.writer_offset.value() == 42
-        calibration.reject()
-        qtbot.waitUntil(lambda: window.active_dialog is dialog)
+        # EAC's search on the written disc gives the write offset: the virtual
+        # writer and reader have no offsets of their own.
+        workspace = window.controller.virtual_workspace
+        assert workspace is not None
+        token = CancellationToken()
+        recorder = workspace.writer.recorder.identifier
+        workspace.writer.close_tray(recorder, token)
+        recorded = workspace.writer.load(recorder, token)
+        assert is_offset_test_disc(recorded.layout)
+        search = read_offset_test(recorded, token)
+        assert search == MarkerSearch(offset=30, confirmed=True)
+
         dialog.accept()
         assert window.controller.drive_snapshot().get("drive/read/spin_up") is True
     finally:

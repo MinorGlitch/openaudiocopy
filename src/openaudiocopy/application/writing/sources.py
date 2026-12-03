@@ -18,8 +18,42 @@ from openaudiocopy.core.pcm.conversion import (
 
 
 @dataclass(frozen=True, slots=True)
+class GeneratedAudio:
+    """CD audio made on demand, such as EAC's offset test CD.
+
+    It has no file: `path` only names it, and `render(start, frames)` returns
+    its PCM. Its content never changes, so its identity always holds.
+    """
+
+    path: Path
+    frames: int
+    render: Callable[[int, int], bytes]
+
+    @property
+    def identity(self) -> tuple[str, int]:
+        return (str(self.path), self.frames)
+
+    def check_identity(self) -> None:
+        return None
+
+    def stream(
+        self,
+        ranges: tuple[SampleRange, ...],
+        cancel: CancellationToken,
+        consume: Callable[[bytes], None],
+    ) -> None:
+        for requested in ranges:
+            position = int(requested.start)
+            while position < int(requested.end):
+                cancel.check()
+                count = min(65536, int(requested.end) - position)
+                consume(self.render(position, count))
+                position += count
+
+
+@dataclass(frozen=True, slots=True)
 class DiscSource:
-    audio: FileSource | NativePcmFile
+    audio: FileSource | NativePcmFile | GeneratedAudio
     frames: int
     metadata: FileMetadata
     conversion: bool = False
@@ -56,7 +90,7 @@ class DiscSource:
         if start < 0 or frames <= 0 or start + frames > self.frames:
             raise ValueError("The requested audio lies outside its source")
 
-        if isinstance(self.audio, FileSource):
+        if isinstance(self.audio, (FileSource, GeneratedAudio)):
             self.audio.check_identity()
             requested = SampleRange(
                 SampleFramePosition(start), SampleFramePosition(start + frames)

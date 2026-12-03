@@ -1,5 +1,6 @@
 """A file-backed recorder exercises the real preparation and read-back services."""
 
+import hashlib
 import wave
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -7,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
+from typing import BinaryIO
 from uuid import uuid4
 
 from openaudiocopy.core.control import CancellationToken
@@ -185,9 +187,7 @@ class _RecordedSession:
                 frames - leading, (self.layout.lead_out + 150) * 588 - max(0, position)
             ),
         )
-        with owner.path.open("rb") as stream:
-            stream.seek(max(0, position) * 4)
-            observed = stream.read(available * 4)
+        observed = owner.recorded(max(0, position) * 4, available * 4)
         if len(observed) != available * 4:
             raise DeviceError(
                 DeviceErrorCode.READ_FAILED, "Virtual recording is truncated"
@@ -251,7 +251,9 @@ class VirtualWriter:
             prefix="recorder-", dir=root, ignore_cleanup_errors=True
         )
         self.root = root
-        self.path = Path(self._storage.name) / "recorded-disc.pcm"
+        # The written disc: a list of chunks, each stored once however often
+        # it recurs. EAC's offset test CD repeats one block for half an hour.
+        self.path = Path(self._storage.name) / "recorded-disc.chunks"
         self.recorder = Recorder(identifier, "Virtual CD recorder")
         self.lock = Lock()
         self.media = WritableMedia(
@@ -306,6 +308,38 @@ class VirtualWriter:
         cancel.check()
         return (self.recorder,)
 
+    def recorded(self, start: int, size: int) -> bytes:
+        """Bytes of the written disc, from its first pregap sector."""
+        # The list is read each time: a removed disc must stop reading.
+        chunks = self.path.read_text().split()
+        store = self.path.with_name("chunks")
+        result = bytearray()
+        index = start // CHUNK_BYTES
+        skip = start - index * CHUNK_BYTES
+        while len(result) < size and index < len(chunks):
+            chunk = (store / chunks[index]).read_bytes()
+            result += chunk[skip : skip + size - len(result)]
+            index += 1
+            skip = 0
+        return bytes(result)
+
+    def flip_recorded_byte(self, position: int) -> None:
+        """Change one byte of the written disc, as a scratch would."""
+        chunks = self.path.read_text().split()
+        store = self.path.with_name("chunks")
+        index, within = divmod(position, CHUNK_BYTES)
+        chunk = bytearray((store / chunks[index]).read_bytes())
+        chunk[within] ^= 1
+        name = hashlib.blake2b(chunk, digest_size=16).hexdigest()
+        (store / name).write_bytes(chunk)
+        chunks[index] = name
+        self.path.write_text("".join(f"{item}\n" for item in chunks))
+
+    def recorded_bytes(self) -> bytes:
+        """The whole written disc, for comparisons in tests."""
+        chunks = self.path.read_text().split()
+        return self.recorded(0, len(chunks) * CHUNK_BYTES)
+
     def inspect(self, recorder: Recorder, cancel: CancellationToken) -> WritableMedia:
         cancel.check()
         if recorder.identifier != self.recorder.identifier:
@@ -327,7 +361,7 @@ class VirtualWriter:
         check_media(media, disc.plan, options)
         NativeWriter().validate(disc, options, cancel)
         self.root.mkdir(parents=True, exist_ok=True)
-        working = self.path.with_name("pending-disc.pcm")
+        working = self.path.with_name("pending-disc.chunks")
         warnings = []
         diagnostics = [f"NOTE virtual: writing {disc.plan.lead_out + 150} sectors"]
         if self.condition == SPEED_REFUSED and options.speed_kbps:
@@ -340,12 +374,18 @@ class VirtualWriter:
                 "The recorder did not accept the writing speed and will choose "
                 f"its own. {refusal}"
             )
+        damaged = (
+            150 * 2352 + 1000
+            if self.condition == CONDITIONS[1] and not options.simulate
+            else None
+        )
         try:
             with disc.written_pcm.open("rb") as source, working.open("wb") as output:
                 done = 0
                 size = disc.plan.frames * 4
                 shift = self.write_shift * 4
                 source.seek(max(0, -shift))
+                chunks = _ChunkWriter(output, self.path.with_name("chunks"))
                 while done < size:
                     cancel.check()
                     count = min(65536, size - done)
@@ -365,11 +405,16 @@ class VirtualWriter:
                         raise RecorderFailure(
                             "Virtual recorder write failed", tuple(diagnostics)
                         )
-                    output.write(block)
+                    if damaged is not None and done <= damaged < done + len(block):
+                        block = bytearray(block)
+                        block[damaged - done] ^= 1
+                        block = bytes(block)
+                    chunks.write(block)
                     done += len(block)
                     progress(
                         WriteProgress(WriteStage.WRITING, done, disc.plan.frames * 4)
                     )
+                chunks.close()
             cancel.check()
             progress(WriteProgress(WriteStage.FINALIZING))
 
@@ -378,12 +423,6 @@ class VirtualWriter:
             if cancel.cancelled:
                 warnings.append(LATE_CANCEL)
             if not options.simulate:
-                if self.condition == CONDITIONS[1]:
-                    with working.open("r+b") as output:
-                        output.seek(150 * 2352 + 1000)
-                        value = output.read(1)
-                        output.seek(-1, 1)
-                        output.write(bytes([value[0] ^ 1]))
                 working.replace(self.path)
                 self.plan = disc.plan
                 self.media = replace(
@@ -519,3 +558,36 @@ def album_files(
             temporary.unlink(missing_ok=True)
         paths.append(path)
     return tuple(paths)
+
+
+# Sixteen of EAC's 26-sector test blocks, so that its test CD repeats whole
+# chunks.
+CHUNK_BYTES = 16 * 26 * 2352
+
+
+class _ChunkWriter:
+    """Lists the disc's chunks by content and stores each new one once."""
+
+    def __init__(self, output: BinaryIO, store: Path) -> None:
+        self.output = output
+        self.store = store
+        store.mkdir(exist_ok=True)
+        self.pending = bytearray()
+
+    def write(self, block: bytes) -> None:
+        self.pending += block
+        while len(self.pending) >= CHUNK_BYTES:
+            self._flush(bytes(self.pending[:CHUNK_BYTES]))
+            del self.pending[:CHUNK_BYTES]
+
+    def close(self) -> None:
+        if self.pending:
+            self._flush(bytes(self.pending))
+            self.pending.clear()
+
+    def _flush(self, chunk: bytes) -> None:
+        name = hashlib.blake2b(chunk, digest_size=16).hexdigest()
+        path = self.store / name
+        if not path.exists():
+            path.write_bytes(chunk)
+        self.output.write(name.encode() + b"\n")
