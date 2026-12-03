@@ -4,6 +4,7 @@ from dataclasses import asdict
 from typing import cast
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.writing.cd_text import disc_text
 from openaudiocopy.core.writing.codes import validate_codes
 from openaudiocopy.core.writing.devices import (
     PreparedDisc,
@@ -20,59 +21,27 @@ from openaudiocopy.outputs.replacement import file_sha256
 from .protocol import MAX_DIAGNOSTICS, run_helper
 
 
-def uppercase_cd_text(value: str) -> str:
-    """Uppercase within ISO-8859-1, the only character set CD-Text is written in.
-
-    Unicode uppercasing leaves that set for a few letters ("ÿ" becomes "Ÿ", "µ"
-    becomes Greek "Μ") or changes the length ("ß" becomes "SS"). Those letters
-    keep their original form.
-    """
-    result = []
-    for character in value:
-        upper = character.upper()
-        if len(upper) == 1 and ord(upper) < 256:
-            result.append(upper)
-        else:
-            result.append(character)
-    return "".join(result)
-
-
 def plan_message(disc: PreparedDisc, options: WriteOptions) -> dict[str, object]:
     project = disc.plan.project
     if options.codes:
         validate_codes(project)
-
-    def text(value: str) -> str:
-        if not options.cd_text:
-            return ""
-        return uppercase_cd_text(value) if options.uppercase else value
-
-    def title(value: str, artist: str) -> str:
-        if options.include_artist and artist:
-            value = f"{artist} - {value}"
-        return text(value)
+    album, texts = disc_text(disc.plan, options)
 
     return {
         "pcm": str(disc.written_pcm),
         "lead_out": disc.plan.lead_out,
-        "title": text(project.title),
-        "performer": text(project.performer),
-        "composer": text(project.composer),
-        "catalog": project.catalog if options.codes else "",
+        **album,
         "tracks": [
             {
                 "start": track.start,
                 "index_one": track.index_one,
                 "end": track.end,
                 "indices": track.indices,
-                "title": title(track.metadata.title, track.metadata.performer),
-                "performer": text(track.metadata.performer),
-                "composer": text(track.metadata.composer),
-                "isrc": track.metadata.isrc if options.codes else "",
+                **text,
                 "pre_emphasis": track.metadata.pre_emphasis,
                 "copy_permitted": track.metadata.copy_permitted,
             }
-            for track in disc.plan.tracks
+            for track, text in zip(disc.plan.tracks, texts, strict=True)
         ],
     }
 

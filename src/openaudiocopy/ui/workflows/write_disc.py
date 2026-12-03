@@ -9,7 +9,9 @@ from openaudiocopy.application.writing.project import OpenProject, open_files
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.demo.catalog import ARTIST
 from openaudiocopy.demo.writing import VirtualWriter, album_files
+from openaudiocopy.ui.settings import SettingsDialog
 from openaudiocopy.ui.writing.job import RecorderJobWindow
+from openaudiocopy.ui.writing.transport import bind_layout_playback
 from openaudiocopy.ui.writing.virtual import VirtualDiscDialog
 from openaudiocopy.ui.writing.window import WritingWindow
 
@@ -60,6 +62,25 @@ def _virtual_controls(
     )
 
 
+def _apply_layout_options(window: WritingWindow, controller: WindowController) -> None:
+    settings = controller.settings
+    window.default_copy_permitted = bool(settings.get("write/disable_copy_flag"))
+    window.uppercase = bool(settings.get("write/uppercase"))
+    window.include_artist = bool(settings.get("write/include_artist"))
+
+
+def _show_layout_options(window: WritingWindow, controller: WindowController) -> None:
+    """EAC's Options... button: the Write page, which holds the editor's options."""
+    if window.busy:
+        return
+    controller.execute("settings_eac")
+    dialog = controller.window.active_dialog
+    if not isinstance(dialog, SettingsDialog):
+        return
+    dialog.show_page("Write")
+    dialog.accepted.connect(lambda: _apply_layout_options(window, controller))
+
+
 def show_writing(controller: WindowController) -> None:
     if controller.window.closing:
         return
@@ -79,11 +100,13 @@ def show_writing(controller: WindowController) -> None:
         for i in range(selector.count())
         if isinstance(selector.itemData(i), str)
     }
-    window.default_copy_permitted = bool(
-        controller.settings.get("write/disable_copy_flag")
+    _apply_layout_options(window, controller)
+    window.options_requested.connect(lambda: _show_layout_options(window, controller))
+    bind_layout_playback(
+        window,
+        controller.playback.service,
+        lambda: controller.playback.controls_available,
     )
-    window.uppercase = bool(controller.settings.get("write/uppercase"))
-    window.include_artist = bool(controller.settings.get("write/include_artist"))
     if workspace is not None:
         _virtual_controls(window, workspace, workspace.writer)
     snapshot = controller.settings.snapshot

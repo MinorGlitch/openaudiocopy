@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QItemSelectionModel, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -20,9 +20,11 @@ from PySide6.QtWidgets import (
     QMenuBar,
     QMessageBox,
     QPushButton,
+    QScrollBar,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -33,13 +35,18 @@ from openaudiocopy.application.writing.cue import (
     render_project_cue,
     save_project_cue,
 )
-from openaudiocopy.application.writing.layout import append_files
+from openaudiocopy.application.writing.layout import (
+    AppendedFiles,
+    RejectedFile,
+    append_readable_files,
+)
 from openaudiocopy.application.writing.progress import ProgressThrottle
 from openaudiocopy.application.writing.project import OpenProject, open_cue
 from openaudiocopy.application.writing.service import WriteResult, WritingService
 from openaudiocopy.application.writing.storage import load_project, save_project
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.disc_metadata.text_codes import language_name
+from openaudiocopy.core.writing.cd_text import check_cd_text_size
 from openaudiocopy.core.writing.codes import code_issues, validate_codes
 from openaudiocopy.core.writing.devices import (
     Recorder,
@@ -49,7 +56,9 @@ from openaudiocopy.core.writing.devices import (
     WriteOptions,
     WriteProgress,
 )
+from openaudiocopy.core.writing.editing import move_tracks, place_tracks, remove_points
 from openaudiocopy.core.writing.model import plan_disc
+from openaudiocopy.ui.icons import icon
 from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
 
 from .dialogs import (
@@ -60,12 +69,45 @@ from .dialogs import (
     cd_time,
 )
 from .job import notify_written
-from .layout import DiscLayoutView
+from .layout import DiscLayoutView, LayoutTable
 from .track import IndexDialog, TrackDialog
+
+# EAC's layout editor messages.
+NEW_LAYOUT = (
+    "Creating a new layout will delete the current layout!\n\n"
+    "Do you really want to continue?"
+)
+LOAD_LAYOUT = (
+    "Loading a CUE sheet will delete the current layout!\n\n"
+    "Do you really want to continue?"
+)
+LEAVE_UNSAVED = (
+    "Are you sure that you want to leave without saving the current CUE sheet?"
+)
+ERASE_DISC = (
+    "Erasing this CD-RW will delete all data on it!\n\nDo you really want to continue?"
+)
+NOT_ACCEPTED = "The following files were not accepted as audio source:"
+ONE_STREAM = "It is only possible to move one stream!"
+
+
+def _transport_button(name: str, label: str) -> QToolButton:
+    button = QToolButton()
+    button.setIcon(icon(name))
+    button.setToolTip(label)
+    button.setAccessibleName(label)
+    button.setAutoRaise(True)
+    return button
 
 
 class WritingWindow(TaskDialog):
     progress_changed = Signal(object)
+    # The layout was replaced or edited; playback of the old layout stops.
+    layout_changed = Signal()
+    # Busy state, selection or layout changed; controls bound from outside
+    # refresh their availability.
+    state_changed = Signal()
+    options_requested = Signal()
 
     def __init__(self, service: WritingService, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -92,8 +134,14 @@ class WritingWindow(TaskDialog):
         self._close_after_cancel = False
 
         self.cue_path: Path | None = None
+        # Unsaved edits since the layout was created, loaded or saved.
+        self.modified = False
+        # Where playback starts: the selected row or the clicked graph position.
+        self.cursor_sector = 0
         self.cue_editor: CueEditorDialog | None = None
         self._rows: list[tuple[int, int]] = []
+        # The disc sector where each list row starts.
+        self._row_starts: list[int] = []
         self.menu_actions: dict[str, QAction] = {}
         self.information = DiscInformationDialog(self)
         self.title = self.information.title
@@ -132,6 +180,8 @@ class WritingWindow(TaskDialog):
         self.cue_encoding.addItem("Windows-1252", "cp1252")
         self.recorder = QComboBox()
         self.refresh = QPushButton("Refresh")
+        self.options = QPushButton("Options...")
+        self.options.setToolTip("CD-Text and copy flag options for the layout editor")
         self.virtual_disc_button = QPushButton("Virtual disc…")
         self.virtual_disc_button.hide()
         self.erase = QPushButton("Erase CD-RW…", self)
@@ -139,35 +189,55 @@ class WritingWindow(TaskDialog):
         self.media_label = QLabel("No recorder selected")
         self.media_label.setTextFormat(Qt.TextFormat.PlainText)
         self.overview = DiscLayoutView()
+        self.overview_scroll = QScrollBar(Qt.Orientation.Horizontal)
+        self.overview_scroll.hide()
         self.position = QLabel("Track: —    Index: —    Time: —")
-        self.table = QTableWidget(0, 7)
+        self.play_button = _transport_button("play", "Play layout")
+        self.pause_button = _transport_button("pause", "Pause")
+        self.stop_button = _transport_button("stop", "Stop")
+        for button in (self.play_button, self.pause_button, self.stop_button):
+            button.setEnabled(False)
+        self.zoom_in = _transport_button("zoom-in", "Zoom in")
+        self.zoom_out = _transport_button("zoom-out", "Zoom out")
+
+        self.table = LayoutTable(0, 8)
         self.table.setHorizontalHeaderLabels(
-            ("Track", "Title", "Index", "Start", "Length", "Source", "Flags")
+            (
+                "Track",
+                "Title",
+                "Index",
+                "Start",
+                "Relative Position",
+                "Length",
+                "Source",
+                "Flags",
+            )
         )
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(
             1, QHeaderView.ResizeMode.Stretch
         )
         self.table.horizontalHeader().setSectionResizeMode(
-            5, QHeaderView.ResizeMode.Stretch
+            6, QHeaderView.ResizeMode.Stretch
         )
-        for column, width in ((0, 55), (2, 55), (3, 90), (4, 90), (6, 65)):
+        for column, width in ((0, 55), (2, 55), (3, 90), (4, 120), (5, 90), (7, 65)):
             self.table.setColumnWidth(column, width)
         self.table.verticalHeader().hide()
         self.table.setMinimumHeight(170)
-        self.sources = QTableWidget(0, 3)
-        self.sources.setHorizontalHeaderLabels(("File", "Length", "Location"))
+        self.sources = QTableWidget(0, 4)
+        self.sources.setHorizontalHeaderLabels(("Filenr", "File", "Length", "Location"))
         self.sources.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows
         )
         self.sources.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.sources.horizontalHeader().setSectionResizeMode(
-            2, QHeaderView.ResizeMode.Stretch
+            3, QHeaderView.ResizeMode.Stretch
         )
-        self.sources.setColumnWidth(0, 250)
-        self.sources.setColumnWidth(1, 90)
+        self.sources.setColumnWidth(0, 55)
+        self.sources.setColumnWidth(1, 250)
+        self.sources.setColumnWidth(2, 90)
         self.sources.setMinimumHeight(115)
         self.sources.verticalHeader().hide()
         self.length = QLabel("No tracks")
@@ -183,6 +253,7 @@ class WritingWindow(TaskDialog):
         recorder_row.addWidget(QLabel("Use CD-R drive"))
         recorder_row.addWidget(self.recorder, 1)
         recorder_row.addWidget(self.refresh)
+        recorder_row.addWidget(self.options)
         recorder_row.addWidget(self.virtual_disc_button)
         layout.addLayout(recorder_row)
         layout.addWidget(self.media_label)
@@ -197,8 +268,18 @@ class WritingWindow(TaskDialog):
         graph_heading.addWidget(QLabel("Graphical CD Layout"))
         graph_heading.addStretch()
         graph_heading.addWidget(self.position)
+        graph_heading.addSpacing(12)
+        for button in (
+            self.zoom_in,
+            self.zoom_out,
+            self.play_button,
+            self.pause_button,
+            self.stop_button,
+        ):
+            graph_heading.addWidget(button)
         layout.addLayout(graph_heading)
         layout.addWidget(self.overview)
+        layout.addWidget(self.overview_scroll)
         split = QSplitter(Qt.Orientation.Vertical)
         for title, table in (("CD Layout", self.table), ("Used Files", self.sources)):
             section = QWidget()
@@ -237,7 +318,15 @@ class WritingWindow(TaskDialog):
         self.disc_properties.clicked.connect(self._disc_information)
         self.table.cellDoubleClicked.connect(lambda *_: self._properties())
         self.table.itemSelectionChanged.connect(self._selection_changed)
-        self.overview.selected.connect(self._select_index)
+        self.table.rows_dropped.connect(self._rows_dropped)
+        self.overview.clicked.connect(self._graph_clicked)
+        self.overview.move_requested.connect(self._move_track)
+        self.overview.move_refused.connect(lambda: self._message(ONE_STREAM))
+        self.overview.view_changed.connect(self._overview_scrolled)
+        self.overview_scroll.valueChanged.connect(self.overview.set_view_start)
+        self.zoom_in.clicked.connect(self.overview.zoom_in)
+        self.zoom_out.clicked.connect(self.overview.zoom_out)
+        self.options.clicked.connect(self.options_requested.emit)
         self.remove.clicked.connect(self._remove)
         self.up.clicked.connect(lambda: self._move(-1))
         self.down.clicked.connect(lambda: self._move(1))
@@ -259,7 +348,30 @@ class WritingWindow(TaskDialog):
             self._close_after_cancel = True
             self.write_progress.request_cancel()
             return
+        unsaved = not self.busy and not self._closing and self.modified
+        if unsaved and not self._confirm("CD Layout Editor", LEAVE_UNSAVED):
+            self._keep_open()
+            return
         super().reject()
+
+    def _keep_open(self) -> None:
+        # The application may be closing its document windows; this one stays.
+        keep_open = getattr(self.parentWidget(), "show_cleanup_problem", None)
+        if callable(keep_open):
+            keep_open(self)
+
+    def _confirm(self, title: str, text: str) -> bool:
+        answer = QMessageBox.question(
+            self,
+            title,
+            text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes and not self._closing
+
+    def _message(self, text: str) -> None:
+        QMessageBox.information(self, "CD Layout Editor", text)
 
     def done(self, result: int) -> None:
         if self.busy:
@@ -375,7 +487,8 @@ class WritingWindow(TaskDialog):
 
     def _controls(self) -> None:
         idle = not self.busy and not self._closing
-        selected = self.table.currentRow() >= 0
+        selected = bool(self._selected_points())
+        single = len(self._selected_rows()) == 1
         for widget in (
             self.new,
             self.add,
@@ -397,10 +510,12 @@ class WritingWindow(TaskDialog):
             self.cdtext,
             self.codes,
             self.table,
+            self.options,
         ):
             widget.setEnabled(idle)
-        for button in (self.remove, self.up, self.down, self.properties):
+        for button in (self.remove, self.up, self.down):
             button.setEnabled(idle and selected)
+        self.properties.setEnabled(idle and single)
         self.save.setEnabled(idle and self.opened is not None)
         self.write.setEnabled(
             idle
@@ -423,8 +538,10 @@ class WritingWindow(TaskDialog):
                 "append_indices",
             ):
                 enabled = enabled and self.opened is not None
-            elif key in ("edit", "remove", "up", "down"):
+            elif key in ("remove", "up", "down"):
                 enabled = enabled and selected
+            elif key == "edit":
+                enabled = enabled and single
             elif key == "write":
                 enabled = self.write.isEnabled()
             elif key == "erase":
@@ -434,6 +551,7 @@ class WritingWindow(TaskDialog):
             elif key == "close":
                 enabled = True
             action.setEnabled(enabled)
+        self.state_changed.emit()
 
     def _cancel(self) -> None:
         if self._close_after_cancel:
@@ -453,9 +571,7 @@ class WritingWindow(TaskDialog):
 
         # The application may be closing its document windows. Writing goes on,
         # so that close must stop asking this window to end.
-        keep_open = getattr(self.parentWidget(), "show_cleanup_problem", None)
-        if callable(keep_open):
-            keep_open(self)
+        self._keep_open()
 
     def _progress(self, value: WriteProgress) -> None:
         self.write_progress.update_progress(value)
@@ -465,7 +581,7 @@ class WritingWindow(TaskDialog):
         if self.busy or self._closing or self.media is None:
             return
         try:
-            plan = plan_disc(self._project().project)
+            plan = plan_disc(self.current_project().project)
         except ValueError as error:
             self.status.setText(str(error))
             return
@@ -480,7 +596,9 @@ class WritingWindow(TaskDialog):
         accepted = self.information.exec() == QDialog.DialogCode.Accepted
         if accepted and not self._closing:
             try:
-                self.set_project(self._project())
+                current = self.current_project()
+                if tuple(field.text() for field in fields) != before:
+                    self._edited(current)
                 return
             except ValueError as error:
                 self.status.setText(str(error))
@@ -500,28 +618,107 @@ class WritingWindow(TaskDialog):
         ]
         QMessageBox.information(self, "CD-R Information", "\n".join(lines))
 
-    def _selected_track(self) -> int:
-        row = self.table.currentRow()
-        return self._rows[row][0] if 0 <= row < len(self._rows) else -1
+    def _selected_rows(self) -> list[int]:
+        """Selected list rows, in order."""
+        model = self.table.selectionModel()
+        rows = {index.row() for index in model.selectedRows()} if model else set()
+        return sorted(row for row in rows if 0 <= row < len(self._rows))
+
+    def _selected_points(self) -> set[tuple[int, int]]:
+        """The selected (track, index) positions."""
+        return {self._rows[row] for row in self._selected_rows()}
+
+    def _selected_tracks(self) -> set[int]:
+        return {track for track, _index in self._selected_points()}
 
     def _select_index(self, track: int, index: int) -> None:
         if (track, index) in self._rows:
             self.table.selectRow(self._rows.index((track, index)))
 
+    def _select_tracks(self, tracks: set[int]) -> None:
+        self._select_points({(track, 1) for track in tracks})
+
+    def _select_points(self, points: set[tuple[int, int]]) -> None:
+        rows = [row for row, point in enumerate(self._rows) if point in points]
+        self.table.clearSelection()
+        if not rows:
+            return
+        self.table.setCurrentCell(rows[0], 0)
+        model = self.table.selectionModel()
+        assert model is not None
+        for row in rows:
+            model.select(
+                self.table.model().index(row, 0),
+                QItemSelectionModel.SelectionFlag.Select
+                | QItemSelectionModel.SelectionFlag.Rows,
+            )
+
     def _selection_changed(self) -> None:
         row = self.table.currentRow()
-        if 0 <= row < len(self._rows):
+        if 0 <= row < len(self._rows) and self.opened is not None:
             track, index = self._rows[row]
-            position = self.table.item(row, 3)
-            assert position is not None
-            self.position.setText(
-                f"Track: {track + 1:02d}    Index: {index:02d}    "
-                f"Time: {position.text()}"
-            )
-            self.overview.select(track, index)
+            self.cursor_sector = self._row_starts[row]
+            self._show_position(track, index, self.cursor_sector)
+        self.overview.select(self._selected_points())
         self._controls()
 
-    def _project(self) -> OpenProject:
+    def _show_position(self, track: int, index: int, sector: int) -> None:
+        self.position.setText(
+            f"Track: {track + 1:02d}    Index: {index:02d}    Time: {cd_time(sector)}"
+        )
+
+    def _graph_clicked(
+        self, track: int, index: int, sector: int, modifiers: object
+    ) -> None:
+        if (track, index) not in self._rows:
+            return
+        row = self._rows.index((track, index))
+        model = self.table.selectionModel()
+        assert model is not None
+        target = self.table.model().index(row, 0)
+        assert isinstance(modifiers, Qt.KeyboardModifier)
+        if modifiers & Qt.KeyboardModifier.ControlModifier:
+            model.setCurrentIndex(
+                target,
+                QItemSelectionModel.SelectionFlag.Toggle
+                | QItemSelectionModel.SelectionFlag.Rows,
+            )
+        elif row not in self._selected_rows():
+            # Pressing a selected row keeps the selection, so it can be dragged.
+            self.table.selectRow(row)
+        # Playback starts where the graph was clicked, not at the index.
+        self.cursor_sector = max(0, sector)
+        self._show_position(track, index, self.cursor_sector)
+
+    def _overview_scrolled(self) -> None:
+        view = self.overview
+        self.overview_scroll.blockSignals(True)
+        self.overview_scroll.setVisible(view.zoom > 1)
+        self.overview_scroll.setRange(
+            0, max(0, view.total_sectors - view.visible_sectors)
+        )
+        self.overview_scroll.setPageStep(view.visible_sectors)
+        self.overview_scroll.setSingleStep(max(1, view.visible_sectors // 10))
+        self.overview_scroll.setValue(view.view_start)
+        self.overview_scroll.blockSignals(False)
+        self.zoom_out.setEnabled(view.zoom > 1)
+
+    def play_start_sector(self) -> int:
+        return self.cursor_sector
+
+    def show_play_position(self, sector: int | None) -> None:
+        """Follow playback in the graph and the Track/Index/Time readouts."""
+        self.overview.set_play_sector(sector)
+        plan = self.overview.plan
+        if sector is None or plan is None:
+            return
+        for row, track in enumerate(plan.tracks):
+            if sector < track.end:
+                self._show_position(row, track.index_at(sector), sector)
+                return
+
+    def current_project(self) -> OpenProject:
+        """The layout with the CD information fields applied."""
         if self.opened is None:
             raise ValueError("Add audio tracks first")
         project = replace(
@@ -535,7 +732,24 @@ class WritingWindow(TaskDialog):
         return replace(self.opened, project=project)
 
     def set_project(self, opened: object) -> None:
+        """Show a layout that was created or loaded; it has no unsaved edits."""
         assert isinstance(opened, OpenProject)
+        self._show_layout(opened)
+        self.modified = False
+
+    def _edited(
+        self,
+        opened: OpenProject,
+        *,
+        select: set[tuple[int, int]] | None = None,
+    ) -> None:
+        """Show an edit of the current layout and select the edited rows."""
+        self._show_layout(opened)
+        self.modified = True
+        if select:
+            self._select_points(select)
+
+    def _show_layout(self, opened: OpenProject) -> None:
         plan = plan_disc(opened.project)
         self.opened = opened
         self.title.setText(opened.project.title)
@@ -545,6 +759,7 @@ class WritingWindow(TaskDialog):
         self.table.blockSignals(True)
         self.table.setRowCount(0)
         self._rows.clear()
+        self._row_starts.clear()
         source_names = {
             source.name: source.audio.path.name for source in opened.sources
         }
@@ -569,11 +784,15 @@ class WritingWindow(TaskDialog):
                 end = (
                     points[position + 1][1] if position + 1 < len(points) else track.end
                 )
+                # EAC's Relative Position counts from the track's INDEX 01;
+                # pregap positions are negative.
+                relative = start - track.index_one
                 values = (
                     f"{track.number:02d}",
                     track.metadata.title,
                     f"{index:02d}",
                     cd_time(start),
+                    ("-" if relative < 0 else "") + cd_time(abs(relative)),
                     cd_time(end - start),
                     source,
                     " · ".join(flags),
@@ -581,12 +800,14 @@ class WritingWindow(TaskDialog):
                 table_row = self.table.rowCount()
                 self.table.insertRow(table_row)
                 self._rows.append((row, index))
+                self._row_starts.append(start)
                 for column, value in enumerate(values):
                     self.table.setItem(table_row, column, QTableWidgetItem(value))
         self.table.blockSignals(False)
         self.sources.setRowCount(len(opened.sources))
         for row, source in enumerate(opened.sources):
             values = (
+                str(row + 1),
                 source.audio.path.name,
                 cd_time((source.frames + 587) // 588),
                 str(source.audio.path.parent),
@@ -595,18 +816,30 @@ class WritingWindow(TaskDialog):
                 self.sources.setItem(row, column, QTableWidgetItem(value))
         self.overview.set_plan(plan)
         self.position.setText("Track: —    Index: —    Time: —")
+        self.cursor_sector = 0
         self.length.setText(f"{len(plan.tracks)} tracks · {cd_time(plan.lead_out)}")
         notices = list(opened.notices)
         notices.extend(code_issues(opened.project))
         if any(track.padding_frames for track in plan.tracks):
             notices.append("Track endings will be padded to whole CD sectors.")
         self.status.setText("\n".join(notices))
+        self.layout_changed.emit()
         self._controls()
 
     def _new(self) -> None:
+        if self.busy:
+            return
+        if self.opened is not None and not self._confirm("New CUE Sheet", NEW_LAYOUT):
+            return
+        self._clear()
+
+    def _clear(self) -> None:
         self.opened = None
         self.cue_path = None
+        self.modified = False
+        self.cursor_sector = 0
         self._rows.clear()
+        self._row_starts.clear()
         self.overview.set_plan(None)
         self.sources.setRowCount(0)
         self.table.setRowCount(0)
@@ -614,38 +847,83 @@ class WritingWindow(TaskDialog):
             field.clear()
         self.length.setText("No tracks")
         self.status.clear()
+        self.layout_changed.emit()
         self._controls()
 
     def _add_files(
         self, *, mode: Literal["tracks", "pregaps", "indices"] = "tracks"
     ) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(
+        names, _ = QFileDialog.getOpenFileNames(
             self, "Add audio", "", "Audio (*.wav *.flac *.mp3 *.m4a *.opus)"
         )
-        if not paths or self._closing:
+        if not names or self._closing:
             return
         try:
-            current = self._project() if self.opened else None
+            current = self.current_project() if self.opened else None
         except ValueError as error:
             self.status.setText(str(error))
+            return
+        paths = self._confirm_duplicates(tuple(Path(name) for name in names))
+        if not paths:
             return
 
         add_gap = self.menu_actions["append_gap"].isChecked()
         copy_permitted = self.default_copy_permitted
 
-        def load(cancel: CancellationToken) -> OpenProject:
-            return append_files(
+        def load(cancel: CancellationToken) -> AppendedFiles:
+            return append_readable_files(
                 current,
-                tuple(Path(path) for path in paths),
+                paths,
                 cancel,
                 mode=mode,
                 add_gap=add_gap,
                 copy_permitted=copy_permitted,
             )
 
-        self.run("Opening audio…", load, self.set_project)
+        self.run("Opening audio…", load, self._appended)
+
+    def _confirm_duplicates(self, paths: tuple[Path, ...]) -> tuple[Path, ...]:
+        """Ask before adding a file that is already in the layout, as EAC does."""
+        if self.opened is None:
+            return paths
+        used = {source.audio.path for source in self.opened.sources}
+        kept = []
+        for path in paths:
+            if path.resolve() in used:
+                question = (
+                    f"The file {path}\n\nalready exists in your current layout! "
+                    "Do you really want to add it?"
+                )
+                if not self._confirm("CD Layout Editor", question):
+                    continue
+            kept.append(path)
+        return tuple(kept)
+
+    def _appended(self, value: object) -> None:
+        assert isinstance(value, AppendedFiles)
+        if value.opened is not None:
+            self._edited(value.opened)
+        if value.rejected:
+            self._show_rejected(value.rejected)
+
+    def _show_rejected(self, rejected: tuple[RejectedFile, ...]) -> None:
+        box = QMessageBox(
+            QMessageBox.Icon.Warning,
+            "File open error",
+            NOT_ACCEPTED + "\n\n" + "\n".join(str(file.path) for file in rejected),
+            QMessageBox.StandardButton.Ok,
+            self,
+        )
+        box.setDetailedText(
+            "\n".join(f"{file.path.name}: {file.reason}" for file in rejected)
+        )
+        box.open()
 
     def _open_project(self) -> None:
+        if self.busy:
+            return
+        if self.opened is not None and not self._confirm("Load CUE Sheet", LOAD_LAYOUT):
+            return
         name, _ = QFileDialog.getOpenFileName(
             self, "Open disc project", "", "Disc project (*.oacdisc *.cue)"
         )
@@ -690,7 +968,7 @@ class WritingWindow(TaskDialog):
 
     def _save_project(self) -> None:
         try:
-            opened = self._project()
+            opened = self.current_project()
         except ValueError as error:
             self.status.setText(str(error))
             return
@@ -701,8 +979,12 @@ class WritingWindow(TaskDialog):
             self.run(
                 "Saving project…",
                 lambda token: save_project(opened, Path(name), token),
-                lambda _: self.status.setText("Project saved"),
+                self._project_saved,
             )
+
+    def _project_saved(self, _: object) -> None:
+        self.modified = False
+        self.status.setText("Project saved")
 
     def _cue_location(self) -> Path:
         if self.cue_path is not None:
@@ -715,7 +997,7 @@ class WritingWindow(TaskDialog):
         if self.busy or self._closing:
             return
         try:
-            opened = self._project()
+            opened = self.current_project()
         except ValueError as error:
             self.status.setText(str(error))
             return
@@ -729,6 +1011,7 @@ class WritingWindow(TaskDialog):
         def saved(value: object) -> None:
             assert isinstance(value, Path)
             self.cue_path = value
+            self.modified = False
             self.status.setText("CUE sheet saved")
 
         self.run(
@@ -744,7 +1027,7 @@ class WritingWindow(TaskDialog):
             self.cue_editor.raise_()
             return
         try:
-            opened = self._project()
+            opened = self.current_project()
         except ValueError as error:
             self.status.setText(str(error))
             return
@@ -764,7 +1047,8 @@ class WritingWindow(TaskDialog):
 
                 def loaded(result: object) -> None:
                     if self.cue_editor is dialog and dialog.isVisible():
-                        self.set_project(result)
+                        assert isinstance(result, OpenProject)
+                        self._edited(result)
                         self.cue_path = path
                         dialog.accept()
 
@@ -791,12 +1075,15 @@ class WritingWindow(TaskDialog):
         )
 
     def _properties(self) -> None:
-        row = self._selected_track()
-        if self.busy or self.opened is None or row < 0:
+        if self.busy or self.opened is None:
             return
+        points = self._selected_points()
+        if len(points) != 1:
+            return
+
+        ((row, index),) = points
         try:
-            current = self._project()
-            index = self._rows[self.table.currentRow()][1]
+            current = self.current_project()
             if index == 1:
                 dialog = TrackDialog(current.project.tracks[row], self, first=row == 0)
             else:
@@ -805,70 +1092,76 @@ class WritingWindow(TaskDialog):
                 return
             tracks = list(current.project.tracks)
             tracks[row] = dialog.result_track
-            self.set_project(
-                replace(current, project=replace(current.project, tracks=tuple(tracks)))
-            )
-            self._select_index(row, 1)
+            project = replace(current.project, tracks=tuple(tracks))
+            self._edited(replace(current, project=project), select={(row, 1)})
         except ValueError as error:
             self.status.setText(str(error))
 
     def _remove(self) -> None:
-        row = self._selected_track()
-        if self.opened is None or row < 0:
+        points = self._selected_points()
+        if self.busy or self.opened is None or not points:
             return
-        index = self._rows[self.table.currentRow()][1]
-        if index != 1:
-            try:
-                current = self._project()
-                tracks = list(current.project.tracks)
-                track = tracks[row]
-                if index == 0:
-                    tracks[row] = replace(track, index_one=0, pregap=0)
-                else:
-                    tracks[row] = replace(
-                        track,
-                        indices=track.indices[: index - 2] + track.indices[index - 1 :],
-                    )
-                self.set_project(
-                    replace(
-                        current, project=replace(current.project, tracks=tuple(tracks))
-                    )
-                )
-                self._select_index(row, 1)
-            except ValueError as error:
-                self.status.setText(str(error))
-            return
-        if len(self.opened.project.tracks) == 1:
-            self._new()
-            return
+
         try:
-            current = self._project()
-            tracks = current.project.tracks
-            self.set_project(
-                replace(
-                    current,
-                    project=replace(
-                        current.project, tracks=tracks[:row] + tracks[row + 1 :]
-                    ),
-                )
-            )
+            current = self.current_project()
+            project = remove_points(current.project, points)
+            if project is None:
+                self._clear()
+                return
+            first = min(track for track, _index in points)
+            remaining = min(first, len(project.tracks) - 1)
+            self._edited(replace(current, project=project), select={(remaining, 1)})
         except ValueError as error:
             self.status.setText(str(error))
 
     def _move(self, distance: int) -> None:
-        row = self._selected_track()
-        if self.opened is None or not 0 <= row + distance < len(
-            self.opened.project.tracks
-        ):
+        tracks = self._selected_tracks()
+        if self.busy or self.opened is None or not tracks:
             return
         try:
-            current = self._project()
-            tracks = list(current.project.tracks)
-            tracks[row], tracks[row + distance] = tracks[row + distance], tracks[row]
-            self.set_project(
-                replace(current, project=replace(current.project, tracks=tuple(tracks)))
+            current = self.current_project()
+            project, moved = move_tracks(current.project, tracks, distance)
+            if project is current.project:
+                return
+            self._edited(
+                replace(current, project=project),
+                select={(track, 1) for track in moved},
             )
-            self._select_index(row + distance, 1)
+        except ValueError as error:
+            self.status.setText(str(error))
+
+    def _move_track(self, row: int, before: int) -> None:
+        """Move one track dragged in the graph."""
+        self._place({row}, before)
+
+    def _rows_dropped(self, table_row: int) -> None:
+        """Move the selected tracks to where list rows were dropped."""
+        tracks = self._selected_tracks()
+        if not tracks or self.opened is None:
+            return
+        if table_row >= len(self._rows):
+            before = len(self.opened.project.tracks)
+        else:
+            track = self._rows[table_row][0]
+            first_row = next(
+                row for row, (owner, _index) in enumerate(self._rows) if owner == track
+            )
+            # A drop inside a track's rows places the tracks after it.
+            before = track if table_row == first_row else track + 1
+        self._place(tracks, before)
+
+    def _place(self, tracks: set[int], before: int) -> None:
+        if self.busy or self.opened is None:
+            return
+        try:
+            current = self.current_project()
+            project, moved = place_tracks(current.project, tracks, before)
+            if project.tracks == current.project.tracks:
+                return
+            self._edited(
+                replace(current, project=project),
+                select={(track, 1) for track in moved},
+            )
         except ValueError as error:
             self.status.setText(str(error))
 
@@ -932,7 +1225,7 @@ class WritingWindow(TaskDialog):
         if self.busy or self._closing or self.media is None:
             return
         try:
-            opened = self._project()
+            opened = self.current_project()
             options = WriteOptions(
                 speed_kbps=self.speed.currentData(),
                 simulate=self.simulate.isChecked(),
@@ -947,6 +1240,7 @@ class WritingWindow(TaskDialog):
             )
             if options.codes:
                 validate_codes(opened.project)
+            check_cd_text_size(plan_disc(opened.project), options)
         except ValueError as error:
             self.status.setText(str(error))
             self.write_options.error.setText(str(error))
@@ -996,14 +1290,7 @@ class WritingWindow(TaskDialog):
     def _erase(self) -> None:
         if self.media is None or self.busy:
             return
-        answer = QMessageBox.question(
-            self,
-            "Erase CD-RW",
-            "Erase all contents of this CD-RW?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes or self._closing:
+        if not self._confirm("Erase CD-RW", ERASE_DISC):
             return
         media = self.media
         self.write_progress.begin("Erase CD-RW")

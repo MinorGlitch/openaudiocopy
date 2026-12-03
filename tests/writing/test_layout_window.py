@@ -88,7 +88,9 @@ def test_save_and_edit_cue_use_the_same_layout(
     window.menu_actions["save_cue"].trigger()
     qtbot.waitUntil(lambda: not window.busy)
     assert cue.exists()
-    assert open_cue(cue, CancellationToken()).project == window._project().project
+    assert (
+        open_cue(cue, CancellationToken()).project == window.current_project().project
+    )
 
     window.menu_actions["edit_cue"].trigger()
     qtbot.waitUntil(lambda: not window.busy and window.cue_editor is not None)

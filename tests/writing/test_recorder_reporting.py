@@ -12,6 +12,7 @@ from support.writing import wave_file
 from openaudiocopy.application.writing.project import open_files
 from openaudiocopy.application.writing.service import WritingService
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.writing.cd_text import uppercase_cd_text
 from openaudiocopy.core.writing.devices import (
     RecorderFailure,
     WriteOptions,
@@ -27,7 +28,6 @@ from openaudiocopy.demo.writing import (
     SPEED_REFUSED,
     VirtualWriter,
 )
-from openaudiocopy.devices.writing.native import uppercase_cd_text
 from openaudiocopy.devices.writing.protocol import run_helper
 
 

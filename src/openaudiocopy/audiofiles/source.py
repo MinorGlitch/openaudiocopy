@@ -62,7 +62,13 @@ class FileSource:
 
             frames = inspect_opus(path, cancel).frames
         else:
-            with path.open("rb") as stream:
+            frames = cls._wave_frames(path, stat.st_size)
+        return cls(path, frames, identity)
+
+    @staticmethod
+    def _wave_frames(path: Path, size: int) -> int:
+        with path.open("rb") as stream:
+            try:
                 with wave.open(stream, "rb") as audio:
                     require_cd_pcm(
                         PcmFormat(
@@ -72,11 +78,12 @@ class FileSource:
                         )
                     )
                     frames = audio.getnframes()
-                stream.seek(0)
-                size = data_size(stream, stat.st_size)
-                if frames * FRAME_BYTES != size:
-                    raise ValueError("The WAV audio length is inconsistent")
-        return cls(path, frames, identity)
+            except (wave.Error, EOFError) as error:
+                raise ValueError(f"The WAV file could not be read: {error}") from error
+            stream.seek(0)
+            if frames * FRAME_BYTES != data_size(stream, size):
+                raise ValueError("The WAV audio length is inconsistent")
+        return frames
 
     def stream(
         self,

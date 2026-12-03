@@ -58,7 +58,7 @@ def test_removing_track_releases_its_unused_source(
     window.table.selectRow(0)
     window.remove.click()
 
-    opened = window._project()
+    opened = window.current_project()
     assert len(opened.project.tracks) == 1
     saved = tmp_path / "disc.oacdisc"
     save_project(opened, saved, cancel)

@@ -1,6 +1,6 @@
 """Append source files as tracks or indices in the native disc layout."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -14,7 +14,7 @@ from openaudiocopy.core.writing.model import (
 )
 
 from .project import OpenProject, track_from_source
-from .sources import inspect_source
+from .sources import DiscSource, inspect_source
 
 type AppendMode = Literal["tracks", "pregaps", "indices"]
 
@@ -37,6 +37,22 @@ def _append_index(track: DiscTrack, incoming: DiscTrack) -> DiscTrack:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class RejectedFile:
+    """A file that could not be used as audio, and why."""
+
+    path: Path
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class AppendedFiles:
+    """The layout after appending, or None when no file was accepted."""
+
+    opened: OpenProject | None
+    rejected: tuple[RejectedFile, ...]
+
+
 def append_files(
     opened: OpenProject | None,
     paths: tuple[Path, ...],
@@ -47,6 +63,58 @@ def append_files(
     copy_permitted: bool = True,
 ) -> OpenProject:
     """Apply a whole append operation, leaving the previous project unchanged."""
+    _check_append(opened, paths, mode, cancel)
+    sources = tuple(inspect_source(path, cancel) for path in paths)
+    return _append_sources(
+        opened,
+        sources,
+        cancel,
+        mode=mode,
+        add_gap=add_gap,
+        copy_permitted=copy_permitted,
+    )
+
+
+def append_readable_files(
+    opened: OpenProject | None,
+    paths: tuple[Path, ...],
+    cancel: CancellationToken,
+    *,
+    mode: AppendMode = "tracks",
+    add_gap: bool = False,
+    copy_permitted: bool = True,
+) -> AppendedFiles:
+    """Append the files that can be read as audio and list the others, as EAC
+    reports "The following files were not accepted as audio source"."""
+    _check_append(opened, paths, mode, cancel)
+
+    sources = []
+    rejected = []
+    for path in paths:
+        try:
+            sources.append(inspect_source(path, cancel))
+        except (OSError, ValueError) as error:
+            rejected.append(RejectedFile(path=path, reason=str(error)))
+
+    if not sources:
+        return AppendedFiles(opened=None, rejected=tuple(rejected))
+    appended = _append_sources(
+        opened,
+        tuple(sources),
+        cancel,
+        mode=mode,
+        add_gap=add_gap,
+        copy_permitted=copy_permitted,
+    )
+    return AppendedFiles(opened=appended, rejected=tuple(rejected))
+
+
+def _check_append(
+    opened: OpenProject | None,
+    paths: tuple[Path, ...],
+    mode: AppendMode,
+    cancel: CancellationToken,
+) -> None:
     cancel.check()
     if mode not in ("tracks", "pregaps", "indices"):
         raise ValueError("Choose whether to append tracks, stored pregaps or indices")
@@ -56,7 +124,17 @@ def append_files(
         for source in opened.sources:
             cancel.check()
             source.audio.check_identity()
-    sources = tuple(inspect_source(path, cancel) for path in paths)
+
+
+def _append_sources(
+    opened: OpenProject | None,
+    sources: tuple[DiscSource, ...],
+    cancel: CancellationToken,
+    *,
+    mode: AppendMode,
+    add_gap: bool,
+    copy_permitted: bool,
+) -> OpenProject:
     tracks = list(opened.project.tracks) if opened is not None else []
     notices = list(opened.notices) if opened is not None else []
 

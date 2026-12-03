@@ -45,6 +45,52 @@ class DiscSource:
             self.audio.stream((whole,), cancel, consume)
         self.audio.check_identity()
 
+    def stream_range(
+        self,
+        start: int,
+        frames: int,
+        cancel: CancellationToken,
+        consume: Callable[[bytes], None],
+    ) -> None:
+        """Decode part of the source as CD PCM, for playback of a layout."""
+        if start < 0 or frames <= 0 or start + frames > self.frames:
+            raise ValueError("The requested audio lies outside its source")
+
+        if isinstance(self.audio, FileSource):
+            self.audio.check_identity()
+            requested = SampleRange(
+                SampleFramePosition(start), SampleFramePosition(start + frames)
+            )
+            self.audio.stream((requested,), cancel, consume)
+            return
+
+        # Converted audio has no addressed reads; decode from the beginning
+        # and keep only the requested frames.
+        skip = start * 4
+        remaining = frames * 4
+
+        def keep(block: bytes) -> None:
+            nonlocal skip, remaining
+            if skip:
+                dropped = min(skip, len(block))
+                skip -= dropped
+                block = block[dropped:]
+            if block and remaining:
+                kept = block[:remaining]
+                remaining -= len(kept)
+                consume(kept)
+            if not remaining:
+                raise _RangeComplete
+
+        try:
+            self.decode(cancel, keep)
+        except _RangeComplete:
+            return
+
+
+class _RangeComplete(Exception):
+    """Ends decoding once a requested range has been delivered."""
+
 
 def inspect_source(path: Path, cancel: CancellationToken) -> DiscSource:
     cancel.check()

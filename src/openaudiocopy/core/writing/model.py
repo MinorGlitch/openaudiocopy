@@ -120,6 +120,14 @@ class PlannedTrack:
     def pregap(self) -> int:
         return self.index_one - self.start
 
+    def index_at(self, sector: int) -> int:
+        """The index number in effect at a disc sector inside this track."""
+        index = 0
+        for number, start in ((1, self.index_one), *enumerate(self.indices, 2)):
+            if sector >= start:
+                index = number
+        return index
+
 
 @dataclass(frozen=True, slots=True)
 class WritePlan:

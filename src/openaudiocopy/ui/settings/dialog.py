@@ -260,6 +260,11 @@ class SettingsDialog(QDialog):
             not in ("read_samples", "combined_samples", "mode")
         ]
 
+    def show_page(self, title: str) -> None:
+        """Open the sheet at one of its pages, such as "Write"."""
+        titles = [self.tabs.tabText(index) for index in range(self.tabs.count())]
+        self.tabs.setCurrentIndex(titles.index(title))
+
     def values(self) -> dict[str, SettingValue]:
         return {
             binding.key: binding.read()

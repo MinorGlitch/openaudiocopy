@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import AudioDrive, DeviceError, DeviceErrorCode
+from openaudiocopy.core.writing.cd_text import check_cd_text_size
 from openaudiocopy.core.writing.codes import validate_codes
 from openaudiocopy.core.writing.devices import (
     MediaGenerationDrive,
@@ -21,6 +22,7 @@ from openaudiocopy.core.writing.devices import (
     WriteOptions,
     WriterBackend,
 )
+from openaudiocopy.core.writing.model import plan_disc
 from openaudiocopy.persistence.documents import report_header
 
 from .prepare import prepare_disc
@@ -150,6 +152,7 @@ class WritingService:
         try:
             if options.codes:
                 validate_codes(opened.project)
+            check_cd_text_size(plan_disc(opened.project), options)
             with prepare_disc(
                 opened,
                 cancel,

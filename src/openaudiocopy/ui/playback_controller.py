@@ -131,7 +131,7 @@ class PlaybackController(QObject):
         self.window.profiles.notice.setText(f"Playback: {text}")
 
     @property
-    def _controls_available(self) -> bool:
+    def controls_available(self) -> bool:
         return (
             not self.window.closing
             and not self.controller.media.busy
@@ -147,7 +147,7 @@ class PlaybackController(QObject):
         if self.controller.media.handoff(lambda: self.command(command)):
             return
         service = self.service
-        if not self._controls_available:
+        if not self.controls_available:
             return
         if command == "stop":
             self._scan_timer.stop()
@@ -191,7 +191,7 @@ class PlaybackController(QObject):
             self.refresh()
 
     def play_selection(self) -> None:
-        if not self._controls_available:
+        if not self.controls_available:
             return
         drive = self.controller.audio_drive
         if drive is None:
@@ -217,7 +217,7 @@ class PlaybackController(QObject):
     def _scan_step(self) -> None:
         playlist = self.service.playlist
         if (
-            not self._controls_available
+            not self.controls_available
             or playlist is None
             or self.service.state == PlaybackState.FAILED
         ):
@@ -241,23 +241,23 @@ class PlaybackController(QObject):
 
     def _seek_to(self, sectors: int) -> None:
         active = self.service.busy or self.service.state == PlaybackState.PAUSED
-        if self._controls_available and active and self.service.playlist is not None:
+        if self.controls_available and active and self.service.playlist is not None:
             self._scan_timer.stop()
             self._scan = 0
             self.service.seek(sectors * 588)
 
     def refresh(self, *_args: object) -> None:
         service = self.service
-        available = self.controller.audio_drive is not None and self._controls_available
+        available = self.controller.audio_drive is not None and self.controls_available
         buttons = self.window.drive.buttons
         active = service.busy or service.state == PlaybackState.PAUSED
         buttons["play"].setEnabled(available)
         for name in ("pause", "stop", "previous", "next", "rewind", "forward"):
-            buttons[name].setEnabled(active and self._controls_available)
+            buttons[name].setEnabled(active and self.controls_available)
         buttons["pause"].setChecked(service.state == PlaybackState.PAUSED)
         buttons["rewind"].setChecked(self._scan == -1)
         buttons["forward"].setChecked(self._scan == 1)
-        self.window.position.setEnabled(active and self._controls_available)
+        self.window.position.setEnabled(active and self.controls_available)
         self.refresh_position()
         self.controller.media.refresh_controls()
 
@@ -300,7 +300,7 @@ class PlaybackController(QObject):
         service = self.service
 
         def play() -> None:
-            if not self._controls_available:
+            if not self.controls_available:
                 return
             start, end = dialog.selected_range
             if dialog.selection_error:
@@ -324,7 +324,7 @@ class PlaybackController(QObject):
 
         def update() -> None:
             dialog.play_button.setEnabled(
-                self._controls_available
+                self.controls_available
                 and not service.busy
                 and not dialog.selection_error
             )
@@ -332,11 +332,11 @@ class PlaybackController(QObject):
                 "Resume" if service.state == PlaybackState.PAUSED else "Pause"
             )
             dialog.stop_button.setEnabled(
-                self._controls_available
+                self.controls_available
                 and (service.busy or service.state == PlaybackState.PAUSED)
             )
             dialog.pause_button.setEnabled(
-                self._controls_available
+                self.controls_available
                 and (service.busy or service.state == PlaybackState.PAUSED)
             )
             update_position()
