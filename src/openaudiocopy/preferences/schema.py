@@ -58,6 +58,8 @@ FIELDS = MappingProxyType(
         "metadata/musicbrainz/contact": Field(""),
         "metadata/provider/offline": Field(False),
         "metadata/gnudb/email": Field(""),
+        # Clear Actual CD Information: track titles become this and a number.
+        "metadata/clear_base_name": Field("Track"),
         "metadata/gd3/username": Field("", account=True),
         "metadata/gd3/password": Field("", account=True),
         "metadata/gd3/eac_subscription": Field(False),

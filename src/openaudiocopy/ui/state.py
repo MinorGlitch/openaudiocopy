@@ -81,6 +81,55 @@ class Disc:
     metadata_defaults: dict[str, str | int | bool] = field(default_factory=dict)
 
 
+# Tags read from the disc itself; clearing the CD information keeps them.
+DISC_READ_TRACK_TAGS = frozenset({"ISRC"})
+
+
+def clear_disc_information(disc: Disc, base_name: str) -> None:
+    """Delete the CD information, as EAC's Clear Actual CD Information does.
+
+    Every title becomes the base name and track number. What was read from
+    the disc stays: its layout, CRCs, gaps, UPC, ISRCs and first track number.
+    Provider links and cover art go, since they described the cleared release.
+    """
+    base_name = base_name.strip()
+    if not base_name:
+        raise ValueError("Enter a base name for the track titles")
+
+    for name in (
+        "title",
+        "artist",
+        "performer",
+        "conductor",
+        "ensemble",
+        "publisher",
+        "year",
+        "genre",
+        "composer",
+        "comment",
+        "extended",
+    ):
+        setattr(disc, name, "")
+    disc.category = "misc"
+    disc.various_artists = False
+    disc.tags = ()
+    disc.disc_count = None
+    disc.disc_number = None
+    disc.identifiers = ()
+    disc.artwork = ()
+    # As for a disc without information: these are defaults, not supplied values.
+    disc.metadata_defaults.update({"category": "misc", "various_artists": False})
+
+    for track in disc.tracks:
+        track.title = f"{base_name} {track.number:02d}"
+        track.artist = ""
+        track.composer = ""
+        track.extended = ""
+        track.tags = tuple(
+            (name, value) for name, value in track.tags if name in DISC_READ_TRACK_TAGS
+        )
+
+
 def format_frames(frames: int) -> str:
     """Display a CD position in minutes, seconds and 75 Hz frames."""
     seconds, frame = divmod(frames, 75)

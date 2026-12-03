@@ -100,7 +100,13 @@ from openaudiocopy.ui.settings.provider_options import (
     ProviderOptionsDialog,
     has_options,
 )
-from openaudiocopy.ui.state import Disc, GapHandling, Track, format_frames
+from openaudiocopy.ui.state import (
+    Disc,
+    GapHandling,
+    Track,
+    clear_disc_information,
+    format_frames,
+)
 from openaudiocopy.ui.storage import default_preferences, preference_directory
 from openaudiocopy.ui.task_runner import TaskDialog
 from openaudiocopy.ui.theme import apply_preferences
@@ -111,13 +117,17 @@ from openaudiocopy.ui.workflows import (
     CompressionQueueDialog,
 )
 from openaudiocopy.ui.workflows.about import AboutDialog
+from openaudiocopy.ui.workflows.clear_information import ClearInformationDialog
 from openaudiocopy.ui.workflows.cue_export import CuePreparationDialog, CueSaveDialog
 from openaudiocopy.ui.workflows.drive_features import DriveFeaturesDialog
 from openaudiocopy.ui.workflows.drive_offset import DriveOffsetDialog
 from openaudiocopy.ui.workflows.engine_extraction import (
     EngineExtractionDialog,
 )
-from openaudiocopy.ui.workflows.extended_information import ExtendedInformationDialog
+from openaudiocopy.ui.workflows.extended_information import (
+    ExtendedInformationDialog,
+    TrackChooserDialog,
+)
 from openaudiocopy.ui.workflows.gap_silence import GapSilenceDialog
 from openaudiocopy.ui.workflows.hardware import HardwareDialog
 from openaudiocopy.ui.workflows.hidden_audio import show_hidden_audio
@@ -1834,24 +1844,30 @@ class WindowController(QObject):
         )
 
     def _extended_information(self) -> None:
-        index = self.window.table.currentIndex()
-        if not index.isValid():
-            self._message(
-                "Extended Information",
-                "Highlight a track to edit its extended information.",
-            )
+        """EAC's track chooser, with the highlighted track preselected."""
+        tracks = self.window.model.tracks
+        if not tracks:
             return
+        index = self.window.table.currentIndex()
+        chooser = TrackChooserDialog(
+            tracks, index.row() if index.isValid() else 0, self.window
+        )
 
-        track = self.window.model.tracks[index.row()]
-        dialog = ExtendedInformationDialog(track.title, track.extended, self.window)
+        def edit(row: int) -> None:
+            track = tracks[row]
+            dialog = ExtendedInformationDialog(track.title, track.extended, chooser)
 
-        def commit(result: int) -> None:
-            if result == QDialog.DialogCode.Accepted:
-                track.extended = dialog.text
+            def commit(result: int) -> None:
+                if result == QDialog.DialogCode.Accepted:
+                    track.extended = dialog.text
+                    chooser.refresh()
 
-        dialog.finished.connect(commit)
+            dialog.finished.connect(commit)
+            dialog.open()
+
+        chooser.extended_requested.connect(edit)
         self.window.show_dialog(
-            dialog,
+            chooser,
             media_id=self.audio_drive.layout.media_id if self.audio_drive else None,
         )
 
@@ -1862,26 +1878,31 @@ class WindowController(QObject):
         self.window.model.replace(tracks)
 
     def _clear_metadata(self) -> None:
-        for field in (
-            "title",
-            "artist",
-            "performer",
-            "year",
-            "genre",
-            "composer",
-            "comment",
-        ):
-            setattr(self.disc, field, "")
+        """EAC's Clear Actual CD Information, confirmed with a base name."""
+        disc = self.disc
+        dialog = ClearInformationDialog(
+            str(self.settings.get("metadata/clear_base_name")), self.window
+        )
 
-        for track in self.disc.tracks:
-            track.title, track.artist, track.composer = (
-                f"Track{track.number:02}",
-                "",
-                "",
-            )
+        def commit(result: int) -> None:
+            if result != QDialog.DialogCode.Accepted or self.disc is not disc:
+                return
+            base_name = dialog.base_name.text().strip()
+            clear_disc_information(disc, base_name)
+            try:
+                self.settings.update({"metadata/clear_base_name": base_name})
+            except (OSError, ValueError) as error:
+                self._message("Clear", str(error))
+            self.window.metadata.set_disc(disc)
+            # The cover panel holds the front cover that would be saved.
+            self.window.cover.set_disc(disc)
+            self.window.model.refresh()
 
-        self.window.metadata.set_disc(self.disc)
-        self.window.model.refresh()
+        dialog.finished.connect(commit)
+        self.window.show_dialog(
+            dialog,
+            media_id=self.audio_drive.layout.media_id if self.audio_drive else None,
+        )
 
     def _transform_metadata(self, command: str) -> None:
         for track in self.disc.tracks:

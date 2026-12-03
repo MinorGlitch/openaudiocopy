@@ -69,6 +69,7 @@ IMPLEMENTED_SETTINGS = frozenset(
         "metadata/provider/name",
         "metadata/provider/offline",
         "metadata/gnudb/email",
+        "metadata/clear_base_name",
         "metadata/gd3/username",
         "metadata/gd3/password",
         "metadata/gd3/eac_subscription",
