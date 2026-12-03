@@ -100,6 +100,9 @@ class Album:
     # seconds let image/gap workflows exercise HTOA; most pressed discs have
     # none, their first track starting at sector zero.
     first_pregap_sectors: int = 300
+    # A test CD instead of an album: EAC's offset test CD, written this many
+    # samples late. It has no metadata, CD-Text or codes.
+    offset_test_shift: int | None = None
 
     @property
     def layout(self) -> DiscLayout:
@@ -178,8 +181,21 @@ ALBUMS = (
 )
 
 
+# Test CDs, offered beside the albums. They are not albums: services and the
+# saved library know nothing about them.
+OFFSET_TEST = Album(
+    key="offset",
+    title="EAC Offset CD · test CD written 30 samples late",
+    seconds=(1733,),
+    first_pregap_sectors=0,
+    offset_test_shift=30,
+)
+TEST_DISCS = (OFFSET_TEST,)
+VIRTUAL_DISCS = (*ALBUMS, *TEST_DISCS)
+
+
 def album_by_key(key: str) -> Album:
-    for album in ALBUMS:
+    for album in VIRTUAL_DISCS:
         if album.key == key:
             return album
     raise ValueError(f"Unknown virtual album: {key}")

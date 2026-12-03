@@ -38,13 +38,21 @@ class DemoWorkspace:
     library_path: Path
     capabilities: CapabilityStore
     offsets: OffsetStore
-    record: DiscRecord
+    # The album's metadata; None for a test CD, which has none.
+    saved_record: DiscRecord | None
     hardware: HardwareService
     backend: DemoBackend
     writer: VirtualWriter
 
     def prepare_drive(self, drive: HardwareDrive) -> HardwareDrive:
         return configure_virtual(drive, self.backend, self.capabilities)
+
+    @property
+    def record(self) -> DiscRecord:
+        """The album's saved metadata."""
+        if self.saved_record is None:
+            raise ValueError("A test CD has no metadata")
+        return self.saved_record
 
     def load_record(self) -> DiscRecord | None:
         records = Library(self.library_path).find_by_toc(self.drive.layout.toc_hash)
@@ -88,9 +96,10 @@ def open_workspace(root: Path, album: Album, scenario: Scenario) -> DemoWorkspac
     )
     library_path = root / "library.sqlite3"
     records = Library(library_path).find_by_toc(drive.layout.toc_hash)
+    record: DiscRecord | None = None
     if records:
         record = records[0]
-    else:
+    elif album.offset_test_shift is None:
         provider = MusicBrainzProvider(client, DEMO_CONTACT)
         candidate = provider.lookup(
             drive.layout, token, mode=FetchMode.OFFLINE
@@ -123,7 +132,7 @@ def open_workspace(root: Path, album: Album, scenario: Scenario) -> DemoWorkspac
         library_path=library_path,
         capabilities=capabilities,
         offsets=offsets,
-        record=record,
+        saved_record=record,
         hardware=hardware,
         backend=backend,
         writer=VirtualWriter(root / "writing"),

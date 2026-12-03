@@ -26,6 +26,8 @@ def cd_text(album: Album, scenario: Scenario) -> bytes:
         if scenario == Scenario.MULTILINGUAL_CD_TEXT
         else "cdtext.bin"
     )
+    if album.offset_test_shift is not None:
+        return b""
     data = (
         files("openaudiocopy.demo")
         .joinpath("data", f"{album.key}.{suffix}")
@@ -40,7 +42,7 @@ def cd_text(album: Album, scenario: Scenario) -> bytes:
 
 def identifier(album: Album, scenario: Scenario, track: int = 0) -> str | None:
     _check(scenario)
-    if scenario == Scenario.NO_DISC_METADATA:
+    if scenario == Scenario.NO_DISC_METADATA or album.offset_test_shift is not None:
         return None
     resource = files("openaudiocopy.demo").joinpath("data", f"{album.key}.codes.json")
     values = json.loads(resource.read_text(encoding="utf-8"))

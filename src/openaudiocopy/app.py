@@ -6,7 +6,7 @@ import sys
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
-from openaudiocopy.demo.catalog import ALBUMS, Scenario
+from openaudiocopy.demo.catalog import VIRTUAL_DISCS, Scenario
 from openaudiocopy.ui.icons import icon
 from openaudiocopy.ui.main_window import MainWindow
 from openaudiocopy.ui.shutdown_signals import shutdown_on_signals
@@ -27,7 +27,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--virtual-album",
-        choices=[album.key for album in ALBUMS],
+        choices=[album.key for album in VIRTUAL_DISCS],
         default="horizons",
         help="Virtual album: full length, short tests or CD Extra",
     )

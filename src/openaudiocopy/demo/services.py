@@ -38,7 +38,12 @@ class DemoTransport:
 
 def resources(album: Album, scenario: Scenario, cache: ResponseCache) -> ResourceClient:
     root = files("openaudiocopy.demo").joinpath("data")
-    manifest = json.loads(root.joinpath(f"{album.key}.json").read_text())
+    # A test CD is known to no service.
+    manifest = (
+        json.loads(root.joinpath(f"{album.key}.json").read_text())
+        if album.offset_test_shift is None
+        else {"responses": []}
+    )
     responses = {}
     verification = {"accuraterip-disc-v1", "ctdb-verification-v1"}
     items = []

@@ -48,6 +48,7 @@ from .mixed_mode import (
     data_pregap_sectors,
     with_data_after_audio,
 )
+from .offset_test import OffsetTestPcm
 from .sector_damage import (
     LOST_POSITION_FRAMES,
     NO_C2_POINTERS,
@@ -154,7 +155,7 @@ class DemoBackend:
             transport="simulated",
             connection="virtual",
         )
-        self.source = AlbumPcm(
+        self.source: AlbumPcm | OffsetTestPcm = AlbumPcm(
             self.layout,
             hidden_audio=scenario
             in (
@@ -164,6 +165,8 @@ class DemoBackend:
                 Scenario.HTOA_UNREADABLE,
             ),
         )
+        if album.offset_test_shift is not None:
+            self.source = OffsetTestPcm(album.offset_test_shift)
         self.snapshot = MediaSnapshot(
             f"{album.key}:{scenario.name}:{uuid4()}", full_toc(self.layout)
         )

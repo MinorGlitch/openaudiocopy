@@ -13,7 +13,7 @@ from pathlib import Path
 
 from openaudiocopy.core.models.disc import DiscLayout
 from openaudiocopy.core.models.units import SampleFrameCount, SampleFramePosition
-from openaudiocopy.demo.audio import AlbumPcm
+from openaudiocopy.devices.virtual import PcmSource
 
 FRAMES_PER_SECTOR = 588
 BYTES_PER_FRAME = 4
@@ -92,7 +92,7 @@ def authored_indices(layout: DiscLayout, number: int) -> dict[int, int]:
     return positions
 
 
-def index_failures(cue: Path, layout: DiscLayout, source: AlbumPcm) -> list[str]:
+def index_failures(cue: Path, layout: DiscLayout, source: PcmSource) -> list[str]:
     """Where an INDEX does not name the authored audio in the written file.
 
     The two sectors around each index are compared, so that an index on a

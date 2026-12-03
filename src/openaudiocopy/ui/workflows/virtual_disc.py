@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from openaudiocopy.demo.catalog import ALBUMS, Scenario, album_by_key
+from openaudiocopy.demo.catalog import VIRTUAL_DISCS, Scenario, album_by_key
 from openaudiocopy.demo.comparison import create_examples
 from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
 
@@ -29,7 +29,7 @@ class VirtualDiscDialog(TaskDialog):
         self.setWindowTitle("Virtual CD drive")
         self.setMinimumWidth(560)
         self.album = QComboBox()
-        for item in ALBUMS:
+        for item in VIRTUAL_DISCS:
             self.album.addItem(item.label, item.key)
         self.scenario = QComboBox()
         for scenario in Scenario:
