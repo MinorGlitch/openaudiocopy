@@ -8,6 +8,7 @@ from pathlib import Path
 
 from openaudiocopy.audiofiles.vorbis import validate_comment_name
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.encoding.extra_options import check_extra_options
 from openaudiocopy.core.models.codec import CodecValidation, ValidationKind
 from openaudiocopy.core.models.encoding import FlacSettings, OutputPreset
 from openaudiocopy.core.models.pcm import CD_PCM
@@ -140,19 +141,42 @@ def verify_flac(
     )
 
 
-def audio_options(preset: OutputPreset) -> tuple[str, ...]:
+def encoding_options(preset: OutputPreset) -> tuple[str, ...]:
+    """The options that shape the file, without OAC's raw input format."""
     if not isinstance(preset.settings, FlacSettings):
         raise EncoderError("FLAC audio options require FLAC settings")
+    return ("--verify", f"-{preset.settings.compression}")
+
+
+def audio_options(preset: OutputPreset) -> tuple[str, ...]:
     return (
         "--silent",
-        "--verify",
-        f"-{preset.settings.compression}",
+        *encoding_options(preset),
         "--force-raw-format",
         "--endian=little",
         "--sign=signed",
         "--channels=2",
         "--bps=16",
         "--sample-rate=44100",
+    )
+
+
+def command(
+    preset: OutputPreset,
+    executable: str,
+    source: str,
+    destination: str,
+    tag_arguments: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    """The flac command OAC runs, with the user's own options after OAC's."""
+    return (
+        executable,
+        *audio_options(preset),
+        *check_extra_options("flac", preset.extra_options),
+        f"--output-name={destination}",
+        *tag_arguments,
+        "--",
+        source,
     )
 
 
@@ -171,14 +195,13 @@ def encode_flac(
         if hashlib.file_digest(binary, "sha256").hexdigest() != identity.sha256:
             raise EncoderError("Encoder executable changed after preflight")
     progress("Encoding", 0)
-    arguments = [
+    arguments = command(
+        preset,
         str(identity.executable),
-        *audio_options(preset),
-        f"--output-name={destination}",
-        *_tag_arguments(tags, destination.parent),
-        "--",
         str(source),
-    ]
+        str(destination),
+        tuple(_tag_arguments(tags, destination.parent)),
+    )
     run_process(arguments, cancel)
     progress("Checking decoded PCM", 0)
     return verify_flac(
@@ -193,6 +216,8 @@ def encode_flac(
 
 class FlacAdapter:
     audio_options = staticmethod(audio_options)
+    encoding_options = staticmethod(encoding_options)
+    command = staticmethod(command)
     validate_metadata = staticmethod(validate_metadata)
     resolve = staticmethod(resolve_encoder)
     encode = staticmethod(encode_flac)

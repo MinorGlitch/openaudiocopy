@@ -7,6 +7,7 @@ from pathlib import Path
 
 from openaudiocopy.audiofiles.mp3 import inspect_mp3, stream_mp3
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.encoding.extra_options import check_extra_options
 from openaudiocopy.core.models.codec import CodecValidation, ValidationKind
 from openaudiocopy.core.models.encoding import (
     AudioPicture,
@@ -46,9 +47,7 @@ class Mp3Adapter:
 
     @staticmethod
     def audio_options(preset: OutputPreset) -> tuple[str, ...]:
-        settings = preset.settings
-        assert isinstance(settings, Mp3Settings)
-        options = (
+        return (
             "--silent",
             "-r",
             "-s",
@@ -57,17 +56,40 @@ class Mp3Adapter:
             "16",
             "--signed",
             "--little-endian",
-            "--resample",
-            "44.1",
-            "-m",
-            "j",
-            "--noreplaygain",
+            *Mp3Adapter.encoding_options(preset),
         )
+
+    @staticmethod
+    def encoding_options(preset: OutputPreset) -> tuple[str, ...]:
+        """The options that shape the file, without OAC's raw input format."""
+        settings = preset.settings
+        assert isinstance(settings, Mp3Settings)
+        options = ("--resample", "44.1", "-m", "j", "--noreplaygain")
         if settings.mode == BitrateMode.CBR:
             return options + ("--cbr", "-b", str(settings.bitrate_kbps))
         if settings.mode == BitrateMode.ABR:
             return options + ("--abr", str(settings.bitrate_kbps))
         return options + ("-V", str(settings.vbr_quality))
+
+    @staticmethod
+    def command(
+        preset: OutputPreset,
+        executable: str,
+        source: str,
+        destination: str,
+        tag_arguments: tuple[str, ...] = (),
+    ) -> tuple[str, ...]:
+        """The lame command OAC runs, with the user's own options after OAC's.
+
+        OAC writes the ID3 tag itself after encoding.
+        """
+        return (
+            executable,
+            *Mp3Adapter.audio_options(preset),
+            *check_extra_options("mp3", preset.extra_options),
+            source,
+            destination,
+        )
 
     @staticmethod
     def encode(
@@ -84,11 +106,8 @@ class Mp3Adapter:
             raise EncoderError("Encoder executable changed after preparation")
         progress("Encoding", 0)
         run_process(
-            (
-                str(identity.executable),
-                *Mp3Adapter.audio_options(preset),
-                str(source),
-                str(destination),
+            Mp3Adapter.command(
+                preset, str(identity.executable), str(source), str(destination)
             ),
             cancel,
         )

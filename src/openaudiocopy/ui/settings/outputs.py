@@ -1,5 +1,6 @@
 """Staged native output presets and user-selectable encoder executables."""
 
+import shlex
 from dataclasses import replace
 from uuid import uuid4
 
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QMenu,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QWidget,
 )
@@ -31,6 +33,7 @@ from openaudiocopy.core.models.encoding import (
 from openaudiocopy.core.models.naming import NamingMetadata, NamingSettings
 from openaudiocopy.core.models.output import AlbumMetadata
 from openaudiocopy.core.planning.naming import album_values, folder_parts
+from openaudiocopy.encoding.native_commands import as_command_preset, command_preview
 from openaudiocopy.preferences import Preferences
 
 from .codec_options import CodecOptions
@@ -83,6 +86,7 @@ class OutputPresetsPage(SettingsPage):
 
         self.editor = QWidget()
         form = QFormLayout(self.editor)
+        self.editor_form = form
         self.name = QLineEdit()
         self.name.setMaxLength(128)
         self.enabled = QCheckBox("Use this output preset")
@@ -128,11 +132,36 @@ class OutputPresetsPage(SettingsPage):
             (GainMode.ALBUM, "Scan selected files as one album"),
         ):
             self.replay_gain.addItem(label, mode)
+        # A bundled encoder's own command line, the user's options after
+        # OAC's, and its copy as a command-line encoder.
+        self.extra_options = QLineEdit()
+        self.extra_options.setMaxLength(1024)
+        self.extra_options.setPlaceholderText("For example -e -p for FLAC")
+        self.extra_options.setToolTip(
+            "Your own options, added after OpenAudioCopy's. The file is still "
+            "decoded and checked against the extracted audio."
+        )
+        self.command_line = QPlainTextEdit()
+        self.command_line.setReadOnly(True)
+        self.command_line.setMaximumHeight(72)
+        self.command_line.setToolTip(
+            "The command OpenAudioCopy runs. %source% is the extracted audio and "
+            "%dest% the new file; OpenAudioCopy writes the tags and artwork "
+            "and checks the file."
+        )
+        self.copy_command = QPushButton("Copy as command-line encoder…")
+        self.copy_command.setToolTip(
+            "Adds a command-line encoder with this program and these options, "
+            "to edit freely. Its files are not decoded and checked."
+        )
         form.addRow("Name", self.name)
         form.addRow("", self.enabled)
         form.addRow("Codec", self.codec)
         form.addRow(self.codec_options)
         form.addRow("Executable", executable)
+        form.addRow("Additional options", self.extra_options)
+        form.addRow("Command line", self.command_line)
+        form.addRow("", self.copy_command)
         form.addRow("Folder", folder)
         form.addRow("", self.tags)
         form.addRow("", self.cover)
@@ -157,6 +186,21 @@ class OutputPresetsPage(SettingsPage):
         self.browse_button.clicked.connect(self._browse)
         self.bundled.clicked.connect(self.program.clear)
         self.test_encoder.clicked.connect(self._test_encoder)
+        self.copy_command.clicked.connect(self._copy_command)
+        options = self.codec_options
+        for signal in (
+            options.level.valueChanged,
+            options.mode.currentIndexChanged,
+            options.bitrate.currentIndexChanged,
+            options.quality.valueChanged,
+            options.opus_mode.currentIndexChanged,
+            options.opus_bitrate.valueChanged,
+            options.complexity.valueChanged,
+            self.extra_options.textChanged,
+            self.program.textChanged,
+            self.tags.toggled,
+        ):
+            signal.connect(self._show_command)
         self._refresh()
 
     def _save_current(self) -> None:
@@ -180,6 +224,7 @@ class OutputPresetsPage(SettingsPage):
                 replay_gain=GainMode(self.replay_gain.currentData()),
                 deemphasis=self.deemphasis.isChecked(),
                 folder=folder,
+                extra_options=self.extra_options.text().strip(),
             )
             item = self.presets.item(self._index)
             if item is not None:
@@ -261,6 +306,10 @@ class OutputPresetsPage(SettingsPage):
         for widget in (self.bundled, self.tags, self.replay_gain):
             widget.setEnabled(not wave and not command)
         self.test_encoder.setVisible(command)
+        bundled = not wave and not command
+        self.extra_options.setText(preset.extra_options)
+        for widget in (self.extra_options, self.command_line, self.copy_command):
+            self.editor_form.setRowVisible(widget, bundled)
         self.cover.setText(
             "Pass the cover image (%hascover%, %coverfile%)"
             if command
@@ -278,6 +327,7 @@ class OutputPresetsPage(SettingsPage):
         self.own_folder.setChecked(preset.folder is not None)
         self.folder.setText(preset.folder or "")
         self._refresh_folder()
+        self._show_command()
 
     def _primary(self) -> bool:
         """Whether the edited preset is the first enabled one, as now staged."""
@@ -344,3 +394,26 @@ class OutputPresetsPage(SettingsPage):
         dialog = EncoderTestDialog(preset, self)
         if dialog.exec() and dialog.chosen_bitrate is not None:
             self.codec_options.command_bitrate.setValue(dialog.chosen_bitrate)
+
+    def _show_command(self) -> None:
+        try:
+            draft = replace(
+                self._presets[self._index],
+                executable=self.program.text(),
+                settings=self.codec_options.value(),
+                write_tags=self.tags.isChecked(),
+                extra_options=self.extra_options.text().strip(),
+            )
+        except (ValueError, IndexError) as error:
+            self.command_line.setPlainText(str(error))
+            return
+        arguments = command_preview(draft)
+        self.command_line.setPlainText(
+            "" if arguments is None else shlex.join(arguments)
+        )
+
+    def _copy_command(self) -> None:
+        if not self._save_before_switch() or len(self._presets) >= 16:
+            return
+        self._presets.append(as_command_preset(self._presets[self._index]))
+        self._refresh(len(self._presets) - 1)

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from openaudiocopy.audiofiles.opus import inspect_opus, stream_opus
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.encoding.extra_options import check_extra_options
 from openaudiocopy.core.models.codec import CodecValidation, ValidationKind
 from openaudiocopy.core.models.encoding import OpusMode, OpusSettings, OutputPreset
 from openaudiocopy.core.models.units import SampleFramePosition, SampleRange
@@ -42,13 +43,6 @@ class OpusAdapter:
 
     @staticmethod
     def audio_options(preset: OutputPreset) -> tuple[str, ...]:
-        settings = preset.settings
-        assert isinstance(settings, OpusSettings)
-        mode = {
-            OpusMode.VBR: "--vbr",
-            OpusMode.CONSTRAINED: "--cvbr",
-            OpusMode.CBR: "--hard-cbr",
-        }[settings.mode]
         return (
             "--quiet",
             "--raw",
@@ -60,11 +54,45 @@ class OpusAdapter:
             "2",
             "--raw-endianness",
             "0",
+            *OpusAdapter.encoding_options(preset),
+        )
+
+    @staticmethod
+    def encoding_options(preset: OutputPreset) -> tuple[str, ...]:
+        """The options that shape the file, without OAC's raw input format."""
+        settings = preset.settings
+        assert isinstance(settings, OpusSettings)
+        mode = {
+            OpusMode.VBR: "--vbr",
+            OpusMode.CONSTRAINED: "--cvbr",
+            OpusMode.CBR: "--hard-cbr",
+        }[settings.mode]
+        return (
             "--bitrate",
             str(settings.bitrate_kbps),
             "--comp",
             str(settings.complexity),
             mode,
+        )
+
+    @staticmethod
+    def command(
+        preset: OutputPreset,
+        executable: str,
+        source: str,
+        destination: str,
+        tag_arguments: tuple[str, ...] = (),
+    ) -> tuple[str, ...]:
+        """The opusenc command OAC runs, with the user's own options after OAC's.
+
+        OAC writes the tags itself after encoding.
+        """
+        return (
+            executable,
+            *OpusAdapter.audio_options(preset),
+            *check_extra_options("opus", preset.extra_options),
+            source,
+            destination,
         )
 
     @staticmethod
@@ -82,11 +110,8 @@ class OpusAdapter:
             raise EncoderError("Encoder executable changed after preparation")
         progress("Encoding", 0)
         run_process(
-            (
-                str(identity.executable),
-                *OpusAdapter.audio_options(preset),
-                str(source),
-                str(destination),
+            OpusAdapter.command(
+                preset, str(identity.executable), str(source), str(destination)
             ),
             cancel,
         )

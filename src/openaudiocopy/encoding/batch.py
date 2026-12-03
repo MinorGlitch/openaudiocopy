@@ -4,6 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.encoding.extra_options import split_options
 from openaudiocopy.core.models.emphasis import Emphasis, select_regions
 from openaudiocopy.core.models.encoding import EncoderConfiguration, OutputPreset
 from openaudiocopy.core.models.output import AudioFile, OutputMode
@@ -68,7 +69,10 @@ class EncodingBatch:
                     preset=preset.identifier,
                     executable=str(identity.executable),
                     version=identity.version,
-                    options=adapter.audio_options(preset),
+                    options=(
+                        *adapter.audio_options(preset),
+                        *split_options(preset.extra_options),
+                    ),
                 )
             )
         self.configurations = tuple(configurations)

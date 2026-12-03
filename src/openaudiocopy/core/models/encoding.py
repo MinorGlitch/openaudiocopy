@@ -6,6 +6,7 @@ from enum import StrEnum
 
 from openaudiocopy.core.encoding.command_line import TOKEN, check_template
 from openaudiocopy.core.encoding.command_templates import template_for
+from openaudiocopy.core.encoding.extra_options import check_extra_options
 from openaudiocopy.core.loudness.model import GainMode
 from openaudiocopy.core.models.formats import format_for_codec
 
@@ -164,6 +165,10 @@ class OutputPreset:
     # output folder, like EAC's "Additional Filename" scheme. None writes its
     # files in the album folder. The first preset always writes there.
     folder: str | None = None
+    # The user's own options for a bundled encoder, added after OAC's. The
+    # file is still decoded and checked. A command-line encoder has its whole
+    # command line in its settings instead.
+    extra_options: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.replay_gain, GainMode):
@@ -214,6 +219,9 @@ class OutputPreset:
             or "\0" in self.folder
         ):
             raise ValueError("Invalid output preset folder template")
+        if not isinstance(self.extra_options, str):
+            raise ValueError("Invalid additional command-line options")
+        check_extra_options(self.codec, self.extra_options)
         if any(
             type(v) is not bool
             for v in (self.enabled, self.write_tags, self.embed_cover, self.deemphasis)

@@ -7,6 +7,7 @@ from pathlib import Path
 from openaudiocopy.audiofiles.alac import stream_alac
 from openaudiocopy.audiofiles.mp4_structure import inspect_alac
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.encoding.extra_options import check_extra_options
 from openaudiocopy.core.models.codec import CodecValidation, ValidationKind
 from openaudiocopy.core.models.encoding import OutputPreset
 from openaudiocopy.core.models.units import SampleFramePosition, SampleRange
@@ -57,6 +58,32 @@ class AlacAdapter:
         )
 
     @staticmethod
+    def encoding_options(preset: OutputPreset) -> tuple[str, ...]:
+        """refalac has no options that shape the file; ALAC is lossless."""
+        return ()
+
+    @staticmethod
+    def command(
+        preset: OutputPreset,
+        executable: str,
+        source: str,
+        destination: str,
+        tag_arguments: tuple[str, ...] = (),
+    ) -> tuple[str, ...]:
+        """The refalac command OAC runs, with the user's own options after OAC's.
+
+        OAC writes the tags itself after encoding.
+        """
+        return (
+            executable,
+            *AlacAdapter.audio_options(preset),
+            *check_extra_options("alac", preset.extra_options),
+            "-o",
+            destination,
+            source,
+        )
+
+    @staticmethod
     def encode(
         source: Path,
         destination: Path,
@@ -71,12 +98,8 @@ class AlacAdapter:
             raise EncoderError("Encoder executable changed after preparation")
         progress("Encoding", 0)
         run_process(
-            (
-                str(identity.executable),
-                *AlacAdapter.audio_options(preset),
-                "-o",
-                str(destination),
-                str(source),
+            AlacAdapter.command(
+                preset, str(identity.executable), str(source), str(destination)
             ),
             cancel,
         )
