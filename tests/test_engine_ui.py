@@ -577,10 +577,12 @@ def test_secure_retries_remain_cancellable_from_the_ui(
 
 
 @pytest.mark.parametrize("mode", ["fast", "paranoid"])
-def test_unsupported_read_modes_are_refused_in_settings(
+def test_fast_and_paranoid_reach_the_reading_settings(
     engine_window: MainWindow,
     mode: str,
 ) -> None:
+    from openaudiocopy.ui.reading_settings import MODES
+
     engine_window.controller.load_virtual("quick")
-    with pytest.raises(ValueError, match="unsupported choice"):
-        engine_window.controller.settings.update({"drive/extraction/mode": mode})
+    engine_window.controller.settings.update({"drive/extraction/mode": mode})
+    assert MODES[mode].label == mode.capitalize()

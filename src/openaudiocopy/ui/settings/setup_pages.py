@@ -184,8 +184,13 @@ class ReadingPage(SettingsPage):
     def __init__(self, settings: Preferences) -> None:
         super().__init__(settings, "drive/extraction")
         self.mode = QComboBox()
-        self.mode.addItem("Secure", "secure")
-        self.mode.addItem("Burst", "burst")
+        for label, value in (
+            ("Secure", "secure"),
+            ("Paranoid", "paranoid"),
+            ("Fast", "fast"),
+            ("Burst", "burst"),
+        ):
+            self.mode.addItem(label, value)
         selected = str(settings.get("drive/extraction/mode"))
         self.mode.setCurrentIndex(self.mode.findData(selected))
         self._register("mode", self.mode, lambda: str(self.mode.currentData()))

@@ -8,7 +8,6 @@ from PySide6.QtWidgets import QComboBox, QPushButton, QSpinBox
 from openaudiocopy.core.models.drive_speed import CD_RATE_KBPS
 from openaudiocopy.preferences.model import SettingsSource
 from openaudiocopy.preferences.reading import AUTOMATIC_SPEED, CURRENT_SPEED
-from openaudiocopy.ui.availability import mark_unimplemented
 from openaudiocopy.ui.drive_speeds import speed_label, speed_multiple
 
 from .page import SettingsPage, enabled_by, indented
@@ -60,8 +59,9 @@ def show_selectable_speeds(page: SettingsPage, selectable: tuple[int, ...]) -> N
 
 
 def extraction_method(settings: SettingsSource) -> SettingsPage:
+    """EAC's Extraction Method page: its four read modes under its headings."""
     page = SettingsPage(settings, "drive/extraction")
-    group, selected = page.radio_group("mode", 1)
+    group, selected = page.radio_group("mode", 3)
 
     page.label("Secure modes")
     secure = page.radio(
@@ -71,23 +71,54 @@ def extraction_method(settings: SettingsSource) -> SettingsPage:
         0,
         selected,
     )
-    mark_unimplemented(secure, "")
-
+    secure.setToolTip(
+        "If one of these secure modes is selected, the extracted audio is "
+        "checked for correctness and if errors occur, EAC will try to recover "
+        "them. It is important that the correct settings are used below."
+    )
     stream = page.check("accurate_stream", "Drive has 'Accurate Stream' feature", True)
     cache = page.check("audio_cache", "Drive caches audio data", True)
     c2 = page.check("c2_errors", "Drive is capable of retrieving C2 error information")
-
     for checkbox in (stream, cache, c2):
         indented(page, checkbox)
 
-    enabled_by(secure, stream, cache, c2)
+    paranoid = page.radio(
+        group, "paranoid", "Paranoid mode (not recommended)", 1, selected
+    )
+    paranoid.setToolTip(
+        "This is the oldest secure mode of EAC. It reads and rereads the "
+        "sectors in smaller blocks. This decreases performance, so this mode "
+        "is not recommended."
+    )
+    disable_cache = page.check("disable_cache", "Disable CD-ROM drive cache")
+    disable_cache.setToolTip(
+        "The cache of the drive will be disabled, but beware because this "
+        "option could produce some strange noises with some drives."
+    )
+    indented(page, disable_cache)
+    enabled_by(paranoid, disable_cache)
 
     page.content.addSpacing(12)
-    burst = page.radio(group, "burst", "Burst mode", 1, selected)
-    mark_unimplemented(burst, "")
+    page.label("Synchronized modes")
+    fast = page.radio(group, "fast", "Fast mode", 2, selected)
+    fast.setToolTip(
+        "Fast mode is a standard synchronized extraction mode, called "
+        "'normal', 'synchronized' or 'jitter-corrected' mode in other "
+        "programs. This non-secure mode should be used if your drive does not "
+        "support accurate stream."
+    )
+
+    page.content.addSpacing(12)
+    page.label("Burst modes")
+    burst = page.radio(group, "burst", "Burst mode", 3, selected)
+    burst.setToolTip(
+        "Burst mode is the fastest mode available. The audio data is read "
+        "without any error correction."
+    )
 
     stream.setToolTip(
-        "Uncheck to align reads against accepted overlap audio in secure mode."
+        "Uncheck when the drive's reads do not start exactly where they are "
+        "asked to: each read is then lined up with the audio before it."
     )
     cache.setToolTip("Request fresh reads using the source's cache-bypass capability.")
     c2.setToolTip(

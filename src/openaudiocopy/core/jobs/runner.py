@@ -33,9 +33,6 @@ from openaudiocopy.core.models.drive_speed import DriveControlReport
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.models.output import AudioFile, OutputMode
 from openaudiocopy.core.models.processing import ProcessingResult
-from openaudiocopy.core.models.recovery import (
-    ReadMode,
-)
 from openaudiocopy.core.models.units import (
     FRAMES_PER_SECTOR,
     SampleRange,
@@ -296,7 +293,7 @@ class ExtractionJob:
 
             acquisitions = AcquisitionSession(session, self._reading_schedule)
             speed = self.plan.settings.speed
-            if self.plan.settings.read_mode != ReadMode.SECURE:
+            if not self.plan.settings.read_mode.secure:
                 speed = replace(speed, reduce_speed=False)
             control = DriveControl(session, speed, self._warnings.append)
             self._drive_control = control

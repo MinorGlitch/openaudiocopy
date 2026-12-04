@@ -44,7 +44,6 @@ from openaudiocopy.core.models.output import (
     OutputMode,
 )
 from openaudiocopy.core.models.playlist import PlaylistSettings
-from openaudiocopy.core.models.recovery import ReadMode
 from openaudiocopy.core.models.tags import edit_tag_fields, overlay_tags, tag_text
 from openaudiocopy.core.models.units import SampleRange
 from openaudiocopy.core.planning.audio import track_audio_ranges
@@ -712,7 +711,7 @@ class WindowController(QObject):
             return True
 
         reading = self.reading(drive)
-        if reading.mode != ReadMode.SECURE or drive.info.supports_fresh_reads:
+        if not reading.mode.secure or drive.info.supports_fresh_reads:
             return True
 
         self.show_drive_features(on_complete=resume)

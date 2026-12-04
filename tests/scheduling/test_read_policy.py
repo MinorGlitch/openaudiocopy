@@ -110,7 +110,8 @@ def test_skip_policy_does_not_turn_optional_spin_up_failure_into_track_abort(
     assert not result.drive_control.spin_up.completed
 
 
-@pytest.mark.parametrize("mode", list(ReadMode))
+# The scripted drive's four-sector commands are too short for Fast mode.
+@pytest.mark.parametrize("mode", [mode for mode in ReadMode if mode != ReadMode.FAST])
 @pytest.mark.parametrize("excess", [False, True])
 def test_hardware_audio_shortage_is_skippable_but_oversize_remains_fatal(
     tmp_path: Path,

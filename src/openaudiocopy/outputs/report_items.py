@@ -74,7 +74,10 @@ def position_findings(job: JobResult, item: Item, tally: ReportTally) -> list[st
         return []
 
     # As in EAC, a finding is an error only when the read was not a burst.
-    if job.details is not None and job.details.settings.read_mode == ReadMode.SECURE:
+    if (
+        job.details is not None
+        and job.details.settings.read_mode != ReadMode.SEQUENTIAL
+    ):
         tally.error()
     return [*lines, ""]
 

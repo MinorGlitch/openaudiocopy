@@ -10,8 +10,33 @@ RECOVERY_ROUND = 16
 
 
 class ReadMode(StrEnum):
+    """EAC's read modes.
+
+    Burst reads each sector once. Fast, EAC's synchronized mode, lines each
+    read up with the audio before it. Secure and Paranoid read everything at
+    least twice and reread what differs; Paranoid, EAC's oldest secure mode,
+    does so block by block and always lines reads up.
+    """
+
     SEQUENTIAL = "sequential"
+    FAST = "fast"
     SECURE = "secure"
+    PARANOID = "paranoid"
+
+    @property
+    def secure(self) -> bool:
+        """Whether the secure reader checks the audio."""
+        return self in (ReadMode.SECURE, ReadMode.PARANOID)
+
+    @property
+    def label(self) -> str:
+        """EAC's name for the mode, as its log writes it."""
+        return {
+            ReadMode.SEQUENTIAL: "Burst",
+            ReadMode.FAST: "Fast",
+            ReadMode.SECURE: "Secure",
+            ReadMode.PARANOID: "Paranoid",
+        }[self]
 
 
 class RecoveryQuality(StrEnum):
@@ -35,6 +60,9 @@ class SecureSettings:
     align_reads: bool = False
     bypass_cache: bool = True
     use_c2: bool = False
+    # Paranoid mode reads each block twice in a row instead of reading long
+    # stretches twice, so the cache is cleared before each second reading.
+    block_by_block: bool = False
 
     @property
     def clean_reads(self) -> int:
@@ -46,7 +74,12 @@ class SecureSettings:
 
         if any(
             type(v) is not bool
-            for v in (self.align_reads, self.bypass_cache, self.use_c2)
+            for v in (
+                self.align_reads,
+                self.bypass_cache,
+                self.use_c2,
+                self.block_by_block,
+            )
         ):
             raise ValueError("Secure read features must be boolean")
 

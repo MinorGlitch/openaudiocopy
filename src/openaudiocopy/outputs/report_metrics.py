@@ -3,7 +3,6 @@
 import math
 
 from openaudiocopy.core.jobs.model import FilePassResult, JobResult, PassStatus
-from openaudiocopy.core.models.recovery import ReadMode
 
 from .report_files import incomplete_source, selected_pass
 
@@ -26,7 +25,7 @@ def measurement_lines(
     details = job.details
     if (
         details is not None
-        and details.settings.read_mode == ReadMode.SECURE
+        and details.settings.read_mode.secure
         and not incomplete_source(job, result)
         and (quality := metrics.quality_tenths) is not None
     ):

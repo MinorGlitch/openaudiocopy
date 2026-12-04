@@ -115,7 +115,19 @@ def test_invalid_ranges_never_reach_hardware(start: int, count: int) -> None:
     assert backend.reads == 0
 
 
-@pytest.mark.parametrize("mode", list(ReadMode))
+def test_fast_mode_needs_room_to_line_reads_up(tmp_path: Path) -> None:
+    # This drive's four-sector commands hold no overlap and guard sectors.
+    backend = ScriptedBackend()
+    token = CancellationToken()
+    drive = HardwareService(backend).load(backend.info.identifier, token)
+    settings = ExtractionSettings(read_mode=ReadMode.FAST)
+    result = ExtractionJob(plan_for(drive, [1], tmp_path, settings), drive, token).run()
+    assert result.phase == JobPhase.FAILED
+    assert result.failure is not None
+    assert "longer commands" in result.failure.message
+
+
+@pytest.mark.parametrize("mode", [mode for mode in ReadMode if mode != ReadMode.FAST])
 def test_hardware_contract_feeds_existing_extraction(
     tmp_path: Path, mode: ReadMode
 ) -> None:

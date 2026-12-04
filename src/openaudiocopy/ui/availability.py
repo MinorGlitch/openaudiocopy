@@ -10,6 +10,7 @@ from PySide6.QtGui import QAction, QColor, QIcon, QPalette
 from PySide6.QtWidgets import QApplication, QMenu, QStyle, QStyleOptionMenuItem, QWidget
 
 
+
 def unimplemented_color(palette: QPalette) -> QColor:
     return QColor(
         "#ff9b91"
@@ -118,6 +119,7 @@ IMPLEMENTED_SETTINGS = frozenset(
         "directories/path",
         "directories/mode",
         "drive/extraction/mode",
+        "drive/extraction/disable_cache",
         "drive/extraction/accurate_stream",
         "drive/extraction/audio_cache",
         "drive/extraction/c2_errors",

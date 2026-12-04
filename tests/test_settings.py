@@ -153,11 +153,59 @@ def test_connected_secure_controls_are_not_marked_as_unimplemented(
     qtbot.addWidget(dialog)
     controls = dialog.pages["Extraction Method"].controls
 
-    for name in ("secure", "burst", "accurate_stream", "audio_cache", "c2_errors"):
+    for name in (
+        "secure",
+        "paranoid",
+        "fast",
+        "burst",
+        "accurate_stream",
+        "audio_cache",
+        "c2_errors",
+        "disable_cache",
+    ):
         assert not controls[name].property("unimplemented")
 
-    for name in ("fast", "paranoid", "disable_cache"):
-        assert name not in controls
+
+def test_paranoid_and_fast_are_chosen_like_eacs_modes(
+    qtbot: QtBot, preferences: Preferences
+) -> None:
+    dialog = SettingsDialog("drive", settings=preferences)
+    qtbot.addWidget(dialog)
+    controls = dialog.pages["Extraction Method"].controls
+    paranoid, fast, secure = controls["paranoid"], controls["fast"], controls["secure"]
+    disable_cache, stream = controls["disable_cache"], controls["accurate_stream"]
+    c2 = controls["c2_errors"]
+    assert isinstance(paranoid, QRadioButton) and isinstance(fast, QRadioButton)
+    assert isinstance(secure, QRadioButton)
+
+    # Paranoid's own cache box belongs to Paranoid alone.
+    assert not disable_cache.isEnabled()
+    paranoid.click()
+    assert disable_cache.isEnabled() and not stream.isEnabled()
+    assert isinstance(disable_cache, QCheckBox)
+    disable_cache.setChecked(True)
+
+    # As in EAC, C2 ticks Accurate Stream and keeps it ticked.
+    secure.click()
+    assert isinstance(c2, QCheckBox) and isinstance(stream, QCheckBox)
+    stream.setChecked(False)
+    c2.setChecked(True)
+    assert stream.isChecked() and not stream.isEnabled()
+    c2.setChecked(False)
+    assert stream.isEnabled()
+
+    paranoid.click()
+    dialog.accept()
+    assert preferences.get("drive/extraction/mode") == "paranoid"
+    assert preferences.get("drive/extraction/disable_cache") is True
+
+    reopened = SettingsDialog("drive", settings=preferences)
+    qtbot.addWidget(reopened)
+    fast = reopened.pages["Extraction Method"].controls["fast"]
+    assert isinstance(fast, QRadioButton)
+    fast.click()
+    reopened.accept()
+    assert preferences.get("drive/extraction/mode") == "fast"
 
 
 def test_escape_discards_typed_changes(qtbot: QtBot, preferences: Preferences) -> None:
@@ -277,7 +325,7 @@ def test_factory_preferences_precede_wizard_and_profile_overrides(
     assert values["drive/extraction/accurate_stream"] is True
     assert values["drive/extraction/audio_cache"] is True
     assert values["drive/extraction/c2_errors"] is False
-    assert "drive/extraction/disable_cache" not in values
+    assert values["drive/extraction/disable_cache"] is False
     assert eac.values()["extraction/recovery_quality"] == "medium"
 
     normalize = eac.pages["Normalize"].controls

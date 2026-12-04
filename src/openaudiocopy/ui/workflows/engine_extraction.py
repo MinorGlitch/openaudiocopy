@@ -42,7 +42,7 @@ from openaudiocopy.core.jobs.model import (
 )
 from openaudiocopy.core.models.operation import ExtractionOperation, ReadPass
 from openaudiocopy.core.models.output import AlbumMetadata, OutputMode
-from openaudiocopy.core.models.recovery import ReadMode, RecoveryPhase
+from openaudiocopy.core.models.recovery import RecoveryPhase
 from openaudiocopy.core.models.units import SampleFrameCount
 from openaudiocopy.core.planning.naming import log_name
 from openaudiocopy.core.planning.plan import ExtractionPlan
@@ -136,15 +136,15 @@ class EngineExtractionDialog(QDialog):
         self.error_correction = ErrorCorrectionIndicator(
             quality=plan.settings.secure.quality,
         )
-        self.error_correction.setVisible(plan.settings.read_mode == ReadMode.SECURE)
+        self.error_correction.setVisible(plan.settings.read_mode.secure)
         correction_label = QLabel("Error correction")
-        correction_label.setVisible(plan.settings.read_mode == ReadMode.SECURE)
+        correction_label.setVisible(plan.settings.read_mode.secure)
         # Reserve the styled single-line height even when recovery text is empty.
         self.recovery_label = QLabel("Read attempt")
         self.recovery_label.ensurePolished()
         self.recovery_label.setFixedHeight(self.recovery_label.sizeHint().height())
         self.recovery_label.clear()
-        self.recovery_label.setVisible(plan.settings.read_mode == ReadMode.SECURE)
+        self.recovery_label.setVisible(plan.settings.read_mode.secure)
         self.status = QListWidget()
         self.status.setMinimumHeight(90)
         self.status.setAccessibleName("Extraction status")

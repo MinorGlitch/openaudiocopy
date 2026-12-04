@@ -15,11 +15,10 @@ from openaudiocopy.ui.settings import SettingsDialog
 
 
 @pytest.mark.parametrize("mode", ["fast", "paranoid"])
-def test_unsupported_native_modes_are_rejected(mode: str) -> None:
+def test_eacs_fast_and_paranoid_modes_are_saved(mode: str) -> None:
     settings = Preferences()
-    with pytest.raises(ValueError):
-        settings.update({"drive/extraction/mode": mode})
-    assert settings.get("drive/extraction/mode") == "burst"
+    settings.update({"drive/extraction/mode": mode})
+    assert settings.get("drive/extraction/mode") == mode
 
 
 @pytest.mark.parametrize(

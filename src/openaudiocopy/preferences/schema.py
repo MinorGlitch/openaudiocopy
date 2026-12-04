@@ -124,7 +124,11 @@ FIELDS = MappingProxyType(
         "write/disable_copy_flag": Field(True),
         # Layout → Add 2 Second Gap On Append, remembered between sessions.
         "write/append_gap": Field(False),
-        "drive/extraction/mode": Field("burst", choices=("secure", "burst")),
+        "drive/extraction/mode": Field(
+            "burst", choices=("secure", "paranoid", "fast", "burst")
+        ),
+        # Paranoid mode's "Disable CD-ROM drive cache".
+        "drive/extraction/disable_cache": Field(False),
         "drive/extraction/accurate_stream": Field(True),
         "drive/extraction/audio_cache": Field(True),
         "drive/extraction/c2_errors": Field(False),

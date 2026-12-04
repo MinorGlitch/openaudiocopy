@@ -21,7 +21,6 @@ from openaudiocopy.core.analysis.gaps import GapProgress, GapResult
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.models.disc import TrackKind
-from openaudiocopy.core.models.recovery import ReadMode
 from openaudiocopy.core.playback.model import Playlist
 from openaudiocopy.playback.disc import DiscSource
 from openaudiocopy.playback.service import PlaybackService
@@ -134,7 +133,7 @@ class GapSilenceDialog(TaskDialog):
             cancel,
             correction=settings.correction,
             overread=settings.overread,
-            secure=settings.secure if settings.mode == ReadMode.SECURE else None,
+            secure=settings.secure if settings.mode.secure else None,
             progress=report,
             track_numbers=track_numbers,
         )

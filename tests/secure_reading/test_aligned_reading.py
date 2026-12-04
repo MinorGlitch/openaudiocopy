@@ -13,6 +13,7 @@ from openaudiocopy.core.devices import (
     DeviceErrorCode,
 )
 from openaudiocopy.core.extraction.secure.reader import DeliveredTail, SecureReader
+from openaudiocopy.core.models.measurements import ReadEffort
 from openaudiocopy.core.models.recovery import (
     PositionSource,
     RecoveryQuality,
@@ -231,6 +232,32 @@ def test_a_command_that_holds_the_known_audio_nowhere_is_repeated() -> None:
     assert alignment is not None
     assert alignment.unmatched_reads == 1
     assert alignment.shifted_reads == 2
+
+
+def measured_effort(
+    source: VirtualDrive, start: int, count: int
+) -> list[tuple[int, int]]:
+    """Return each block's planned and requested sectors."""
+    efforts: list[ReadEffort] = []
+    with source.open(source.layout.media_id) as session:
+        reader = SecureReader(
+            session, source.info, AVAILABLE, ALIGNED, effort=efforts.append
+        )
+        reader.read(SectorAddress(start), SectorCount(count), CancellationToken())
+
+    return [(effort.baseline_sectors, effort.requested_sectors) for effort in efforts]
+
+
+def test_taking_a_position_is_not_measured_as_extra_work() -> None:
+    # The first block's seventeen position commands are left out. Its two
+    # ordinary reads ask for 24 sectors each, the later blocks' for 26.
+    assert measured_effort(drive(), 10, 60) == [(48, 48), (52, 52), (52, 52)]
+
+
+def test_a_repeated_command_is_measured_as_extra_work() -> None:
+    astray = ReadFault(18, FaultKind.SHIFT, shift_frames=700)
+
+    assert measured_effort(drive((astray,)), 10, 20) == [(48, 3 * 24)]
 
 
 def test_a_command_a_whole_sector_from_its_address_is_aligned() -> None:

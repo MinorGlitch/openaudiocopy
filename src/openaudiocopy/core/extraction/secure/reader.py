@@ -187,6 +187,8 @@ class _SweptBlock:
     # Commands its ordinary reads took: more than one for a read that took a
     # position or was repeated to align it.
     commands: int = 0
+    # Of those, the commands that took its position.
+    position_commands: int = 0
     read_errors: int = 0
     # Ordinary commands of the block that the drive itself failed.
     failed_commands: int = 0
@@ -359,7 +361,7 @@ class SecureReader:
         )
 
         self._sweep_sectors = SectorCount(0)
-        if self._bypass_cache:
+        if self._bypass_cache and not settings.block_by_block:
             # A sweep ends where a block ends, or its last block would not be
             # the one the caller asks for next.
             blocks = -(-drive.fresh_sweep_sectors // self._block_limit)
@@ -592,15 +594,18 @@ class SecureReader:
             if self._effort is not None:
                 # The ordinary reads were made during the sweep, and rereads
                 # may have been made while an earlier block was reread.
-                commands = swept.commands + split_commands
+                # Taking a position only sets the reading up. Like Exact Audio
+                # Copy's Track quality, the measure leaves such reads out.
+                commands = swept.commands - swept.position_commands
                 if swept.reread is not None:
                     commands += swept.reread.commands
+                # Each command of a block read by sector asks for one sector.
                 total = self._command_sectors(swept, lead)
                 self._effort(
                     ReadEffort(
                         source=source,
                         baseline_sectors=self._settings.clean_reads * total,
-                        requested_sectors=commands * total,
+                        requested_sectors=commands * total + split_commands,
                     )
                 )
 
@@ -947,6 +952,7 @@ class SecureReader:
             )
             return None
 
+        commands_before = self._statistics.read_commands
         first_read = self._acquire(window_first, window_total, cancel)
         if first_read is None:
             return None
@@ -965,6 +971,7 @@ class SecureReader:
         for _ in range(POSITION_TRIALS):
             trial = self._acquire(window_first, window_total, cancel)
             trials.append(None if trial is None else trial.pcm)
+        block.position_commands += self._statistics.read_commands - commands_before
 
         position = start_position(first_read.pcm, trials, probe)
         block.position = _Reference(

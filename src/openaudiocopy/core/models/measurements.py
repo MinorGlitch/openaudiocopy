@@ -10,10 +10,11 @@ class ReadEffort:
     """One secure block's raw source extent and requested audio-sector work.
 
     Baseline is the planned clean acquisitions (one with C2, two without),
-    including their overlap and varied command boundaries. Requested work includes
-    every attempted acquisition,
-    including failed, rejected or cached responses. Cache-displacement commands
-    inside a hardware adapter are outside this audio-reader measurement.
+    including their overlap and varied command boundaries. Requested work is the
+    sectors of every attempted acquisition, including failed, rejected or cached
+    responses. Commands that only set the reading up are not counted: those that
+    take a start position, and cache-displacement commands inside a hardware
+    adapter. A clean read therefore requests exactly its baseline.
     """
 
     source: SampleRange

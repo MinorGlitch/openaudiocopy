@@ -27,6 +27,7 @@ from openaudiocopy.core.extraction.sequential import (
     validate_read,
 )
 from openaudiocopy.core.extraction.stream import PcmSink, read_track_audio
+from openaudiocopy.core.extraction.synchronized import SynchronizedReader
 from openaudiocopy.core.models.disc import DiscLayout
 from openaudiocopy.core.models.measurements import ReadEffort
 from openaudiocopy.core.models.operation import ReadPass
@@ -226,7 +227,7 @@ def read_pass(
     if schedule is None:
         schedule = ReadingSchedule(plan.settings.policy)
         session.schedule = schedule
-    secure = plan.settings.read_mode == ReadMode.SECURE
+    secure = plan.settings.read_mode.secure
     cancel = schedule.begin_pass(cancel, plan.read_range(track).frames)
     result = PassResult(kind=kind, status=PassStatus.READING)
     record(result)
@@ -276,6 +277,8 @@ def read_pass(
                 earlier=tuple(session.delivered_tails),
                 earlier_positions=tuple(session.taken_positions.values()),
             )
+        elif plan.settings.read_mode == ReadMode.FAST:
+            reader = SynchronizedReader(reader, plan.drive, boundary.available)
         progress(SampleFrameCount(0))
 
         measured = MeasuredAudio(target)
@@ -304,7 +307,8 @@ def read_pass(
             pressings=pressings,
             context_session=context_reader,
             # Burst reads are not aligned, so neither is their context.
-            align_context=secure and plan.settings.secure.align_reads,
+            align_context=(secure and plan.settings.secure.align_reads)
+            or plan.settings.read_mode == ReadMode.FAST,
             block_digests=block_digests,
         )
         cancel.check()
@@ -382,7 +386,9 @@ def read_pass(
                 session.taken_positions[position.first] = position
         result = replace(
             result,
-            recovery=reader.report if isinstance(reader, SecureReader) else NO_RECOVERY,
+            recovery=reader.report
+            if isinstance(reader, SecureReader | SynchronizedReader)
+            else NO_RECOVERY,
             duration_seconds=time.monotonic() - started,
             read_commands=session.reads - before_reads,
             nonfresh_commands=session.nonfresh_reads - before_nonfresh,

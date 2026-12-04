@@ -92,7 +92,7 @@ class ExtractionSettings:
     ) -> bool:
         if not drive.supports_cache_bypass:
             return False
-        if self.read_mode == ReadMode.SECURE:
+        if self.read_mode.secure:
             return self.secure.bypass_cache
         # Separate Test/Copy observations should be independent when the adapter
         # can provide that guarantee, including in sequential reading mode.
@@ -224,22 +224,21 @@ class ExtractionPlan:
         if not self.tracks:
             raise ValueError("Select at least one audio track")
 
-        if (
-            self.settings.read_mode == ReadMode.SECURE
-            and not self.drive.supports_fresh_reads
-        ):
+        if self.settings.read_mode.secure and not self.drive.supports_fresh_reads:
             raise ValueError(
                 "Secure extraction needs confirmed cache handling for this drive. "
                 "Run Detect Read Features in Drive Options and apply the results."
             )
 
         if (
-            self.settings.read_mode == ReadMode.SECURE
+            self.settings.read_mode.secure
             and self.drive.requires_cache_bypass
             and not self.settings.secure.bypass_cache
         ):
             raise ValueError(
-                "Secure extraction on this drive requires cache displacement"
+                "Paranoid mode on this drive needs Disable CD-ROM drive cache"
+                if self.settings.read_mode == ReadMode.PARANOID
+                else "Secure extraction on this drive requires cache displacement"
             )
 
         if self.output_mode == OutputMode.CATALOG:

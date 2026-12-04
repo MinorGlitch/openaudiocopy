@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 # Drive Options values kept per drive by this store.
 PER_DRIVE_KEYS = (
     "drive/extraction/mode",
+    "drive/extraction/disable_cache",
     # Used for a drive without saved feature detection; a detected drive
     # keeps its feature choices with its detection results.
     "drive/extraction/accurate_stream",

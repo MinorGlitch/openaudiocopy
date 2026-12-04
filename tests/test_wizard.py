@@ -255,7 +255,7 @@ def test_controller_setup_keeps_unsaved_album_edits_and_updates_drive_label(
     window.close()
 
 
-def test_new_wizard_only_offers_working_read_modes(
+def test_new_wizard_offers_eacs_four_read_modes(
     preferences: Preferences, qtbot: QtBot
 ) -> None:
     wizard = ConfigurationWizard(service=make_setup(preferences))
@@ -263,7 +263,7 @@ def test_new_wizard_only_offers_working_read_modes(
     assert [
         wizard.extraction.mode.itemData(i)
         for i in range(wizard.extraction.mode.count())
-    ] == ["secure", "burst"]
+    ] == ["secure", "paranoid", "fast", "burst"]
     assert not wizard.extraction.mode.property("unimplemented")
 
 

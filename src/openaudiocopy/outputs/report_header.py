@@ -117,8 +117,9 @@ def toc_lines(layout: DiscLayout) -> list[str]:
 
 def _read_mode_lines(job: JobResult, details: RunDetails) -> list[str]:
     settings = details.settings
+    # Only Secure mode lists its drive features.
     if settings.read_mode != ReadMode.SECURE:
-        return label_lines([("Read mode", "Burst")])
+        return label_lines([("Read mode", settings.read_mode.label)])
 
     return label_lines(
         [

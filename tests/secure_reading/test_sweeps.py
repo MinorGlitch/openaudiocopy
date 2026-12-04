@@ -330,6 +330,27 @@ def test_a_block_whose_ordinary_reads_all_fail_is_read_by_sector_at_once() -> No
     assert reader.report.read_errors == 2
 
 
+def test_a_block_read_by_sector_counts_the_sectors_it_asked_for() -> None:
+    faults = tuple(ReadFault(call, FaultKind.READ_ERROR) for call in (2, 5))
+    source = drive(faults)
+    efforts: list[ReadEffort] = []
+
+    with source.open(source.layout.media_id) as session:
+        reader = SecureReader(
+            session, source.info, AVAILABLE, LOW, effort=efforts.append
+        )
+        reader.read(SectorAddress(0), SectorCount(60), CancellationToken())
+
+    # The second block's two failed commands, then forty one-sector reads.
+    assert [
+        (effort.baseline_sectors, effort.requested_sectors) for effort in efforts
+    ] == [
+        (40, 40),
+        (44, 44 + 40),
+        (44, 44),
+    ]
+
+
 def test_a_block_ahead_whose_ordinary_reads_all_failed_joins_no_round() -> None:
     wrong_frame = 2 * FRAMES + 7
     # The second block's readings differ. Both readings of the third fail.

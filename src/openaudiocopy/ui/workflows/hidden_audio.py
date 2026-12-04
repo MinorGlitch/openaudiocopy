@@ -12,7 +12,6 @@ from openaudiocopy.application.hidden_audio import (
 )
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.disc import TrackKind
-from openaudiocopy.core.models.recovery import ReadMode
 from openaudiocopy.ui.task_runner import TaskResult
 
 from .gap_silence import GapSilenceDialog
@@ -74,7 +73,7 @@ class HiddenAudioDialog(GapSilenceDialog):
             store=store,
             correction=reading.correction,
             overread=reading.overread,
-            secure=reading.secure if reading.mode == ReadMode.SECURE else None,
+            secure=reading.secure if reading.mode.secure else None,
             progress=progress,
         )
 

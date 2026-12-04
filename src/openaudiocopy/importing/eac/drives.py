@@ -95,6 +95,8 @@ def _map(
         "spin_up": "read/spin_up",
         "overread": "offset/overread",
         "accuraterip": "offset/accuraterip",
+        # Paranoid mode's "Disable CD-ROM drive cache".
+        "disable_cache": "extraction/disable_cache",
     }.items():
         put(key, values[source] != 0)
 

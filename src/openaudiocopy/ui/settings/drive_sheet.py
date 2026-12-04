@@ -101,10 +101,11 @@ class DrivePages:
         if detect is not None:
             button.clicked.connect(lambda: detect(self.apply_detection))
 
-        # As in EAC, C2 is read only with Accurate Stream.
+        # As in EAC, C2 is read only with Accurate Stream: ticking C2 ticks
+        # Accurate Stream and keeps it ticked until C2 is cleared.
         stream, c2 = self.boxes["accurate_stream"], self.boxes["c2_errors"]
         c2.toggled.connect(lambda on: on and stream.setChecked(True))
-        stream.toggled.connect(lambda on: on or c2.setChecked(False))
+        c2.toggled.connect(lambda _on: self._apply_locks())
 
         identified = self.sheet.prepare_values is not None
         if self.record is not None and self.sheet.features is not None:
@@ -184,8 +185,10 @@ class DrivePages:
     def _apply_locks(self) -> None:
         secure = self.method.controls.get("secure")
         in_secure = not isinstance(secure, QRadioButton) or secure.isChecked()
+        c2 = self.boxes["c2_errors"].isChecked()
         for key, box in self.boxes.items():
-            box.setEnabled(in_secure and key not in self.locked)
+            held = key == "accurate_stream" and c2
+            box.setEnabled(in_secure and key not in self.locked and not held)
 
     # Offset / Speed
 
