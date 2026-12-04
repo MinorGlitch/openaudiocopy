@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QProxyStyle, QStyle, QStyleOption, Q
 
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.availability import refresh_marker_palette
+from openaudiocopy.ui.shortcuts import shortcut_bindings
 
 
 class _MacItemCheckStyle(QProxyStyle):
@@ -163,3 +164,4 @@ def apply_preferences(settings: Preferences) -> None:
             theme=str(settings.get("general/theme")),
             color_scheme=str(settings.get("general/appearance")),
         )
+        shortcut_bindings().refresh(settings.get)

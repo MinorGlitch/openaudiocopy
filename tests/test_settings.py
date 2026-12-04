@@ -265,7 +265,9 @@ def test_all_settings_tabs_are_visible_and_keyboard_cycles_pages(
     last = len(dialog.pages) - 1
     dialog.tabs.setCurrentIndex(last)
 
-    assert dialog.tabs.tabText(last) == "Audio Plugins"
+    # OAC's Shortcuts page follows EAC's last page, Audio Plugins.
+    assert dialog.tabs.tabText(last - 1) == "Audio Plugins"
+    assert dialog.tabs.tabText(last) == "Shortcuts"
 
     widget = dialog.tabs.widget(last)
 

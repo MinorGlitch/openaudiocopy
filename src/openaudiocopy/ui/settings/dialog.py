@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from openaudiocopy.core.shortcuts import check_shortcuts
 from openaudiocopy.library.export_lines import validate_export_line
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.preferences.catalog import catalog_settings
@@ -23,13 +24,15 @@ from openaudiocopy.preferences.model import SettingsSource
 from openaudiocopy.preferences.naming import check_naming
 from openaudiocopy.preferences.network import proxy_server
 from openaudiocopy.preferences.normalization import normalization_settings
+from openaudiocopy.ui.shortcuts import shortcut_bindings
 from openaudiocopy.ui.storage import default_preferences
 from openaudiocopy.ui.theme import apply_preferences
 
-from . import database, drive, eac, editor, tags
+from . import database, drive, eac, editor, shortcuts, tags
 from .drive_sheet import DrivePages, DriveSheet
 from .outputs import OutputPresetsPage
 from .page import SettingsPage, SettingValue
+from .shortcuts import command_labels
 from .tabs import PropertyTabs
 
 type SettingsCategory = Literal["eac", "drive", "compression", "database", "editor"]
@@ -58,6 +61,7 @@ PAGE_FACTORIES: dict[SettingsCategory, tuple[tuple[str, PageFactory], ...]] = {
         ("Directories", eac.directories),
         ("Write", eac.write),
         ("Audio Plugins", eac.audio_plugins),
+        ("Shortcuts", shortcuts.shortcuts),
     ),
     "drive": DRIVE_PAGES,
     "compression": (
@@ -170,6 +174,11 @@ class SettingsDialog(QDialog):
                 check_naming(self.settings.snapshot.with_changes(values))
                 catalog_settings(self.settings.snapshot.with_changes(values))
                 normalization_settings(self.settings.snapshot.with_changes(values))
+                check_shortcuts(
+                    self.settings.snapshot.with_changes(values).get,
+                    shortcut_bindings().platform,
+                    describe=command_labels().__getitem__,
+                )
             if self.category == "compression":
                 check_cover_name(self.settings.snapshot.with_changes(values))
             if self.category == "database":

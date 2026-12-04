@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 from PySide6.QtCore import QItemSelectionModel, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QInputDialog,
     QLabel,
-    QMenu,
     QMenuBar,
     QMessageBox,
     QPushButton,
@@ -46,6 +45,7 @@ from openaudiocopy.application.writing.service import WriteResult, WritingServic
 from openaudiocopy.application.writing.storage import load_project, save_project
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.disc_metadata.text_codes import language_name
+from openaudiocopy.core.shortcuts import Scope
 from openaudiocopy.core.writing.cd_text import check_cd_text_size
 from openaudiocopy.core.writing.codes import code_issues, validate_codes
 from openaudiocopy.core.writing.devices import (
@@ -71,6 +71,7 @@ from openaudiocopy.devices.writing.disc_types import (
     read_eac_disc_types,
 )
 from openaudiocopy.ui.icons import icon
+from openaudiocopy.ui.shortcuts import bind_shortcuts
 from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
 
 from .dialogs import (
@@ -84,6 +85,7 @@ from .disc_information import CapacityDialog, CdrInformationDialog
 from .job import notify_written
 from .layout import DiscLayoutView, LayoutTable
 from .limits import ask_write_limits, saved_disc_type
+from .menus import LAYOUT_MENUS
 from .track import IndexDialog, TrackDialog
 
 # EAC's layout editor messages, in its wording.
@@ -401,91 +403,50 @@ class WritingWindow(TaskDialog):
         super().done(result)
 
     def _menus(self) -> QMenuBar:
-        # EAC's menus: its wording, order and separators. OAC adds
-        # shortcuts, Save Project, Move Track Up/Down and Full Erase.
         bar = QMenuBar(self)
-        file = bar.addMenu("&File")
-        layout = bar.addMenu("&Layout")
-        recorder = bar.addMenu("&CD-R")
-        assert file is not None and layout is not None and recorder is not None
+        callbacks: dict[str, Callable[[], None]] = {
+            "new": self._new,
+            "open": self._open_project,
+            "save_cue": self._save_cue,
+            "save_project": self._save_project,
+            "edit_cue": self._edit_cue,
+            "close": self.reject,
+            "append": self._add_files,
+            "append_pregaps": lambda: self._add_files(mode="pregaps"),
+            "append_indices": lambda: self._add_files(mode="indices"),
+            "edit": self._properties,
+            "remove": self._remove,
+            "up": lambda: self._move(-1),
+            "down": lambda: self._move(1),
+            "information": self._disc_information,
+            # A setting rather than an action: it is read when files are added.
+            "append_gap": lambda: None,
+            "write": self._show_write_options,
+            "media": self._media_information,
+            "capacity": self._test_capacity,
+            "import_disc_types": self._import_disc_types,
+            "quick_erase": self._quick_erase,
+            "erase": self._erase,
+        }
 
-        def add(
-            menu: QMenu,
-            key: str,
-            text: str,
-            callback: Callable[[], None],
-            shortcut: str = "",
-        ) -> None:
-            action = menu.addAction(text)
-            assert action is not None
-            action.triggered.connect(lambda _checked=False: callback())
-            if shortcut:
-                action.setShortcut(QKeySequence(shortcut))
-            self.menu_actions[key] = action
+        for title, items in LAYOUT_MENUS:
+            menu = bar.addMenu(title)
+            assert menu is not None
+            for item in items:
+                if item is None:
+                    menu.addSeparator()
+                    continue
 
-        add(file, "new", "&New CUE Sheet", self._new, "Ctrl+N")
-        file.addSeparator()
-        add(file, "open", "&Load CUE Sheet / Project...", self._open_project, "Ctrl+O")
-        add(file, "save_cue", "&Save CUE Sheet...", self._save_cue, "Ctrl+S")
-        add(
-            file,
-            "save_project",
-            "Save &Project...",
-            self._save_project,
-            "Ctrl+Shift+S",
-        )
-        file.addSeparator()
-        add(file, "edit_cue", "&Edit CUE Sheet...", self._edit_cue)
-        file.addSeparator()
-        add(file, "close", "E&xit", self.reject, "Ctrl+W")
+                key, text = item
+                action = menu.addAction(text)
+                assert action is not None
+                action.triggered.connect(
+                    lambda _checked=False, callback=callbacks[key]: callback()
+                )
+                self.menu_actions[key] = action
 
-        add(
-            layout,
-            "append",
-            "Append Files As New Track (Index &1)...",
-            self._add_files,
-        )
-        add(
-            layout,
-            "append_pregaps",
-            "Append Files As New Track (Index &0 && 1)...",
-            lambda: self._add_files(mode="pregaps"),
-        )
-        add(
-            layout,
-            "append_indices",
-            "Append Files As New &Index...",
-            lambda: self._add_files(mode="indices"),
-        )
-        layout.addSeparator()
-        add(layout, "edit", "&Edit Selected Indices...", self._properties)
-        add(layout, "remove", "Delete Selected I&ndices", self._remove)
-        add(layout, "up", "Move Track &Up", lambda: self._move(-1))
-        add(layout, "down", "Move Track &Down", lambda: self._move(1))
-        layout.addSeparator()
-        add(layout, "information", "Edit &CD Information...", self._disc_information)
-        layout.addSeparator()
-        add(layout, "append_gap", "&Add 2 Second Gap On Append", lambda: None)
         self.menu_actions["append_gap"].setCheckable(True)
-
-        add(recorder, "write", "&Write CD...", self._show_write_options)
-        recorder.addSeparator()
-        add(
-            recorder,
-            "media",
-            "&Display CD-R Information...",
-            self._media_information,
-        )
-        add(recorder, "capacity", "&Test CD-R Capacity...", self._test_capacity)
-        add(
-            recorder,
-            "import_disc_types",
-            "&Import EAC CD-R Types...",
-            self._import_disc_types,
-        )
-        recorder.addSeparator()
-        add(recorder, "quick_erase", "&Quick Erase CD-RW...", self._quick_erase)
-        add(recorder, "erase", "&Full Erase CD-RW...", self._erase)
+        bind_shortcuts(Scope.LAYOUT, self, self.menu_actions)
         return bar
 
     def run(

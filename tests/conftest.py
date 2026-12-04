@@ -12,9 +12,11 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QStandardPaths
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
+from openaudiocopy.core.shortcuts import current_platform
 from openaudiocopy.external.dns import AddressInfo
+from openaudiocopy.ui.shortcuts import shortcut_bindings
 
 # Qt resolves its standard locations from the home directory. Give every test
 # process its own home before any Qt location is read, so tests never write
@@ -174,6 +176,16 @@ def no_network(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
 
     if attempts:
         pytest.fail(f"Test attempted network access: {', '.join(attempts)}")
+
+
+@pytest.fixture(autouse=True)
+def default_shortcuts() -> Generator[None]:
+    """Start and end each test with the default shortcuts of this system."""
+    yield
+    if isinstance(QApplication.instance(), QApplication):
+        bindings = shortcut_bindings()
+        bindings.platform = current_platform()
+        bindings.refresh(None)
 
 
 def _finish_closing(widget: QWidget) -> None:

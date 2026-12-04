@@ -16,6 +16,10 @@ metadata services and playback. Optional features stay visibly unavailable until
 their integrations exist. Filename previews use demonstration metadata and do
 not write files. A selected encoder executable requires explicit configuration.
 
+OAC Options ends with a Shortcuts page for every menu command of the main
+window, WAV editor and CD Layout Editor. OK refuses a key given to two commands
+of one window. See [keyboard shortcuts](../../../../docs/KEYBOARD_SHORTCUTS.md).
+
 The configuration wizard stages its choices until Finish. Drive capabilities and
 sample correction belong to the selected device; virtual workspace settings stay
 separate from real-drive settings.

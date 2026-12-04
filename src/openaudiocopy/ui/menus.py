@@ -1,22 +1,27 @@
-"""Menu definitions, command names and keyboard shortcuts for the main window."""
+"""Menu definitions and command names for the main window.
+
+Their keys come from the shortcut catalog (core/shortcuts), so they can be
+changed in the Shortcuts options.
+"""
 
 from dataclasses import dataclass
 
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import QMainWindow, QMenu
 
+from openaudiocopy.core.shortcuts import Scope
 from openaudiocopy.ui.availability import (
     FeatureMenu,
     command_reason,
     mark_unimplemented,
 )
+from openaudiocopy.ui.shortcuts import bind_shortcuts
 
 
 @dataclass(frozen=True)
 class Command:
     name: str
     text: str
-    shortcut: str = ""
     requires_disc: bool = False
 
 
@@ -26,17 +31,12 @@ class Menu:
     items: tuple[Command | Menu | None, ...]
 
 
-def extraction_menu(text: str, prefix: str, shortcut: str = "") -> Menu:
+def extraction_menu(text: str, prefix: str) -> Menu:
     return Menu(
         text,
         (
-            Command(f"{prefix}_wav", "Uncompressed...", shortcut, True),
-            Command(
-                f"{prefix}_compressed",
-                "Compressed...",
-                f"Shift+{shortcut}" if shortcut else "",
-                True,
-            ),
+            Command(f"{prefix}_wav", "Uncompressed...", requires_disc=True),
+            Command(f"{prefix}_compressed", "Compressed...", requires_disc=True),
         ),
     )
 
@@ -45,42 +45,42 @@ MENUS = (
     Menu(
         "&OAC",
         (
-            Command("settings_eac", "&OAC Options...", "F9"),
-            Command("settings_drive", "&Drive Options...", "F10"),
+            Command("settings_eac", "&OAC Options..."),
+            Command("settings_drive", "&Drive Options..."),
             Command("playback_options", "Playback Options..."),
             Command("hardware_drives", "Load Audio CD..."),
-            Command("settings_compression", "&Compression Options...", "F11"),
-            Command("settings_database", "&Database Options...", "F12"),
-            Command("settings_editor", "&WAV Editor Options...", "Alt+Q"),
+            Command("settings_compression", "&Compression Options..."),
+            Command("settings_database", "&Database Options..."),
+            Command("settings_editor", "&WAV Editor Options..."),
             None,
             Command("wizard", "Configuration Wizard..."),
             Menu(
                 "Profiles",
                 (
-                    Command("load_profile", "Load Profile...", "Shift+F1"),
-                    Command("save_profile", "Save Profile...", "Shift+F2"),
+                    Command("load_profile", "Load Profile..."),
+                    Command("save_profile", "Save Profile..."),
                     Command("import_profile", "Import Profile..."),
                 ),
             ),
             None,
-            Command("quit", "E&xit", "Alt+F4"),
+            Command("quit", "E&xit"),
         ),
     ),
     Menu(
         "&Edit",
         (
-            Command("select_all", "Select &All", "Ctrl+A", True),
-            Command("invert_selection", "&Invert Selection", "Ctrl+I", True),
+            Command("select_all", "Select &All", requires_disc=True),
+            Command("invert_selection", "&Invert Selection", requires_disc=True),
             None,
-            Command("rename", "Rename Track", "F2", True),
+            Command("rename", "Rename Track", requires_disc=True),
             None,
-            Command("shuffle", "S&huffle", "Ctrl+H", True),
+            Command("shuffle", "S&huffle", requires_disc=True),
             Menu(
                 "&Sort",
                 (
-                    Command("sort_number", "By &Tracknumber", "Ctrl+S", True),
-                    Command("sort_title", "By &Name", "Ctrl+N", True),
-                    Command("sort_length", "By &Length", "Ctrl+L", True),
+                    Command("sort_number", "By &Tracknumber", requires_disc=True),
+                    Command("sort_title", "By &Name", requires_disc=True),
+                    Command("sort_length", "By &Length", requires_disc=True),
                 ),
             ),
         ),
@@ -88,17 +88,17 @@ MENUS = (
     Menu(
         "&Action",
         (
-            extraction_menu("&Copy Selected Tracks", "copy", "F5"),
-            extraction_menu("Test && C&opy Selected Tracks", "test_copy", "F6"),
-            extraction_menu("Copy Range", "range", "F7"),
-            Command("test_tracks", "&Test Selected Tracks", "F8", True),
-            extraction_menu("Copy &Image && Create CUE Sheet", "image", "Alt+F7"),
+            extraction_menu("&Copy Selected Tracks", "copy"),
+            extraction_menu("Test && C&opy Selected Tracks", "test_copy"),
+            extraction_menu("Copy Range", "range"),
+            Command("test_tracks", "&Test Selected Tracks", requires_disc=True),
+            extraction_menu("Copy &Image && Create CUE Sheet", "image"),
             extraction_menu("Test && Copy Image && Create CUE Sheet", "test_image"),
-            extraction_menu("Catalog Selected Trac&ks", "catalog", "Alt+F"),
-            extraction_menu("Copy Selected Tracks Index-&Based", "indices", "Alt+X"),
+            extraction_menu("Catalog Selected Trac&ks", "catalog"),
+            extraction_menu("Copy Selected Tracks Index-&Based", "indices"),
             None,
-            Command("detect_gaps", "&Detect Gaps", "F4", True),
-            Command("test_gaps", "Test &Gaps On Silence", "F3", True),
+            Command("detect_gaps", "&Detect Gaps", requires_disc=True),
+            Command("test_gaps", "Test &Gaps On Silence", requires_disc=True),
             Command("hidden_audio", "Hidden Audio Before Track 1…", requires_disc=True),
             Command("pre_emphasis", "Detect Pre-emphasis…", requires_disc=True),
             Menu(
@@ -108,7 +108,7 @@ MENUS = (
                         "cue_current", "C&urrent Gap Settings...", requires_disc=True
                     ),
                     None,
-                    Command("cue_single", "&Single WAV File...", "Alt+S", True),
+                    Command("cue_single", "&Single WAV File...", requires_disc=True),
                     Command(
                         "cue_noncompliant",
                         "Multiple WAV Files With Gaps... (Noncompliant)",
@@ -117,14 +117,12 @@ MENUS = (
                     Command(
                         "cue_leftout",
                         "Multiple WAV Files With &Leftout Gaps...",
-                        "Alt+M",
-                        True,
+                        requires_disc=True,
                     ),
                     Command(
                         "cue_corrected",
                         "Multiple WAV Files With &Corrected Gaps...",
-                        "Alt+O",
-                        True,
+                        requires_disc=True,
                     ),
                 ),
             ),
@@ -137,15 +135,14 @@ MENUS = (
     Menu(
         "&Database",
         (
-            Command("cd_information", "&Edit CD Information...", "Alt+L", True),
+            Command("cd_information", "&Edit CD Information...", requires_disc=True),
             Command(
                 "extended_information",
                 "Edit Extended &Track Information...",
-                "Alt+T",
-                True,
+                requires_disc=True,
             ),
             Command(
-                "clear_metadata", "Clear Actual CD &Information...", "Shift+Del", True
+                "clear_metadata", "Clear Actual CD &Information...", requires_disc=True
             ),
             Menu(
                 "Clear &Actual CRC values",
@@ -179,18 +176,18 @@ MENUS = (
             Menu(
                 "&Get CD Information From",
                 (
-                    Command("get_metadata", "&Metadata Provider", "Alt+G", True),
+                    Command("get_metadata", "&Metadata Provider", requires_disc=True),
                     Command("get_cdtext", "CD-&TEXT", requires_disc=True),
                     Command("import_cdt", ".CDT &File…", requires_disc=True),
-                    Command("paste_metadata", "&Clipboard", "Shift+Ctrl+V", True),
+                    Command("paste_metadata", "&Clipboard", requires_disc=True),
                 ),
             ),
-            Command("batch_metadata", "&Process Batch Metadata Queries", "Alt+P"),
-            Command("submit_metadata", "&Submit CD Information...", "Alt+U", True),
+            Command("batch_metadata", "&Process Batch Metadata Queries"),
+            Command("submit_metadata", "&Submit CD Information...", requires_disc=True),
             Menu(
                 "Export CD Information To",
                 (
-                    Command("copy_metadata", "&Clipboard", "Ctrl+D", True),
+                    Command("copy_metadata", "&Clipboard", requires_disc=True),
                     Command("export_text", "&Text File...", requires_disc=True),
                     Command("export_db_text", "&DB Text File...", requires_disc=True),
                     Command("export_csv", "&CSV File...", requires_disc=True),
@@ -210,12 +207,12 @@ MENUS = (
     Menu(
         "&Tools",
         (
-            Command("write_disc", "&Write CD-R...", "Alt+W"),
-            Command("copy_disc", "Cop&y CD...", "Alt+Y"),
+            Command("write_disc", "&Write CD-R..."),
+            Command("copy_disc", "Cop&y CD..."),
             Command("writer_calibration", "Calibrate Writer Offset..."),
             None,
-            Command("process_wav", "&Process WAV...", "Ctrl+E"),
-            Command("compare_wavs", "&Compare WAVs...", "Ctrl+W"),
+            Command("process_wav", "&Process WAV..."),
+            Command("compare_wavs", "&Compare WAVs..."),
             Menu(
                 "&Split WAV By CUE Sheet",
                 (
@@ -227,16 +224,16 @@ MENUS = (
             ),
             Command("remove_tao_gaps", "Remove &Gaps from TAO Images"),
             None,
-            Command("record_wav", "&Record WAV...", "Alt+R"),
-            Command("loop_record", "&Loop Record WAV...", "Alt+Z"),
+            Command("record_wav", "&Record WAV..."),
+            Command("loop_record", "&Loop Record WAV..."),
             None,
-            Command("compress_wavs", "C&ompress WAVs...", "Alt+V"),
-            Command("decompress", "&Decompress...", "Alt+B"),
+            Command("compress_wavs", "C&ompress WAVs..."),
+            Command("decompress", "&Decompress..."),
             Command("tag_files", "Edit Tags and Filenames..."),
             Command("replay_gain", "ReplayGain..."),
             Command("verify_rips", "Verify Saved Rips..."),
             None,
-            Command("compression_queue", "Co&mpression Queue Control Center", "Ctrl+Q"),
+            Command("compression_queue", "Co&mpression Queue Control Center"),
             Command("saved_extractions", "Saved Extractions..."),
         ),
     ),
@@ -245,7 +242,7 @@ MENUS = (
         (
             Command("about", "&About OpenAudioCopy..."),
             None,
-            Command("help", "&Help", "F1"),
+            Command("help", "&Help"),
             Menu(
                 "App Data",
                 (
@@ -284,6 +281,7 @@ class MenuBar:
             self.gaps.addAction(self.actions[name])
 
         self.actions["gaps_previous"].setChecked(True)
+        bind_shortcuts(Scope.MAIN, window, self.actions)
 
     def _populate(self, menu: QMenu, items: tuple[Command | Menu | None, ...]) -> None:
         menu.setToolTipsVisible(True)
@@ -304,10 +302,6 @@ class MenuBar:
                         "quit": QAction.MenuRole.QuitRole,
                     }.get(item.name, QAction.MenuRole.NoRole)
                 )
-
-                if item.shortcut:
-                    action.setShortcut(QKeySequence(item.shortcut))
-
                 self.actions[item.name] = action
 
                 if item.requires_disc:

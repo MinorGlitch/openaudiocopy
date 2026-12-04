@@ -2,6 +2,8 @@
 
 from types import MappingProxyType
 
+from openaudiocopy.core.shortcuts import COMMANDS
+from openaudiocopy.core.shortcuts import DEFAULT as DEFAULT_SHORTCUTS
 from openaudiocopy.library.export_lines import DEFAULT_EXPORT_LINE
 from openaudiocopy.metadata.providers import PROVIDERS
 
@@ -165,5 +167,7 @@ FIELDS = MappingProxyType(
         # Saved as plain text in the CFG file, by the owner's decision.
         "network/proxy/password": Field("", account=True),
         "database/export_line": Field(DEFAULT_EXPORT_LINE),
+        # Each command's keys: "default", none (empty) or the user's own.
+        **{command.setting_key: Field(DEFAULT_SHORTCUTS) for command in COMMANDS},
     }
 )

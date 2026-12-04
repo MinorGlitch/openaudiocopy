@@ -9,6 +9,7 @@ from typing import Protocol, cast
 from PySide6.QtGui import QAction, QColor, QIcon, QPalette
 from PySide6.QtWidgets import QApplication, QMenu, QStyle, QStyleOptionMenuItem, QWidget
 
+from openaudiocopy.core.shortcuts import COMMANDS as SHORTCUT_COMMANDS
 
 
 def unimplemented_color(palette: QPalette) -> QColor:
@@ -169,6 +170,7 @@ IMPLEMENTED_SETTINGS = frozenset(
         "drive/writer/eject_mode",
         "drive/writer/write_codes",
         "drive/writer/write_cd_text",
+        *(command.setting_key for command in SHORTCUT_COMMANDS),
     }
 )
 
