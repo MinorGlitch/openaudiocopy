@@ -1,9 +1,10 @@
 """Import files and CUE layouts into the same editable disc project."""
 
 from collections import Counter
-from dataclasses import dataclass
-from pathlib import Path, PureWindowsPath
+from dataclasses import dataclass, field
+from pathlib import Path
 
+from openaudiocopy.application.cue_sources import find_cue_sources
 from openaudiocopy.application.cue_text import read_cue_text
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.cue.emphasis import cue_emphasis
@@ -27,6 +28,8 @@ class OpenProject:
     project: DiscProject
     sources: tuple[DiscSource, ...]
     notices: tuple[str, ...] = ()
+    # Source files the CUE names differently, with the CUE's name for each.
+    cue_names: dict[Path, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         pieces = (
@@ -114,11 +117,14 @@ def open_cue_document(
     """Build a native project from the same document used by file and text input."""
     cancel.check()
     sources = {}
+    found = find_cue_sources(
+        directory,
+        document.files,
+        one_per_track=len(document.files) == len(document.tracks),
+    )
     for name in document.files:
         cancel.check()
-        if PureWindowsPath(name).drive and not Path(name).is_absolute():
-            raise ValueError("The CUE refers to an unavailable Windows path")
-        source = inspect_source(directory / name.replace("\\", "/"), cancel)
+        source = inspect_source(found.paths[name], cancel)
         if source.conversion:
             raise ValueError(
                 "CUE sources must already have CD format to retain exact indices"
@@ -135,7 +141,7 @@ def open_cue_document(
     if document.tracks[0].indices[0].frame != 0:
         raise ValueError("Audio before the first CUE index needs an explicit INDEX 00")
     tracks = []
-    notices = [*document.warnings, *_cue_metadata_notices(document)]
+    notices = [*found.notices, *document.warnings, *_cue_metadata_notices(document)]
     for expected, (track, file) in enumerate(
         zip(document.tracks, split.files, strict=True), 1
     ):
@@ -192,7 +198,12 @@ def open_cue_document(
         catalog=tag_text(document.tags, "BARCODE"),
     )
     plan_disc(project)
-    return OpenProject(project, tuple(sources.values()), tuple(notices))
+    return OpenProject(
+        project,
+        tuple(sources.values()),
+        tuple(notices),
+        cue_names=found.cue_names,
+    )
 
 
 def _cue_metadata_notices(document: CueDocument) -> tuple[str, ...]:
@@ -208,15 +219,9 @@ def _cue_metadata_notices(document: CueDocument) -> tuple[str, ...]:
 
     notices = []
     if missing:
-        notices.append(
-            "The disc layout does not retain these CUE fields: "
-            + ", ".join(sorted(missing))
-            + ". The original CUE is unchanged."
-        )
+        notices.append("Not kept in the layout: " + ", ".join(sorted(missing)) + ".")
     if joined:
         notices.append(
-            "The disc layout stores one value for these repeated CUE fields: "
-            + ", ".join(sorted(joined))
-            + ". The original CUE is unchanged."
+            "Only one value kept for repeated " + ", ".join(sorted(joined)) + "."
         )
     return tuple(notices)

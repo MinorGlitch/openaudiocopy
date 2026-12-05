@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollBar,
+    QSizePolicy,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -261,7 +262,13 @@ class WritingWindow(TaskDialog):
         self.length = QLabel("No tracks")
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
-        self.status.setMaximumHeight(self.fontMetrics().height() + 6)
+        # A long path or several notices wrap within three lines rather than
+        # widening the window past its buttons; the tooltip holds the rest.
+        self.status.setWordWrap(True)
+        self.status.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self.status.setMaximumHeight(3 * self.fontMetrics().lineSpacing() + 6)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
@@ -913,8 +920,17 @@ class WritingWindow(TaskDialog):
                 cd_time((source.frames + 587) // 588),
                 str(source.audio.path.parent),
             )
+            # A file standing in for one the CUE names differently is shown in
+            # italics, with the CUE's name in its tooltip.
+            cue_name = opened.cue_names.get(source.audio.path)
             for column, value in enumerate(values):
-                self.sources.setItem(row, column, QTableWidgetItem(value))
+                item = QTableWidgetItem(value)
+                if cue_name is not None:
+                    font = item.font()
+                    font.setItalic(True)
+                    item.setFont(font)
+                    item.setToolTip(f"The CUE names this file {cue_name}")
+                self.sources.setItem(row, column, item)
         self.overview.set_plan(plan)
         self.position.setText("Track: —    Index: —    Time: —")
         self.cursor_sector = 0

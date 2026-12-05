@@ -181,4 +181,10 @@ def _append_sources(
         cancel.check()
         source.audio.check_identity()
     cancel.check()
-    return OpenProject(project, unique_sources, tuple(dict.fromkeys(notices)))
+    return OpenProject(
+        project,
+        unique_sources,
+        tuple(dict.fromkeys(notices)),
+        # Appended files keep the CUE names of the files already there.
+        cue_names=opened.cue_names if opened is not None else {},
+    )

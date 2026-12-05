@@ -171,4 +171,4 @@ def test_import_reports_metadata_the_disc_layout_cannot_retain(tmp_path: Path) -
     )
     opened = open_cue_text(text, tmp_path / "disc.cue", CancellationToken())
     assert any("GENRE" in notice for notice in opened.notices)
-    assert any("repeated CUE fields: COMPOSER" in notice for notice in opened.notices)
+    assert "Only one value kept for repeated COMPOSER." in opened.notices

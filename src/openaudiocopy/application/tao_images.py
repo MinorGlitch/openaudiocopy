@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path, PureWindowsPath
 
+from openaudiocopy.application.cue_sources import find_cue_sources
 from openaudiocopy.audiofiles.metadata import read_file_metadata
 from openaudiocopy.audiofiles.source import FileSource
 from openaudiocopy.core.control import CancellationToken
@@ -119,14 +120,15 @@ def inspect_tao(
     document = parse_cue(data, encoding=encoding)
     if len(document.files) != 1:
         raise ValueError("Choose a CUE sheet for one WAV image")
-    source_path = _relative_file(cue, document.files[0])
+    found = find_cue_sources(cue.parent, document.files, one_per_track=False)
+    source_path = found.paths[document.files[0]]
     if source_path.suffix.lower() != ".wav":
         raise ValueError("TAO gap removal requires a 44.1 kHz, 16-bit stereo WAV image")
     source = FileSource.inspect(source_path, cancel)
     windows = search_windows(document, source.frames)
     scans = tuple(SilenceScan(window) for _, _, window in windows)
     metadata = read_file_metadata(source.path)
-    notices = metadata.warnings
+    notices = (*found.notices, *metadata.warnings)
 
     cdtext_path = None
     cdtext_data = None

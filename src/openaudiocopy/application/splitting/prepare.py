@@ -2,9 +2,10 @@
 
 import hashlib
 from dataclasses import replace
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from uuid import uuid4
 
+from openaudiocopy.application.cue_sources import CueFiles, find_cue_sources
 from openaudiocopy.application.cue_text import read_cue_text
 from openaudiocopy.audiofiles.metadata import FileMetadata as SourceMetadata
 from openaudiocopy.audiofiles.metadata import read_file_metadata
@@ -12,6 +13,7 @@ from openaudiocopy.audiofiles.source import FileSource
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.cue.emphasis import cue_emphasis, cue_emphasis_for_output
 from openaudiocopy.core.cue.export import split_cue
+from openaudiocopy.core.cue.model import CueDocument
 from openaudiocopy.core.cue.planning import plan_split
 from openaudiocopy.core.models.encoding import AudioPicture, AudioTags
 from openaudiocopy.core.models.formats import format_for_path
@@ -33,14 +35,15 @@ from .model import CueSource, SplitOptions, SplitPlan
 from .warnings import wave_metadata_warnings
 
 
-def _reference(cue: Path, name: str) -> Path:
-    if PureWindowsPath(name).drive and not Path(name).is_absolute():
-        raise ValueError(f"CUE source uses an unavailable Windows path: {name}")
-    path = (cue.parent / name.replace("\\", "/")).resolve(strict=True)
-    if not path.is_file():
-        raise ValueError(f"CUE source is not an audio file: {name}")
-    format_for_path(path)
-    return path
+def _references(cue: Path, document: CueDocument) -> CueFiles:
+    found = find_cue_sources(
+        cue.parent,
+        document.files,
+        one_per_track=len(document.files) == len(document.tracks),
+    )
+    for path in found.paths.values():
+        format_for_path(path)
+    return found
 
 
 def prepare_split(
@@ -61,9 +64,10 @@ def prepare_split(
     )
     sources = []
     metadata: dict[str, SourceMetadata] = {}
+    found = _references(cue_path, document)
     for name in document.files:
         cancel.check()
-        source = FileSource.inspect(_reference(cue_path, name), cancel)
+        source = FileSource.inspect(found.paths[name], cancel)
         sources.append(CueSource(name, source))
         metadata[name] = read_file_metadata(source.path)
 
@@ -86,7 +90,7 @@ def prepare_split(
     album_tags = overlay_tags(document.tags, document.tracks[0].tags)
     album = document.album
     names = naming_metadata(album_tags, document.tracks[0].number)
-    warnings = list(document.warnings)
+    warnings = [*found.notices, *document.warnings]
     if any(track.pregap or track.postgap for track in document.tracks):
         warnings.append(
             "Declared PREGAP/POSTGAP silence is not recorded audio "
