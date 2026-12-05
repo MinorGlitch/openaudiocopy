@@ -60,6 +60,7 @@ from openaudiocopy.demo.power import VirtualPower
 from openaudiocopy.demo.workspace import DemoWorkspace, open_workspace
 from openaudiocopy.devices.drive_settings import DriveSettingsStore
 from openaudiocopy.devices.hardware import HardwareService
+from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
 from openaudiocopy.devices.hardware.detection.model import DriveRecord
 from openaudiocopy.devices.hardware.detection.store import CapabilityStore
 from openaudiocopy.devices.hardware.detection.strategy import (
@@ -692,7 +693,14 @@ class WindowController(QObject):
         if self.workspaces.busy or self.window.closing:
             return
         if not isinstance(self.audio_drive, HardwareDrive):
-            self.load_hardware()
+            if self.drive_identity is not None:
+                # A drive is selected, but its disc is no audio CD.
+                self._message(
+                    "Detect Read Features",
+                    "Insert an audio CD to detect this drive's read features.",
+                )
+            else:
+                self.load_hardware()
             return
         drive = self.audio_drive
         dialog = DriveFeaturesDialog(
@@ -810,11 +818,29 @@ class WindowController(QObject):
             self._apply_library_record(record)
         self.insertion.loaded(known=record is not None)
 
+    @property
+    def drive_identity(self) -> HardwareIdentity | None:
+        """The selected drive, which its own settings are saved under.
+
+        It is known with or without an audio CD in the drive, so Drive Options
+        always shows and saves the same drive's values.
+        """
+        drive = self.audio_drive
+        if isinstance(drive, HardwareDrive):
+            # The loaded CD's drive is authoritative, even without an identity,
+            # so an unidentified drive never takes another drive's records.
+            return drive.identity
+        return self.media.drive_identity
+
     def drive_snapshot(self, drive: AudioDrive | None = None) -> SettingsSnapshot:
-        """Drive Options values for a drive: its own, over the general ones."""
+        """Drive Options values for a drive: its own, over the general ones.
+
+        Without a drive given, the selected drive's.
+        """
         if drive is None:
-            drive = self.audio_drive
-        identity = drive.identity if isinstance(drive, HardwareDrive) else None
+            identity = self.drive_identity
+        else:
+            identity = drive.identity if isinstance(drive, HardwareDrive) else None
         try:
             values = self.drive_settings.load(identity)
         except (OSError, ValueError) as error:
@@ -831,11 +857,12 @@ class WindowController(QObject):
         )
 
     def _detected_features(self) -> DriveRecord | None:
-        """The loaded drive's saved detection, when there is a readable one."""
-        if not isinstance(self.audio_drive, HardwareDrive):
+        """The selected drive's saved detection, when there is a readable one."""
+        identity = self.drive_identity
+        if identity is None:
             return None
         try:
-            return self.drive_capabilities.load(self.audio_drive.identity)
+            return self.drive_capabilities.load(identity)
         except OSError:
             return None
 
@@ -846,24 +873,34 @@ class WindowController(QObject):
             self.audio_drive = configure(self.audio_drive, record)
 
     def show_drive_offset(self) -> None:
+        """Configure the selected drive's read offset.
+
+        Looking up the published offset and typing one need no disc;
+        calibration reads the audio CD in the drive, when there is one.
+        """
         if self.playback.handoff(self.show_drive_offset):
             return
         if self.workspaces.busy:
             return
-        if not isinstance(self.audio_drive, HardwareDrive):
+        identity = self.drive_identity
+        if identity is None:
             self._message(
                 "Configure AccurateRip",
-                "Load an audio CD drive to configure its offset.",
+                "Select a CD drive to configure its offset.",
             )
             return
+        disc = self.audio_drive if isinstance(self.audio_drive, HardwareDrive) else None
+        info = disc.info if disc is not None else self.media.selected_info
         self.window.show_dialog(
             DriveOffsetDialog(
-                self.audio_drive,
+                identity,
+                info.name if info is not None else identity.model,
+                disc,
                 self.drive_offsets,
                 self.accuraterip,
                 self.window,
             ),
-            media_id=self.audio_drive.layout.media_id,
+            media_id=disc.layout.media_id if disc is not None else None,
         )
 
     def _plan_output(

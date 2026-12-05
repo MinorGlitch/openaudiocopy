@@ -12,6 +12,7 @@ from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.layout.subchannel import QPosition
 from openaudiocopy.core.models.drive_speed import DriveSpeed
 from openaudiocopy.core.models.units import SECTOR_BYTES, SectorAddress, SectorCount
+from openaudiocopy.devices.hardware.mmc_media import read_toc_or_explain
 
 from ..mmc_audio import read_cd_audio, read_cd_subchannel
 from ..mmc_metadata import (
@@ -298,6 +299,11 @@ class NativeCd:
             self._invoke(SELECT_SPEED, multiplier, cancel)
 
     def toc(self, cancel: CancellationToken) -> bytes:
+        return read_toc_or_explain(
+            lambda: self._full_toc(cancel), self._read_command, cancel
+        )
+
+    def _full_toc(self, cancel: CancellationToken) -> bytes:
         command = bytearray(10)
         command[0], command[1], command[2] = 0x43, 2, 2
         command[7:9] = (4).to_bytes(2, "big")

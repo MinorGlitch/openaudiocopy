@@ -7,6 +7,7 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.drive_speed import DriveSpeed
 from openaudiocopy.core.models.units import SECTOR_BYTES, SectorAddress, SectorCount
+from openaudiocopy.devices.hardware.mmc_media import read_toc_or_explain
 
 from ..mmc_audio import read_cd_audio, sector_chunks, validate_sector_range
 from ..mmc_metadata import (
@@ -224,6 +225,11 @@ class DirectCd:
         return data
 
     def toc(self, cancel: CancellationToken) -> bytes:
+        return read_toc_or_explain(
+            lambda: self._full_toc(cancel), self._command, cancel
+        )
+
+    def _full_toc(self, cancel: CancellationToken) -> bytes:
         cdb = bytearray(10)
         cdb[0], cdb[1], cdb[2] = 0x43, 2, 2
         cdb[7:9] = MAX_TOC_BYTES.to_bytes(2, "big")

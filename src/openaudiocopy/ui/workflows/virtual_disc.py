@@ -57,6 +57,8 @@ class VirtualDiscDialog(TaskDialog):
             (
                 ("remove", "Remove CD"),
                 ("insert", "Insert CD again"),
+                ("blank", "Insert blank CD-R"),
+                ("dvd", "Insert DVD"),
                 ("disconnect", "Disconnect drive"),
                 ("reconnect", "Reconnect drive"),
             )

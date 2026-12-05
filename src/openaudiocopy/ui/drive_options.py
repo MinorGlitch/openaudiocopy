@@ -1,4 +1,4 @@
-"""The loaded drive's records for Drive Options, gathered from its stores."""
+"""The selected drive's records for Drive Options, gathered from its stores."""
 
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -26,18 +26,23 @@ type Prepared = tuple[Path, bytes]
 
 
 def drive_sheet(controller: WindowController) -> DriveSheet:
-    """Drive Options for the loaded drive, or the general values without one."""
+    """Drive Options for the selected drive, or the general values without one.
+
+    The drive is known with or without a disc in it, so its own records are
+    shown and saved either way; only the features read from an audio CD need
+    the CD.
+    """
     from openaudiocopy.ui.workflows.recorders import (
         show_recorder_features,
         write_offset_test_cd,
         writer_offsets,
     )
 
-    drive = controller.audio_drive
-    if not isinstance(drive, HardwareDrive) or drive.identity is None:
+    identity = controller.drive_identity
+    if identity is None:
         return DriveSheet()
-    identity = drive.identity
-    declared = drive.declared_features
+    drive = controller.audio_drive
+    declared = drive.declared_features if isinstance(drive, HardwareDrive) else None
     workspace = controller.virtual_workspace
 
     gap_store = controller._gap_store()
@@ -89,11 +94,10 @@ def drive_sheet(controller: WindowController) -> DriveSheet:
 
     # The recorder that is this drive; in the virtual workspace the virtual
     # recorder stands for the loaded virtual drive.
-    recorder = (
-        workspace.writer.recorder.identifier
-        if workspace is not None
-        else drive.info.identifier
-    )
+    if workspace is not None:
+        recorder = workspace.writer.recorder.identifier
+    else:
+        recorder = controller.media.identifier or ""
 
     def create_offset_test_cd(write_offset: int) -> None:
         write_offset_test_cd(controller, recorder, write_offset)

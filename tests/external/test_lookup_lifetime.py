@@ -150,7 +150,14 @@ def test_main_window_close_cancels_offset_lookup_before_destroying_worker(
     service = AccurateRipProvider(
         ResourceClient(transport, ResponseCache(tmp_path / "responses.sqlite3"))
     )
-    dialog = DriveOffsetDialog(drive, window.controller.drive_offsets, service, window)
+    dialog = DriveOffsetDialog(
+        drive.identity,
+        drive.info.name,
+        drive,
+        window.controller.drive_offsets,
+        service,
+        window,
+    )
     window.show_dialog(dialog)
     dialog.lookup()
     qtbot.waitUntil(transport.entered.is_set)

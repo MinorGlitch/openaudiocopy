@@ -10,6 +10,7 @@ from support.media import window_for
 
 from openaudiocopy.application.media import MediaUpdate
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.hardware.interfaces import DeviceListing
 from openaudiocopy.devices.hardware.service import HardwareService
@@ -47,9 +48,10 @@ def test_background_checks_keep_controls_and_loaded_disc_stable(
         identifier: str,
         current: HardwareDrive | None,
         cancel: CancellationToken,
+        **known: HardwareIdentity | None,
     ) -> MediaUpdate:
         wait_for_check(cancel)
-        return check_disc(service, identifier, current, cancel)
+        return check_disc(service, identifier, current, cancel, **known)
 
     if operation == "discover":
         monkeypatch.setattr(hardware, "discover", delayed_discovery)

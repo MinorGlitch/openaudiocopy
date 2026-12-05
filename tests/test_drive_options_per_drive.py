@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QCheckBox, QComboBox, QRadioButton, QSpinBox
+from PySide6.QtWidgets import QCheckBox, QComboBox, QRadioButton, QSpinBox, QWidget
 from pytestqt.qtbot import QtBot
 from support.drive_speed import SpeedBackend
 from support.playback_ui import close, window_for
@@ -303,5 +303,66 @@ def test_detect_write_features_ticks_what_the_recorder_writes(
 
         read = control(dialog, "Offset / Speed", "read_samples")
         assert isinstance(read, QSpinBox) and read.isEnabled()
+    finally:
+        close(qtbot, window)
+
+
+def insert(window: MainWindow, qtbot: QtBot, action: str, notice: str) -> None:
+    """Change the virtual drive's disc and wait for the window to see it."""
+    workspace = window.controller.virtual_workspace
+    assert workspace is not None
+    workspace.backend.simulate_media_change(action)
+    window.controller.media.poll()
+    qtbot.waitUntil(lambda: notice in window.profiles.notice.text(), timeout=5000)
+
+
+def test_a_blank_cd_r_keeps_the_drive_and_its_own_options(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window, _ = window_for(qtbot, tmp_path)
+    controller = window.controller
+    try:
+        drive = controller.audio_drive
+        assert isinstance(drive, HardwareDrive) and drive.identity is not None
+        identity = drive.identity
+
+        insert(window, qtbot, "blank", "The CD in the drive is blank.")
+        assert controller.audio_drive is None
+        assert controller.media.media_present is True
+        assert controller.drive_identity == identity
+
+        # The same drive's options: its writer controls and its own offset.
+        controller.execute("settings_drive")
+        dialog = window.active_dialog
+        assert isinstance(dialog, SettingsDialog)
+        writer = dialog.pages["Writer"]
+        for name in ("writer_offset", "create_offset_test_cd", "writer_features"):
+            widget = writer.findChild(QWidget, name)
+            assert widget is not None and widget.isEnabled(), name
+        read = control(dialog, "Offset / Speed", "read_samples")
+        assert isinstance(read, QSpinBox) and read.toolTip() == "Saved for this drive."
+        read.setValue(42)
+        dialog.accept()
+        saved = controller.drive_offsets.load(identity)
+        assert saved is not None and saved.frames == 42
+
+        # Reading features waits for an audio CD, and says so.
+        messages: list[str] = []
+        monkeypatch.setattr(
+            controller, "_message", lambda _title, text: messages.append(text)
+        )
+        controller.show_drive_features()
+        assert messages == ["Insert an audio CD to detect this drive's read features."]
+
+        # A DVD is named too; the audio CD brings the same drive's offset back.
+        insert(window, qtbot, "dvd", "The drive holds a DVD, not an audio CD.")
+        insert(window, qtbot, "insert", "")
+        qtbot.waitUntil(lambda: controller.audio_drive is not None, timeout=5000)
+        controller.execute("settings_drive")
+        again = window.active_dialog
+        assert isinstance(again, SettingsDialog)
+        offset = control(again, "Offset / Speed", "read_samples")
+        assert isinstance(offset, QSpinBox) and offset.value() == 42
+        again.reject()
     finally:
         close(qtbot, window)

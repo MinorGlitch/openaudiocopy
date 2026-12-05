@@ -26,7 +26,9 @@ def test_lookup_is_staged_and_saved_by_identity(qtbot: QtBot, tmp_path: Path) ->
     assert drive.identity is not None
     transport = ScriptedTransport(Response(200, offset_bytes(6, drive.identity.model)))
     store = OffsetStore(tmp_path / "offsets")
-    dialog = DriveOffsetDialog(drive, store, provider(tmp_path, transport))
+    dialog = DriveOffsetDialog(
+        drive.identity, drive.info.name, drive, store, provider(tmp_path, transport)
+    )
     qtbot.addWidget(dialog)
     dialog.show()
     assert not dialog.advanced.isVisible()
@@ -54,7 +56,11 @@ def test_manual_cancel_preserves_saved_offset(qtbot: QtBot, tmp_path: Path) -> N
     original = DriveOffset(drive.identity, 6, OffsetOrigin.MANUAL)
     store.save(original)
     dialog = DriveOffsetDialog(
-        drive, store, provider(tmp_path, ScriptedTransport(Response(404, b"")))
+        drive.identity,
+        drive.info.name,
+        drive,
+        store,
+        provider(tmp_path, ScriptedTransport(Response(404, b""))),
     )
     qtbot.addWidget(dialog)
     dialog.manual.setValue(12)

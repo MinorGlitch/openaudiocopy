@@ -22,6 +22,7 @@ from openaudiocopy.application.offsets import (
     measure_with_test_cd,
 )
 from openaudiocopy.application.writing.calibration import is_offset_test_disc
+from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.offsets.model import DriveOffset, OffsetOrigin
 from openaudiocopy.devices.offsets.store import OffsetStore
@@ -31,20 +32,26 @@ from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
 
 
 class DriveOffsetDialog(TaskDialog):
+    """A drive's read offset: looked up, typed, or found from a CD.
+
+    Looking up and typing need only the drive; calibrating and measuring read
+    the audio CD in it, so they wait for one.
+    """
+
     phase = Signal(str)
 
     def __init__(
         self,
-        drive: HardwareDrive,
+        identity: HardwareIdentity | None,
+        name: str,
+        disc: HardwareDrive | None,
         store: OffsetStore,
         provider: AccurateRipProvider,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.drive, self.store, self.provider = drive, store, provider
-        self.record = (
-            DriveOffset(drive.identity) if drive.identity is not None else None
-        )
+        self.drive, self.store, self.provider = disc, store, provider
+        self.record = DriveOffset(identity) if identity is not None else None
         self.setWindowTitle("Configure AccurateRip")
         self.setMinimumWidth(520)
 
@@ -84,9 +91,9 @@ class DriveOffsetDialog(TaskDialog):
         advanced_layout.addLayout(manual_row)
 
         form = QFormLayout()
-        name = QLabel(drive.info.name)
-        name.setWordWrap(True)
-        form.addRow("CD drive", name)
+        drive_name = QLabel(name)
+        drive_name.setWordWrap(True)
+        form.addRow("CD drive", drive_name)
         form.addRow("Read correction", self.summary)
         form.addRow("Published correction", self.published)
 
@@ -111,7 +118,8 @@ class DriveOffsetDialog(TaskDialog):
         self.phase.connect(self.status.setText)
 
         try:
-            self.record = store.load(drive.identity) or self.record
+            if identity is not None:
+                self.record = store.load(identity) or self.record
         except (ValueError, OSError) as error:
             self.status.setText(f"Saved offset unavailable: {error}")
         if self.record is not None and self.record.frames is not None:
@@ -134,6 +142,10 @@ class DriveOffsetDialog(TaskDialog):
             self.options_button,
         ):
             control.setEnabled(usable)
+        self.calibrate_button.setEnabled(usable and self.drive is not None)
+        self.calibrate_button.setToolTip(
+            "" if self.drive is not None else "Insert an audio CD to calibrate with it."
+        )
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setEnabled(
             usable
             and self.record is not None
@@ -142,7 +154,7 @@ class DriveOffsetDialog(TaskDialog):
         # EAC's offset test CD is measured instead of looked up.
         self.calibrate_button.setText(
             "Measure with offset test CD"
-            if is_offset_test_disc(self.drive.layout)
+            if self.drive is not None and is_offset_test_disc(self.drive.layout)
             else "Calibrate using this CD"
         )
         if self.record is None:
@@ -175,20 +187,21 @@ class DriveOffsetDialog(TaskDialog):
         self._refresh()
 
     def calibrate(self) -> None:
-        if self.busy or self.record is None:
+        drive = self.drive
+        if self.busy or self.record is None or drive is None:
             return
         record, mode = self.record, self._mode()
-        if is_offset_test_disc(self.drive.layout):
+        if is_offset_test_disc(drive.layout):
             self.status.setText("Searching Passage...")
             self.runner.start(
-                lambda cancel: measure_with_test_cd(self.drive, record, cancel)
+                lambda cancel: measure_with_test_cd(drive, record, cancel)
             )
             self._refresh()
             return
         self.status.setText("Retrieving calibration records…")
         self.runner.start(
             lambda cancel: calibrate_offset(
-                self.drive,
+                drive,
                 record,
                 self.provider,
                 cancel,

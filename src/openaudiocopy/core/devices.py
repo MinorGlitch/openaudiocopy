@@ -23,6 +23,9 @@ class DeviceErrorCode(StrEnum):
     READ_FAILED = "read_failed"
     OUT_OF_RANGE = "out_of_range"
     UNSUPPORTED = "unsupported_read_feature"
+    # A disc is in the drive, but it is no audio CD: a DVD, or a blank or
+    # unfinished CD-R.
+    NOT_AUDIO = "not_audio_media"
 
 
 class DeviceError(Exception):

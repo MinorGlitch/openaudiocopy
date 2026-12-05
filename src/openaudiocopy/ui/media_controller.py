@@ -9,6 +9,8 @@ from PySide6.QtCore import QObject, QSignalBlocker, QTimer
 from openaudiocopy.application.media import MediaUpdate, check_disc
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceErrorCode
+from openaudiocopy.core.models.disc import DriveInfo
+from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
 from openaudiocopy.devices.hardware.detection.strategy import configure
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.hardware.interfaces import DeviceListing
@@ -26,7 +28,9 @@ class MediaController(QObject):
         self.controller = controller
         self.window = controller.window
         self.runner = TaskRunner(self)
-        self.identifier: str | None = None
+        self._identifier: str | None = None
+        # The selected drive's identity, with or without a disc in it.
+        self.drive_identity: HardwareIdentity | None = None
         self.media_present: bool | None = None
         self.check_failed = False
         self._revision = 0
@@ -43,6 +47,28 @@ class MediaController(QObject):
         self.timer.start()
 
     @property
+    def identifier(self) -> str | None:
+        """The selected drive."""
+        return self._identifier
+
+    @identifier.setter
+    def identifier(self, value: str | None) -> None:
+        if value != self._identifier:
+            self.drive_identity = None
+        self._identifier = value
+
+    @property
+    def selected_info(self) -> DriveInfo | None:
+        return next(
+            (
+                item.info
+                for item in self._listings
+                if item.info.identifier == self._identifier
+            ),
+            None,
+        )
+
+    @property
     def busy(self) -> bool:
         return self.runner.busy or self._pending is not None
 
@@ -53,6 +79,7 @@ class MediaController(QObject):
 
     def loaded(self, drive: HardwareDrive) -> None:
         self.identifier = drive.info.identifier
+        self.drive_identity = drive.identity
         self.media_present = True
         self.check_failed = False
         self._revision += 1
@@ -133,9 +160,12 @@ class MediaController(QObject):
         elif self.identifier is not None:
             drive = self.controller.audio_drive
             current = drive if isinstance(drive, HardwareDrive) else None
-            identifier = self.identifier
+            identifier, known = self.identifier, self.drive_identity
             self._start(
-                "poll", lambda cancel: check_disc(hardware, identifier, current, cancel)
+                "poll",
+                lambda cancel: check_disc(
+                    hardware, identifier, current, cancel, known=known
+                ),
             )
             self._refresh_list = True
 
@@ -189,11 +219,14 @@ class MediaController(QObject):
         self.refresh_controls()
 
     def _changed(self, update: MediaUpdate) -> None:
+        if update.identity is not None:
+            self.drive_identity = update.identity
         if update.error == DeviceErrorCode.BUSY:
             return
         if update.error not in (
             None,
             DeviceErrorCode.NO_MEDIA,
+            DeviceErrorCode.NOT_AUDIO,
             DeviceErrorCode.DISCONNECTED,
             DeviceErrorCode.MEDIA_CHANGED,
         ):
@@ -203,7 +236,8 @@ class MediaController(QObject):
         self.check_failed = False
         if update.error in (DeviceErrorCode.NO_MEDIA, DeviceErrorCode.DISCONNECTED):
             self.media_present = False
-        elif update.drive is not None:
+        elif update.drive is not None or update.error == DeviceErrorCode.NOT_AUDIO:
+            # A DVD or blank CD-R is still a disc: the tray button ejects it.
             self.media_present = True
         current = self.controller.audio_drive
         if (

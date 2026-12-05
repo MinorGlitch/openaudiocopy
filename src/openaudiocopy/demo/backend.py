@@ -77,6 +77,14 @@ SELECTABLE_KBPS = tuple(
 )
 
 
+# Discs the virtual drive can hold instead of its album, with what a real
+# drive's answers make OAC say about them.
+NOT_AUDIO = {
+    "blank": "The CD in the drive is blank.",
+    "dvd": "The drive holds a DVD, not an audio CD.",
+}
+
+
 class DemoBackend:
     def __init__(
         self,
@@ -171,6 +179,9 @@ class DemoBackend:
             f"{album.key}:{scenario.name}:{uuid4()}", full_toc(self.layout)
         )
         self.removed = False
+        # A disc without a CD table of contents, as a real drive reports it:
+        # why there is no audio CD, or None for the album.
+        self.not_audio: str | None = None
         self.disconnected = False
         self.tray_open = False
         self.tray_locks = 0
@@ -222,6 +233,11 @@ class DemoBackend:
             self.removed = True
         elif action == "insert":
             self.removed = False
+            self.not_audio = None
+            self.tray_open = False
+        elif action in NOT_AUDIO:
+            self.removed = False
+            self.not_audio = NOT_AUDIO[action]
             self.tray_open = False
         else:
             raise ValueError("Unknown virtual drive action")
@@ -287,6 +303,8 @@ class DemoConnection:
         self._check(cancel)
         if self.backend.removed:
             raise DeviceError(DeviceErrorCode.NO_MEDIA, "Virtual disc was removed")
+        if self.backend.not_audio is not None:
+            raise DeviceError(DeviceErrorCode.NOT_AUDIO, self.backend.not_audio)
         return self.backend.snapshot
 
     def media_generation(self, cancel: CancellationToken) -> str:
