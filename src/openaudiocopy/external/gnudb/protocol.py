@@ -43,7 +43,19 @@ class Match:
             raise ValueError("Invalid GNUDB title")
 
 
-def query_command(layout: DiscLayout) -> str:
+@dataclass(frozen=True, slots=True)
+class DiscToc:
+    """What GNUDB knows a disc by: its disc ID, track offsets and length."""
+
+    identifier: int
+    # Each track's start in frames, with the 150-frame lead-in.
+    offsets: tuple[int, ...]
+    # The absolute lead-out in whole seconds, not the difference from track 1
+    # used inside the historical CDDB identifier.
+    seconds: int
+
+
+def disc_toc(layout: DiscLayout) -> DiscToc:
     if tuple(track.number for track in layout.tracks) != tuple(
         range(1, len(layout.tracks) + 1)
     ):
@@ -51,12 +63,17 @@ def query_command(layout: DiscLayout) -> str:
     if not any(track.kind == TrackKind.AUDIO for track in layout.tracks):
         raise ValueError("Metadata lookup requires audio tracks")
 
-    identifier = cddb_id(layout)
-    offsets = " ".join(str(track.start + 150) for track in layout.tracks)
-    # The protocol's length is the absolute lead-out in whole seconds, not the
-    # difference from track 1 used inside the historical CDDB identifier.
-    duration = (layout.lead_out + 150) // 75
-    return f"cddb query {identifier:08x} {len(layout.tracks)} {offsets} {duration}"
+    return DiscToc(
+        identifier=cddb_id(layout),
+        offsets=tuple(track.start + 150 for track in layout.tracks),
+        seconds=(layout.lead_out + 150) // 75,
+    )
+
+
+def query_command(layout: DiscLayout) -> str:
+    toc = disc_toc(layout)
+    offsets = " ".join(str(offset) for offset in toc.offsets)
+    return f"cddb query {toc.identifier:08x} {len(toc.offsets)} {offsets} {toc.seconds}"
 
 
 def response_lines(data: bytes) -> tuple[int, str, list[str]]:

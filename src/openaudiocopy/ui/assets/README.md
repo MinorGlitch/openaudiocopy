@@ -22,6 +22,10 @@ All marks are original vector paths, with no font dependencies, raster images,
 external artwork, or EAC resources. The colors stay within the application's
 muted palette; provider identity also comes from the lettering and shape.
 Provider availability controls the menu entries separately from their artwork.
+
+`submit.svg`, the transport row's Submit CD Information button, is an
+original outbox with an upward arrow in the same stroke style.
+
 The small `chevron-down.svg` uses the same stroke color for the separate provider
 button. Both halves use native toolbar button painting and full-height hit areas.
 

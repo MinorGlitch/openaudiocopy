@@ -183,7 +183,11 @@ MENUS = (
                 ),
             ),
             Command("batch_metadata", "&Process Batch Metadata Queries"),
-            Command("submit_metadata", "&Submit CD Information...", requires_disc=True),
+            Command(
+                "submit_metadata",
+                "&Submit CD Information To Metadata Provider",
+                requires_disc=True,
+            ),
             Menu(
                 "Export CD Information To",
                 (

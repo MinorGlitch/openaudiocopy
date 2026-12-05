@@ -79,6 +79,35 @@ class MetadataDetailProvider(Protocol):
     ) -> MetadataCandidate: ...
 
 
+@dataclass(frozen=True, slots=True)
+class SubmissionReceipt:
+    """A provider's acceptance of submitted CD information."""
+
+    # The provider's name for the record, such as GNUDB's "rock/0a0b0c0d".
+    record: str
+    revision: int
+    # The provider's own answer.
+    message: str
+
+
+@runtime_checkable
+class MetadataSubmitter(Protocol):
+    def check(
+        self, record: DiscRecord, *, placeholders: frozenset[str] = frozenset()
+    ) -> None:
+        """Raise SubmissionRefused when the provider would not take the record."""
+        ...
+
+    def submit(
+        self,
+        layout: DiscLayout,
+        record: DiscRecord,
+        cancel: CancellationToken,
+        *,
+        placeholders: frozenset[str] = frozenset(),
+    ) -> SubmissionReceipt: ...
+
+
 class ArtworkProvider(Protocol):
     def choices(
         self, release_id: str, cancel: CancellationToken, *, mode: FetchMode

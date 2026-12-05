@@ -103,6 +103,9 @@ from openaudiocopy.ui.settings.provider_options import (
     has_options,
 )
 from openaudiocopy.ui.state import (
+    UNTITLED_DISC,
+    UNTITLED_VIRTUAL_DISC,
+    VIRTUAL_DISC_ARTIST,
     Disc,
     GapHandling,
     Track,
@@ -143,6 +146,10 @@ from openaudiocopy.ui.workflows.layout_discovery import LayoutDiscoveryDialog
 from openaudiocopy.ui.workflows.lyrics import LyricsDialog
 from openaudiocopy.ui.workflows.range_extraction import show_range
 from openaudiocopy.ui.workflows.split_audio import show_split
+from openaudiocopy.ui.workflows.submit_metadata import (
+    submission_available,
+    submit_metadata,
+)
 from openaudiocopy.ui.workspace_services import WorkspaceServices
 
 if TYPE_CHECKING:
@@ -264,6 +271,13 @@ class WindowController(QObject):
         self.window.drive.set_metadata_provider(
             str(self.settings.get("metadata/provider/name"))
         )
+        self._refresh_submission()
+
+    def _refresh_submission(self) -> None:
+        # As in EAC, only a provider that takes CD information can be sent it.
+        available = submission_available(self)
+        self.window.menus.actions["submit_metadata"].setEnabled(available)
+        self.window.drive.buttons["submit"].setEnabled(available)
 
     def select_metadata_provider(self, identifier: str) -> None:
         if not provider_info(identifier).available:
@@ -416,6 +430,7 @@ class WindowController(QObject):
             "hidden_audio": lambda: show_hidden_audio(self),
             "pre_emphasis": lambda: show_emphasis(self),
             "get_metadata": lambda: show_metadata(self.window),
+            "submit_metadata": lambda: submit_metadata(self),
             "get_cdtext": lambda: show_metadata(self.window, disc_source=True),
             "import_cdt": lambda: show_cdt_import(self),
             "export_cdt": lambda: show_cdt_export(self),
@@ -736,8 +751,8 @@ class WindowController(QObject):
         self.audio_drive = drive
         self._set_disc(
             Disc(
-                title="Virtual audio disc" if drive.info.virtual else "Audio disc",
-                artist="Generated stereo samples" if drive.info.virtual else "",
+                title=UNTITLED_VIRTUAL_DISC if drive.info.virtual else UNTITLED_DISC,
+                artist=VIRTUAL_DISC_ARTIST if drive.info.virtual else "",
                 metadata_defaults={
                     "track_number_start": 1,
                     "various_artists": False,
@@ -1204,6 +1219,7 @@ class WindowController(QObject):
         self.playback.refresh()
         self.window.check_all.setEnabled(available)
         self.window.menus.set_disc_available(available)
+        self._refresh_submission()
 
         demonstration = available and self.audio_drive is None
         self.window.menus.refresh_status(demonstration=demonstration)
@@ -1366,6 +1382,8 @@ class WindowController(QObject):
             self.execute("cd_information")
         elif command == "metadata":
             self.execute("get_metadata")
+        elif command == "submit":
+            self.execute("submit_metadata")
         else:
             self.playback.command(command)
 

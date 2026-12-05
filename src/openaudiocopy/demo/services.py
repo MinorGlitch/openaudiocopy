@@ -7,6 +7,7 @@ from importlib.resources import files
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.external.cache import CachedResponse, ResponseCache
+from openaudiocopy.external.gnudb.submission import SUBMIT_ENDPOINT
 from openaudiocopy.external.http import Request, Response, TransportError
 from openaudiocopy.external.resources import ResourceClient
 
@@ -20,14 +21,23 @@ ACCURATERIP_VARIANTS = {
 
 
 class DemoTransport:
-    """Unknown URLs fail closed: synthetic IDs must never reach public services."""
+    """Unknown URLs fail closed: synthetic IDs must never reach public services.
+
+    A GNUDB submission gets GNUDB's frozen acceptance and is kept in
+    `submissions`, so the virtual workspace shows what a real disc would send.
+    """
 
     def __init__(self, responses: dict[str, Response]) -> None:
         self.responses = responses
+        self.submissions: list[Request] = []
 
     def send(self, request: Request, cancel: CancellationToken) -> Response:
         cancel.check()
         cancel.wait(0.15)
+        if request.method == "POST" and request.url == SUBMIT_ENDPOINT:
+            self.submissions.append(request)
+            root = files("openaudiocopy.demo").joinpath("data")
+            return Response(200, root.joinpath("gnudb-submit.txt").read_bytes())
         response = self.responses.get(request.storage_key)
         if response is None:
             raise TransportError("No bundled response for this virtual disc request")

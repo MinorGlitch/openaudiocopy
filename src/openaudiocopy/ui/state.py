@@ -83,6 +83,15 @@ class Disc:
     metadata_defaults: dict[str, str | int | bool] = field(default_factory=dict)
 
 
+# What a loaded disc without information shows as its title and artist. They
+# are OAC's text, not the user's information.
+UNTITLED_DISC = "Audio disc"
+UNTITLED_VIRTUAL_DISC = "Virtual audio disc"
+VIRTUAL_DISC_ARTIST = "Generated stereo samples"
+PLACEHOLDER_TEXTS = frozenset(
+    (UNTITLED_DISC, UNTITLED_VIRTUAL_DISC, VIRTUAL_DISC_ARTIST),
+)
+
 # Tags read from the disc itself; clearing the CD information keeps them.
 DISC_READ_TRACK_TAGS = frozenset({"ISRC"})
 

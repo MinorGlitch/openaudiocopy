@@ -52,6 +52,7 @@ class DrivePanel(QWidget):
             ("eject", "Eject CD"),
             ("disc", "CD information"),
             ("metadata", "Get CD information from metadata provider"),
+            ("submit", "Submit CD information to metadata provider"),
         ):
             button = QToolButton()
             button.setObjectName(f"transport_{name}")
@@ -115,6 +116,9 @@ class DrivePanel(QWidget):
         self.provider_selector.setToolTip(f"Choose metadata provider · {provider.name}")
         self.provider_actions[identifier].setChecked(True)
         self.provider_options.setEnabled(has_options(identifier))
+        submit = self.buttons["submit"]
+        submit.setToolTip(f"Submit CD information · {provider.name}")
+        submit.setAccessibleName(f"Submit CD information to {provider.name}")
 
     def set_disc_available(self, available: bool) -> None:
         for button in self.buttons.values():

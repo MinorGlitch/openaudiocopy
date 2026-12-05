@@ -19,6 +19,8 @@ from openaudiocopy.metadata.models import (
     MetadataCandidate,
     MetadataDetailProvider,
     MetadataProvider,
+    MetadataSubmitter,
+    SubmissionReceipt,
 )
 
 
@@ -75,6 +77,32 @@ class MetadataService:
         if not isinstance(self.provider, MetadataDetailProvider):
             raise ValueError("This provider cannot retrieve release details")
         return self.provider.details(candidate, cancel, mode=mode)
+
+    @property
+    def submits(self) -> bool:
+        return isinstance(self.provider, MetadataSubmitter)
+
+    def check_submission(
+        self, record: DiscRecord, *, placeholders: frozenset[str] = frozenset()
+    ) -> None:
+        """Refuse CD information the provider would not take, before asking."""
+        if not isinstance(self.provider, MetadataSubmitter):
+            raise ValueError("This provider does not take CD information")
+        self.provider.check(record, placeholders=placeholders)
+
+    def submit(
+        self,
+        layout: DiscLayout,
+        record: DiscRecord,
+        cancel: CancellationToken,
+        *,
+        placeholders: frozenset[str] = frozenset(),
+    ) -> SubmissionReceipt:
+        """Send the CD information to the provider, which checks it first."""
+        cancel.check()
+        if not isinstance(self.provider, MetadataSubmitter):
+            raise ValueError("This provider does not take CD information")
+        return self.provider.submit(layout, record, cancel, placeholders=placeholders)
 
     def save(self, record: DiscRecord, cancel: CancellationToken) -> DiscRecord:
         cancel.check()

@@ -1,6 +1,7 @@
 """Map xmcd fields to native metadata without changing the inserted disc's TOC."""
 
 import re
+from dataclasses import dataclass
 
 from openaudiocopy.core.models.disc import DiscLayout, TrackKind
 from openaudiocopy.core.models.units import SectorCount
@@ -27,11 +28,27 @@ from .protocol import (
 )
 
 
-def _fields(lines: list[str]) -> tuple[dict[str, str], tuple[str, ...]]:
+@dataclass(frozen=True, slots=True)
+class Entry:
+    """One xmcd record: its decoded fields, cover editions and revision."""
+
+    fields: dict[str, str]
+    covers: tuple[str, ...]
+    # The record's "# Revision:" comment; a record without one is revision 0.
+    revision: int = 0
+
+
+def _entry(lines: list[str]) -> Entry:
     fields: dict[str, str] = {}
     covers = []
+    revision = 0
     for line in lines:
-        if line.startswith("# Artid:"):
+        if line.startswith("# Revision:"):
+            text = line[len("# Revision:") :].strip()
+            if not re.fullmatch(r"[0-9]{1,9}", text):
+                raise ValueError("Invalid GNUDB record revision")
+            revision = int(text)
+        elif line.startswith("# Artid:"):
             identifier = mbid(line[len("# Artid:") :].strip())
             if identifier not in covers:
                 covers.append(identifier)
@@ -49,7 +66,11 @@ def _fields(lines: list[str]) -> tuple[dict[str, str], tuple[str, ...]]:
             if len(fields[key]) > MAX_FIELD_CHARS:
                 raise ValueError("GNUDB metadata field exceeds the supported size")
 
-    return {key: decode_field(value) for key, value in fields.items()}, tuple(covers)
+    return Entry(
+        fields={key: decode_field(value) for key, value in fields.items()},
+        covers=tuple(covers),
+        revision=revision,
+    )
 
 
 def _track_metadata(
@@ -93,9 +114,8 @@ def _track_metadata(
     return tuple(tracks)
 
 
-def parse_candidate(
-    data: bytes, layout: DiscLayout, match: Match
-) -> MetadataCandidate | None:
+def read_entry(data: bytes, match: Match) -> Entry | None:
+    """The record a read response holds, or None when GNUDB has no such record."""
     code, header, lines = response_lines(data)
     if code == 401:
         if lines:
@@ -110,11 +130,22 @@ def parse_candidate(
         match.identifier,
     ):
         raise ValueError("GNUDB returned a different record")
-    fields, covers = _fields(multiline(lines))
-    if not fields.get("DTITLE") or not re.fullmatch(
-        r"[0-9a-fA-F]{8}(?:,[0-9a-fA-F]{8})*", fields.get("DISCID", "")
+    entry = _entry(multiline(lines))
+    if not entry.fields.get("DTITLE") or not re.fullmatch(
+        r"[0-9a-fA-F]{8}(?:,[0-9a-fA-F]{8})*", entry.fields.get("DISCID", "")
     ):
         raise ValueError("GNUDB record lacks its title or disc identifier")
+    return entry
+
+
+def parse_candidate(
+    data: bytes, layout: DiscLayout, match: Match
+) -> MetadataCandidate | None:
+    entry = read_entry(data, match)
+    if entry is None:
+        return None
+
+    fields, covers = entry.fields, entry.covers
 
     artist, delimiter, title = fields["DTITLE"].partition(" / ")
     if not delimiter:

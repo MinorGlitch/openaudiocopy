@@ -46,6 +46,10 @@ and separates release selection from field/artwork review. Applying accepted
 metadata updates the current disc's library record. Library maintenance, import
 review and tag editing keep their existing replacement/conflict rules.
 
+Submit CD Information checks the information and asks before `SubmissionDialog`
+sends it to GNUDB on a worker; MusicBrainz opens its attach page instead. See
+[Submit CD Information](../../../../docs/METADATA.md#submit-cd-information).
+
 `CDInformationDialog` stages a frozen `CDInformation` result. Callers commit it
 only after acceptance. Cancel does not modify the source. Offset configuration
 likewise stages a correction for the selected drive identity.

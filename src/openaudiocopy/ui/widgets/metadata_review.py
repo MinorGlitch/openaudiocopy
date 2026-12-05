@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 
 from openaudiocopy.library.model import DiscRecord
 from openaudiocopy.metadata.selection import MetadataChange, changes, select_changes
+from openaudiocopy.ui.state import UNTITLED_DISC, UNTITLED_VIRTUAL_DISC
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,8 +42,8 @@ class MetadataReview(QTableWidget):
             use.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
             empty = change.current in (
                 "",
-                "Audio disc",
-                "Virtual audio disc",
+                UNTITLED_DISC,
+                UNTITLED_VIRTUAL_DISC,
                 f"Track {change.track:02d}",
             )
             use.setCheckState(

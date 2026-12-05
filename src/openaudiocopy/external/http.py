@@ -19,6 +19,19 @@ if TYPE_CHECKING:
     from .proxy import ProxyRoute, ProxyServer
 
 PROXY_REFUSED = "The proxy server refused the proxy username or password"
+# Headers a provider may set: content types, GD3's SOAP action and the fields
+# of a GNUDB submission.
+PROVIDER_HEADERS = frozenset(
+    (
+        "content-type",
+        "soapaction",
+        "category",
+        "discid",
+        "user-email",
+        "submit-mode",
+        "charset",
+    )
+)
 
 
 class TransportError(Exception):
@@ -61,7 +74,7 @@ class Request:
         if self.method == "POST" and self.redirect_hosts:
             raise ValueError("POST requests cannot follow redirects")
         for name, value in self.headers:
-            if name.lower() not in ("content-type", "soapaction"):
+            if name.lower() not in PROVIDER_HEADERS:
                 raise ValueError("Unsupported provider request header")
             if not value.isascii() or any(ord(c) < 32 or ord(c) == 127 for c in value):
                 raise ValueError("Invalid provider request header")

@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+from urllib.parse import quote_plus, urlencode
 
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackKind
 
@@ -38,3 +39,23 @@ def disc_id(layout: DiscLayout) -> str:
     return (
         base64.b64encode(digest).decode("ascii").translate(str.maketrans("+/=", "._-"))
     )
+
+
+ATTACH_PAGE = "https://musicbrainz.org/cdtoc/attach"
+
+
+def attach_url(layout: DiscLayout) -> str:
+    """The MusicBrainz page that attaches this disc's ID to a release.
+
+    MusicBrainz takes disc IDs only on its website, where the user picks the
+    release and submits the edit. The TOC is the first and last track, the
+    lead-out and each track's start, all in frames with the 150-frame lead-in.
+    """
+    tracks, lead_out = audio_toc(layout)
+    toc = [tracks[0].number, tracks[-1].number, lead_out + 150]
+    toc.extend(track.start + 150 for track in tracks)
+    query = urlencode(
+        {"id": disc_id(layout), "tracks": len(tracks), "toc": " ".join(map(str, toc))},
+        quote_via=quote_plus,
+    )
+    return f"{ATTACH_PAGE}?{query}"
