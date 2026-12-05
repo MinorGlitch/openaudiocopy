@@ -200,8 +200,9 @@ def test_selected_tracks_move_and_delete_together(
     assert titles(window) == ["T0", "T1", "T2", "T3"]
     assert window._selected_tracks() == {1, 3}
 
-    # Editing works on one row; the menu and button follow the selection.
-    assert not window.menu_actions["edit"].isEnabled()
+    # Index Edit takes every selected row, as in EAC; Track Properties one track.
+    assert window.menu_actions["edit"].isEnabled()
+    assert not window.menu_actions["track_properties"].isEnabled()
 
     window.remove.click()
     assert titles(window) == ["T0", "T2"]

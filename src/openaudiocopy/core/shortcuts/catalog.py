@@ -241,6 +241,7 @@ LAYOUT_COMMANDS = _commands(
         ("append_pregaps", _none()),
         ("append_indices", _none()),
         ("edit", _none()),
+        ("track_properties", _none()),
         ("remove", _none()),
         ("up", _none()),
         ("down", _none()),

@@ -25,6 +25,8 @@ LAYOUT_MENUS: tuple[tuple[str, tuple[tuple[str, str] | None, ...]], ...] = (
             ("append_indices", "Append Files As New &Index..."),
             None,
             ("edit", "&Edit Selected Indices..."),
+            # OAC's: a track's titles, silence and indices in one place.
+            ("track_properties", "Track &Properties..."),
             ("remove", "Delete Selected I&ndices"),
             ("up", "Move Track &Up"),
             ("down", "Move Track &Down"),

@@ -67,6 +67,7 @@ def test_menus_follow_eac_and_keep_oac_commands(qtbot: QtBot, tmp_path: Path) ->
             "Append Files As New &Index...",
             "---",
             "&Edit Selected Indices...",
+            "Track &Properties...",
             "Delete Selected I&ndices",
             "Move Track &Up",
             "Move Track &Down",

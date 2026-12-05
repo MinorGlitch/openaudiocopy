@@ -35,6 +35,7 @@ from openaudiocopy.application.writing.cue import (
     render_project_cue,
     save_project_cue,
 )
+from openaudiocopy.application.writing.index_edit import index_rows
 from openaudiocopy.application.writing.layout import (
     AppendedFiles,
     RejectedFile,
@@ -83,11 +84,12 @@ from .dialogs import (
     cd_time,
 )
 from .disc_information import CapacityDialog, CdrInformationDialog
+from .index_edit import IndexEditDialog
 from .job import notify_written
 from .layout import DiscLayoutView, LayoutTable
 from .limits import ask_write_limits, saved_disc_type
 from .menus import LAYOUT_MENUS
-from .track import IndexDialog, TrackDialog
+from .track import TrackDialog
 
 # EAC's layout editor messages, in its wording.
 NEW_LAYOUT = (
@@ -190,7 +192,7 @@ class WritingWindow(TaskDialog):
         self.remove = QPushButton("Remove")
         self.up = QPushButton("Move up")
         self.down = QPushButton("Move down")
-        self.properties = QPushButton("Edit…")
+        self.properties = QPushButton("Track properties…")
         self.disc_properties = QPushButton("CD information…")
         self.write_layout = QPushButton("Write CD…")
         self.close_button = QPushButton("Close")
@@ -421,7 +423,8 @@ class WritingWindow(TaskDialog):
             "append": self._add_files,
             "append_pregaps": lambda: self._add_files(mode="pregaps"),
             "append_indices": lambda: self._add_files(mode="indices"),
-            "edit": self._properties,
+            "edit": self._index_edit,
+            "track_properties": self._properties,
             "remove": self._remove,
             "up": lambda: self._move(-1),
             "down": lambda: self._move(1),
@@ -557,10 +560,10 @@ class WritingWindow(TaskDialog):
                 "append_indices",
             ):
                 enabled = enabled and self.opened is not None
-            elif key in ("remove", "up", "down"):
+            elif key in ("remove", "up", "down", "edit"):
                 enabled = enabled and selected
-            elif key == "edit":
-                enabled = enabled and single
+            elif key == "track_properties":
+                enabled = enabled and len(self._selected_tracks()) == 1
             elif key == "write":
                 enabled = self.write.isEnabled()
             elif key in ("erase", "quick_erase"):
@@ -871,11 +874,8 @@ class WritingWindow(TaskDialog):
         source_names = {
             source.name: source.audio.path.name for source in opened.sources
         }
-        for row, track in enumerate(plan.tracks):
-            points = [(1, track.index_one), *enumerate(track.indices, 2)]
-            if track.metadata.pregap or track.metadata.index_one:
-                start = track.start + (150 if row == 0 else 0)
-                points.insert(0, (0, start))
+        for index_row in index_rows(plan):
+            track = plan.tracks[index_row.track]
             flags = []
             if track.metadata.pre_emphasis:
                 flags.append("PRE")
@@ -888,29 +888,24 @@ class WritingWindow(TaskDialog):
                     if piece.source is not None
                 )
             )
-            for position, (index, start) in enumerate(points):
-                end = (
-                    points[position + 1][1] if position + 1 < len(points) else track.end
-                )
-                # EAC's Relative Position counts from the track's INDEX 01;
-                # pregap positions are negative.
-                relative = start - track.index_one
-                values = (
-                    f"{track.number:02d}",
-                    track.metadata.title,
-                    f"{index:02d}",
-                    cd_time(start),
-                    cd_time(relative),
-                    cd_time(end - start),
-                    source,
-                    " · ".join(flags),
-                )
-                table_row = self.table.rowCount()
-                self.table.insertRow(table_row)
-                self._rows.append((row, index))
-                self._row_starts.append(start)
-                for column, value in enumerate(values):
-                    self.table.setItem(table_row, column, QTableWidgetItem(value))
+            # EAC's Relative Position counts from the track's INDEX 01; pregap
+            # positions are negative.
+            values = (
+                f"{track.number:02d}",
+                track.metadata.title,
+                f"{index_row.index:02d}",
+                cd_time(index_row.start),
+                cd_time(index_row.start - track.index_one),
+                cd_time(index_row.end - index_row.start),
+                source,
+                " · ".join(flags),
+            )
+            table_row = self.table.rowCount()
+            self.table.insertRow(table_row)
+            self._rows.append(index_row.point)
+            self._row_starts.append(index_row.start)
+            for column, value in enumerate(values):
+                self.table.setItem(table_row, column, QTableWidgetItem(value))
         self.table.blockSignals(False)
         self.sources.setRowCount(len(opened.sources))
         for row, source in enumerate(opened.sources):
@@ -1191,25 +1186,45 @@ class WritingWindow(TaskDialog):
             edit,
         )
 
-    def _properties(self) -> None:
+    def _index_edit(self) -> None:
+        """EAC's Index Edit, for every selected row."""
         if self.busy or self.opened is None:
             return
         points = self._selected_points()
-        if len(points) != 1:
+        if not points:
             return
 
-        ((row, index),) = points
         try:
             current = self.current_project()
-            if index == 1:
-                dialog = TrackDialog(current.project.tracks[row], self, first=row == 0)
-            else:
-                dialog = IndexDialog(current.project.tracks[row], index, self)
+            rows = index_rows(plan_disc(current.project))
+            selected = [row for row in rows if row.point in points]
+            dialog = IndexEditDialog(current.project, rows, selected, self)
             if dialog.exec() != QDialog.DialogCode.Accepted or self._closing:
                 return
-            tracks = list(current.project.tracks)
-            tracks[row] = dialog.result_track
-            project = replace(current.project, tracks=tuple(tracks))
+            if dialog.result_project == current.project:
+                return
+            edited = replace(current, project=dialog.result_project)
+            self._edited(edited, select=points)
+        except ValueError as error:
+            self.status.setText(str(error))
+
+    def _properties(self) -> None:
+        """OAC's Track properties: titles, gaps and indices of one track."""
+        if self.busy or self.opened is None:
+            return
+        tracks = self._selected_tracks()
+        if len(tracks) != 1:
+            return
+
+        (row,) = tracks
+        try:
+            current = self.current_project()
+            dialog = TrackDialog(current.project.tracks[row], self, first=row == 0)
+            if dialog.exec() != QDialog.DialogCode.Accepted or self._closing:
+                return
+            tracks_list = list(current.project.tracks)
+            tracks_list[row] = dialog.result_track
+            project = replace(current.project, tracks=tuple(tracks_list))
             self._edited(replace(current, project=project), select={(row, 1)})
         except ValueError as error:
             self.status.setText(str(error))
