@@ -60,6 +60,8 @@ class CoverChoice:
     label: str
     role: str
     provider: str = "coverartarchive"
+    # The archive's image types, such as Front, Back or Medium (the disc).
+    types: tuple[str, ...] = ()
 
 
 class MetadataProvider(Protocol):

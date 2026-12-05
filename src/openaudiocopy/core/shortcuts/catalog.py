@@ -136,6 +136,7 @@ MAIN_COMMANDS = _commands(
         # EAC's key table sends Alt+Y to Get Lyrics, which OAC does not have.
         ("copy_disc", {"menu": ("Alt+Y",)}),
         ("writer_calibration", _none()),
+        ("print_disc_label", _none()),
         ("process_wav", {"eac": ("Alt+E",), "menu": ("Ctrl+E",)}),
         # ⌘W closes windows on macOS.
         (

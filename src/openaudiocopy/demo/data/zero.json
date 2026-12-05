@@ -34,7 +34,7 @@
       "url": "https://coverartarchive.org/release/e60c7751-b44a-5a98-b3e3-e81e839784d1",
       "file": "zero.cover0.json",
       "status": 200,
-      "sha256": "c540516726baea417671dbbc988659777ad16f1a3f1f8e3e48da0e0f055c80b0"
+      "sha256": "9ac59188c978d60c6a55b7b9e1163cd1c3b21506987d80413c0eda57ff6e09cd"
     },
     {
       "namespace": "cover-art-image-v1",
@@ -42,6 +42,13 @@
       "file": "zero.cover0.png",
       "status": 200,
       "sha256": "874e3867f5f327b3bc0fa60b0bc4b8b64a1e9dfc523fd59d51f979ea72de24a5"
+    },
+    {
+      "namespace": "cover-art-image-v1",
+      "url": "https://coverartarchive.org/release/e60c7751-b44a-5a98-b3e3-e81e839784d1/2-1200",
+      "file": "zero.cover0.disc.png",
+      "status": 200,
+      "sha256": "cc07ad43a61639ba0492cee818a166345ce0b26665e0440810cf14679835254b"
     },
     {
       "namespace": "cover-art-list-v1",

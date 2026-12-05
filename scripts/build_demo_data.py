@@ -181,18 +181,20 @@ def build(album: Album) -> None:
                 ],
             }
         )
-        listing = json.dumps(
+        images = [
             {
-                "images": [
-                    {
-                        "id": "1",
-                        "front": True,
-                        "types": ["Front"],
-                        "comment": "Original demonstration artwork",
-                    }
-                ]
+                "id": "1",
+                "front": True,
+                "types": ["Front"],
+                "comment": "Original demonstration artwork",
             }
-        ).encode()
+        ]
+        if edition == 0:
+            # A photo of the disc itself, for Print Disc Label.
+            images.append(
+                {"id": "2", "front": False, "types": ["Medium"], "comment": "Disc"}
+            )
+        listing = json.dumps({"images": images}).encode()
         response(
             "cover-art-list-v1",
             f"https://coverartarchive.org/release/{release}",
@@ -205,6 +207,13 @@ def build(album: Album) -> None:
             f"cover{edition}.png",
             cover(album, edition),
         )
+        if edition == 0:
+            response(
+                "cover-art-image-v1",
+                f"https://coverartarchive.org/release/{release}/2-1200",
+                f"cover{edition}.disc.png",
+                disc_photo(album, edition),
+            )
     query = urlencode(
         {
             "fmt": "json",
@@ -242,6 +251,35 @@ def cover(album: Album, edition: int) -> bytes:
     # Pillow versions encode the same pixels differently. Keep a frozen cover
     # whose pixels still match, so regeneration leaves existing albums unchanged.
     frozen = ROOT / f"{album.key}.cover{edition}.png"
+    if frozen.exists():
+        with Image.open(frozen) as saved:
+            if saved.convert("RGB").tobytes() == image.tobytes():
+                return frozen.read_bytes()
+
+    data = BytesIO()
+    image.save(data, "PNG")
+    return data.getvalue()
+
+
+def disc_photo(album: Album, edition: int) -> bytes:
+    """The album's cover printed on a disc, photographed a little off centre
+    on a grey background, as scans of discs tend to be."""
+    from io import BytesIO
+
+    art = Image.open(BytesIO(cover(album, edition))).convert("RGB").resize((520, 520))
+    image = Image.new("RGB", (600, 600), "#d8d4cc")
+    draw = ImageDraw.Draw(image)
+    left, top = 46, 34
+    draw.ellipse((left + 6, top + 9, left + 526, top + 529), fill="#bdb9b1")
+    draw.ellipse((left, top, left + 520, top + 520), fill="#c4c8ce")
+    printed = Image.new("L", (520, 520), 0)
+    ImageDraw.Draw(printed).ellipse((4, 4, 516, 516), fill=255)
+    ImageDraw.Draw(printed).ellipse((165, 165, 355, 355), fill=0)
+    image.paste(art, (left, top), printed)
+    hole = (left + 195, top + 195, left + 325, top + 325)
+    draw.ellipse(hole, fill="#d8d4cc", outline="#8d939b", width=2)
+
+    frozen = ROOT / f"{album.key}.cover{edition}.disc.png"
     if frozen.exists():
         with Image.open(frozen) as saved:
             if saved.convert("RGB").tobytes() == image.tobytes():

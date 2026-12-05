@@ -41,6 +41,7 @@ def parse_choices(data: bytes, release_id: str) -> tuple[CoverChoice, ...]:
                 identifier,
                 f"{label}: {comment}" if comment else label,
                 role,
+                types=tuple(types),
             )
         )
     return tuple(result)

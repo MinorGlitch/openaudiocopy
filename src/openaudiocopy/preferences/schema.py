@@ -167,6 +167,13 @@ FIELDS = MappingProxyType(
         # Saved as plain text in the CFG file, by the owner's decision.
         "network/proxy/password": Field("", account=True),
         "database/export_line": Field(DEFAULT_EXPORT_LINE),
+        # Print Disc Label: where it prints, on which media, the per-printer
+        # alignment and the labels already used on partly used sheets.
+        "labels/target": Field("disc", choices=("disc", "a4-2", "letter-2")),
+        "labels/media": Field("hub", choices=("hub", "standard")),
+        "labels/printer": Field(""),
+        "labels/alignment": Field(""),
+        "labels/used": Field(""),
         # Each command's keys: "default", none (empty) or the user's own.
         **{command.setting_key: Field(DEFAULT_SHORTCUTS) for command in COMMANDS},
     }

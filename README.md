@@ -34,6 +34,8 @@ records read errors and verification results.
 - [Library management and batch metadata lookup](docs/LIBRARY.md): search saved
   discs, review provider results, and back up or export the native library.
 - [Hidden audio before track 1](docs/HTOA.md): discovery, audition and separate copying.
+- [Disc labels](docs/DISC_LABELS.md): lay an album's cover or a picture of its disc
+  out on a disc and print it on a disc tray printer or a sheet of round labels.
 - [Setup wizard](docs/SETUP.md) with drive testing, offset lookup, connection names
   and tray identification, plus output and metadata settings.
 - Secure and burst extraction, drive-offset correction, and separate Test & Copy

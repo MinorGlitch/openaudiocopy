@@ -88,6 +88,7 @@ from openaudiocopy.ui.engine_bridge import EngineBridge
 from openaudiocopy.ui.extraction_controller import ExtractionController
 from openaudiocopy.ui.hidden_audio_controller import HiddenAudioController
 from openaudiocopy.ui.insertion_controller import InsertionController
+from openaudiocopy.ui.labels.window import print_disc_label
 from openaudiocopy.ui.media_controller import MediaController
 from openaudiocopy.ui.metadata_controller import show_metadata
 from openaudiocopy.ui.metadata_records import pictures_from_disc, record_from_disc
@@ -431,6 +432,7 @@ class WindowController(QObject):
             "pre_emphasis": lambda: show_emphasis(self),
             "get_metadata": lambda: show_metadata(self.window),
             "submit_metadata": lambda: submit_metadata(self),
+            "print_disc_label": lambda: print_disc_label(self),
             "get_cdtext": lambda: show_metadata(self.window, disc_source=True),
             "import_cdt": lambda: show_cdt_import(self),
             "export_cdt": lambda: show_cdt_export(self),

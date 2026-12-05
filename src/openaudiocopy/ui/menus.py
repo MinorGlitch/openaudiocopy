@@ -214,6 +214,7 @@ MENUS = (
             Command("write_disc", "&Write CD-R..."),
             Command("copy_disc", "Cop&y CD..."),
             Command("writer_calibration", "Calibrate Writer Offset..."),
+            Command("print_disc_label", "Print Disc &Label..."),
             None,
             Command("process_wav", "&Process WAV..."),
             Command("compare_wavs", "&Compare WAVs..."),

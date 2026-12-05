@@ -250,6 +250,7 @@ IMPLEMENTED_COMMANDS = frozenset(
         "export_library_db_text",
         "get_metadata",
         "submit_metadata",
+        "print_disc_label",
         "catalog_wav",
         "catalog_compressed",
         "range_wav",
