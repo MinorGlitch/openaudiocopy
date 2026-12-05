@@ -1,8 +1,9 @@
 """The EAC-style main window, composed from independent Qt components."""
 
+from contextlib import suppress
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QSize, Qt, QTimer
+from PySide6.QtCore import QByteArray, QPoint, QSize, Qt, QTimer
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -20,11 +21,12 @@ from openaudiocopy.ui.availability import FeatureMenu
 from openaudiocopy.ui.controller import WindowController
 from openaudiocopy.ui.icons import icon
 from openaudiocopy.ui.menus import MenuBar
-from openaudiocopy.ui.models.tracks import TrackModel
+from openaudiocopy.ui.models.tracks import Column, TrackModel
 from openaudiocopy.ui.widgets.cover import CoverPanel
 from openaudiocopy.ui.widgets.drive import DrivePanel
 from openaudiocopy.ui.widgets.hidden_audio import HiddenAudioNotice
 from openaudiocopy.ui.widgets.metadata import MetadataForm
+from openaudiocopy.ui.widgets.name_completion import ReturnNavigation
 from openaudiocopy.ui.widgets.playback import PlaybackSlider
 from openaudiocopy.ui.widgets.profiles import ProfileBar
 from openaudiocopy.ui.widgets.track_view import TrackView
@@ -74,6 +76,7 @@ class MainWindow(QMainWindow):
 
         self.extraction_buttons: dict[str, QToolButton] = {}
         self._build_layout()
+        self._header_order()
         self.setMinimumHeight(max(580, self.minimumSizeHint().height()))
 
         self.controller = WindowController(
@@ -99,10 +102,53 @@ class MainWindow(QMainWindow):
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._track_menu)
 
+        self._restore_window_state()
+
         if demo:
             self.controller.load_demo()
         else:
             self.controller.clear_disc()
+
+    def _header_order(self) -> None:
+        """Return and Tab go through the album fields in EAC's order, then on
+        to the disc numbers and the track list."""
+        fields = [
+            *self.metadata.fields.values(),
+            self.cover.first_track,
+            self.cover.disc_count,
+            self.cover.disc_number,
+        ]
+        for before, after in zip(fields, fields[1:], strict=False):
+            QWidget.setTabOrder(before, after)
+        self.header_navigation = ReturnNavigation(fields, self._enter_track_list, self)
+
+    def _enter_track_list(self) -> None:
+        if self.model.rowCount():
+            self.table.setCurrentIndex(self.model.index(0, Column.TITLE))
+        self.table.setFocus(Qt.FocusReason.TabFocusReason)
+
+    def _restore_window_state(self) -> None:
+        """Bring back the size, place and columns of the last session."""
+        settings = self.controller.settings
+        geometry = str(settings.get("window/main/geometry"))
+        if geometry:
+            self.restoreGeometry(QByteArray.fromBase64(geometry.encode("ascii")))
+        columns = str(settings.get("window/main/columns"))
+        header = self.table.horizontalHeader()
+        # A saved state from a list with other columns is not restored.
+        if columns and header.count() == self.model.columnCount():
+            header.restoreState(QByteArray.fromBase64(columns.encode("ascii")))
+
+    def _save_window_state(self) -> None:
+        geometry = bytes(self.saveGeometry().toBase64().data()).decode("ascii")
+        header = self.table.horizontalHeader().saveState()
+        columns = bytes(header.toBase64().data()).decode("ascii")
+        # When this cannot be saved the window still closes, and opens at its
+        # default size next time.
+        with suppress(OSError, ValueError):
+            self.controller.settings.update(
+                {"window/main/geometry": geometry, "window/main/columns": columns}
+            )
 
     def _build_layout(self) -> None:
         center = QWidget()
@@ -267,6 +313,7 @@ class MainWindow(QMainWindow):
             return
 
         self.controller.playback.save_volume()
+        self._save_window_state()
         self._close_retry.stop()
 
         super().closeEvent(event)

@@ -1,7 +1,9 @@
 """UI commands and presentation state. Engine work runs through the worker bridge."""
 
 import random
+import sqlite3
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -75,6 +77,7 @@ from openaudiocopy.external.lrclib.search import LrclibSearch
 from openaudiocopy.external.proxy import ProxyRoute, ProxyServer
 from openaudiocopy.external.resources import FetchMode, ResourceClient
 from openaudiocopy.library.model import DiscRecord
+from openaudiocopy.library.repository import Library, NameSuggestions
 from openaudiocopy.metadata.providers import provider_info
 from openaudiocopy.preferences import Preferences, ProfileStore, SettingsSnapshot
 from openaudiocopy.preferences.catalog import catalog_settings
@@ -126,6 +129,7 @@ from openaudiocopy.ui.workflows import (
 from openaudiocopy.ui.workflows.about import AboutDialog
 from openaudiocopy.ui.workflows.cdplayer_ini import import_cdplayer_ini
 from openaudiocopy.ui.workflows.clear_information import ClearInformationDialog
+from openaudiocopy.ui.workflows.cover_image import get_new_cover, save_cover_image
 from openaudiocopy.ui.workflows.cue_export import CuePreparationDialog, CueSaveDialog
 from openaudiocopy.ui.workflows.drive_features import DriveFeaturesDialog
 from openaudiocopy.ui.workflows.drive_offset import DriveOffsetDialog
@@ -247,6 +251,8 @@ class WindowController(QObject):
         self.workspaces.changed.connect(self.media.refresh_controls)
         self.workspaces.changed.connect(self._refresh_numbering)
         self.window.table.lyrics_requested.connect(self._edit_lyrics)
+        self.window.cover.save_requested.connect(lambda: save_cover_image(self))
+        self.window.cover.search_requested.connect(lambda: get_new_cover(self))
         self.window.model.output_preset = self._estimated_preset
 
         self._refresh_profiles()
@@ -1245,6 +1251,31 @@ class WindowController(QObject):
         self.window.profiles.notice.setText("Audio source loaded" if available else "")
         self.selection_changed()
         self._refresh_numbering()
+        self._refresh_name_suggestions()
+
+    def _refresh_name_suggestions(self) -> None:
+        """Artist and composer names to suggest: this disc's, then the saved
+        discs' by how often they are used."""
+        saved = NameSuggestions()
+        path = self.persistence.library_location()
+        if path.exists():
+            with suppress(OSError, ValueError, sqlite3.Error):
+                saved = Library(path).name_suggestions()
+
+        disc = self.disc
+        own_artists = [disc.artist, disc.performer, *(t.artist for t in disc.tracks)]
+        own_composers = [disc.composer, *(t.composer for t in disc.tracks)]
+
+        def merged(own: list[str], library: tuple[str, ...]) -> tuple[str, ...]:
+            names = (name for name in (*own, *library) if len(name.strip()) > 2)
+            return tuple(dict.fromkeys(names))
+
+        names = NameSuggestions(
+            merged(own_artists, saved.artists),
+            merged(own_composers, saved.composers),
+        )
+        self.window.metadata.set_suggestions(names)
+        self.window.table.names = names
 
     def metadata_edited(self) -> None:
         self.window.metadata.update_disc(self.disc)

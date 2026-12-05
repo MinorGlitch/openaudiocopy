@@ -178,6 +178,10 @@ FIELDS = MappingProxyType(
         "labels/printer": Field(""),
         "labels/alignment": Field(""),
         "labels/used": Field(""),
+        # The main window's size and place, and the track list's column order
+        # and widths, kept between sessions.
+        "window/main/geometry": Field(""),
+        "window/main/columns": Field(""),
         # Each command's keys: "default", none (empty) or the user's own.
         **{command.setting_key: Field(DEFAULT_SHORTCUTS) for command in COMMANDS},
     }

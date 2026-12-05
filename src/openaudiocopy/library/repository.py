@@ -39,6 +39,14 @@ class CommitResult:
     skipped: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class NameSuggestions:
+    """Names offered while typing an artist or a composer."""
+
+    artists: tuple[str, ...] = ()
+    composers: tuple[str, ...] = ()
+
+
 class Library:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -92,6 +100,32 @@ class Library:
     def count(self) -> int:
         with self._connection() as db:
             return db.execute("SELECT COUNT(*) FROM discs").fetchone()[0]
+
+    def name_suggestions(self, limit: int = 5000) -> NameSuggestions:
+        """Artist and composer names of the saved discs, most used first.
+
+        Artists include album artists, performers and track artists; as in EAC,
+        names of two characters or fewer are left out.
+        """
+        queries = (
+            "SELECT artist AS name FROM discs UNION ALL "
+            "SELECT performer FROM discs UNION ALL SELECT artist FROM tracks",
+            "SELECT composer AS name FROM discs UNION ALL SELECT composer FROM tracks",
+        )
+        with self._connection() as db:
+            artists, composers = (
+                tuple(
+                    row["name"]
+                    for row in db.execute(
+                        f"SELECT name, COUNT(*) AS uses FROM ({query}) "
+                        "WHERE length(trim(name)) > 2 GROUP BY name "
+                        "ORDER BY uses DESC, name LIMIT ?",
+                        (limit,),
+                    )
+                )
+                for query in queries
+            )
+        return NameSuggestions(artists, composers)
 
     def list_discs(
         self,

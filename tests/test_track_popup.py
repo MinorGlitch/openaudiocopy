@@ -96,3 +96,26 @@ def test_the_popup_s_sort_and_player_items_act_on_the_track_list(
     # Play is the toolbar's own Play: both are enabled or neither is.
     play = next(a for a in player.actions() if a.text() == "Play")
     assert play.isEnabled() == window.drive.buttons["play"].isEnabled()
+
+
+def test_window_size_and_columns_return_next_session(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    settings = Preferences(tmp_path / "current.cfg")
+    window = MainWindow(settings=settings)
+    qtbot.addWidget(window)
+    window.show()
+    window.resize(1300, 700)
+    window.table.setColumnWidth(1, 333)
+    window.table.horizontalHeader().moveSection(2, 0)
+    window.close()
+    qtbot.waitUntil(lambda: not window.isVisible())
+
+    again = MainWindow(settings=Preferences(tmp_path / "current.cfg"))
+    qtbot.addWidget(again)
+
+    assert again.table.columnWidth(1) == 333
+    assert again.table.horizontalHeader().logicalIndex(0) == 2
+    assert settings.get("window/main/geometry")
+    # Qt keeps a restored window on the screen, which is narrow in tests.
+    assert again.height() == 700

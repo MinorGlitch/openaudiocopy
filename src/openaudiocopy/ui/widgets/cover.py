@@ -23,6 +23,10 @@ from openaudiocopy.ui.state import Disc
 
 class CoverPanel(QWidget):
     numbering_changed = Signal(str)
+    # EAC's cover menu: Save Cover Image To File and Get New Image From
+    # Metadata Provider, which need the window's settings and services.
+    save_requested = Signal()
+    search_requested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -155,11 +159,24 @@ class CoverPanel(QWidget):
         self.dimensions.setText("-")
         self.file_size.setText("-")
 
-    def _menu(self, position: QPoint) -> None:
+    def cover_menu(self) -> QMenu:
+        """EAC's three entries, after OAC's Load cover from file."""
         menu = QMenu(self)
         menu.addAction("Load cover from file...", self._choose_cover)
-        menu.addAction("Remove cover", self.clear_cover)
+        menu.addSeparator()
+        remove = menu.addAction("&Remove Cover Image", self.clear_cover)
+        save = menu.addAction("&Save Cover Image To File", self.save_requested.emit)
+        menu.addAction(
+            "Get &New Image From Metadata Provider", self.search_requested.emit
+        )
+        for action in (remove, save):
+            action.setEnabled(bool(self.data))
+        return menu
+
+    def _menu(self, position: QPoint) -> None:
+        menu = self.cover_menu()
         menu.exec(self.picture.mapToGlobal(position))
+        menu.deleteLater()
 
     def _choose_cover(self) -> None:
         path, _ = QFileDialog.getOpenFileName(

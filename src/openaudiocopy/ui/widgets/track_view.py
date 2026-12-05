@@ -4,8 +4,10 @@ from PySide6.QtCore import (
     QAbstractItemModel,
     QEvent,
     QModelIndex,
+    QObject,
     QPersistentModelIndex,
     Qt,
+    QTimer,
     Signal,
 )
 from PySide6.QtGui import (
@@ -19,12 +21,16 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
+    QLineEdit,
     QStyledItemDelegate,
     QStyleOptionViewItem,
     QTableView,
+    QWidget,
 )
 
+from openaudiocopy.library.repository import NameSuggestions
 from openaudiocopy.ui.models.tracks import Column, TrackModel
+from openaudiocopy.ui.widgets.name_completion import name_completer, popup_open
 
 
 class TrackView(QTableView):
@@ -90,6 +96,9 @@ class TrackView(QTableView):
             self.setColumnWidth(column, width)
 
         self.setItemDelegateForColumn(Column.TRACK, TrackCheckDelegate(self))
+        self.names = NameSuggestions()
+        for column in (Column.TITLE, Column.ARTIST, Column.COMPOSER):
+            self.setItemDelegateForColumn(column, TextCellDelegate(self))
         self._update_grid_style()
 
         self.clicked.connect(self._clicked)
@@ -212,12 +221,18 @@ class TrackView(QTableView):
         return [index.row() for index in self.selectionModel().selectedRows()]
 
     def rename_current(self) -> None:
+        """F2 edits the highlighted track's title, else the first track's."""
         current = self.currentIndex()
+        row = current.row() if current.isValid() else 0
+        self.edit_cell(row, Column.TITLE)
 
-        if current.isValid():
-            index = self.track_model.index(current.row(), Column.TITLE)
-            self.setCurrentIndex(index)
-            self.edit(index)
+    def edit_cell(self, row: int, column: int) -> None:
+        if not 0 <= row < self.track_model.rowCount():
+            return
+        index = self.track_model.index(row, column)
+        self.setCurrentIndex(index)
+        self.setFocus()
+        self.edit(index)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key.Key_Space and self.selected_rows():
@@ -256,3 +271,53 @@ class TrackCheckDelegate(QStyledItemDelegate):
             self.view.track_model.check_rows(selected, after == Qt.CheckState.Checked)
 
         return handled
+
+
+class TextCellDelegate(QStyledItemDelegate):
+    """Title, artist and composer cells.
+
+    Artist and composer suggest names while typing. Return keeps the edit and
+    opens the same column on the next track, Shift+Return on the previous one,
+    as in EAC.
+    """
+
+    def __init__(self, view: TrackView) -> None:
+        super().__init__(view)
+        self.view = view
+        self.cells: dict[QWidget, QPersistentModelIndex] = {}
+
+    def createEditor(
+        self,
+        parent: QWidget,
+        option: QStyleOptionViewItem,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> QWidget:
+        editor = super().createEditor(parent, option, index)
+        if isinstance(editor, QLineEdit) and index.column() != Column.TITLE:
+            names = self.view.names
+            if index.column() == Column.ARTIST:
+                suggestions = names.artists
+            else:
+                suggestions = names.composers
+            editor.setCompleter(name_completer(suggestions, editor))
+        self.cells[editor] = QPersistentModelIndex(index)
+        editor.destroyed.connect(lambda: self.cells.pop(editor, None))
+        return editor
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if (
+            isinstance(watched, QLineEdit)
+            and isinstance(event, QKeyEvent)
+            and event.type() == QEvent.Type.KeyPress
+            and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+            and not popup_open(watched)
+            and watched in self.cells
+        ):
+            index = self.cells[watched]
+            step = -1 if event.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1
+            self.commitData.emit(watched)
+            self.closeEditor.emit(watched, QStyledItemDelegate.EndEditHint.NoHint)
+            row, column = index.row() + step, index.column()
+            QTimer.singleShot(0, self.view, lambda: self.view.edit_cell(row, column))
+            return True
+        return super().eventFilter(watched, event)

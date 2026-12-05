@@ -5,7 +5,9 @@ from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import QComboBox, QGridLayout, QLabel, QLineEdit, QWidget
 
 from openaudiocopy.library.catalogs import GENRES
+from openaudiocopy.library.repository import NameSuggestions
 from openaudiocopy.ui.state import Disc
+from openaudiocopy.ui.widgets.name_completion import name_completer, set_names
 
 FIELDS = (
     ("title", "CD Title"),
@@ -16,6 +18,19 @@ FIELDS = (
     ("composer", "CD Composer"),
     ("comment", "Comment"),
 )
+# EAC's tooltips; OAC adds those EAC leaves without one.
+TOOLTIPS = {
+    "title": "Album Title",
+    "artist": "Album Artist",
+    "performer": "Album Performer",
+    "year": "Production Year Of Album",
+    "genre": "Album MP3 Genre",
+    "composer": "Album Composer",
+    "comment": "Album Comment",
+}
+# Fields that suggest artist or composer names while typing, as in EAC.
+ARTIST_FIELDS = ("artist", "performer")
+COMPOSER_FIELDS = ("composer",)
 
 
 class MetadataForm(QWidget):
@@ -48,6 +63,12 @@ class MetadataForm(QWidget):
 
             field.setObjectName(f"metadata_{name}")
             field.setAccessibleName(label)
+            field.setToolTip(TOOLTIPS[name])
+            if isinstance(field, QLineEdit) and name in (
+                *ARTIST_FIELDS,
+                *COMPOSER_FIELDS,
+            ):
+                field.setCompleter(name_completer((), field))
             field.setMinimumWidth(70)
 
             caption = QLabel(label)
@@ -60,6 +81,14 @@ class MetadataForm(QWidget):
             grid.setColumnStretch(col, 1)
 
         grid.setRowStretch(3, 1)
+
+    def set_suggestions(self, names: NameSuggestions) -> None:
+        for name, field in self.fields.items():
+            completer = field.completer() if isinstance(field, QLineEdit) else None
+            if completer is None:
+                continue
+            artists = name in ARTIST_FIELDS
+            set_names(completer, names.artists if artists else names.composers)
 
     def set_disc(self, disc: Disc) -> None:
         for name, field in self.fields.items():
