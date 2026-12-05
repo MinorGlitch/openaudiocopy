@@ -9,7 +9,7 @@ from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QLabel, QProgressBar, QPushButton, QWidget, QWizard
 
 from openaudiocopy.application.setup import SetupDrive, SetupService
-from openaudiocopy.application.setup.review import review
+from openaudiocopy.application.setup.review import drive_title, review
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.devices.hardware.detection.model import DetectionProgress
 from openaudiocopy.devices.hardware.interfaces import DeviceListing
@@ -182,13 +182,14 @@ class ConfigurationWizard(QWizard):
                 self._label(item),
             )
 
-    @staticmethod
-    def _label(item: SetupDrive) -> str:
-        label = item.listing.info.name
-        if item.name:
-            label = f"{item.name} — {label}"
-        # Model-only labels are ambiguous with multiple identical units.
-        return f"{label} [{item.listing.info.identifier}]"
+    def _label(self, item: SetupDrive) -> str:
+        label = drive_title(item)
+        model = item.listing.info.name
+        twins = sum(drive.listing.info.name == model for drive in self._drives.values())
+        if twins > 1:
+            # Identical models are told apart by their connections.
+            label += f" [{item.listing.info.identifier}]"
+        return label
 
     def detect(self) -> None:
         item = self._drives.get(self._selected or "")
@@ -323,7 +324,8 @@ class ConfigurationWizard(QWizard):
         elif self._operation == "tray":
             self.refresh()
         elif self._operation == "review":
-            self.finish_page.summary.setText(str(result.value))
+            assert isinstance(result.value, tuple)
+            self.finish_page.display(result.value)
             self._reviewed = self._candidate
         self._controls()
 

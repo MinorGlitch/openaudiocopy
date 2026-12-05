@@ -79,4 +79,5 @@ def test_registry_discovery_and_setup_detect_inserted_cd(
     qtbot.addWidget(page)
     page.display(SetupDrive(listing=listing))
     assert page.detect.isEnabled() == present
-    assert page.results.text().startswith("CD present" if present else "No CD")
+    assert page.disc.text() == ("CD inserted" if present else "No CD")
+    assert "Mac restarts" in page.name.toolTip()

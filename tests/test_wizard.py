@@ -71,7 +71,7 @@ def test_finish_applies_reviewed_settings_and_preserves_existing_presets(
     options.accept()
     wizard.filename.naming.setCurrentIndex(1)
     advance(wizard, qtbot, SetupPage.FINISH)
-    assert "burst" in wizard.finish_page.summary.text()
+    assert wizard.finish_page.value("Reading", "Reading mode:") == "Burst"
     assert not preferences.get("general/setup_completed")
     wizard.accept()
     qtbot.waitUntil(lambda: not wizard.busy)
@@ -94,7 +94,7 @@ def test_skip_detection_preserves_read_mode(
     qtbot.addWidget(wizard)
     wizard.show()
     advance(wizard, qtbot, SetupPage.FINISH)
-    assert "Reading mode: secure" in wizard.finish_page.summary.text()
+    assert wizard.finish_page.value("Reading", "Reading mode:") == "Secure"
     wizard.accept()
     qtbot.waitUntil(lambda: not wizard.busy)
     assert preferences.get("drive/extraction/mode") == "secure"
@@ -327,14 +327,12 @@ def test_drive_summary_shows_c2_support_and_the_users_choice(
     page.show()
     page.display(replace(drive, features=record_for(CachedBackend())))
 
-    assert "C2 support: Yes" in page.results.text()
-    assert not page.test_details.isVisible()
-    page.show_test_details.click()
-    assert page.test_details.isVisible()
     # The drive returns C2 pointers; using them stays the user's choice.
-    assert "C2 support: Fixture C2 payload" in page.test_details.text()
-    assert "C2 not used" in page.test_details.text()
+    assert page.feature_values["C2 error information:"].text() == "Yes, not used"
+    assert page.show_test_details.isEnabled()
+    assert "C2 error information: Fixture C2 payload" in page.test_details
 
     page.display(None)
-    assert not page.show_test_details.isVisible()
-    assert not page.test_details.isVisible()
+    assert page.feature_values["C2 error information:"].text() == "Not detected"
+    assert not page.show_test_details.isEnabled()
+    assert not page.test_details
