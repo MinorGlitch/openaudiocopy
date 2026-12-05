@@ -48,6 +48,21 @@ class OpusSettings:
             raise ValueError("Opus complexity must be between 0 and 10")
 
 
+class Mp3ChannelMode(StrEnum):
+    """EAC's Output mode for LAME."""
+
+    STEREO = "stereo"
+    JOINT = "joint"
+    DUAL = "dual"
+    MONO = "mono"
+
+
+MP3_BITRATES = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
+# LAME's own -q and -B when none is given.
+LAME_DEFAULT_QUALITY = 3
+LAME_MAX_BITRATE = 320
+
+
 @dataclass(frozen=True, slots=True)
 class FlacSettings:
     compression: int = 5
@@ -62,31 +77,39 @@ class Mp3Settings:
     mode: BitrateMode = BitrateMode.VBR
     bitrate_kbps: int = 192
     vbr_quality: int = 2
+    # EAC's LAME options: Output mode, Quality (LAME's -q, 0 best to 9
+    # fastest), Maximum VBR bitrate and Insert CRC checksum.
+    channel_mode: Mp3ChannelMode = Mp3ChannelMode.JOINT
+    quality: int = LAME_DEFAULT_QUALITY
+    max_bitrate_kbps: int = LAME_MAX_BITRATE
+    crc: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.mode, BitrateMode):
             raise ValueError("Unknown MP3 bitrate mode")
         if type(self.bitrate_kbps) is not int or self.bitrate_kbps not in (
-            32,
-            40,
-            48,
-            56,
-            64,
-            80,
-            96,
-            112,
-            128,
-            160,
-            192,
-            224,
-            256,
-            320,
+            MP3_BITRATES
         ):
             raise ValueError("Unsupported MP3 bitrate")
         if self.mode == BitrateMode.CBR and self.bitrate_kbps < 64:
             raise ValueError("LAME CBR needs at least 64 kbps to retain gapless timing")
         if type(self.vbr_quality) is not int or not 0 <= self.vbr_quality <= 9:
             raise ValueError("MP3 VBR quality must be between 0 and 9")
+        if not isinstance(self.channel_mode, Mp3ChannelMode):
+            raise ValueError("Unknown MP3 output mode")
+        if type(self.quality) is not int or not 0 <= self.quality <= 9:
+            raise ValueError("MP3 quality must be between 0 and 9")
+        if (
+            type(self.max_bitrate_kbps) is not int
+            or self.max_bitrate_kbps not in MP3_BITRATES
+        ):
+            raise ValueError("Unsupported maximum MP3 bitrate")
+        # LAME lowers an average bitrate to the maximum, which would no
+        # longer be the preset's.
+        if self.mode == BitrateMode.ABR and self.max_bitrate_kbps < self.bitrate_kbps:
+            raise ValueError("The maximum bitrate is below the average bitrate")
+        if type(self.crc) is not bool:
+            raise ValueError("MP3 CRC choice must be true or false")
 
 
 COMMAND_EXTENSION = re.compile(r"[A-Za-z0-9]{1,7}")

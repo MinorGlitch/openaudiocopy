@@ -63,6 +63,12 @@ RESERVED = {
         "--compression-level-8",
     ),
     "mp3": (
+        "-a",
+        "-m",
+        "-q",
+        "-h",
+        "-f",
+        "-p",
         "--decode",
         "-r",
         "-s",

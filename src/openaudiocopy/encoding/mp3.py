@@ -9,7 +9,10 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.encoding.extra_options import check_extra_options
 from openaudiocopy.core.models.codec import CodecValidation, ValidationKind
 from openaudiocopy.core.models.encoding import (
+    LAME_DEFAULT_QUALITY,
+    LAME_MAX_BITRATE,
     BitrateMode,
+    Mp3ChannelMode,
     Mp3Settings,
     OutputPreset,
 )
@@ -21,6 +24,15 @@ from .adapter import EncoderIdentity
 from .id3 import validate_metadata, verify_metadata, write_metadata
 from .input import EncoderMetadata
 from .process import EncoderError, run_process
+
+# LAME's options for each output mode. For raw input "-m m" would mean mono
+# input, so the CD's stereo is mixed down with "-a" instead.
+CHANNEL_MODES = {
+    Mp3ChannelMode.STEREO: ("-m", "s"),
+    Mp3ChannelMode.JOINT: ("-m", "j"),
+    Mp3ChannelMode.DUAL: ("-m", "d"),
+    Mp3ChannelMode.MONO: ("-a",),
+}
 
 
 class Mp3Adapter:
@@ -62,7 +74,23 @@ class Mp3Adapter:
         """The options that shape the file, without OAC's raw input format."""
         settings = preset.settings
         assert isinstance(settings, Mp3Settings)
-        options = ("--resample", "44.1", "-m", "j", "--noreplaygain")
+        options = (
+            "--resample",
+            "44.1",
+            *CHANNEL_MODES[settings.channel_mode],
+            "--noreplaygain",
+        )
+        # LAME's own defaults are left out, so the command line names only
+        # what the preset changes.
+        if settings.quality != LAME_DEFAULT_QUALITY:
+            options += ("-q", str(settings.quality))
+        if settings.crc:
+            options += ("-p",)
+        if (
+            settings.mode != BitrateMode.CBR
+            and settings.max_bitrate_kbps != LAME_MAX_BITRATE
+        ):
+            options += ("-B", str(settings.max_bitrate_kbps))
         if settings.mode == BitrateMode.CBR:
             return options + ("--cbr", "-b", str(settings.bitrate_kbps))
         if settings.mode == BitrateMode.ABR:

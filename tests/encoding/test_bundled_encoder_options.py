@@ -80,7 +80,7 @@ def test_the_command_line_shown_is_the_one_that_runs(preset: OutputPreset) -> No
 def test_a_copy_as_command_line_encoder_runs_on_a_wav_file(
     preset: OutputPreset,
 ) -> None:
-    extra = {"flac": "-e", "mp3": "-q 2", "alac": "", "opus": "--framesize 20"}
+    extra = {"flac": "-e", "mp3": "--lowpass 19", "alac": "", "opus": "--framesize 20"}
     copy = as_command_preset(replace(preset, extra_options=extra[preset.codec]))
     assert isinstance(copy.settings, CommandSettings)
     assert copy.identifier != preset.identifier and not copy.write_tags

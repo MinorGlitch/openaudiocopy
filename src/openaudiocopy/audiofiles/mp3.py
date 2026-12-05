@@ -89,11 +89,10 @@ def inspect_mp3(path: Path, cancel: CancellationToken | None = None) -> Mp3Info:
                 or (header >> 19) & 3 != 3
                 or (header >> 17) & 3 != 1
                 or (header >> 10) & 3 != 0
-                or (header >> 6) & 3 == 3
                 or not 0 < index < 15
             ):
                 raise ValueError(
-                    "MP3 must contain contiguous stereo MPEG-1 Layer III at 44.1 kHz"
+                    "MP3 must contain contiguous MPEG-1 Layer III at 44.1 kHz"
                 )
             bitrate = _BITRATES[index]
             length = 144000 * bitrate // 44100 + ((header >> 9) & 1)
@@ -116,12 +115,15 @@ def inspect_mp3(path: Path, cancel: CancellationToken | None = None) -> Mp3Info:
     mode = target = expected_crc = quality = None
     gapless = False
     audio_count = count
-    if first[36:40] in (b"Xing", b"Info"):
+    # The Xing header follows the side information: 17 bytes for a mono
+    # frame, 32 otherwise. Mono decodes as two equal channels.
+    xing = 4 + (17 if (int.from_bytes(first[:4], "big") >> 6) & 3 == 3 else 32)
+    if first[xing : xing + 4] in (b"Xing", b"Info"):
         audio_count -= 1
-        flags = int.from_bytes(first[40:44], "big")
+        flags = int.from_bytes(first[xing + 4 : xing + 8], "big")
         if flags & ~15:
             raise ValueError("Unknown Xing header flags")
-        offset = 44
+        offset = xing + 8
         if flags & 1:
             declared = int.from_bytes(first[offset : offset + 4], "big")
             if declared != audio_count:

@@ -18,10 +18,13 @@ from PySide6.QtWidgets import (
 from openaudiocopy.core.encoding.command_line import PLACEHOLDERS
 from openaudiocopy.core.encoding.command_templates import TEMPLATES, template_for
 from openaudiocopy.core.models.encoding import (
+    LAME_DEFAULT_QUALITY,
+    MP3_BITRATES,
     BitrateMode,
     CodecSettings,
     CommandSettings,
     FlacSettings,
+    Mp3ChannelMode,
     Mp3Settings,
     OpusMode,
     OpusSettings,
@@ -52,6 +55,41 @@ class CodecOptions(QWidget):
         self.quality = QSpinBox()
         self.quality.setRange(0, 9)
         self.quality.setToolTip("0 is the highest quality; 9 is the smallest file")
+        # EAC's LAME options.
+        self.channel_mode = QComboBox()
+        for channel_mode, label in (
+            (Mp3ChannelMode.STEREO, "Stereo"),
+            (Mp3ChannelMode.JOINT, "Joint Stereo"),
+            (Mp3ChannelMode.DUAL, "Dual Channel"),
+            (Mp3ChannelMode.MONO, "Force Mono"),
+        ):
+            self.channel_mode.addItem(label, channel_mode)
+        self.lame_quality = QComboBox()
+        for value in range(10):
+            label = str(value)
+            if value == 0:
+                label += " (best, slowest)"
+            elif value == LAME_DEFAULT_QUALITY:
+                label += " (LAME default)"
+            elif value == 9:
+                label += " (fastest)"
+            self.lame_quality.addItem(label, value)
+        self.lame_quality.setToolTip(
+            "How hard LAME works on each frame (-q). The bitrate or VBR quality "
+            "sets the file size."
+        )
+        self.max_bitrate = QComboBox()
+        for value in MP3_BITRATES:
+            self.max_bitrate.addItem(f"{value} kbps", value)
+        self.mp3_crc = QCheckBox("Insert CRC checksum")
+        self.xing = QCheckBox("Write Xing VBR header on VBR encoding")
+        self.xing.setChecked(True)
+        self.xing.setEnabled(False)
+        self.xing.setToolTip(
+            "Always written: it holds the encoder delay and padding that keep the "
+            "MP3 gapless and let OpenAudioCopy check its length. A command-line "
+            "encoder can write without it."
+        )
         self.opus_mode = QComboBox()
         for mode, label in (
             (OpusMode.VBR, "Variable bitrate (VBR)"),
@@ -107,9 +145,14 @@ class CodecOptions(QWidget):
         self.form = QFormLayout(self)
         self.form.setContentsMargins(0, 0, 0, 0)
         self.form.addRow("Compression level", self.level)
+        self.form.addRow("Output mode", self.channel_mode)
+        self.form.addRow("Quality", self.lame_quality)
         self.form.addRow("Bitrate mode", self.mode)
         self.form.addRow("Bitrate", self.bitrate)
         self.form.addRow("VBR quality", self.quality)
+        self.form.addRow("Maximum VBR bitrate", self.max_bitrate)
+        self.form.addRow("", self.mp3_crc)
+        self.form.addRow("", self.xing)
         self.form.addRow("Bitrate mode", self.opus_mode)
         self.form.addRow("Bitrate", self.opus_bitrate)
         self.form.addRow("Encoding complexity", self.complexity)
@@ -129,9 +172,10 @@ class CodecOptions(QWidget):
         self._settings = settings
         for widget, visible in (
             (self.level, isinstance(settings, FlacSettings)),
-            (self.mode, isinstance(settings, Mp3Settings)),
-            (self.bitrate, isinstance(settings, Mp3Settings)),
-            (self.quality, isinstance(settings, Mp3Settings)),
+            *(
+                (widget, isinstance(settings, Mp3Settings))
+                for widget in self._mp3_widgets()
+            ),
             (self.opus_mode, isinstance(settings, OpusSettings)),
             (self.opus_bitrate, isinstance(settings, OpusSettings)),
             (self.complexity, isinstance(settings, OpusSettings)),
@@ -152,6 +196,16 @@ class CodecOptions(QWidget):
             self._mode_changed()
             self.bitrate.setCurrentIndex(self.bitrate.findData(settings.bitrate_kbps))
             self.quality.setValue(settings.vbr_quality)
+            self.channel_mode.setCurrentIndex(
+                self.channel_mode.findData(settings.channel_mode)
+            )
+            self.lame_quality.setCurrentIndex(
+                self.lame_quality.findData(settings.quality)
+            )
+            self.max_bitrate.setCurrentIndex(
+                self.max_bitrate.findData(settings.max_bitrate_kbps)
+            )
+            self.mp3_crc.setChecked(settings.crc)
         elif isinstance(settings, OpusSettings):
             self.opus_mode.setCurrentIndex(self.opus_mode.findData(settings.mode))
             self.opus_bitrate.setValue(settings.bitrate_kbps)
@@ -165,6 +219,18 @@ class CodecOptions(QWidget):
             self.low_quality.setChecked(not settings.high_quality)
             self.crc.setChecked(settings.crc)
             self.check_exit_code.setChecked(settings.check_exit_code)
+
+    def _mp3_widgets(self) -> tuple[QWidget, ...]:
+        return (
+            self.channel_mode,
+            self.lame_quality,
+            self.mode,
+            self.bitrate,
+            self.quality,
+            self.max_bitrate,
+            self.mp3_crc,
+            self.xing,
+        )
 
     def _command_widgets(self) -> tuple[QWidget, ...]:
         return (
@@ -220,6 +286,10 @@ class CodecOptions(QWidget):
                 mode=BitrateMode(self.mode.currentData()),
                 bitrate_kbps=self.bitrate.currentData(),
                 vbr_quality=self.quality.value(),
+                channel_mode=Mp3ChannelMode(self.channel_mode.currentData()),
+                quality=self.lame_quality.currentData(),
+                max_bitrate_kbps=self.max_bitrate.currentData(),
+                crc=self.mp3_crc.isChecked(),
             )
         if isinstance(self._settings, OpusSettings):
             return OpusSettings(
@@ -250,3 +320,5 @@ class CodecOptions(QWidget):
         self.bitrate.setCurrentIndex(self.bitrate.findData(max(minimum, selected)))
         self.bitrate.setEnabled(not variable)
         self.quality.setEnabled(variable)
+        # A constant bitrate has no maximum.
+        self.max_bitrate.setEnabled(self.mode.currentData() != BitrateMode.CBR)

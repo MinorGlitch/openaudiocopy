@@ -6,10 +6,13 @@ from typing import cast
 
 from openaudiocopy.core.loudness.model import GainMode
 from openaudiocopy.core.models.encoding import (
+    LAME_DEFAULT_QUALITY,
+    LAME_MAX_BITRATE,
     AlacSettings,
     BitrateMode,
     CommandSettings,
     FlacSettings,
+    Mp3ChannelMode,
     Mp3Settings,
     OpusMode,
     OpusSettings,
@@ -39,6 +42,13 @@ def read_preset(values: Mapping[str, object]) -> OutputPreset:
                 mode=BitrateMode(data.pop("mode")),
                 bitrate_kbps=cast(int, data.pop("bitrate_kbps")),
                 vbr_quality=cast(int, data.pop("vbr_quality")),
+                # Saved before the preset had EAC's LAME options: LAME's own.
+                channel_mode=Mp3ChannelMode(data.pop("channel_mode", "joint")),
+                quality=cast(int, data.pop("quality", LAME_DEFAULT_QUALITY)),
+                max_bitrate_kbps=cast(
+                    int, data.pop("max_bitrate_kbps", LAME_MAX_BITRATE)
+                ),
+                crc=cast(bool, data.pop("crc", False)),
             )
         elif codec == "alac":
             settings = AlacSettings()
