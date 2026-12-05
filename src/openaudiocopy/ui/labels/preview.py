@@ -147,7 +147,7 @@ class LabelPreview(QWidget):
             centre = self._centre(sheet, slot)
             if slot == self.slot:
                 paint_label(painter, centre, scale, self.image, self.design)
-                paint_hole(painter, centre, scale, QColor("#f5f5f2"))
+                paint_hole(painter, centre, scale, QColor("#f5f5f2"), sheet.hole)
                 painter.setPen(QPen(QColor("#3d8fd1"), 2))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawEllipse(centre, radius + 3, radius + 3)

@@ -105,9 +105,13 @@ def paint_disc(painter: QPainter, centre: QPointF, scale: float) -> None:
 
 
 def paint_hole(
-    painter: QPainter, centre: QPointF, scale: float, colour: QColor
+    painter: QPainter,
+    centre: QPointF,
+    scale: float,
+    colour: QColor,
+    diameter: float = HOLE_DIAMETER,
 ) -> None:
-    radius = HOLE_DIAMETER / 2 * scale
+    radius = diameter / 2 * scale
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.setPen(QPen(QColor("#8d939b"), 1))

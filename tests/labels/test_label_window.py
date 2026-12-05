@@ -78,20 +78,22 @@ def test_a_label_sheet_prints_on_its_next_free_label(
     printed = tmp_path / "sheet.pdf"
     monkeypatch.setattr(dialog, "_new_printer", lambda: pdf_printer(printed))
     monkeypatch.setattr(QPrintDialog, "exec", lambda _self: QDialog.DialogCode.Accepted)
-    dialog.target.setCurrentIndex(dialog.target.findData("a4-2"))
-    assert dialog.design.media.key == "label"
+    dialog.target.setCurrentIndex(dialog.target.findData("herma-4460"))
+    # The sheet's own labels: Ø 116 mm round an 18.5 mm hole.
+    assert (dialog.design.media.outer, dialog.design.media.inner) == (116.0, 18.5)
     assert dialog.slot == 0
 
     dialog.print.click()
 
     assert printed.stat().st_size > 1000
     saved = str(window.controller.settings.get("labels/used"))
-    assert used_labels(saved, "a4-2") == {0}
+    assert used_labels(saved, "herma-4460") == {0}
     assert dialog.slot == 1
-    assert window.controller.settings.get("labels/target") == "a4-2"
+    assert window.controller.settings.get("labels/target") == "herma-4460"
 
     dialog.new_sheet.click()
-    assert not used_labels(str(window.controller.settings.get("labels/used")), "a4-2")
+    used = str(window.controller.settings.get("labels/used"))
+    assert not used_labels(used, "herma-4460")
 
 
 def test_export_saves_the_disc_at_print_resolution_with_its_hole_clear(

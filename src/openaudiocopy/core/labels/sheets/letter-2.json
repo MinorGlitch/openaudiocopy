@@ -1,0 +1,8 @@
+{
+  "name": "Label sheet, Letter, 2 labels (Ø 117 mm)",
+  "page": [215.9, 279.4],
+  "label": {"diameter": 117.0, "hole": 41.0},
+  "centres": [[107.95, 76.2], [107.95, 203.2]],
+  "products": [],
+  "source": "A typical two-label Letter sheet; correct a different one with the printer alignment."
+}

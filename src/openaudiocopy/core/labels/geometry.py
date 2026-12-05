@@ -1,12 +1,11 @@
 """Where a disc label's print goes: the disc, its media and label sheets.
 
-All lengths are millimetres. A label sheet's label positions are typical of
-common two-label sheets; the per-printer alignment corrects a sheet that
-differs a little.
+All lengths are millimetres. Label sheets are templates read from data
+files; the per-printer alignment corrects a sheet that differs a little.
 """
 
+import math
 from dataclasses import dataclass
-from enum import StrEnum
 
 # A compact disc and its centre hole.
 DISC_DIAMETER = 120.0
@@ -32,7 +31,6 @@ class Media:
 MEDIA = (
     Media("hub", "Hub printable, 22 mm", outer=118.0, inner=22.0),
     Media("standard", "Standard, 41 mm", outer=118.0, inner=41.0),
-    Media("label", "Paper label, 41 mm", outer=LABEL_DIAMETER, inner=41.0),
 )
 
 
@@ -45,42 +43,49 @@ def media(key: str) -> Media:
 
 @dataclass(frozen=True, slots=True)
 class SheetLayout:
-    """A sheet of round labels: its page and the centre of each label."""
+    """A sheet of round labels: its page, its labels and where each lies.
+
+    Sheet layouts are templates read from data files; see `templates`.
+    """
 
     key: str
     name: str
     page: tuple[float, float]
     centres: tuple[tuple[float, float], ...]
     diameter: float = LABEL_DIAMETER
+    # The label's own centre hole, which can be larger than the disc's.
+    hole: float = 41.0
+    # The products the layout fits, such as "HERMA 4460".
+    products: tuple[str, ...] = ()
+    # Where the measurements come from.
+    source: str = ""
 
+    def __post_init__(self) -> None:
+        width, height = self.page
+        if not (50 <= width <= 500 and 50 <= height <= 500):
+            raise ValueError("The page must be between 50 and 500 mm each way")
+        if not 40 <= self.diameter <= DISC_DIAMETER:
+            raise ValueError("A label must be between 40 and 120 mm across")
+        if not HOLE_DIAMETER <= self.hole <= self.diameter - 20:
+            raise ValueError("The label's hole must fit the disc and leave a ring")
+        if not 1 <= len(self.centres) <= 16:
+            raise ValueError("A sheet holds between 1 and 16 labels")
 
-SHEETS = (
-    SheetLayout(
-        "a4-2",
-        "Label sheet, A4, 2 labels",
-        page=(210.0, 297.0),
-        centres=((105.0, 74.5), (105.0, 222.5)),
-    ),
-    SheetLayout(
-        "letter-2",
-        "Label sheet, Letter, 2 labels",
-        page=(215.9, 279.4),
-        centres=((107.95, 76.2), (107.95, 203.2)),
-    ),
-)
+        radius = self.diameter / 2
+        for x, y in self.centres:
+            if not (radius <= x <= width - radius and radius <= y <= height - radius):
+                raise ValueError("Every label must lie on the page")
+        for index, (x, y) in enumerate(self.centres):
+            for other_x, other_y in self.centres[index + 1 :]:
+                if math.hypot(x - other_x, y - other_y) < self.diameter:
+                    raise ValueError("Labels on a sheet must not overlap")
 
-
-def sheet(key: str) -> SheetLayout:
-    for item in SHEETS:
-        if item.key == key:
-            return item
-    raise ValueError("Unknown label sheet")
-
-
-class Target(StrEnum):
-    """What a label is printed on."""
-
-    # A printer's CD/DVD tray: the disc lies at the centre of the page the
-    # driver offers for it.
-    DISC = "disc"
-    SHEET = "sheet"
+    @property
+    def media(self) -> Media:
+        """The printable ring: the whole label round its hole."""
+        return Media(
+            f"sheet:{self.key}",
+            f"Paper label, Ø {self.diameter:g} mm",
+            outer=self.diameter,
+            inner=self.hole,
+        )

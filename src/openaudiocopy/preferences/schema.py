@@ -169,7 +169,8 @@ FIELDS = MappingProxyType(
         "database/export_line": Field(DEFAULT_EXPORT_LINE),
         # Print Disc Label: where it prints, on which media, the per-printer
         # alignment and the labels already used on partly used sheets.
-        "labels/target": Field("disc", choices=("disc", "a4-2", "letter-2")),
+        # "disc", or a label sheet template's key.
+        "labels/target": Field("disc"),
         "labels/media": Field("hub", choices=("hub", "standard")),
         "labels/printer": Field(""),
         "labels/alignment": Field(""),

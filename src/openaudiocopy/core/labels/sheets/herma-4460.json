@@ -1,0 +1,8 @@
+{
+  "name": "HERMA 4460, 5115, 8624 (A4, 2 × Ø 116 mm)",
+  "page": [210.0, 297.0],
+  "label": {"diameter": 116.0, "hole": 18.5},
+  "centres": [[105.0, 74.5], [105.0, 222.5]],
+  "products": ["HERMA 4460", "HERMA 5115", "HERMA 8624"],
+  "source": "HERMA punch template 4460_SV: Ø 116 mm labels with an 18.5 mm hole, 47 mm from the sides, 16.5 mm from the top and bottom and 32 mm apart."
+}

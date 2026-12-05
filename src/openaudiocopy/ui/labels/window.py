@@ -6,8 +6,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPixmap
+from PySide6.QtCore import QSize, Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QImage, QPixmap
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter, QPrinterInfo
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -35,12 +35,15 @@ from PySide6.QtWidgets import (
 )
 
 from openaudiocopy.application.disc_labels import (
+    TEMPLATE_FOLDER,
     LabelImage,
+    SheetTemplates,
     album_images,
     online_disc_images,
+    sheet_templates,
 )
 from openaudiocopy.core.labels.design import LabelDesign
-from openaudiocopy.core.labels.geometry import SHEETS, SheetLayout, media, sheet
+from openaudiocopy.core.labels.geometry import SheetLayout, media
 from openaudiocopy.core.labels.imaging import find_disc
 from openaudiocopy.core.labels.saved import (
     Alignment,
@@ -74,12 +77,16 @@ class DiscLabelWindow(TaskDialog):
         album: tuple[str, str],
         images: tuple[LabelImage, ...],
         identifiers: tuple[DiscIdentifier, ...],
+        templates: SheetTemplates,
+        template_folder: Path | None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.settings = settings
         self.covers = covers
         self.identifiers = identifiers
+        self.sheets = {layout.key: layout for layout in templates.layouts}
+        self.template_folder = template_folder
         self.design = LabelDesign()
         self.original: QImage | None = None
         self.image: QImage | None = None
@@ -126,14 +133,29 @@ class DiscLabelWindow(TaskDialog):
 
         self.target = QComboBox()
         self.target.addItem("Disc tray printer", DISC_TARGET)
-        for layout in SHEETS:
+        for layout in templates.layouts:
             self.target.addItem(layout.name, layout.key)
+            index = self.target.count() - 1
+            self.target.setItemData(
+                index, _template_note(layout), Qt.ItemDataRole.ToolTipRole
+            )
         self.printer = QComboBox()
         self.printer.addItems(QPrinterInfo.availablePrinterNames())
         self.align = QPushButton("Alignment...")
         self.new_sheet = QPushButton("New Sheet")
+        self.open_templates = QPushButton("Templates...")
+        self.open_templates.setToolTip(
+            "Open the folder for your own label sheet templates"
+        )
+        self.open_templates.setEnabled(template_folder is not None)
         self.status = QLabel()
         self.status.setWordWrap(True)
+        # Templates of the user's that could not be read, and why.
+        self.template_problems = QLabel(
+            "Label sheet templates not read: " + "; ".join(templates.problems)
+        )
+        self.template_problems.setWordWrap(True)
+        self.template_problems.setVisible(bool(templates.problems))
         self.buttons = QDialogButtonBox()
         self.export = self.buttons.addButton(
             "Export...", QDialogButtonBox.ButtonRole.ActionRole
@@ -206,6 +228,7 @@ class DiscLabelWindow(TaskDialog):
         bar.addWidget(QLabel("Print on:"))
         bar.addWidget(self.target)
         bar.addWidget(self.new_sheet)
+        bar.addWidget(self.open_templates)
         bar.addSpacing(12)
         bar.addWidget(QLabel("Printer:"))
         bar.addWidget(self.printer, 1)
@@ -215,6 +238,7 @@ class DiscLabelWindow(TaskDialog):
 
         layout = QVBoxLayout(self)
         layout.addLayout(body, 1)
+        layout.addWidget(self.template_problems)
         layout.addWidget(self.status)
         layout.addLayout(bar)
         self.resize(1180, 680)
@@ -246,6 +270,7 @@ class DiscLabelWindow(TaskDialog):
         self.printer.currentIndexChanged.connect(self._remember_printer)
         self.align.clicked.connect(self._align)
         self.new_sheet.clicked.connect(self._new_sheet)
+        self.open_templates.clicked.connect(self._open_templates)
         self.export.clicked.connect(self._export)
         self.print.clicked.connect(self._print)
         self.buttons.rejected.connect(self.reject)
@@ -405,11 +430,14 @@ class DiscLabelWindow(TaskDialog):
         self._update(source=None, zoom=1.0, pan=(0.0, 0.0), rotation=0.0)
 
     def _choose_media(self) -> None:
+        layout = self._sheet()
+        if layout is not None:
+            self._update(media=layout.media)
+            return
         key = self.media.currentData()
         if isinstance(key, str):
             self._update(media=media(key))
-            if self._sheet() is None:
-                self.settings.update({"labels/media": key})
+            self.settings.update({"labels/media": key})
 
     def _show(self) -> None:
         for control, value in (
@@ -436,8 +464,7 @@ class DiscLabelWindow(TaskDialog):
     # Where it prints.
 
     def _sheet(self) -> SheetLayout | None:
-        key = self.target.currentData()
-        return None if key == DISC_TARGET else sheet(str(key))
+        return self.sheets.get(str(self.target.currentData()))
 
     def _choose_target(self) -> None:
         layout = self._sheet()
@@ -450,12 +477,24 @@ class DiscLabelWindow(TaskDialog):
             saved = str(self.settings.get("labels/media"))
             self.media.setCurrentIndex(max(0, self.media.findData(saved)))
         else:
-            self.media.addItem(media("label").name, "label")
+            self.media.addItem(layout.media.name, layout.media.key)
         self.media.setEnabled(layout is None)
         self.media.blockSignals(False)
         self.new_sheet.setVisible(layout is not None)
         self.slot = self._free_slot(layout)
         self._choose_media()
+
+    def _open_templates(self) -> None:
+        folder = self.template_folder
+        if folder is None:
+            return
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            QMessageBox.warning(self, TITLE, str(error))
+            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            self.status.setText(f"Your label sheet templates belong in {folder}")
 
     def _free_slot(self, layout: SheetLayout | None) -> int:
         if layout is None:
@@ -624,15 +663,24 @@ def print_disc_label(controller: WindowController) -> None:
     if not images and window.cover.data:
         # A cover added by hand is shown before it is saved with the album.
         images = (LabelImage("Front cover", window.cover.data),)
+    path = controller.settings.path
+    folder = None if path is None else path.parent / TEMPLATE_FOLDER
     dialog = DiscLabelWindow(
         controller.settings,
         CoverArtProvider(controller.resources),
         (disc.title, disc.performer or disc.artist),
         images,
         disc.identifiers,
+        sheet_templates(folder),
+        folder,
         window,
     )
     window.show_document_window(dialog)
+
+
+def _template_note(layout: SheetLayout) -> str:
+    products = ", ".join(layout.products)
+    return "\n".join(part for part in (products, layout.source) if part)
 
 
 def _heading(text: str) -> QLabel:

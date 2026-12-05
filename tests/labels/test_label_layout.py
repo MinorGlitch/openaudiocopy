@@ -1,10 +1,13 @@
 """Disc label geometry, design limits, saved settings and image processing."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
+from openaudiocopy.application.disc_labels import sheet_templates
 from openaudiocopy.core.labels.design import LabelDesign, SourceCircle
-from openaudiocopy.core.labels.geometry import Media, media, sheet
+from openaudiocopy.core.labels.geometry import Media, SheetLayout, media
 from openaudiocopy.core.labels.imaging import adjust_colours, find_disc
 from openaudiocopy.core.labels.saved import (
     Alignment,
@@ -13,6 +16,7 @@ from openaudiocopy.core.labels.saved import (
     with_alignment,
     with_used_labels,
 )
+from openaudiocopy.core.labels.templates import bundled_templates, parse_template
 
 
 def test_the_printable_ring_must_lie_on_the_disc() -> None:
@@ -23,14 +27,75 @@ def test_the_printable_ring_must_lie_on_the_disc() -> None:
         Media("inside out", "Inside out", outer=40.0, inner=60.0)
 
 
-def test_label_sheets_hold_two_labels_on_their_page() -> None:
-    for key in ("a4-2", "letter-2"):
-        layout = sheet(key)
-        width, height = layout.page
-        assert len(layout.centres) == 2
-        for x, y in layout.centres:
-            radius = layout.diameter / 2
-            assert radius <= x <= width - radius and radius <= y <= height - radius
+def test_the_built_in_sheet_templates_load() -> None:
+    layouts = {layout.key: layout for layout in bundled_templates()}
+
+    assert set(layouts) == {"a4-2", "letter-2", "herma-4460"}
+    for layout in layouts.values():
+        # Each label prints on its own ring: the label round its hole.
+        assert (layout.media.outer, layout.media.inner) == (
+            layout.diameter,
+            layout.hole,
+        )
+
+
+def test_herma_4460_follows_its_punch_template() -> None:
+    herma = next(item for item in bundled_templates() if item.key == "herma-4460")
+
+    assert herma.page == (210.0, 297.0)
+    assert (herma.diameter, herma.hole) == (116.0, 18.5)
+    assert herma.products == ("HERMA 4460", "HERMA 5115", "HERMA 8624")
+    # 47 mm from the sides, 16.5 mm from the top and bottom, 32 mm apart.
+    (x1, y1), (x2, y2) = herma.centres
+    assert x1 - 58 == 47 and 210 - (x1 + 58) == 47
+    assert y1 - 58 == 16.5 and 297 - (y2 + 58) == 16.5
+    assert (y2 - 58) - (y1 + 58) == 32
+
+
+TEMPLATE = b"""{
+  "name": "My sheet",
+  "page": [210, 297],
+  "label": {"diameter": 116, "hole": 18.5},
+  "centres": [[105, 74.5], [105, 222.5]]
+}"""
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        (b'"page": [210, 297],', b"", "lacks page"),
+        (b'"hole": 18.5', b'"hole": 18.5, "x": 1', "needs exactly"),
+        (b"[105, 222.5]", b"[105, 100]", "overlap"),
+        (b"[[105, 74.5], [105, 222.5]]", b"[[20, 74.5]]", "lie on the page"),
+        (b'"name": "My sheet"', b'"name": "My sheet", "ink": 1', "Unknown"),
+        (b'"hole": 18.5', b'"hole": 110', "leave a ring"),
+    ],
+)
+def test_a_template_that_cannot_print_says_why(
+    old: bytes, new: bytes, reason: str
+) -> None:
+    with pytest.raises(ValueError, match=reason):
+        parse_template("mine", TEMPLATE.replace(old, new))
+    with pytest.raises(ValueError, match="lowercase"):
+        parse_template("My Sheet", TEMPLATE)
+
+
+def test_user_templates_join_the_built_in_ones(tmp_path: Path) -> None:
+    (tmp_path / "my-sheet.json").write_bytes(TEMPLATE)
+    (tmp_path / "broken.json").write_bytes(b"{not json")
+    (tmp_path / "notes.txt").write_text("not a template")
+
+    found = sheet_templates(tmp_path)
+
+    keys = [layout.key for layout in found.layouts]
+    assert keys[-1] == "user-my-sheet"
+    assert "herma-4460" in keys
+    assert found.problems == (
+        "broken.json: The template is not valid JSON: "
+        "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+    )
+    assert isinstance(found.layouts[-1], SheetLayout)
+    assert sheet_templates(None).layouts == bundled_templates()
 
 
 def test_a_design_refuses_values_that_cannot_print() -> None:
