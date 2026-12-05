@@ -11,7 +11,7 @@ from support.writing import identity, shifted_drive
 from openaudiocopy.application.writing.service import WritingService
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import AudioDrive
-from openaudiocopy.core.writing.devices import Recorder
+from openaudiocopy.core.writing.devices import Recorder, RecorderCorrections
 from openaudiocopy.demo.writing import CONDITIONS, VirtualWriter
 from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
 from openaudiocopy.devices.writing.offsets import WriterOffsetStore
@@ -86,7 +86,6 @@ def test_calibration_burn_measure_save_uses_workers_and_zero_offset(
 ) -> None:
     window, _, threads = window_for(qtbot, tmp_path)
     assert not window.isModal()
-    assert window.recorder_settings.isHidden()
     assert window.burn_options.isHidden()
     assert not window.measure.isEnabled()
     assert not window.save_offset.isEnabled()
@@ -96,7 +95,8 @@ def test_calibration_burn_measure_save_uses_workers_and_zero_offset(
     assert window.burn_confirmation.isVisible()
     window.burn_confirmation.reject()
     assert window.burned is None and not window.busy
-    window.write_offset.setValue(800)
+    # A saved write offset is not used: the test CD is burned with none.
+    window.write_options.offsets = RecorderCorrections(write=800)
     window.verify.setChecked(True)
 
     burn(qtbot, window)

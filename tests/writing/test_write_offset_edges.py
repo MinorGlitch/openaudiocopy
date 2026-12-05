@@ -11,7 +11,12 @@ from support.writing import wave_file, writer
 from openaudiocopy.application.writing.project import open_files
 from openaudiocopy.application.writing.service import WritingService
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.writing.devices import WriteOptions, WriteProgress, WriteStage
+from openaudiocopy.core.writing.devices import (
+    RecorderCorrections,
+    WriteOptions,
+    WriteProgress,
+    WriteStage,
+)
 from openaudiocopy.demo.writing import VirtualWriter
 from openaudiocopy.ui.writing.results import write_message
 
@@ -93,26 +98,6 @@ def test_dropped_silence_is_a_note_on_a_successful_write(tmp_path: Path) -> None
     assert "digital silence" in message.detail
 
 
-def test_write_options_state_what_a_correction_drops_before_writing(
-    qtbot: QtBot, tmp_path: Path
-) -> None:
-    window, _ = writer(qtbot, tmp_path)
-    note = window.write_options.offset_note
-    assert note.text() == "" and note.isHidden()
-
-    # A negative write offset is a writer that puts audio early: the audio is
-    # sent later, so the end of the disc is lost.
-    window.write_offset.setValue(-30)
-    assert "last 30 samples of the disc are not written" in note.text()
-    assert not note.isHidden()
-
-    window.write_offset.setValue(588)
-    assert "first 588 samples of the disc are not written" in note.text()
-
-    window.write_offset.setValue(0)
-    assert note.text() == "" and note.isHidden()
-
-
 def test_written_result_lists_dropped_samples_in_the_window(
     qtbot: QtBot, tmp_path: Path
 ) -> None:
@@ -121,7 +106,7 @@ def test_written_result_lists_dropped_samples_in_the_window(
     window, _ = writer(qtbot, tmp_path)
     window.set_project(open_files((source,), CancellationToken()))
     window.verify.setChecked(False)
-    window.write_offset.setValue(30)
+    window.write_options.offsets = RecorderCorrections(write=30)
     window.write_layout.click()
     window.write.click()
     qtbot.waitUntil(lambda: window.last_result is not None, timeout=15000)

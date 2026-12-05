@@ -81,10 +81,7 @@ class RecorderJobWindow(TaskDialog):
         # shows the Write mode row again.
         self.write_options.form.setRowVisible(self.write_options.write_mode, False)
         self.speed = self.write_options.speed
-        self.write_offset = self.write_options.write_offset
-        self.read_offset = self.write_options.read_offset
         self.verify = self.write_options.verify
-        self.overread = self.write_options.overread
         self.cdtext = self.write_options.cdtext
         self.codes = self.write_options.codes
         self.job_progress = WriteProgressDialog(self)
@@ -109,9 +106,6 @@ class RecorderJobWindow(TaskDialog):
         row.addWidget(self.refresh)
         layout.addWidget(self.recorder_widget)
         layout.addWidget(self.media_label)
-        recorder_settings = self.write_options.write_offset.parentWidget()
-        assert recorder_settings is not None
-        self.recorder_settings = recorder_settings
         self.burn_options = self.write_options
         layout.addWidget(self.status)
         self.action_row = QHBoxLayout()
@@ -301,12 +295,10 @@ class RecorderJobWindow(TaskDialog):
         assert isinstance(media, WritableMedia)
         assert isinstance(corrections, RecorderCorrections)
         self.media = media
-        self.write_offset.setValue(corrections.write)
-        self.read_offset.setValue(corrections.read)
+        self.write_options.offsets = corrections
         self.completion = corrections.completion
         self.cdtext.setChecked(corrections.cd_text)
         self.codes.setChecked(corrections.codes)
-        self.overread.setChecked(corrections.overread)
         self.speed.clear()
         self.speed.addItem("Recorder default", 0)
         for rate in media.speeds:
@@ -322,10 +314,10 @@ class RecorderJobWindow(TaskDialog):
         return WriteOptions(
             speed_kbps=self.speed.currentData(),
             verify=self.verify.isChecked(),
-            write_offset=self.write_offset.value(),
+            write_offset=self.write_options.offsets.write,
             cd_text=self.cdtext.isChecked(),
             codes=self.codes.isChecked(),
-            overread=self.overread.isChecked(),
+            overread=self.write_options.offsets.overread,
             completion=self.completion,
             leave_open=self.write_options.leave_open(),
             first_track=self.write_options.chosen_first_track(),

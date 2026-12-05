@@ -2,7 +2,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QApplication, QCheckBox, QPushButton
 from pytestqt.qtbot import QtBot
 from support.playback_ui import close, window_for
 from support.scripted_drive import ScriptedBackend
@@ -144,7 +144,21 @@ def test_feature_inspection_preserves_pending_drive_settings(
         assert isinstance(features, RecorderFeaturesWindow)
         qtbot.waitUntil(lambda: not features.busy and features.media is not None)
         assert features.isModal()
+        # EAC's Apply ticks the Writer page's boxes; OK alone changes nothing.
+        cd_text = page.controls["write_cd_text"]
+        assert isinstance(cd_text, QCheckBox)
+        cd_text.setChecked(False)
+        assert features.apply_button.isVisible()
+        assert features.close_button.text() == "OK"
+        assert features.apply_button.isEnabled()
+        assert features.media is not None
+        supported = features.media.capabilities.cd_text
+        features.apply_button.click()
+        assert cd_text.isChecked() == bool(supported)
+        cd_text.setChecked(not cd_text.isChecked())
+        before = cd_text.isChecked()
         features.reject()
+        assert cd_text.isChecked() == before
         assert main.active_dialog is settings
         assert correction.value() == 113
         settings.reject()

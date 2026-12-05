@@ -247,8 +247,8 @@ def writer(settings: SettingsSource) -> SettingsPage:
 
     page.content.addSpacing(20)
 
-    page.check("write_codes", "Write UPC/ISRC")
-    page.check("write_cd_text", "Write CD-Text")
+    page.check("write_codes", "Drive is able to write UPC/ISRC")
+    page.check("write_cd_text", "Drive is able to write CD-Text")
     detect = QPushButton("Detect Write Features…")
     detect.setObjectName("writer_features")
     detect.setEnabled(False)

@@ -170,7 +170,7 @@ def test_combined_offset_is_used_for_reading_and_writing(
         assert isinstance(writer, WritingWindow)
         qtbot.waitUntil(lambda: not writer.busy and writer.media is not None)
         assert writer.cdtext.isChecked() and not writer.codes.isChecked()
-        assert writer.overread.isChecked()
+        assert writer.write_options.offsets.overread
         writer.reject()
     finally:
         close(qtbot, window)

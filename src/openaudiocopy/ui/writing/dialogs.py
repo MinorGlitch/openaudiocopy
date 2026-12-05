@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFormLayout,
     QGridLayout,
-    QGroupBox,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -24,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from openaudiocopy.application.writing.service import WriteResult
 from openaudiocopy.core.writing.devices import (
+    RecorderCorrections,
     WritableMedia,
     WriteProgress,
     WriteStage,
@@ -35,25 +35,6 @@ from .results import write_message
 
 # From these stages on the recorder owns the disc: stopping leaves it unusable.
 RECORDING_STAGES = (WriteStage.CHECKING, WriteStage.WRITING, WriteStage.FINALIZING)
-
-
-def dropped_samples_note(write_offset: int) -> str:
-    """Say before writing which samples a write correction moves off the disc."""
-    if not write_offset:
-        return ""
-
-    # A positive write offset is a writer that puts the audio late, so the
-    # audio is sent earlier; a negative one, later.
-    count = abs(write_offset)
-    if write_offset > 0:
-        return (
-            f"This correction writes the audio {count} samples earlier. "
-            f"The first {count} samples of the disc are not written."
-        )
-    return (
-        f"This correction writes the audio {count} samples later. "
-        f"The last {count} samples of the disc are not written."
-    )
 
 
 def cd_time(sectors: int) -> str:
@@ -121,16 +102,9 @@ class WriteOptionsDialog(QDialog):
         self.cdtext.setChecked(True)
         self.codes = QCheckBox("Write MCN / ISRC")
         self.codes.setChecked(True)
-        self.overread = QCheckBox("Read disc edges for offset correction")
-        self.write_offset = QSpinBox()
-        self.write_offset.setRange(-999999, 999999)
-        self.write_offset.setSuffix(" samples")
-        self.offset_note = QLabel()
-        self.offset_note.setTextFormat(Qt.TextFormat.PlainText)
-        self.offset_note.setWordWrap(True)
-        self.read_offset = QSpinBox()
-        self.read_offset.setRange(-999999, 999999)
-        self.read_offset.setSuffix(" samples")
+        # The recorder's offsets and overread, from Drive Options as in EAC;
+        # set when its disc is checked.
+        self.offsets = RecorderCorrections()
         self.error = QLabel()
         self.error.setTextFormat(Qt.TextFormat.PlainText)
         self.error.setWordWrap(True)
@@ -156,29 +130,10 @@ class WriteOptionsDialog(QDialog):
         layout.addLayout(form)
         for option in (self.verify, self.cdtext, self.codes):
             layout.addWidget(option)
-        corrections = QGroupBox("Sample offsets")
-        correction_form = QFormLayout(corrections)
-        correction_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
-        correction_form.setFieldGrowthPolicy(
-            QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
-        )
-        correction_form.addRow("Write correction", self.write_offset)
-        correction_form.addRow(self.offset_note)
-        correction_form.addRow("Read correction", self.read_offset)
-        correction_form.addRow(self.overread)
-        layout.addWidget(corrections)
         layout.addWidget(self.error)
         layout.addWidget(buttons)
 
         buttons.rejected.connect(self.reject)
-        self.write_offset.valueChanged.connect(self._describe_offset)
-
-        self._describe_offset(self.write_offset.value())
-
-    def _describe_offset(self, write_offset: int) -> None:
-        note = dropped_samples_note(write_offset)
-        self.offset_note.setText(note)
-        self.offset_note.setVisible(bool(note))
 
     def add_options(self, *options: QWidget) -> None:
         """A window's own options, under EAC's fields as in its image dialog."""
@@ -347,8 +302,12 @@ class WriteProgressDialog(QDialog):
         *,
         simulated: bool = False,
         plan: WritePlan | None = None,
+        compact: bool | None = None,
     ) -> None:
-        """plan, when known, places the progress on the disc's tracks."""
+        """plan, when known, places the progress on the disc's tracks;
+        compact, when given, chooses EAC's small Done / Est. Remaining form."""
+        if compact is not None:
+            self.compact = compact
         if title is None:
             title = "CD Write Simulation" if simulated else "CD Write"
         self.setWindowTitle(title)

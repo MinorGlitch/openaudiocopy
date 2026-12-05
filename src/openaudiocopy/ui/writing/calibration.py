@@ -119,7 +119,6 @@ class CalibrationWindow(RecorderJobWindow):
         measure_layout.addLayout(measure_row)
         self.content.addWidget(measure_group)
         self.action_row.insertWidget(0, self.save_offset)
-        self.recorder_settings.hide()
         self.burn_options.hide()
 
         self.burn_confirmation = QMessageBox(self)

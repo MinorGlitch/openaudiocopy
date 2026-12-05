@@ -187,20 +187,8 @@ def show_recorder_features(
         if isinstance(selector.itemData(i), str)
     }
     window.preferred_recorder = recorder
-
-    def finished(_result: int) -> None:
-        chosen = window.recorder.currentData()
-        media = window.media
-        if (
-            detected is None
-            or media is None
-            or not isinstance(chosen, Recorder)
-            or chosen.identifier != recorder
-        ):
-            return
-        detected(media.capabilities.cd_text, media.capabilities.codes)
-
-    window.finished.connect(finished)
+    if recorder is not None and detected is not None:
+        window.offer_apply(recorder, detected)
     if modal:
         controller.window.show_dialog(window)
     else:

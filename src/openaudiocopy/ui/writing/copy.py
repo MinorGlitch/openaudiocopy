@@ -331,7 +331,7 @@ class CopyDiscWindow(RecorderJobWindow):
         if not options.simulate and not self._actually_write():
             return
 
-        correction = self.read_offset.value()
+        correction = self.write_options.offsets.read
         accepted = image.receipt in self._accepted_problems
         delete_image = self.delete_image.isChecked()
         progress = ProgressThrottle(self.progress_changed.emit)

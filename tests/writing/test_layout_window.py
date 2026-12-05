@@ -170,6 +170,12 @@ def test_erase_finishes_its_progress_after_worker_completion(
     assert window.write_progress.progress.value() == 1000
     assert window.write_progress.status.text() == "CD-RW erased. Refresh to inspect it."
 
+    # A write afterwards uses the full window again.
+    window.write_progress.result_prompt.accept()
+    window.write_progress.begin(compact=False)
+    assert not window.write_progress.compact
+    window.write_progress.finish("Finished", show_result=False)
+
 
 def test_closing_during_write_does_not_open_a_late_result(
     qtbot: QtBot, tmp_path: Path

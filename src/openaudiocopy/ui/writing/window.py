@@ -106,6 +106,8 @@ LEAVE_UNSAVED = (
 ERASE_DISC = (
     "Erasing this CD-RW will delete all data on it!\n\nDo you really want to continue?"
 )
+ERASED = "Erasing successfully finished!"
+NOT_ERASED = "Errors occurred on erasing!"
 NOT_ACCEPTED = "The following files were not accepted as audio source:"
 ONE_STREAM = "It is only possible to move one stream!"
 
@@ -151,6 +153,8 @@ class WritingWindow(TaskDialog):
         # Closing was asked for while a disc was recording; it waits for the
         # answer to the stop-writing question.
         self._close_after_cancel = False
+        # An erase is running: its result gets EAC's message.
+        self._erasing = False
 
         self.cue_path: Path | None = None
         # Saved CD-R types; the application supplies its store.
@@ -171,11 +175,8 @@ class WritingWindow(TaskDialog):
         self.catalog = self.information.catalog
         self.write_options = WriteOptionsDialog(self)
         self.speed = self.write_options.speed
-        self.write_offset = self.write_options.write_offset
-        self.read_offset = self.write_options.read_offset
         self.write_mode = self.write_options.write_mode
         self.verify = self.write_options.verify
-        self.overread = self.write_options.overread
         self.cdtext = self.write_options.cdtext
         self.codes = self.write_options.codes
         self.write = self.write_options.write
@@ -492,6 +493,7 @@ class WritingWindow(TaskDialog):
             self.cue_editor.set_busy(False)
             if result.error:
                 self.cue_editor.error.setText(result.error)
+        erased, self._erasing = self._erasing, False
         if self.write_progress.running:
             if isinstance(result.value, WriteResult):
                 success = success and (result.value.written or result.value.simulated)
@@ -504,6 +506,8 @@ class WritingWindow(TaskDialog):
                 if isinstance(result.value, WriteResult)
                 else None,
             )
+        if erased and not result.cancelled:
+            self._erase_result(success, result.error)
         self.status.setToolTip(self.status.text())
         self._controls()
 
@@ -524,11 +528,8 @@ class WritingWindow(TaskDialog):
             self.refresh,
             self.virtual_disc_button,
             self.speed,
-            self.write_offset,
-            self.read_offset,
             self.write_mode,
             self.verify,
-            self.overread,
             self.cdtext,
             self.codes,
             self.table,
@@ -546,7 +547,8 @@ class WritingWindow(TaskDialog):
             and (self.media.blank or self.media.appendable)
         )
         self.erase.setEnabled(idle and self.media is not None and self.media.erasable)
-        self.cancel.setEnabled(self.busy)
+        # No recorder can abort an erase, so EAC's Cancel is disabled for it.
+        self.cancel.setEnabled(self.busy and not self._erasing)
         self.write_layout.setEnabled(self.write.isEnabled())
         self.save_cue.setEnabled(idle and self.opened is not None)
         self.disc_properties.setEnabled(idle and self.opened is not None)
@@ -671,7 +673,9 @@ class WritingWindow(TaskDialog):
         if media is None or self.busy or not self._can_test_capacity():
             return
         speed = self.speed.currentData()
-        self.write_progress.begin("Determine CD-R Capacity", simulated=True)
+        self.write_progress.begin(
+            "Determine CD-R Capacity", simulated=True, compact=False
+        )
         self.run(
             "Testing capacity…",
             lambda token: self.service.test_capacity(
@@ -1335,12 +1339,10 @@ class WritingWindow(TaskDialog):
         media, corrections = value
         assert isinstance(corrections, RecorderCorrections)
         assert isinstance(media, WritableMedia)
-        self.write_offset.setValue(corrections.write)
-        self.read_offset.setValue(corrections.read)
+        self.write_options.offsets = corrections
         self.completion = corrections.completion
         self.cdtext.setChecked(corrections.cd_text)
         self.codes.setChecked(corrections.codes)
-        self.overread.setChecked(corrections.overread)
         self._media(media)
 
     def _media(self, value: object) -> None:
@@ -1366,10 +1368,10 @@ class WritingWindow(TaskDialog):
                 speed_kbps=self.speed.currentData(),
                 simulate=self.write_options.test_write(),
                 verify=self.verify.isChecked(),
-                write_offset=self.write_offset.value(),
+                write_offset=self.write_options.offsets.write,
                 cd_text=self.cdtext.isChecked(),
                 codes=self.codes.isChecked(),
-                overread=self.overread.isChecked(),
+                overread=self.write_options.offsets.overread,
                 uppercase=self.uppercase,
                 include_artist=self.include_artist,
                 completion=self.completion,
@@ -1397,9 +1399,9 @@ class WritingWindow(TaskDialog):
         )
         self.write_options.accept()
         self.last_result = None
-        self.write_progress.begin(simulated=options.simulate, plan=plan)
+        self.write_progress.begin(simulated=options.simulate, plan=plan, compact=False)
         media = self.media
-        correction = self.read_offset.value()
+        correction = self.write_options.offsets.read
         progress = ProgressThrottle(self.progress_changed.emit)
         self.run(
             "Preparing audio…",
@@ -1450,7 +1452,9 @@ class WritingWindow(TaskDialog):
         if not self._confirm(title, ERASE_DISC):
             return
         media = self.media
-        self.write_progress.begin(title)
+        # EAC's small CD Write window, then its own result message.
+        self.write_progress.begin("Erasing CD-RW", compact=True)
+        self._erasing = True
         self.run(
             "Erasing…",
             lambda token: self.service.erase(
@@ -1458,6 +1462,17 @@ class WritingWindow(TaskDialog):
             ),
             self._erased,
         )
+
+    def _erase_result(self, success: bool, error: str) -> None:
+        prompt = self.write_progress.result_prompt
+        prompt.setWindowTitle("Erasing CD-RW")
+        prompt.setIcon(
+            QMessageBox.Icon.Information if success else QMessageBox.Icon.Warning
+        )
+        prompt.setText(ERASED if success else NOT_ERASED)
+        prompt.setInformativeText("" if success else error)
+        prompt.setDetailedText("")
+        prompt.open()
 
     def _erased(self, _: object) -> None:
         self.media = None

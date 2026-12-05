@@ -97,7 +97,7 @@ def test_saved_writer_offset_configures_both_writing_windows(
             qtbot.waitUntil(
                 lambda writer=writer: not writer.busy and writer.media is not None
             )
-            assert writer.write_offset.value() == 113
+            assert writer.write_options.offsets.write == 113
             writer.reject()
             qtbot.waitUntil(lambda writer=writer: writer not in window.document_windows)
     finally:

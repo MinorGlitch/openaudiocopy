@@ -121,8 +121,12 @@ def test_quick_and_full_erase_reach_the_recorder(
         "Erasing this CD-RW will delete all data on it!\n\n"
         "Do you really want to continue?"
     ]
-    expected = "Quick Erase CD-RW" if quick else "Full Erase CD-RW"
-    assert window.write_progress.windowTitle() == expected
+    # EAC's small CD Write window, then its result message.
+    assert window.write_progress.windowTitle() == "Erasing CD-RW"
+    assert window.write_progress.compact
+    prompt = window.write_progress.result_prompt
+    assert prompt.isVisible() and prompt.text() == "Erasing successfully finished!"
+    prompt.accept()
 
 
 def test_native_erase_and_capacity_requests(

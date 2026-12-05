@@ -110,7 +110,7 @@ def test_changed_recorder_never_reuses_another_drives_correction(
         writer.show()
         writer.discover()
         qtbot.waitUntil(lambda: not writer.busy and writer.media is not None)
-        assert writer.write_offset.value() == -113
+        assert writer.write_options.offsets.write == -113
 
         if change == "firmware":
             changed = replace(original, firmware="2")
@@ -122,7 +122,7 @@ def test_changed_recorder_never_reuses_another_drives_correction(
         controller.audio_drive = workspace.hardware.load(device, CancellationToken())
         writer.inspect()
         qtbot.waitUntil(lambda: not writer.busy)
-        assert writer.write_offset.value() == 0, writer.status.text()
+        assert writer.write_options.offsets.write == 0, writer.status.text()
         assert writer.media is not None
 
         controller.execute("settings_drive")
@@ -135,7 +135,7 @@ def test_changed_recorder_never_reuses_another_drives_correction(
         assert store.load(changed) is None
         writer.inspect()
         qtbot.waitUntil(lambda: not writer.busy)
-        assert writer.write_offset.value() == 0
+        assert writer.write_options.offsets.write == 0
 
         source = tmp_path / "source.wav"
         wave_file(source, 300 * 588)
