@@ -1,5 +1,6 @@
 """Review native setting changes and explicitly assign imported drive presets."""
 
+from collections import defaultdict
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -14,12 +15,22 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
-    QTextEdit,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from openaudiocopy.importing.model import ProfileImport
+from openaudiocopy.core.encoding.command_templates import template_for
+from openaudiocopy.core.models.encoding import (
+    BitrateMode,
+    CommandSettings,
+    FlacSettings,
+    Mp3Settings,
+    OpusSettings,
+    OutputPreset,
+)
+from openaudiocopy.importing.model import ImportNote, NoteKind, ProfileImport
 from openaudiocopy.importing.profiles import (
     commit_profile,
     read_profile,
@@ -32,6 +43,22 @@ from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
 
 def _setting_label(key: str) -> str:
     return " / ".join(part.replace("_", " ").capitalize() for part in key.split("/"))
+
+
+def _value_text(value: object) -> str:
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if value is None or value == "":
+        return "—"
+    return str(value)
+
+
+# The notes' sections, in the order they are shown.
+NOTE_SECTIONS = (
+    (NoteKind.REVIEW, "Needs your review"),
+    (NoteKind.CHANGED, "Imported differently from EAC"),
+    (NoteKind.OMITTED, "Not imported"),
+)
 
 
 class ProfileImportDialog(TaskDialog):
@@ -65,9 +92,6 @@ class ProfileImportDialog(TaskDialog):
         self.status = QLabel("Reading profile…")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        self.import_outputs = QCheckBox("Import output presets")
-        self.import_outputs.setEnabled(False)
-        layout.addWidget(self.import_outputs)
 
         form = QFormLayout()
         self.name = QLineEdit(source.stem)
@@ -78,7 +102,7 @@ class ProfileImportDialog(TaskDialog):
         form.addRow(self.overwrite)
         layout.addLayout(form)
 
-        tabs = QTabWidget()
+        tabs = self.tabs = QTabWidget()
         self.settings = QTableWidget(0, 3)
         self.settings.setHorizontalHeaderLabels(["Setting", "Current", "Imported"])
         self.settings.horizontalHeader().setSectionResizeMode(
@@ -86,6 +110,29 @@ class ProfileImportDialog(TaskDialog):
         )
         self.settings.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         tabs.addTab(self.settings, "Settings")
+
+        presets_page = QWidget()
+        presets_layout = QVBoxLayout(presets_page)
+        self.import_outputs = QCheckBox("Import these output presets")
+        self.import_outputs.setEnabled(False)
+        self.outputs_replaced = QLabel()
+        self.outputs_replaced.setWordWrap(True)
+        self.presets = QTableWidget(0, 5)
+        self.presets.setHorizontalHeaderLabels(
+            ["Preset", "Encoder", "Options", "Program", "Folder"]
+        )
+        self.presets.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.presets.horizontalHeader().setSectionResizeMode(
+            2, QHeaderView.ResizeMode.Stretch
+        )
+        self.presets.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.presets.setWordWrap(True)
+        presets_layout.addWidget(self.import_outputs)
+        presets_layout.addWidget(self.outputs_replaced)
+        presets_layout.addWidget(self.presets)
+        tabs.addTab(presets_page, "Output presets")
 
         drives_page = QWidget()
         drive_layout = QVBoxLayout(drives_page)
@@ -104,9 +151,13 @@ class ProfileImportDialog(TaskDialog):
         drive_layout.addWidget(self.drives)
         tabs.addTab(drives_page, "Drives")
 
-        self.notes = QTextEdit()
-        self.notes.setReadOnly(True)
-        tabs.addTab(self.notes, "Import notes")
+        # Each note once, grouped by what it asks of the user; the EAC
+        # settings a note covers are listed under it.
+        self.notes = QTreeWidget()
+        self.notes.setHeaderHidden(True)
+        self.notes.setWordWrap(True)
+        self.notes.setUniformRowHeights(False)
+        tabs.addTab(self.notes, "Notes")
         layout.addWidget(tabs)
 
         self.buttons = QDialogButtonBox(
@@ -170,15 +221,7 @@ class ProfileImportDialog(TaskDialog):
         assert isinstance(result.value, ProfileImport)
 
         self.incoming = result.value
-        self.import_outputs.setEnabled(self.incoming.outputs is not None)
-        self.import_outputs.setChecked(self.incoming.outputs is not None)
-        if self.incoming.outputs is not None:
-            self.import_outputs.setText(
-                "Import output presets: "
-                + ", ".join(
-                    f"{p.name} ({codec_label(p.codec)})" for p in self.incoming.outputs
-                )
-            )
+        self._show_presets(self.incoming.outputs)
         self.keys = sorted(self.incoming.settings.values)
         self.settings.setRowCount(len(self.keys))
 
@@ -186,10 +229,10 @@ class ProfileImportDialog(TaskDialog):
             label = QTableWidgetItem(_setting_label(key))
             label.setCheckState(Qt.CheckState.Checked)
             self.settings.setItem(row, 0, label)
-            self.settings.setItem(row, 1, QTableWidgetItem(str(self.base.get(key))))
-            self.settings.setItem(
-                row, 2, QTableWidgetItem(str(self.incoming.settings.values[key]))
-            )
+            current = _value_text(self.base.get(key))
+            imported = _value_text(self.incoming.settings.values[key])
+            self.settings.setItem(row, 1, QTableWidgetItem(current))
+            self.settings.setItem(row, 2, QTableWidgetItem(imported))
 
         self.drives.setRowCount(len(self.incoming.drives))
 
@@ -218,15 +261,76 @@ class ProfileImportDialog(TaskDialog):
             self.drives.setCellWidget(row, 2, destination)
             self.drive_rows.append((use, source, destination))
 
-        self.notes.setPlainText(
-            "\n\n".join(f"{note.field}: {note.message}" for note in self.incoming.notes)
-            or "All provided preferences can be imported."
-        )
+        self._show_notes(self.incoming.notes)
+        self.tabs.setTabText(0, f"Settings ({len(self.keys)})")
+        self.tabs.setTabText(2, f"Drives ({len(self.incoming.drives)})")
         self.status.setText(
             "Review the selected settings. Import saves a native profile; "
             "load it from the profile list when ready."
         )
         self._target_changed()
+
+    def _show_presets(self, outputs: tuple[OutputPreset, ...] | None) -> None:
+        self.import_outputs.setEnabled(outputs is not None)
+        self.import_outputs.setChecked(outputs is not None)
+        if outputs is None:
+            self.outputs_replaced.setText(
+                "The profile has no output presets; the current ones are kept."
+            )
+            self.tabs.setTabText(1, "Output presets (0)")
+            return
+        current = ", ".join(p.name for p in self.store.preferences.output_presets)
+        self.outputs_replaced.setText(
+            f"They replace this profile's output presets ({current or 'none'})."
+        )
+        self.presets.setRowCount(len(outputs))
+        for row, preset in enumerate(outputs):
+            values = (
+                preset.name,
+                codec_label(preset.codec),
+                preset_options(preset),
+                preset.executable or "Bundled",
+                preset.folder or "Album folder",
+            )
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                item.setToolTip(value)
+                self.presets.setItem(row, column, item)
+        self.presets.resizeRowsToContents()
+        self.tabs.setTabText(1, f"Output presets ({len(outputs)})")
+
+    def _show_notes(self, notes: tuple[ImportNote, ...]) -> None:
+        self.notes.clear()
+        review = 0
+        for kind, title in NOTE_SECTIONS:
+            grouped: dict[str, list[str]] = defaultdict(list)
+            for note in notes:
+                if note.kind == kind and note.field not in grouped[note.message]:
+                    grouped[note.message].append(note.field)
+            if not grouped:
+                continue
+            count = sum(len(fields) for fields in grouped.values())
+            if kind == NoteKind.REVIEW:
+                review = count
+            section = QTreeWidgetItem([f"{title} ({count})"])
+            font = section.font(0)
+            font.setBold(True)
+            section.setFont(0, font)
+            self.notes.addTopLevelItem(section)
+            for message, fields in grouped.items():
+                item = QTreeWidgetItem([f"{message} ({len(fields)})"])
+                item.setToolTip(0, message)
+                section.addChild(item)
+                for field in sorted(fields, key=str.casefold):
+                    item.addChild(QTreeWidgetItem([field]))
+                # Long lists of omitted settings stay folded.
+                item.setExpanded(kind != NoteKind.OMITTED or len(fields) <= 3)
+            section.setExpanded(True)
+        if not notes:
+            self.notes.addTopLevelItem(
+                QTreeWidgetItem(["All provided preferences can be imported."])
+            )
+        self.tabs.setTabText(3, f"Notes ({review} to review)" if review else "Notes")
 
     def _save(self) -> None:
         if self.incoming is None or self.busy:
@@ -296,4 +400,24 @@ class ProfileImportDialog(TaskDialog):
 
 
 def codec_label(codec: str) -> str:
-    return "command line" if codec == "command" else codec.upper()
+    return "Command line" if codec == "command" else codec.upper()
+
+
+def preset_options(preset: OutputPreset) -> str:
+    """What the preset encodes with, in a line."""
+    settings = preset.settings
+    if isinstance(settings, CommandSettings):
+        template = template_for(settings.scheme).name
+        return f"{template}, .{settings.extension}: {settings.arguments}"
+    if isinstance(settings, FlacSettings):
+        return f"Compression level {settings.compression}"
+    if isinstance(settings, Mp3Settings):
+        if settings.mode == BitrateMode.VBR:
+            return f"VBR quality {settings.vbr_quality}"
+        return f"{settings.mode.value.upper()} {settings.bitrate_kbps} kbps"
+    if isinstance(settings, OpusSettings):
+        mode = {"constrained": "Constrained VBR"}.get(
+            settings.mode.value, settings.mode.value.upper()
+        )
+        return f"{mode} {settings.bitrate_kbps} kbps"
+    return ""

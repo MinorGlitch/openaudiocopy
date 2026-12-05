@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from openaudiocopy.importing.model import ImportNote, ProfileImport
+from openaudiocopy.importing.model import ImportNote, NoteKind, ProfileImport
 
 from .drives import read_drives
 from .encoding import ADDITIONAL_NAMING, read_encoding_presets
@@ -64,6 +64,7 @@ def map_fields(fields: tuple[WireField, ...]) -> ProfileImport:
             name,
             "This EAC preference has no supported native equivalent and is omitted.",
         )
-        mapping.notes.append(ImportNote(name, message))
+        kind = NoteKind.REVIEW if name == "ExcludedPluginNames" else NoteKind.OMITTED
+        mapping.notes.append(ImportNote(name, message, kind))
 
     return ProfileImport(settings, drives, tuple(mapping.notes), outputs)

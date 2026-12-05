@@ -1,6 +1,6 @@
 """Decode saved drive preferences without attaching them to local hardware."""
 
-from openaudiocopy.importing.model import DriveCandidate, ImportNote
+from openaudiocopy.importing.model import DriveCandidate, ImportNote, NoteKind
 from openaudiocopy.preferences.fields import SettingValue
 from openaudiocopy.preferences.model import SettingsSnapshot
 from openaudiocopy.preferences.schema import FIELDS
@@ -138,7 +138,9 @@ def _map(
     else:
         notes.append(
             ImportNote(
-                name, "Saved read speed needs selection for the destination drive."
+                name,
+                "Saved read speed needs selection for the destination drive.",
+                kind=NoteKind.REVIEW,
             )
         )
 
@@ -188,6 +190,7 @@ def read_drives(
                     "Drive-only files do not identify "
                     "which name belongs to each record. "
                     "Choose the source name explicitly or use a complete EAC profile.",
+                    kind=NoteKind.REVIEW,
                 )
             )
     elif "SavedDriveRecords" in lookup:

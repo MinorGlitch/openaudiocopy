@@ -12,7 +12,7 @@ from openaudiocopy.core.models.encoding import (
     Mp3Settings,
     OutputPreset,
 )
-from openaudiocopy.importing.model import ImportNote
+from openaudiocopy.importing.model import ImportNote, NoteKind
 
 from .naming import split_naming_scheme
 from .profile_reader import WireField
@@ -71,6 +71,7 @@ def _additional_folder(
                 source,
                 "Only the folders were imported; the additional encoder's files "
                 "are named with the main naming scheme.",
+                kind=NoteKind.CHANGED,
             )
         )
     # EAC's additional scheme starts as a copy of the main one. A preset that
@@ -124,6 +125,7 @@ def read_encoding_presets(
                     ImportNote(
                         "Output presets",
                         "LAME constant bitrate imported into the native MP3 preset.",
+                        kind=NoteKind.CHANGED,
                     )
                 )
             else:
@@ -148,6 +150,7 @@ def read_encoding_presets(
                 ImportNote(
                     "Output presets",
                     "Review the encoder program's path on this computer.",
+                    kind=NoteKind.REVIEW,
                 )
             )
         except (ValueError, UnicodeError) as error:
@@ -239,6 +242,7 @@ def _command_settings(
             source,
             f"EAC's own command line for {template.name} was replaced with "
             "OpenAudioCopy's template; review its options.",
+            kind=NoteKind.REVIEW,
         )
     )
     return CommandSettings(

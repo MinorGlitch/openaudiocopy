@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 
-from openaudiocopy.importing.model import ImportNote
+from openaudiocopy.importing.model import ImportNote, NoteKind
 from openaudiocopy.library.export_lines import validate_export_line
 from openaudiocopy.preferences.fields import SettingValue
 from openaudiocopy.preferences.model import SettingsSnapshot
@@ -84,7 +84,9 @@ class Mapping:
             ):
                 self.notes.append(
                     ImportNote(
-                        value.name, "Repeated values differ; the last value wins."
+                        value.name,
+                        "Repeated values differ; the last value wins.",
+                        kind=NoteKind.CHANGED,
                     )
                 )
 
@@ -175,6 +177,7 @@ class Mapping:
                         source,
                         "Converted to the displayed whole percentage; "
                         "raw amplitude is discarded.",
+                        kind=NoteKind.CHANGED,
                     )
                 )
 
