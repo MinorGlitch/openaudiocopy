@@ -96,7 +96,6 @@ def test_automatic_eject_keeps_completed_results_open(
         published = {output.path: output.path.read_bytes() for output in result.outputs}
         assert published
 
-        progress.accept()
         qtbot.waitUntil(lambda: isinstance(window.active_dialog, EngineResultsDialog))
         results = window.active_dialog
         assert isinstance(results, EngineResultsDialog)

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from pytestqt.qtbot import QtBot
 from support.ctdb import drive, response
+from support.extraction_window import status_lines
 from support.http import ScriptedTransport
 from support.metadata_ui import window_for
 
@@ -36,6 +37,7 @@ def test_online_ctdb_runs_from_extraction_and_exports_same_log(
     assert dialog.context.mode == FetchMode.OFFLINE
     # This test explicitly supplies a closed fake transport for online lookup.
     dialog.context = replace(dialog.context, mode=FetchMode.ONLINE)
+    lines = status_lines(dialog)
     dialog.start()
     qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=15000)
     result = dialog.job_result
@@ -44,16 +46,12 @@ def test_online_ctdb_runs_from_extraction_and_exports_same_log(
         result.ctdb
     )
     assert len(transport.requests) == 1
-    assert any(
-        "CUETools DB" in dialog.status.item(i).text()
-        for i in range(dialog.status.count())
-    )
+    assert any("CUETools DB" in line for line in lines)
     export = EngineResultsDialog(result, window)
     qtbot.addWidget(export)
     path = tmp_path / "export.log"
     export.save_log(path)
     assert result.log_path and path.read_bytes() == result.log_path.read_bytes()
-    dialog.accept()
 
 
 def test_local_response_precedes_network_and_disabled_ctdb_does_not_read_it(
@@ -80,7 +78,6 @@ def test_local_response_precedes_network_and_disabled_ctdb_does_not_read_it(
         and dialog.job_result.ctdb[0].status == VerificationStatus.VERIFIED
     )
     assert not transport.requests
-    dialog.accept()
 
     controller.settings.update({"verification/ctdb": False})
     second = tmp_path / "second"
@@ -92,4 +89,3 @@ def test_local_response_precedes_network_and_disabled_ctdb_does_not_read_it(
     assert dialog.job_result and dialog.job_result.phase == JobPhase.COMPLETED
     assert dialog.job_result.ctdb[0].status == VerificationStatus.NOT_RUN
     assert not transport.requests
-    dialog.accept()

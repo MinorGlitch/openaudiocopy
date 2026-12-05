@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QMessageBox
 from pytestqt.qtbot import QtBot
+from shiboken6 import isValid
 
 from openaudiocopy.application.power import PowerAction, system_command
 from openaudiocopy.core.jobs.model import JobPhase
@@ -72,21 +73,23 @@ def test_cancel_asks_first_and_no_keeps_extracting(
 _real_cancel_confirmed = engine_extraction.cancel_confirmed
 
 
-def test_results_open_when_the_run_ends_and_close_together(
-    qtbot: QtBot, window: MainWindow, tmp_path: Path
+@pytest.mark.parametrize("show_status", [True, False])
+def test_the_progress_window_closes_when_the_run_ends(
+    qtbot: QtBot, window: MainWindow, tmp_path: Path, show_status: bool
 ) -> None:
-    window.controller.settings.update({"general/show_status": True})
+    window.controller.settings.update({"general/show_status": show_status})
     dialog = window.controller.start_extraction(tmp_path)
     finish(qtbot, dialog)
 
-    # As in EAC, the results come up without pressing anything; the
-    # progress list stays behind them.
-    qtbot.waitUntil(lambda: isinstance(window.active_dialog, EngineResultsDialog))
-    results = window.active_dialog
-    assert isinstance(results, EngineResultsDialog)
-    assert dialog.isVisible()
-    results.accept()
-    qtbot.waitUntil(lambda: not dialog.isVisible())
+    # As in EAC, the progress window closes, and the status report follows
+    # when it is to be shown. Nothing is left waiting for an OK.
+    assert not isValid(dialog) or not dialog.isVisible()
+    if show_status:
+        qtbot.waitUntil(lambda: isinstance(window.active_dialog, EngineResultsDialog))
+        results = window.active_dialog
+        assert isinstance(results, EngineResultsDialog)
+        results.accept()
+    qtbot.waitUntil(lambda: window.active_dialog is None)
 
 
 @pytest.mark.parametrize("answer", ["countdown", "cancel"])

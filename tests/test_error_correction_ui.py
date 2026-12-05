@@ -118,7 +118,8 @@ def run_dialog(
 
     assert dialog.error_correction.lit_cells == 0
     assert dialog.recovery_label.text() == ""
-    assert dialog.error_correction.isVisible() == (mode == ReadMode.SECURE)
+    # EAC shows the indicator in every mode; only secure reading rereads.
+    assert dialog.error_correction.isVisible()
     assert dialog.recovery_label.isVisible() == (mode == ReadMode.SECURE)
     return dialog, states
 

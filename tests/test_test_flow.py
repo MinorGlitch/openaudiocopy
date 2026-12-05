@@ -7,6 +7,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QFileDialog, QMessageBox, QPushButton
 from pytestqt.qtbot import QtBot
+from shiboken6 import isValid
 from support.metadata_ui import window_for
 
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress, PassStatus
@@ -55,20 +56,19 @@ def test_f8_starts_without_setup_or_output_picker(
     assert not dialog.findChildren(QCheckBox)
     buttons = {button.text() for button in dialog.findChildren(QPushButton)}
     assert buttons == {"Skip Track", "Cancel"}
+    assert dialog.filename.isHidden()
 
     qtbot.waitUntil(lambda: dialog.job_result is not None)
     result = dialog.job_result
     assert result is not None and result.phase == JobPhase.COMPLETED
     assert controller.disc.tracks[0].copy_crc == "11223344"
     assert all(track.test_crc for track in controller.disc.tracks)
-    assert dialog.isVisible() and dialog.cancel_button.text() == "OK"
-    assert not dialog.skip_button.isEnabled()
-    assert dialog.filename.isHidden()
+    # As in EAC, the progress window closed when the run ended.
+    assert not isValid(dialog) or not dialog.isVisible()
     assert result.log_path is not None and result.log_path.exists()
     assert "CUETools DB verification" not in read_report(result.log_path)
     assert not result.outputs and not list(tmp_path.rglob("*.pcm"))
     assert all(item.status == VerificationStatus.NOT_RUN for item in result.ctdb)
-    dialog.cancel_button.click()
     if show_status:
         qtbot.waitUntil(lambda: isinstance(window.active_dialog, EngineResultsDialog))
         assert window.active_dialog is not None
@@ -98,7 +98,6 @@ def test_virtual_test_uses_accuraterip_without_invoking_ctdb(
     result = dialog.job_result
     assert result is not None and result.phase == JobPhase.COMPLETED
     assert result.tracks[0].accuraterip.status == VerificationStatus.VERIFIED
-    dialog.accept()
 
 
 def test_skip_button_runs_real_pass_skip_then_next_track(
@@ -126,7 +125,6 @@ def test_skip_button_runs_real_pass_skip_then_next_track(
     assert result.tracks[0].passes[0].status == PassStatus.SKIPPED
     assert result.tracks[1].passes[0].status == PassStatus.COMPLETE
     assert result.tracks[0].digest is None and result.tracks[1].digest is not None
-    dialog.accept()
 
 
 def test_image_window_uses_one_range_progress_group(

@@ -56,7 +56,7 @@ def test_shutdown_does_not_construct_deferred_extraction_results(
         "openaudiocopy.ui.extraction_controller.EngineResultsDialog", results
     )
 
-    if dismiss_first:
+    if dismiss_first and isValid(dialog):
         dialog.accept()
     assert window.close()
     assert window.active_dialog is None

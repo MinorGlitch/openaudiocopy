@@ -70,7 +70,6 @@ def test_db_text_export_of_the_loaded_disc_uses_its_copy_crc_and_toc(
     qtbot.waitUntil(lambda: extraction.job_result is not None, timeout=30000)
     result = extraction.job_result
     assert result is not None and result.phase == JobPhase.COMPLETED, result
-    extraction.reject()
     copied = controller.disc.tracks[0].copy_crc
     assert copied
 

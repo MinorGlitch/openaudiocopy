@@ -1,6 +1,5 @@
 """Launch extraction views and present every result through one guarded path."""
 
-from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QTimer
@@ -128,26 +127,27 @@ class ExtractionController(QObject):
 
         def run_finished() -> None:
             result = dialog.job_result
-            if result is not None:
-                # As in EAC, the results follow at once; the progress window
-                # stays behind them and closes with them.
-                self._present(
-                    result,
-                    dialog.plan,
-                    dialog.context,
-                    automatic=True,
-                    show_status=show_status,
-                    closed=lambda: close_progress(dialog),
-                )
-                action = dialog.power_action
-                box = dialog.power_box
-                if (
-                    action is not None
-                    and box is not None
-                    and box.isChecked()
-                    and result.phase != JobPhase.CANCELLED
-                ):
-                    self._power_after(action)
+            if result is None:
+                return
+
+            # Read the window before it closes.
+            plan, context = dialog.plan, dialog.context
+            action, box = dialog.power_action, dialog.power_box
+            power = (
+                action is not None
+                and box is not None
+                and box.isChecked()
+                and result.phase != JobPhase.CANCELLED
+            )
+            # As in EAC, the progress window closes when the run ends and the
+            # status report, when it is shown, follows.
+            close_progress(dialog)
+            self._present(
+                result, plan, context, automatic=True, show_status=show_status
+            )
+            if power:
+                assert action is not None
+                self._power_after(action)
 
         dialog.run_finished.connect(run_finished)
         owner.window.show_dialog(dialog)
@@ -188,7 +188,6 @@ class ExtractionController(QObject):
         *,
         automatic: bool,
         show_status: bool = True,
-        closed: Callable[[], None] | None = None,
     ) -> None:
         owner = self.owner
         if owner.window.closing:
@@ -210,9 +209,6 @@ class ExtractionController(QObject):
             dialog.cleanup_failed.connect(
                 lambda _error: owner.window.show_cleanup_problem(dialog)
             )
-            # Without a status report the progress window stays, showing OK.
-            if closed is not None and visible:
-                dialog.finished.connect(lambda _result: closed())
             owner.window.show_dialog(dialog, visible=visible)
             if not visible:
                 dialog.reject()

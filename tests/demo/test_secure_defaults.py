@@ -130,7 +130,6 @@ def test_known_virtual_read_features_reach_secure_extraction(
         )
     assert workspace.capabilities.load(workspace.drive.identity) == saved
     controller.settings.update({"general/show_status": False})
-    dialog.accept()
 
 
 def test_saved_virtual_settings_override_known_backend_defaults(tmp_path: Path) -> None:

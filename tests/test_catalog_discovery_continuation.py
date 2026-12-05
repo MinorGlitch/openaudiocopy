@@ -14,14 +14,14 @@ from support.scripted_drive import ScriptedBackend, full_toc
 from support.windows import library_window
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.jobs.model import JobPhase
+from openaudiocopy.core.jobs.model import JobPhase, JobResult
 from openaudiocopy.core.layout.discovery import LayoutDiscoveryResult, LayoutIssue
 from openaudiocopy.core.models.disc import TrackIndex
 from openaudiocopy.core.models.units import SectorAddress
+from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.drive import HardwareSession
 from openaudiocopy.ui.state import GapHandling
-from openaudiocopy.ui.workflows.engine_extraction import EngineExtractionDialog
 from openaudiocopy.ui.workflows.layout_discovery import LayoutDiscoveryDialog
 
 
@@ -96,6 +96,11 @@ def test_catalog_continues_when_its_own_layout_requirements_are_met(
 
     monkeypatch.setattr("openaudiocopy.application.layout.detect_layout", discover)
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", choose)
+    # The progress window closes when the run ends; the engine reports it.
+    finished: list[JobResult] = []
+    plans: list[ExtractionPlan] = []
+    controller.engine.completed.connect(finished.append)
+    controller.engine.prepared.connect(plans.append)
     try:
         controller.execute("catalog_compressed" if compressed else "catalog_wav")
         discovery = window.active_dialog
@@ -126,17 +131,13 @@ def test_catalog_continues_when_its_own_layout_requirements_are_met(
             assert data.pregap_known and not data.data_boundary_assumed
 
         assert stages == ["discover", "choose"]
-        progress = window.active_dialog
-        assert isinstance(progress, EngineExtractionDialog)
-        qtbot.waitUntil(lambda: progress.job_result is not None, timeout=15000)
-        result = progress.job_result
+        qtbot.waitUntil(lambda: bool(finished), timeout=15000)
+        result = finished[0]
         assert result and result.phase == JobPhase.COMPLETED, result
         assert len(result.outputs) == 2
         assumed = [w for w in result.warnings if "data track 03" in w]
         assert len(assumed) == (2 if outcome == "missing-data" else 0)
-        for file, output in zip(
-            progress.plan.output.files, result.outputs, strict=True
-        ):
+        for file, output in zip(plans[-1].output.files, result.outputs, strict=True):
             raw = b"".join(
                 backend.raw[span.source.start * 4 : span.source.end * 4]
                 for span in file.spans

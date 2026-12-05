@@ -69,6 +69,7 @@ def test_range_save_as_starts_real_job_without_overwriting_track_crcs(
         )
         progress = window.active_dialog
         assert isinstance(progress, EngineExtractionDialog)
+        assert not progress.skip_button.isVisible()
         qtbot.waitUntil(lambda: progress.job_result is not None, timeout=15000)
         assert (
             progress.job_result is not None
@@ -80,7 +81,6 @@ def test_range_save_as_starts_real_job_without_overwriting_track_crcs(
         ]
         assert track.test_crc == "12345678" and track.copy_crc == "87654321"
         assert track.copy_status.startswith("Range:")
-        assert not progress.skip_button.isVisible()
     finally:
         window.close()
         qtbot.waitUntil(lambda: not window.isVisible())

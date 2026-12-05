@@ -93,7 +93,6 @@ def test_test_pass_waits_for_playback_then_reads_virtual_drive(
         assert outputs[0].closed
         assert dialog.job_result is not None and dialog.job_result.failure is None
         assert not controller.playback.service.busy
-        dialog.accept()
     finally:
         close(qtbot, window)
 
@@ -178,7 +177,6 @@ def test_encoding_wait_does_not_reserve_the_drive(
         release.set()
         qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=10000)
         assert dialog.job_result is not None and dialog.job_result.failure is None
-        dialog.accept()
     finally:
         release.set()
         close(qtbot, window)

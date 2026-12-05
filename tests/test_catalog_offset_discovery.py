@@ -12,7 +12,7 @@ from support.scripted_drive import ScriptedBackend, full_toc
 from support.windows import library_window
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.jobs.model import JobPhase
+from openaudiocopy.core.jobs.model import JobPhase, JobResult
 from openaudiocopy.core.layout.discovery import LayoutDiscoveryResult, LayoutIssue
 from openaudiocopy.core.models.disc import TrackIndex
 from openaudiocopy.core.models.units import SectorAddress
@@ -20,7 +20,6 @@ from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
 from openaudiocopy.devices.hardware.drive import HardwareSession
 from openaudiocopy.devices.offsets.model import DriveOffset, OffsetOrigin
-from openaudiocopy.ui.workflows.engine_extraction import EngineExtractionDialog
 from openaudiocopy.ui.workflows.layout_discovery import LayoutDiscoveryDialog
 
 
@@ -115,6 +114,9 @@ def test_catalog_discovers_offset_context_before_reading(
 
     monkeypatch.setattr("openaudiocopy.application.layout.detect_layout", discover)
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", choose)
+    # The progress window closes when the run ends; the engine reports it.
+    finished: list[JobResult] = []
+    controller.engine.completed.connect(finished.append)
     try:
         controller.execute("catalog_compressed" if compressed else "catalog_wav")
         discovery = window.active_dialog
@@ -146,11 +148,8 @@ def test_catalog_discovers_offset_context_before_reading(
             assert first.pregap_start == 0
 
         assert stages == ["discover", "choose"]
-        progress = window.active_dialog
-        assert isinstance(progress, EngineExtractionDialog)
-        qtbot.waitUntil(lambda: progress.job_result is not None, timeout=15000)
-        result = progress.job_result
-        assert result is not None
+        qtbot.waitUntil(lambda: bool(finished), timeout=15000)
+        result = finished[0]
         assert result.phase == JobPhase.COMPLETED, result.failure
         assert len(result.outputs) == 1
         first, end = start * 588 + offset, (start + 3) * 588 + offset

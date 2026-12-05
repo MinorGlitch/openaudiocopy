@@ -166,7 +166,6 @@ def test_virtual_recovery_results_open_the_possible_errors_dialog(
         progress = controller.start_extraction(tmp_path)
         qtbot.waitUntil(lambda: progress.job_result is not None, timeout=15000)
         assert progress.job_result is not None and progress.job_result.failure is None
-        progress.accept()
         qtbot.waitUntil(lambda: isinstance(window.active_dialog, EngineResultsDialog))
         results = window.active_dialog
         assert isinstance(results, EngineResultsDialog)

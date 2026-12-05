@@ -163,7 +163,6 @@ def test_virtual_ui_drive_control_and_verification(
         )
         assert damaged.accuraterip.status != VerificationStatus.VERIFIED
         assert all(t.accuraterip.status == VerificationStatus.VERIFIED for t in others)
-        dialog.accept()
         return
 
     assert result.drive_control.spin_up is not None
@@ -209,7 +208,6 @@ def test_virtual_ui_drive_control_and_verification(
         if scenario == Scenario.SPEED_UNSUPPORTED:
             expected_status = ControlStatus.UNAVAILABLE
         assert changes[0].status == expected_status
-    dialog.accept()
 
 
 @pytest.mark.parametrize(

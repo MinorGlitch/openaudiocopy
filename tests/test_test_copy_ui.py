@@ -94,7 +94,6 @@ def test_commands_run_passes_persist_results_and_export_same_log(
     saved = tmp_path / "saved.log"
     report.save_log(saved)
     assert result.log_path and saved.read_bytes() == result.log_path.read_bytes()
-    dialog.accept()
 
 
 def test_output_failure_remains_visible_beside_matching_reads(
@@ -128,7 +127,6 @@ def test_output_failure_remains_visible_beside_matching_reads(
     assert "\n     File write error\n" in block
     assert "\n     Copy OK\n" in block
     assert "There were errors" in report
-    dialog.accept()
 
 
 def test_checksum_persistence_preserves_concurrent_library_metadata(
@@ -153,7 +151,6 @@ def test_checksum_persistence_preserves_concurrent_library_metadata(
     stored = library.get(seed.identifier)
     assert stored.metadata.title == "Edited after planning"
     assert len(stored.checksums) >= 8
-    dialog.accept()
 
 
 def _seed() -> DiscRecord:

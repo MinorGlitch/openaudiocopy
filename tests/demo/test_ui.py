@@ -152,7 +152,6 @@ def test_test_copy_and_flac_use_real_engine_and_log(
     text = read_report(result.log_path)
     assert "Test CRC" in text and "Copy CRC" in text and "Virtual CD drive" in text
     assert "Exact Audio Copy V" not in text
-    dialog.reject()
 
 
 def test_faulted_disc_is_reinserted_and_normal_settings_restored(

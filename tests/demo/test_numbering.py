@@ -130,4 +130,3 @@ def test_continued_numbers_reach_flac_without_changing_verification(
     assert encoded[0].path.name.startswith("16 - ")
     assert encoded[0].track_numbers == (1,)
     assert ("TRACKNUMBER", "16") in read_metadata(encoded[0].path).tags
-    dialog.reject()

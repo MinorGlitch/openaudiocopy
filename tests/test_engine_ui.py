@@ -9,6 +9,7 @@ import pytest
 from PySide6.QtCore import QStandardPaths, Qt, QTimer
 from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
+from support.extraction_window import status_lines
 
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress, TrackStatus
 from openaudiocopy.core.models.audio import GapPolicy
@@ -172,7 +173,6 @@ def test_f5_route_writes_selected_track_and_presents_real_results(
         t != threading.get_ident() for t in source.thread_ids
     )
 
-    dialog.cancel_button.click()
     qtbot.waitUntil(lambda: isinstance(window.active_dialog, EngineResultsDialog))
     results = window.active_dialog
 
@@ -239,7 +239,6 @@ def test_cancel_is_responsive_and_terminal_delivery_is_on_the_ui_thread(
     assert not list(tmp_path.rglob("*.pcm"))
     assert not tasks.store.pending()
 
-    dialog.cancel_button.click()
     qtbot.waitUntil(lambda: isinstance(window.active_dialog, EngineResultsDialog))
 
     assert window.active_dialog is not None
@@ -370,7 +369,6 @@ def test_ui_freezes_offset_and_gap_settings_for_real_extraction(
     assert result.tracks[0].missing_ranges
     assert window.model.tracks[1].gap_frames == 1
 
-    dialog.accept()
     qtbot.waitUntil(lambda: isinstance(window.active_dialog, EngineResultsDialog))
 
     assert window.active_dialog is not None
@@ -408,6 +406,7 @@ def test_saved_response_plan_displays_its_actual_verification_state(
         window.controller, "_plan_output", lambda *_args, **_kwargs: plan
     )
     dialog = window.controller.start_extraction(tmp_path)
+    lines = status_lines(dialog)
     window.controller.settings.update({"drive/offset/accuraterip": False})
     assert dialog.plan.settings.use_accuraterip
 
@@ -416,12 +415,8 @@ def test_saved_response_plan_displays_its_actual_verification_state(
 
     assert result is not None and result.phase == JobPhase.COMPLETED
     assert result.tracks[0].accuraterip.status.value == state
-    assert any(
-        state.lower() in dialog.status.item(i).text().lower()
-        for i in range(dialog.status.count())
-    )
+    assert any(state.lower() in line.lower() for line in lines)
 
-    dialog.accept()
     qtbot.waitUntil(lambda: isinstance(window.active_dialog, EngineResultsDialog))
     report = window.active_dialog
 
@@ -514,9 +509,7 @@ def test_secure_preferences_drive_real_recovery_and_frozen_ui_results(
     assert result.tracks[0].accuraterip.status.value == "Verified"
     assert dialog.plan.settings.secure.quality == RecoveryQuality.LOW
     assert any("Read attempt" in message for message in recovery_messages)
-    assert dialog.recovery_label.text() == ""
 
-    dialog.accept()
     qtbot.waitUntil(lambda: isinstance(window.active_dialog, EngineResultsDialog))
     results = window.active_dialog
 

@@ -13,7 +13,6 @@ from PySide6.QtGui import QCloseEvent, QFontDatabase
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
-    QDialogButtonBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -74,8 +73,8 @@ def cancel_confirmed(parent: QWidget) -> bool:
 
 
 class EngineExtractionDialog(QDialog):
-    # The run ended and its result is in job_result. As in EAC, the results
-    # follow at once; this window closes with them.
+    # The run ended and its result is in job_result. As in EAC, this window
+    # then closes and the results follow.
     run_finished = Signal()
 
     def __init__(
@@ -136,9 +135,8 @@ class EngineExtractionDialog(QDialog):
         self.error_correction = ErrorCorrectionIndicator(
             quality=plan.settings.secure.quality,
         )
-        self.error_correction.setVisible(plan.settings.read_mode.secure)
-        correction_label = QLabel("Error correction")
-        correction_label.setVisible(plan.settings.read_mode.secure)
+        # Shown in every read mode, as in EAC; only secure modes reread.
+        correction_label = QLabel("Error correction :")
         # Reserve the styled single-line height even when recovery text is empty.
         self.recovery_label = QLabel("Read attempt")
         self.recovery_label.ensurePolished()
@@ -417,9 +415,7 @@ class EngineExtractionDialog(QDialog):
         self.job_result = result
         self.running = False
         self.skip_button.setEnabled(False)
-        self.cancel_button.setText("OK")
         self.cancel_button.setEnabled(True)
-        self.cancel_button.setDefault(True)
         self.track_label.setText(result.phase.value)
         self.recovery_label.clear()
         self.error_correction.set_recovery(None)
@@ -572,7 +568,10 @@ class EngineResultsDialog(TaskDialog):
         self.resize(800, 520)
 
         layout = QVBoxLayout(self)
-        self.status = QLabel("Track status and errors")
+        ranged = plan is not None and plan.output_mode == OutputMode.RANGE
+        self.status = QLabel(
+            "Range status and errors" if ranged else "Track status and errors"
+        )
         layout.addWidget(self.status)
 
         self._report_text = result_text(result)
@@ -591,25 +590,28 @@ class EngineResultsDialog(TaskDialog):
         self.repair_layout = QVBoxLayout()
         self.repair_options.panel_layout.addLayout(self.repair_layout)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
-        buttons.accepted.connect(self.accept)
+        # EAC's order on every platform: Possible Errors and Create Log on the
+        # left, OK on the right.
+        buttons = QHBoxLayout()
         if plan is not None and playback is not None:
             self.auditions = saved_auditions(result, plan)
-            self.errors_button = buttons.addButton(
-                "Possible Errors", QDialogButtonBox.ButtonRole.ActionRole
-            )
+            self.errors_button = QPushButton("Possible Errors")
             self.errors_button.setEnabled(bool(self.auditions))
             self.errors_button.clicked.connect(self.audition_errors)
-        self.save_button = buttons.addButton(
-            "Create Log", QDialogButtonBox.ButtonRole.ActionRole
-        )
+            buttons.addWidget(self.errors_button)
+        self.save_button = QPushButton("Create Log")
         self.save_button.clicked.connect(self.choose_log_file)
-        self.keep_button = buttons.addButton(
-            "Keep working files and close", QDialogButtonBox.ButtonRole.ActionRole
-        )
+        buttons.addWidget(self.save_button)
+        self.keep_button = QPushButton("Keep working files and close")
         self.keep_button.setVisible(False)
         self.keep_button.clicked.connect(self._keep_and_close)
-        layout.addWidget(buttons)
+        buttons.addWidget(self.keep_button)
+        buttons.addStretch()
+        self.ok_button = QPushButton("OK")
+        self.ok_button.setDefault(True)
+        self.ok_button.clicked.connect(self.accept)
+        buttons.addWidget(self.ok_button)
+        layout.addLayout(buttons)
         self._install_repair_panel()
 
     def _keep_and_close(self) -> None:

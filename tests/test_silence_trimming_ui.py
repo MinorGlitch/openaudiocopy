@@ -13,6 +13,7 @@ from support.audio import read_wave
 from support.ctdb_repair import ORIGINAL, accumulator, drive
 from support.encoding import decode
 from support.extraction_jobs import run_extraction
+from support.extraction_window import status_lines
 from support.http import ScriptedTransport
 from support.indexed_disc import interval
 from support.oracles.processing import reference_trim
@@ -58,6 +59,7 @@ def test_profile_trim_setting_reaches_extraction(
         window.controller.execute("copy_compressed" if compressed else "copy_wav")
         dialog = window.active_dialog
         assert isinstance(dialog, EngineExtractionDialog) and dialog.plan.effective_trim
+        messages = status_lines(dialog)
         qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=15000)
         result = dialog.job_result
         assert result and result.phase == JobPhase.COMPLETED, result
@@ -71,7 +73,6 @@ def test_profile_trim_setting_reaches_extraction(
             read.digest
             and window.controller.disc.tracks[0].copy_crc == read.digest.crc32
         )
-        messages = [dialog.status.item(i).text() for i in range(dialog.status.count())]
         assert any("Source Copy CRC" in text for text in messages)
         assert any("Output Copy CRC" in text for text in messages)
     finally:

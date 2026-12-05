@@ -15,8 +15,9 @@ from support.scripted_drive import ScriptedBackend, full_toc
 from support.windows import library_window
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.jobs.model import JobPhase
+from openaudiocopy.core.jobs.model import JobPhase, JobResult
 from openaudiocopy.core.layout.discovery import LayoutDiscoveryResult, LayoutIssue
+from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.devices.hardware import HardwareService
 from openaudiocopy.devices.hardware.drive import HardwareDrive, HardwareSession
 from openaudiocopy.ui.main_window import MainWindow
@@ -150,11 +151,15 @@ def test_discovery_continuation_retains_the_selected_track_scope(
 
     monkeypatch.setattr("openaudiocopy.application.layout.detect_layout", discover)
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", choose)
+    # The progress window closes as soon as the run ends, so follow the engine.
+    finished: list[JobResult] = []
+    plans: list[ExtractionPlan] = []
+    controller.engine.completed.connect(finished.append)
+    controller.engine.prepared.connect(plans.append)
     controller.execute("catalog_compressed" if compressed else "catalog_wav")
     dialog = window.active_dialog
     assert isinstance(dialog, LayoutDiscoveryDialog)
-    qtbot.waitUntil(lambda: window.active_dialog is not dialog)
-    qtbot.wait(30)
+    qtbot.waitUntil(lambda: bool(finished), timeout=15000)
 
     # The data pregap that stays open does not stop the second track. Its
     # audio ends at the assumed data boundary, 150 sectors before the data.
@@ -165,15 +170,12 @@ def test_discovery_continuation_retains_the_selected_track_scope(
     if selected == 2:
         assert "data track 03" in window.profiles.notice.text()
 
-    progress = window.active_dialog
-    assert isinstance(progress, EngineExtractionDialog)
-    qtbot.waitUntil(lambda: progress.job_result is not None, timeout=15000)
-    result = progress.job_result
+    result = finished[0]
     assert result and result.phase == JobPhase.COMPLETED, result
     assert len(result.outputs) == 1
     assert result.outputs[0].track_numbers == (selected,)
     if selected == 2:
-        (file,) = progress.plan.output.files
+        (file,) = plans[-1].output.files
         (span,) = file.spans
         assert (span.source.start, span.source.end) == (
             3 * 588,
