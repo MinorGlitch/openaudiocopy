@@ -130,7 +130,8 @@ Json inspect(DRDeviceRef device, std::uint64_t registry_id) {
     auto free = static_cast<std::int64_t>(numeric(get(media, kDRDeviceMediaBlocksFreeKey)));
     auto used = static_cast<std::int64_t>(numeric(get(media, kDRDeviceMediaBlocksUsedKey)));
     bool blank = yes(media, kDRDeviceMediaIsBlankKey);
-    Json status = blank ? Json("empty") :
+    // The disc's state, beside the drive's status dictionary above.
+    Json disc_status = blank ? Json("empty") :
         yes(media, kDRDeviceMediaIsAppendableKey) ? Json("open") : Json("finished");
     bool session_at_once = yes(caps, kDRDeviceCanWriteCDSAOKey);
     Json capabilities = {
@@ -144,7 +145,7 @@ Json inspect(DRDeviceRef device, std::uint64_t registry_id) {
         // DiscRecording can keep a session-at-once disc open, but has no first
         // track number and appends only data sessions.
         {"leave_open", session_at_once}, {"first_track_number", false}, {"append_session", false}};
-    Json details = {{"status", status}, {"used", used}, {"disc_type", nullptr},
+    Json details = {{"status", disc_status}, {"used", used}, {"disc_type", nullptr},
         {"atip_lead_in", nullptr}, {"sessions", 0}, {"last_track", 0}, {"next_lead_in", nullptr}};
 
     auto facts = mmc_facts(registry_id);
