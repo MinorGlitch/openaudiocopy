@@ -9,11 +9,13 @@ import tempfile
 import time
 from collections.abc import Buffer, Generator
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QStandardPaths
 from PySide6.QtWidgets import QApplication, QWidget
 
+from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.shortcuts import current_platform
 from openaudiocopy.external.dns import AddressInfo
 from openaudiocopy.ui.shortcuts import shortcut_bindings
@@ -55,6 +57,30 @@ def pytest_make_parametrize_id(val: object) -> str | None:
     if isinstance(val, bytes) and len(val) > 32:
         return f"bytes-{len(val)}-{hashlib.sha256(val).hexdigest()[:12]}"
     return None
+
+
+class NoDrives:
+    """A computer without optical drives, for windows a test does not give one."""
+
+    def discover(self, cancel: object) -> tuple[()]:
+        return ()
+
+    def connect(self, identifier: str, cancel: object) -> NoReturn:
+        raise DeviceError(DeviceErrorCode.DISCONNECTED, "No optical drive in tests")
+
+
+@pytest.fixture(autouse=True)
+def no_real_drives(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep tests away from the computer's own CD drives and recorders.
+
+    A window without a virtual or scripted drive would otherwise poll the real
+    drive, which slows parallel tests and touches the user's disc.
+    """
+    from openaudiocopy.devices.hardware import service
+    from openaudiocopy.devices.writing.native import NativeWriter
+
+    monkeypatch.setattr(service, "platform_backend", NoDrives)
+    monkeypatch.setattr(NativeWriter, "discover", lambda _self, _cancel: ())
 
 
 @pytest.fixture(autouse=True)

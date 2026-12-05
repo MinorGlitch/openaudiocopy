@@ -74,7 +74,9 @@ def test_f8_starts_without_setup_or_output_picker(
         assert window.active_dialog is not None
         window.active_dialog.accept()
     else:
-        qtbot.waitUntil(lambda: window.active_dialog is None)
+        # The unshown report closes after its own worker settles, which takes
+        # longer when the machine is busy.
+        qtbot.waitUntil(lambda: window.active_dialog is None, timeout=15000)
 
 
 def test_virtual_test_uses_accuraterip_without_invoking_ctdb(

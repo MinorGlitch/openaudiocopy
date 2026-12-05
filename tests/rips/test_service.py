@@ -267,8 +267,13 @@ def test_menu_without_drive_and_virtual_queue_isolation(
     qtbot.waitUntil(lambda: not virtual.busy, timeout=15000)
     assert virtual.service.store.record(identifier)["status"] == "Checked"
     virtual.reject()
+    # The window closes once its own worker has settled.
+    qtbot.waitUntil(lambda: virtual not in window.document_windows, timeout=15000)
 
+    # Leaving the virtual workspace waits until its work has settled.
+    qtbot.waitUntil(lambda: not window.controller.workspaces.busy, timeout=15000)
     window.controller.clear_disc()
+    assert window.controller.virtual_workspace is None
     action.trigger()
     real = window.document_windows[-1]
     assert isinstance(real, VerifyRipsDialog)

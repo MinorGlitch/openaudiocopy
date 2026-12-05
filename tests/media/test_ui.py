@@ -258,9 +258,9 @@ def test_virtual_reinsertion_uses_latest_saved_library_record(
         qtbot.waitUntil(lambda: not controller.media.busy)
         assert controller.audio_drive is None
 
+        # Closing the tray is followed by a check that loads the CD again.
         controller.transport("eject")
-        qtbot.waitUntil(lambda: not controller.media.busy)
-        assert controller.audio_drive is not None
+        qtbot.waitUntil(lambda: controller.audio_drive is not None, timeout=10000)
         assert controller.disc.title == saved.metadata.title
     finally:
         window.close()

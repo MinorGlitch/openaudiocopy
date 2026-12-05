@@ -9,8 +9,11 @@ from pytestqt.qtbot import QtBot
 from support.scripted_drive import ScriptedBackend, full_toc
 
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.devices.hardware import HardwareService
+from openaudiocopy.devices.hardware import HardwareService, service
 from openaudiocopy.devices.hardware.interfaces import DeviceListing
+from openaudiocopy.devices.hardware.service import (
+    platform_backend as real_platform_backend,
+)
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.main_window import MainWindow
 from openaudiocopy.ui.workflows.hardware import HardwareDialog
@@ -73,6 +76,8 @@ def test_unsupported_platform_reports_an_error_without_loading_a_source(
     monkeypatch.setattr(
         "openaudiocopy.devices.hardware.service.sys.platform", "unsupported-test-os"
     )
+    # The real platform choice, which names no drive on an unknown system.
+    monkeypatch.setattr(service, "platform_backend", real_platform_backend)
     dialog = HardwareDialog(HardwareService())
     qtbot.addWidget(dialog)
     qtbot.waitUntil(lambda: "not been implemented" in dialog.status.text())
