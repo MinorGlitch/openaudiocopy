@@ -3,8 +3,16 @@ project(openaudiocopy_kernels LANGUAGES C CXX)
 
 set(PYBIND11_FINDPYTHON ON)
 find_package(pybind11 CONFIG REQUIRED)
-add_library(oac_ebur128 STATIC vendor/libebur128/ebur128.c)
-target_include_directories(oac_ebur128 PUBLIC vendor/libebur128)
+# libebur128 and KISS FFT are Git submodules under vendor/, at pinned commits.
+foreach(source vendor/libebur128/ebur128/ebur128.c vendor/kissfft/kiss_fft.c)
+    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
+        message(FATAL_ERROR "${source} is missing: run git submodule update --init --recursive")
+    endif()
+endforeach()
+add_library(oac_ebur128 STATIC vendor/libebur128/ebur128/ebur128.c)
+target_include_directories(oac_ebur128 PUBLIC vendor/libebur128/ebur128)
+# Upstream's BSD queue.h, for platforms without <sys/queue.h>.
+target_include_directories(oac_ebur128 PRIVATE vendor/libebur128/ebur128/queue)
 set_target_properties(oac_ebur128 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(MSVC)
     target_compile_definitions(oac_ebur128 PRIVATE _USE_MATH_DEFINES)

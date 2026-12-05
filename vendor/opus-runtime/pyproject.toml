@@ -14,5 +14,6 @@ license = "BSD-3-Clause AND BSD-2-Clause"
 wheel.packages = ["python/openaudiocopy_opus"]
 wheel.py-api = "py3"
 sdist.include = ["upstream/*.tar.*"]
+sdist.exclude = ["upstream/ogg/.git"]
 build.targets = ["opusenc", "opusdec"]
 install.components = ["runtime"]

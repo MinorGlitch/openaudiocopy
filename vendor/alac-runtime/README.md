@@ -1,8 +1,9 @@
 # ALAC runtime
 
-Builds the upstream `refalac` executable from the pinned qaac commit
-`db75653e610ca41e239b4259ea667bd90e648440` (refalac 3.07).
-The source archive and SHA-256 are local, so wheel builds need no codec download.
+Builds the upstream `refalac` executable from the Git submodule `upstream/qaac`,
+pinned to commit `db75653e610ca41e239b4259ea667bd90e648440` (refalac 3.07).
+Run `git submodule update --init --recursive` after cloning; the source package
+includes the submodule's files, so wheel builds need no codec download.
 
 Upstream: <https://github.com/nu774/qaac>
 

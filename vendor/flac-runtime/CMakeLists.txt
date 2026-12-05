@@ -12,10 +12,11 @@ set(WITH_OGG OFF CACHE BOOL "" FORCE)
 set(INSTALL_MANPAGES OFF CACHE BOOL "" FORCE)
 set(INSTALL_PKGCONFIG_MODULES OFF CACHE BOOL "" FORCE)
 set(INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(flac
-    URL "${CMAKE_CURRENT_SOURCE_DIR}/upstream/flac-1.5.0.tar.xz"
-    URL_HASH SHA256=f2c1c76592a82ffff8413ba3c4a1299b6c7ab06c734dee03fd88630485c2b920
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+# FLAC 1.5.0 is the Git submodule upstream/flac, at its release tag.
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/upstream/flac/CMakeLists.txt")
+    message(FATAL_ERROR "upstream/flac is empty: run git submodule update --init --recursive")
+endif()
+FetchContent_Declare(flac SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/upstream/flac")
 FetchContent_MakeAvailable(flac)
 install(TARGETS flacapp metaflac
     RUNTIME DESTINATION openaudiocopy_flac/bin COMPONENT runtime)

@@ -42,8 +42,9 @@ lead-in from LBA −22650 and a 6750-sector lead-out.
 
 Build with `uv sync` from the workspace. `uv build --all-packages` includes the
 helper in its own wheel; PyInstaller treats it as a native binary. The CMake build
-uses the platform SDK and compiles the pinned libburn archive on Linux. The
-archive and JSON header provenance are recorded beside their sources in `vendor/`.
+uses the platform SDK and compiles the pinned libburn archive on Linux; its
+provenance is recorded in `vendor/libburn-source.json`. nlohmann/json is the Git
+submodule `vendor/json` at its v3.12.0 tag; only its single header is used.
 
 Enable `OAC_WRITER_TESTS` in CMake to build platform contract tests. A simulated
 recorder exercises the production entry point with closed input/output pipes,

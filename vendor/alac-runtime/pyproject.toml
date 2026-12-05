@@ -13,6 +13,7 @@ license = { file = "LICENSES.md" }
 [tool.scikit-build]
 wheel.packages = ["python/openaudiocopy_alac"]
 wheel.py-api = "py3"
-sdist.include = ["upstream/*.tar.gz", "licenses/*"]
+sdist.include = ["licenses/*"]
+sdist.exclude = ["upstream/qaac/.git"]
 build.targets = ["refalac"]
 install.components = ["runtime"]

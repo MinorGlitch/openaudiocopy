@@ -13,6 +13,6 @@ license = "GPL-2.0-or-later AND BSD-3-Clause"
 [tool.scikit-build]
 wheel.packages = ["python/openaudiocopy_flac"]
 wheel.py-api = "py3"
-sdist.include = ["upstream/flac-1.5.0.tar.xz"]
+sdist.exclude = ["upstream/flac/.git"]
 build.targets = ["flacapp", "metaflac"]
 install.components = ["runtime"]

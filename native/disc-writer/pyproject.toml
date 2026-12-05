@@ -14,3 +14,6 @@ wheel.packages = ["python/openaudiocopy_writer"]
 wheel.py-api = "py3"
 build.targets = ["oac-disc-writer"]
 install.components = ["runtime"]
+# Of nlohmann/json, the build needs only the single header and its license.
+sdist.exclude = ["vendor/json/**"]
+sdist.include = ["vendor/json/single_include/**", "vendor/json/LICENSE.MIT"]

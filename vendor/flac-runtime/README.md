@@ -1,10 +1,13 @@
 # Bundled reference FLAC tools
 
-Builds unmodified FLAC 1.5.0 `flac` and `metaflac` executables from the official
-release archive, verified by the SHA-256 published at
-https://github.com/xiph/flac/releases/tag/1.5.0.
+Builds unmodified FLAC 1.5.0 `flac` and `metaflac` executables from the Git
+submodule `upstream/flac`, at upstream's 1.5.0 release tag
+(https://github.com/xiph/flac/releases/tag/1.5.0). Every file the tag shares
+with the official release archive is identical; the archive adds only autotools
+and generated documentation files, which this CMake build does not use.
 
-The source archive is included for offline builds and source distribution.
+Run `git submodule update --init --recursive` after cloning. The source package
+includes the submodule's files for offline builds and source distribution.
 libFLAC and the MSVC runtime are linked statically. Ogg support, examples and tests
 are disabled. Windows tools do not depend on a separately installed Visual C++
 runtime redistributable.

@@ -2,3 +2,22 @@
 	path = vendor/sqlce
 	url = https://github.com/MinorGlitch/sqlce.git
 	branch = openaudiocopy
+[submodule "vendor/flac-runtime/upstream/flac"]
+	path = vendor/flac-runtime/upstream/flac
+	url = https://github.com/xiph/flac.git
+[submodule "vendor/opus-runtime/upstream/ogg"]
+	path = vendor/opus-runtime/upstream/ogg
+	url = https://github.com/xiph/ogg.git
+[submodule "vendor/alac-runtime/upstream/qaac"]
+	path = vendor/alac-runtime/upstream/qaac
+	url = https://github.com/nu774/qaac.git
+[submodule "native/audio-kernels/vendor/kissfft"]
+	path = native/audio-kernels/vendor/kissfft
+	url = https://github.com/mborgerding/kissfft.git
+[submodule "native/audio-kernels/vendor/libebur128"]
+	path = native/audio-kernels/vendor/libebur128
+	url = https://github.com/jiixyj/libebur128.git
+[submodule "native/disc-writer/vendor/json"]
+	path = native/disc-writer/vendor/json
+	url = https://github.com/nlohmann/json.git
+	shallow = true

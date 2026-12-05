@@ -10,10 +10,13 @@ set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 
-FetchContent_Declare(ogg
-    URL "${CMAKE_CURRENT_SOURCE_DIR}/upstream/libogg-1.3.6.tar.xz"
-    URL_HASH SHA256=5c8253428e181840cd20d41f3ca16557a9cc04bad4a3d04cce84808677fa1061
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+# libogg 1.3.6 is the Git submodule upstream/ogg, at its release tag. The
+# others are release archives: their autotools files and Opus's model data are
+# not in Git.
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/upstream/ogg/CMakeLists.txt")
+    message(FATAL_ERROR "upstream/ogg is empty: run git submodule update --init --recursive")
+endif()
+FetchContent_Declare(ogg SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/upstream/ogg")
 FetchContent_Declare(opus
     URL "${CMAKE_CURRENT_SOURCE_DIR}/upstream/opus-1.6.1.tar.gz"
     URL_HASH SHA256=6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
