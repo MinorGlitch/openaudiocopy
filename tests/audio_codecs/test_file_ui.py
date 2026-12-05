@@ -10,6 +10,7 @@ from support.windows import make_window
 
 from openaudiocopy.core.cue.model import SplitMode
 from openaudiocopy.core.models.encoding import OutputPreset
+from openaudiocopy.ui.workflows import copy_range
 from openaudiocopy.ui.workflows.copy_range import CopyRangeDialog
 from openaudiocopy.ui.workflows.engine_extraction import EngineExtractionDialog
 from openaudiocopy.ui.workflows.split_audio import SplitAudioDialog
@@ -19,6 +20,8 @@ from openaudiocopy.ui.workflows.split_audio import SplitAudioDialog
 def test_range_publishes_the_selected_filename(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preset: OutputPreset
 ) -> None:
+    # The 12-sector test disc is shorter than EAC's minimum range.
+    monkeypatch.setattr(copy_range, "MINIMUM_SECTORS", 0)
     window = make_window(qtbot, tmp_path)
     window.controller.settings.update({}, outputs=(preset,))
     chosen = tmp_path / ("selected" + preset.extension)

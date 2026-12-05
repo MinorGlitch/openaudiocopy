@@ -339,6 +339,9 @@ class PlaybackController(QObject):
                 self.controls_available
                 and (service.busy or service.state == PlaybackState.PAUSED)
             )
+            for button, direction in ((dialog.scan_back, -1), (dialog.scan_forward, 1)):
+                button.setEnabled(self.controls_available and service.busy)
+                button.setChecked(self._scan == direction)
             update_position()
 
         def update_position() -> None:
@@ -349,6 +352,13 @@ class PlaybackController(QObject):
         dialog.play_button.clicked.connect(play)
         dialog.pause_button.clicked.connect(lambda: self.command("pause"))
         dialog.stop_button.clicked.connect(lambda: self.command("stop"))
+        for button, command in (
+            (dialog.scan_back, "rewind"),
+            (dialog.scan_forward, "forward"),
+        ):
+            button.clicked.connect(
+                lambda _checked, command=command: (self.command(command), update())
+            )
         service.changed.connect(update)
         service.position_changed.connect(update_position)
         dialog.start_position.changed.connect(update)

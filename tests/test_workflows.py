@@ -97,7 +97,7 @@ def test_empty_extraction_has_no_start_action(qtbot: QtBot) -> None:
     assert dialog.phase == ExtractionPhase.QUEUED
 
 
-def test_copy_range_keeps_position_controls_consistent_and_rejects_reversed_range(
+def test_copy_range_keeps_position_controls_consistent_and_ends_50_sectors_apart(
     qtbot: QtBot,
 ) -> None:
     dialog = CopyRangeDialog(total_frames=9000, track_boundaries=(0, 4500))
@@ -109,18 +109,23 @@ def test_copy_range_keeps_position_controls_consistent_and_rejects_reversed_rang
     assert dialog.start_position.block.value() == 4500
     assert dialog.start_position.track.text() == "2"
 
+    # As in EAC, each end stops 50 sectors short of the other.
     dialog.end_position.block.setValue(4000)
-
-    assert not dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
-    assert dialog.validation.text()
-
-    dialog.accept()
-
-    assert dialog.isVisible()
+    assert dialog.end_position.position == 4550
+    assert dialog.end_position.block.value() == 4550
+    dialog.start_position.slider.setValue(8999)
+    assert dialog.start_position.position == 4500
+    dialog.start_position.time.minutes.setValue(0)
+    dialog.end_position.slider.setValue(30)
+    assert dialog.selected_range == (0, 51)
+    assert dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
+    dialog.start_position.time.minutes.setValue(1)
+    assert dialog.start_position.position == 0
 
     dialog.end_position.time.minutes.setValue(1)
     dialog.end_position.time.seconds.setValue(59)
     dialog.end_position.time.frames.setValue(74)
+    dialog.start_position.time.minutes.setValue(1)
 
     assert dialog.selected_range == (4500, 9000)
     assert dialog.end_position.time.seconds.value() == 59

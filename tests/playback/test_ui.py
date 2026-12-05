@@ -72,6 +72,44 @@ def test_range_preview_and_close_stop_source(qtbot: QtBot, tmp_path: Path) -> No
         close(qtbot, window)
 
 
+def test_range_preview_scans_and_shows_the_play_position_in_its_track(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    window, outputs = window_for(qtbot, tmp_path)
+    try:
+        window.controller.execute("range_wav")
+        qtbot.waitUntil(lambda: isinstance(window.active_dialog, CopyRangeDialog))
+        dialog = window.active_dialog
+        assert isinstance(dialog, CopyRangeDialog)
+        assert not dialog.scan_forward.isEnabled()
+        layout = dialog.disc_layout
+        assert layout is not None
+        first = layout.audio_regions()[0][0]
+        dialog.end_position.set_position(first + 75 * 30)
+        dialog.start_position.set_position(first)
+        dialog.play_button.click()
+        qtbot.waitUntil(lambda: bool(outputs) and bool(outputs[0].pcm))
+        playback = window.controller.playback
+
+        # EAC's scan toggles: one direction at a time, off when clicked again.
+        assert dialog.scan_forward.isEnabled() and dialog.scan_back.isEnabled()
+        dialog.scan_forward.click()
+        assert dialog.scan_forward.isChecked() and playback._scan == 1
+        playback._scan_step()
+        qtbot.waitUntil(lambda: playback.service.position >= 5 * 44100)
+        qtbot.waitUntil(lambda: dialog.play_relative.text().startswith("0:00:0"))
+        assert dialog.play_track.text() == "1"
+        dialog.scan_back.click()
+        assert dialog.scan_back.isChecked() and not dialog.scan_forward.isChecked()
+        dialog.scan_back.click()
+        assert not dialog.scan_back.isChecked() and playback._scan == 0
+
+        dialog.stop_button.click()
+        qtbot.waitUntil(lambda: not dialog.scan_forward.isEnabled())
+    finally:
+        close(qtbot, window)
+
+
 def test_test_pass_waits_for_playback_then_reads_virtual_drive(
     qtbot: QtBot, tmp_path: Path
 ) -> None:

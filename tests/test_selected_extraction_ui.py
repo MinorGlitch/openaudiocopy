@@ -13,8 +13,16 @@ from support.windows import BlockingAudio, make_window
 
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.devices.virtual import VirtualDrive
+from openaudiocopy.ui.workflows import copy_range
 from openaudiocopy.ui.workflows.copy_range import CopyRangeDialog
 from openaudiocopy.ui.workflows.engine_extraction import EngineExtractionDialog
+
+
+@pytest.fixture(autouse=True)
+def single_sector_ranges(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The 12-sector test disc is shorter than EAC's minimum range, and these
+    # tests check single-sector ends.
+    monkeypatch.setattr(copy_range, "MINIMUM_SECTORS", 0)
 
 
 def test_range_snaps_use_inclusive_last_sector_and_detected_gap(qtbot: QtBot) -> None:
@@ -26,13 +34,17 @@ def test_range_snaps_use_inclusive_last_sector_and_detected_gap(qtbot: QtBot) ->
     dialog.end_position.set_position(5)
     assert dialog.selected_range == (5, 6)
     assert dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled()
-    assert dialog.total_length.text() == "00:00.01"
+    assert dialog.total_length.text() == "0:00:00.01"
+    # An end never passes the other end.
     dialog.start_position.snap_gap.click()
-    assert dialog.start_position.position == 6
+    assert dialog.start_position.position == 5
+    dialog.start_position.set_position(0)
     dialog.end_position.snap_gap.click()
     assert dialog.end_position.position == 5
     dialog.end_position.snap_track.click()
     assert dialog.end_position.position == 7
+    dialog.start_position.snap_gap.click()
+    assert dialog.start_position.position == 6
     dialog.start_position.set_position(0)
     assert dialog.start_position.track.text() == "1"
     assert dialog.start_position.relative_time.text().startswith("−")

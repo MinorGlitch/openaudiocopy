@@ -22,12 +22,17 @@ from openaudiocopy.core.planning.audio import track_audio_ranges
 from openaudiocopy.core.planning.selection import validate_range
 
 FRAMES_PER_SECOND = 75
+# EAC keeps the end at least this many sectors after the start.
+MINIMUM_SECTORS = 50
 
 
 def format_position(frames: int) -> str:
-    seconds, frame = divmod(frames, FRAMES_PER_SECOND)
+    """EAC's h:mm:ss.ff; negative before a track's INDEX 01."""
+    sign = "−" if frames < 0 else ""
+    seconds, frame = divmod(abs(frames), FRAMES_PER_SECOND)
     minutes, second = divmod(seconds, 60)
-    return f"{minutes:02d}:{second:02d}.{frame:02d}"
+    hours, minute = divmod(minutes, 60)
+    return f"{sign}{hours}:{minute:02d}:{second:02d}.{frame:02d}"
 
 
 class TimePositionEditor(QWidget):
@@ -100,7 +105,10 @@ class RangePositionGroup(QGroupBox):
         self.snap_gap.setToolTip("Snap to a detected gap boundary.")
 
         self.track = QLabel("1")
-        self.relative_time = QLabel("00:00.00")
+        self.relative_time = QLabel(format_position(0))
+        # The other end's limit, kept by the dialog: EAC's minimum range.
+        self.lowest = 0
+        self.highest = maximum
 
         grid = QGridLayout(self)
         grid.addWidget(self.slider, 0, 0, 1, 8)
@@ -123,6 +131,7 @@ class RangePositionGroup(QGroupBox):
         return self.slider.value()
 
     def set_position(self, position: int) -> None:
+        position = max(self.lowest, min(self.highest, position))
         with QSignalBlocker(self.slider), QSignalBlocker(self.block):
             self.slider.setValue(position)
             self.block.setValue(self.slider.value())
@@ -183,6 +192,9 @@ class CopyRangeDialog(QDialog):
 
         self.total_space = QLabel()
         summary.addWidget(self.total_space, 1, 3)
+        summary.addWidget(QLabel("Relative Timepos :"), 2, 0)
+        self.play_relative = QLabel("—")
+        summary.addWidget(self.play_relative, 2, 1)
         layout.addLayout(summary)
 
         self.validation = QLabel()
@@ -193,7 +205,18 @@ class CopyRangeDialog(QDialog):
         self.play_button = QPushButton("Play")
         self.pause_button = QPushButton("Pause")
         self.stop_button = QPushButton("Stop")
-        for button in (self.play_button, self.pause_button, self.stop_button):
+        # EAC's scan toggles: while on, playback jumps through the range.
+        self.scan_back = QPushButton("Scan back")
+        self.scan_forward = QPushButton("Scan forward")
+        for button in (self.scan_back, self.scan_forward):
+            button.setCheckable(True)
+        for button in (
+            self.play_button,
+            self.pause_button,
+            self.stop_button,
+            self.scan_back,
+            self.scan_forward,
+        ):
             actions.addWidget(button)
             button.setEnabled(False)
 
@@ -207,6 +230,8 @@ class CopyRangeDialog(QDialog):
         actions.addWidget(self.buttons)
         layout.addLayout(actions)
 
+        self.start_position.changed.connect(self._keep_minimum)
+        self.end_position.changed.connect(self._keep_minimum)
         self.start_position.changed.connect(self._update_summary)
         self.end_position.changed.connect(self._update_summary)
         self.start_position.snap_track.clicked.connect(self._snap_start)
@@ -228,10 +253,11 @@ class CopyRangeDialog(QDialog):
                 for t in audio
             )
             first_start, first_end = disc_layout.audio_regions()[0]
-            self.start_position.set_position(max(0, first_start))
             self.end_position.set_position(first_end - 1)
+            self.start_position.set_position(max(0, first_start))
         else:
             self.end_position.set_position(total_frames - 1)
+        self._keep_minimum()
 
         for group in (self.start_position, self.end_position):
             group.snap_gap.setEnabled(bool(self.gap_snaps))
@@ -264,6 +290,12 @@ class CopyRangeDialog(QDialog):
             except ValueError as error:
                 return str(error)
         return ""
+
+    def _keep_minimum(self) -> None:
+        """Each end stops MINIMUM_SECTORS short of the other, as in EAC."""
+        start, end = self.start_position, self.end_position
+        start.highest = max(0, end.position - MINIMUM_SECTORS)
+        end.lowest = min(end.slider.maximum(), start.position + MINIMUM_SECTORS)
 
     def _snap(self, group: RangePositionGroup, points: tuple[int, ...]) -> None:
         if points:
@@ -306,24 +338,27 @@ class CopyRangeDialog(QDialog):
                     group.relative_time.setText("—")
                     continue
                 number, origin = track.number, track.start
-            relative = group.position - origin
             group.track.setText(str(number))
-            group.relative_time.setText(
-                ("−" if relative < 0 else "") + format_position(abs(relative))
-            )
+            group.relative_time.setText(format_position(group.position - origin))
 
     def set_play_position(self, sector: int) -> None:
         self.play_position.setText(format_position(sector))
-        if self.disc_layout is not None:
-            track = next(
-                (
-                    t
-                    for t in reversed(self.disc_layout.tracks)
-                    if t.pregap_start <= sector < t.end and t.kind == TrackKind.AUDIO
-                ),
-                None,
-            )
-            self.play_track.setText(str(track.number) if track is not None else "—")
+        if self.disc_layout is None:
+            return
+        track = next(
+            (
+                t
+                for t in reversed(self.disc_layout.tracks)
+                if t.pregap_start <= sector < t.end and t.kind == TrackKind.AUDIO
+            ),
+            None,
+        )
+        if track is None:
+            self.play_track.setText("—")
+            self.play_relative.setText("—")
+            return
+        self.play_track.setText(str(track.number))
+        self.play_relative.setText(format_position(sector - int(track.start)))
 
     def accept(self) -> None:
         if not self.selection_error:
