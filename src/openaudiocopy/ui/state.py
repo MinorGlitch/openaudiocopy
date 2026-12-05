@@ -141,6 +141,48 @@ def clear_disc_information(disc: Disc, base_name: str) -> None:
         )
 
 
+# What Clear Actual CD Information changes, and Undo brings back.
+CLEARED_DISC_FIELDS = (
+    "title",
+    "artist",
+    "performer",
+    "conductor",
+    "ensemble",
+    "publisher",
+    "year",
+    "genre",
+    "composer",
+    "comment",
+    "extended",
+    "category",
+    "various_artists",
+    "tags",
+    "disc_count",
+    "disc_number",
+    "identifiers",
+    "artwork",
+    "metadata_defaults",
+)
+CLEARED_TRACK_FIELDS = ("title", "artist", "composer", "extended", "tags")
+
+
+def restore_disc_information(disc: Disc, saved: Disc) -> None:
+    """Undo clear_disc_information with a copy of the disc taken before it.
+
+    Only the CD information comes back; what was read since, such as CRCs,
+    stays.
+    """
+    for name in CLEARED_DISC_FIELDS:
+        setattr(disc, name, getattr(saved, name))
+    before = {track.number: track for track in saved.tracks}
+    for track in disc.tracks:
+        old = before.get(track.number)
+        if old is None:
+            continue
+        for name in CLEARED_TRACK_FIELDS:
+            setattr(track, name, getattr(old, name))
+
+
 def format_frames(frames: int) -> str:
     """Display a CD position in minutes, seconds and 75 Hz frames."""
     seconds, frame = divmod(frames, 75)

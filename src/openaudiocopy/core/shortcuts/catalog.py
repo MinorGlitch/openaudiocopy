@@ -109,6 +109,7 @@ MAIN_COMMANDS = _commands(
         ("cd_information", {"eac": ("Alt+L",)}),
         ("extended_information", {"eac": ("Alt+T",)}),
         ("clear_metadata", {"eac": ("Shift+Del",)}),
+        ("undo_clear", {"oac": ("Ctrl+Z",)}),
         ("clear_read_crc", _none()),
         ("clear_test_crc", _none()),
         ("clear_both_crcs", _none()),

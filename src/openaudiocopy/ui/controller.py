@@ -4,6 +4,7 @@ import random
 import sqlite3
 from collections.abc import Callable
 from contextlib import suppress
+from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -102,6 +103,7 @@ from openaudiocopy.ui.extraction_controller import ExtractionController
 from openaudiocopy.ui.hidden_audio_controller import HiddenAudioController
 from openaudiocopy.ui.insertion_controller import InsertionController
 from openaudiocopy.ui.labels.window import print_disc_label
+from openaudiocopy.ui.library_sync import LibrarySync
 from openaudiocopy.ui.media_controller import MediaController
 from openaudiocopy.ui.metadata_controller import show_metadata
 from openaudiocopy.ui.metadata_records import pictures_from_disc, record_from_disc
@@ -125,6 +127,7 @@ from openaudiocopy.ui.state import (
     Track,
     clear_disc_information,
     format_frames,
+    restore_disc_information,
 )
 from openaudiocopy.ui.storage import (
     default_preferences,
@@ -267,6 +270,22 @@ class WindowController(QObject):
         self.window.cover.save_requested.connect(lambda: save_cover_image(self))
         self.window.cover.search_requested.connect(lambda: get_new_cover(self))
         self.window.model.output_preset = self._estimated_preset
+
+        # The loaded CD's library entry follows its CD information.
+        self.library_sync = LibrarySync(
+            lambda: self.disc,
+            self._library_record,
+            self.persistence.library_location,
+            self,
+        )
+        self.library_sync.failed.connect(
+            lambda _disc, error: self.window.statusBar().showMessage(
+                f"Could not save the CD information: {error}"
+            )
+        )
+        # The information Clear Actual CD Information removed, for Undo.
+        self._cleared: tuple[Disc, Disc] | None = None
+        self._refresh_undo()
 
         self._refresh_profiles()
         self.refresh_metadata_provider()
@@ -427,6 +446,7 @@ class WindowController(QObject):
             "sort_length": lambda: self.window.model.sort(Column.LENGTH),
             "shuffle": self._shuffle,
             "clear_metadata": self._clear_metadata,
+            "undo_clear": self._undo_clear,
             "copy_metadata": self._copy_metadata,
             "paste_metadata": self._paste_metadata,
             "new_profile": self._new_profile,
@@ -563,6 +583,9 @@ class WindowController(QObject):
         self.media.forget()
 
     def _use_workspace(self, workspace: DemoWorkspace | None) -> None:
+        # The loaded CD's last changes go to the library it came from, before
+        # the drive and library change.
+        self.library_sync.check()
         assert self.settings.path is not None
         queue_root = (
             workspace.library_path.parent if workspace else self.settings.path.parent
@@ -1350,7 +1373,14 @@ class WindowController(QObject):
 
         self.window.model.refresh()
 
+    def _library_record(self, disc: Disc) -> DiscRecord | None:
+        drive = self.audio_drive
+        if drive is None:
+            return None
+        return record_from_disc(disc, drive.layout, self.window.cover.data)
+
     def _set_disc(self, disc: Disc) -> None:
+        self._cleared = None
         self.disc = disc
         self.window.model.replace(disc.tracks)
         self.window.metadata.set_disc(disc)
@@ -1376,6 +1406,8 @@ class WindowController(QObject):
         self.selection_changed()
         self._refresh_numbering()
         self._refresh_name_suggestions()
+        self.library_sync.reset()
+        self._refresh_undo()
 
     def _refresh_name_suggestions(self) -> None:
         """Artist and composer names to suggest: this disc's, then the saved
@@ -1470,6 +1502,8 @@ class WindowController(QObject):
             self.window.cover.set_cover(front.data)
 
         self._refresh_numbering()
+        # The screen now shows the saved entry.
+        self.library_sync.reset()
 
     def numbering_edited(self, field: str) -> None:
         self.disc.metadata_defaults.pop(field, None)
@@ -2091,7 +2125,10 @@ class WindowController(QObject):
             if result != QDialog.DialogCode.Accepted or self.disc is not disc:
                 return
             base_name = dialog.base_name.text().strip()
+            before = deepcopy(disc)
             clear_disc_information(disc, base_name)
+            self._cleared = (disc, before)
+            self._refresh_undo()
             try:
                 self.settings.update({"metadata/clear_base_name": base_name})
             except (OSError, ValueError) as error:
@@ -2106,6 +2143,30 @@ class WindowController(QObject):
             dialog,
             media_id=self.audio_drive.layout.media_id if self.audio_drive else None,
         )
+
+    def _undo_clear(self) -> None:
+        """Bring back what Clear Actual CD Information removed; the library
+        entry follows, as for any change."""
+        if self._cleared is None or self._cleared[0] is not self.disc:
+            return
+        disc, before = self._cleared
+        restore_disc_information(disc, before)
+        self._cleared = None
+        self.window.metadata.set_disc(disc)
+        self.window.cover.set_disc(disc)
+        front = next((a for a in disc.artwork if a.role == "front"), None)
+        if front is not None:
+            self.window.cover.set_cover(front.data)
+        self.window.model.refresh()
+        self._refresh_undo()
+
+    def _refresh_undo(self) -> None:
+        menus = getattr(self.window, "menus", None)
+        action = menus.actions.get("undo_clear") if menus is not None else None
+        if action is not None:
+            action.setEnabled(
+                self._cleared is not None and self._cleared[0] is self.disc
+            )
 
     def _transform_metadata(self, command: str) -> None:
         for track in self.disc.tracks:

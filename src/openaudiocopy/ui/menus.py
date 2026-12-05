@@ -69,6 +69,8 @@ MENUS = (
     Menu(
         "&Edit",
         (
+            Command("undo_clear", "&Undo Clear CD Information"),
+            None,
             Command("select_all", "Select &All", requires_disc=True),
             Command("invert_selection", "&Invert Selection", requires_disc=True),
             None,

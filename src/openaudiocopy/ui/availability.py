@@ -239,6 +239,7 @@ IMPLEMENTED_COMMANDS = frozenset(
         "trim_spaces",
         "copy_metadata",
         "paste_metadata",
+        "undo_clear",
         "new_profile",
         "save_profile",
         "load_profile",

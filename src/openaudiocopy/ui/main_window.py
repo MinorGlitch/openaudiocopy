@@ -313,6 +313,8 @@ class MainWindow(QMainWindow):
             return
 
         self.controller.playback.save_volume()
+        # The loaded CD's last changes reach its library entry.
+        self.controller.library_sync.shutdown()
         self._save_window_state()
         self._close_retry.stop()
 
