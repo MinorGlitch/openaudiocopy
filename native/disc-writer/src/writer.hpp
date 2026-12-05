@@ -55,6 +55,9 @@ struct Track {
 
 struct Plan {
     std::string pcm;
+    // Test CD-R Capacity's track of silence, which has no prepared audio. A
+    // request never sets it.
+    bool silence = false;
     Session session;
     std::int64_t lead_out;
     std::vector<Track> tracks;
@@ -80,6 +83,8 @@ void validate_pcm(const Plan& plan);
 // Whether the session's first two seconds, before its first track's INDEX 01
 // in the first session, hold only silence.
 bool prefix_is_silent(const Plan& plan);
+// Whether the session's lead-out starts past the disc's nominal capacity.
+bool past_capacity(const Json& media, const Plan& plan);
 void check_media(const Json& media, const Json& request, const Plan* plan);
 std::int64_t integer(const Json& object, const char* key,
                      std::int64_t low, std::int64_t high);
@@ -96,6 +101,7 @@ inline std::filesystem::path utf8_path(const std::string& value) {
 class PcmFile {
     std::ifstream stream_;
     std::int64_t origin_, length_;
+    bool silence_;
 public:
     explicit PcmFile(const Plan& plan);
     void read(std::int64_t position, char* destination, std::size_t bytes);

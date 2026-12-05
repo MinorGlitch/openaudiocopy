@@ -39,10 +39,13 @@ def write(
     *,
     short_tracks: bool = False,
     overburn: bool = False,
+    leave_open: bool = False,
 ) -> WriteResult:
     token = CancellationToken()
     media = service.inspect(backend.recorder, token)
-    options = WriteOptions(short_tracks=short_tracks, overburn=overburn)
+    options = WriteOptions(
+        short_tracks=short_tracks, overburn=overburn, leave_open=leave_open
+    )
     return service.write(opened, media, options, token, lambda _: None)
 
 
@@ -69,6 +72,17 @@ def test_overburn_writes_past_the_nominal_capacity_when_asked(
 
     written = write(service, backend, opened, overburn=True)
     assert written.written and written.verification_status == "Matched"
+
+
+def test_a_disc_written_past_its_capacity_is_never_left_open(
+    tmp_path: Path,
+) -> None:
+    service, backend, opened = service_for(tmp_path, 600, capacity=400)
+
+    result = write(service, backend, opened, overburn=True, leave_open=True)
+
+    assert not result.written
+    assert result.error == "A CD written past its capacity cannot be left open"
 
 
 def test_a_disc_stops_accepting_audio_past_its_real_capacity(

@@ -138,6 +138,7 @@ Session parse_session(const Json& input) {
 Plan parse_plan(const Json& input) {
     Plan plan;
     plan.pcm = text(input, "pcm", 32768);
+    if (plan.pcm.empty()) throw std::runtime_error("The prepared disc audio is missing");
     plan.session = parse_session(input.at("session"));
     // Tracks under the standard's four seconds only when the user accepted them.
     const bool short_tracks = input.at("short_tracks").get<bool>();
@@ -190,9 +191,11 @@ Plan parse_plan(const Json& input) {
 }
 
 PcmFile::PcmFile(const Plan& plan)
-    : stream_(utf8_path(plan.pcm), std::ios::binary),
-      origin_(plan.session.program),
-      length_((plan.lead_out - plan.session.program) * sector_bytes) {
+    : origin_(plan.session.program),
+      length_((plan.lead_out - plan.session.program) * sector_bytes),
+      silence_(plan.silence) {
+    if (silence_) return;
+    stream_.open(utf8_path(plan.pcm), std::ios::binary);
     if (!stream_) throw std::runtime_error("Cannot open prepared disc audio");
     stream_.seekg(0, std::ios::end);
     if (stream_.tellg() != length_) throw std::runtime_error("Prepared disc audio has changed length");
@@ -201,6 +204,10 @@ PcmFile::PcmFile(const Plan& plan)
 void PcmFile::read(std::int64_t position, char* destination, std::size_t bytes) {
     if (position < 0 || position > length_ || bytes > static_cast<std::uint64_t>(length_ - position))
         throw std::runtime_error("Recorder requested audio outside the prepared disc");
+    if (silence_) {
+        std::fill_n(destination, bytes, '\0');
+        return;
+    }
     stream_.clear();
     stream_.seekg(position);
     stream_.read(destination, static_cast<std::streamsize>(bytes));
@@ -235,6 +242,10 @@ bool reported(const Json& capabilities, const char* name, bool expected) {
 }
 } // namespace
 
+bool past_capacity(const Json& media, const Plan& plan) {
+    return integer(media, "capacity", 0, 1000000) < plan.lead_out;
+}
+
 void check_media(const Json& media, const Json& request, const Plan* plan) {
     check_cancel();
     if (media.at("generation") != request.at("generation"))
@@ -257,11 +268,14 @@ void check_media(const Json& media, const Json& request, const Plan* plan) {
         throw std::runtime_error("This recorder cannot leave the CD open");
     if (!prefix_is_silent(*plan) && !reported(caps, "negative_prefix", true))
         throw std::runtime_error("This recorder cannot write audio before sector zero");
-    if (integer(media, "capacity", 0, 1000000) < plan->lead_out) {
+    if (past_capacity(media, *plan)) {
         if (!request.at("overburn").get<bool>())
             throw std::runtime_error("The project exceeds this disc's capacity");
         if (!reported(caps, "overburn", true))
             throw std::runtime_error("This recorder cannot write past the disc's capacity");
+        // Past the nominal capacity there is no room for another session.
+        if (request.at("leave_open").get<bool>())
+            throw std::runtime_error("A CD written past its capacity cannot be left open");
     }
     // A test write runs only on a recorder that positively reports it; anything
     // less could fall through to a real burn.

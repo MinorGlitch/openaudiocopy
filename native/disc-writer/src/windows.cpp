@@ -1,5 +1,6 @@
 #include "windows_common.hpp"
 #include "mmc.hpp"
+#include "raw_writer.hpp"
 #include <ocidl.h>
 #include <winioctl.h>
 #include <algorithm>
@@ -36,6 +37,48 @@ Com<IDiscRecorder2Ex> commands(const WindowsRecorder& device) {
     return result;
 }
 
+// MMC commands through the recorder's own IMAPI handle. IMAPI delivers them
+// while it holds the recorder for OpenAudioCopy, so the raw writer needs no
+// pass-through or device lock of its own.
+class ImapiTransport final : public mmc::Transport {
+    Com<IDiscRecorder2Ex> recorder_;
+public:
+    explicit ImapiTransport(const WindowsRecorder& device) : recorder_(commands(device)) {}
+    void execute(const mmc::Bytes& cdb, mmc::Direction direction, std::uint8_t* data,
+                 std::size_t size, std::chrono::milliseconds timeout,
+                 const char* operation) override {
+        BYTE sense[18]{};
+        auto command = const_cast<BYTE*>(cdb.data());
+        auto length = static_cast<ULONG>(cdb.size());
+        // IMAPI takes whole seconds.
+        auto seconds = static_cast<ULONG>(std::max<std::int64_t>(1, (timeout.count() + 999) / 1000));
+        auto bytes = static_cast<ULONG>(size);
+        HRESULT result;
+        if (direction == mmc::Direction::in) {
+            ULONG fetched = 0;
+            result = recorder_->SendCommandGetDataFromDevice(command, length, sense, seconds,
+                data, bytes, &fetched);
+        } else if (direction == mmc::Direction::out) {
+            result = recorder_->SendCommandSendDataToDevice(command, length, sense, seconds,
+                data, bytes);
+        } else {
+            result = recorder_->SendCommandNoData(command, length, sense, seconds);
+        }
+        command_checked(result, sense, operation);
+    }
+};
+
+// The drive's own CD Mastering feature, which the raw writer depends on. None
+// when the drive does not answer.
+std::optional<mmc::Mastering> mastering(const WindowsRecorder& device) {
+    try {
+        ImapiTransport transport(device);
+        return mmc::Drive(transport).mastering();
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
 mmc::DiscInformation disc_information(const WindowsRecorder& device) {
     struct Reply {
         BYTE* data = nullptr;
@@ -48,14 +91,8 @@ mmc::DiscInformation disc_information(const WindowsRecorder& device) {
 }
 
 std::optional<mmc::Atip> atip(const WindowsRecorder& device) {
-    // READ TOC/PMA/ATIP: MSF addresses, ATIP format, 28-byte allocation.
-    BYTE cdb[10] = {0x43, 0x02, 0x04, 0, 0, 0, 0, 0, 28, 0};
-    BYTE sense[18]{};
-    BYTE data[28]{};
-    ULONG fetched = 0;
-    checked(commands(device)->SendCommandGetDataFromDevice(cdb, sizeof(cdb), sense, 10,
-        data, sizeof(data), &fetched), "Reading the disc's ATIP");
-    return mmc::parse_atip(data, fetched);
+    ImapiTransport transport(device);
+    return mmc::Drive(transport).atip();
 }
 
 // Display CD-R Information is a description; a drive that refuses these
@@ -88,13 +125,17 @@ Json inspect(const WindowsRecorder& device, IDiscFormat2RawCD* format, const std
     checked(format->get_SupportedSectorTypes(&sectors), "Reading recording modes");
     auto types = numbers(sectors);
     bool raw = std::find(types.begin(), types.end(), IMAPI_FORMAT2_RAW_CD_SUBCODE_IS_RAW) != types.end();
-    return {{"recorder", describe(device)}, {"generation", generation},
+    // IMAPI cannot test-write and stops at the capacity it reports. OAC's raw
+    // writer does both on a drive that reports raw writing itself.
+    auto direct = mastering(device);
+    bool direct_test = direct && direct->raw && direct->test_write;
+    Json result = {{"recorder", describe(device)}, {"generation", generation},
         {"kind", type == IMAPI_MEDIA_TYPE_CDROM ? "CD-ROM" :
             type == IMAPI_MEDIA_TYPE_CDR ? "CD-R" : type == IMAPI_MEDIA_TYPE_CDRW ? "CD-RW" : "Other"},
         {"blank", blank != VARIANT_FALSE}, {"erasable", type == IMAPI_MEDIA_TYPE_CDRW},
         {"capacity", capacity}, {"speeds", speeds}, {"capabilities", {
             {"cd_text", raw}, {"codes", raw}, {"indices", raw},
-            {"recorded_pregaps", raw}, {"negative_prefix", false}, {"simulation", false},
+            {"recorded_pregaps", raw}, {"negative_prefix", false}, {"simulation", direct_test},
             {"capacity_test", false}, {"overburn", false},
             {"short_tracks", nullptr},
             // The raw image holds the lead-in: its pointers leave the disc
@@ -102,6 +143,8 @@ Json inspect(const WindowsRecorder& device, IDiscFormat2RawCD* format, const std
             // session starts.
             {"leave_open", raw}, {"first_track_number", raw}, {"append_session", raw}}},
         {"details", details(device)}};
+    if (direct) result["capabilities"] = with_raw_capacity(result["capabilities"], *direct);
+    return result;
 }
 
 struct ProtectedMedia {
@@ -195,6 +238,12 @@ LeadIn session_lead_in(IDiscFormat2RawCD* format, const Plan& plan, bool leave_o
     return lead_in;
 }
 
+// IMAPI writes ordinary sessions; the raw writer takes a test write and a
+// project past the disc's capacity.
+bool direct_write(const Json& media, const Json& request, const Plan& plan) {
+    return request.at("simulate").get<bool>() || past_capacity(media, plan);
+}
+
 void write(IDiscFormat2RawCD* format, const Plan& plan, const LeadIn& lead_in) {
     auto stream = raw_stream(plan, lead_in);
     Com<Events> events;
@@ -261,7 +310,13 @@ std::string platform_write(const Json& request, const Plan& plan) {
     Exclusive ownership(device.recorder);
     Awake awake;
     auto raw = format(device);
-    check_media(inspect(device, raw.Get(), media.generation), request, &plan);
+    auto described = inspect(device, raw.Get(), media.generation);
+    check_media(described, request, &plan);
+    if (direct_write(described, request, plan)) {
+        ImapiTransport transport(device);
+        write_raw(transport, plan, raw_write_request(request));
+        return completed_generation([&] { return media_generation(device); });
+    }
     checked(raw->PrepareMedia(), "Preparing recorder");
     struct Release { IDiscFormat2RawCD* value; ~Release() { if (value) value->ReleaseMedia(); } } release{raw.Get()};
     auto lead_in = session_lead_in(raw.Get(), plan, request.at("leave_open").get<bool>());
@@ -286,10 +341,21 @@ std::string platform_write(const Json& request, const Plan& plan) {
     return completed_generation([&] { return media_generation(device); });
 }
 
-Json platform_capacity(const Json&) {
-    // IMAPI writes audio only up to the capacity it reports and cannot
-    // simulate a write, so it cannot measure overburn.
-    throw std::runtime_error("Testing a disc's capacity is not available on Windows");
+// IMAPI cannot test-write, so the raw writer's test write measures the disc
+// while IMAPI holds the recorder.
+Json platform_capacity(const Json& request) {
+    Apartment apartment;
+    auto device = open_device(text(request, "device"));
+    ProtectedMedia media(device);
+    if (media.generation != text(request, "generation"))
+        throw std::runtime_error("The disc was removed or replaced; inspect it again");
+    Exclusive ownership(device.recorder);
+    Awake awake;
+    auto raw = format(device);
+    if (!inspect(device, raw.Get(), media.generation).at("blank").get<bool>())
+        throw std::runtime_error("Insert a blank CD-R or CD-RW to test its capacity");
+    ImapiTransport transport(device);
+    return test_capacity_raw(transport, request);
 }
 
 void platform_erase(const Json& request) {

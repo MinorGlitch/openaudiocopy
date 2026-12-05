@@ -39,6 +39,16 @@ void disc_information() {
     require(details["status"] == "open" && details["last_track"] == 6, "open details");
     require(details["next_lead_in"] == open.next_lead_in, "open details lead-in");
 
+    // An interrupted first session: incomplete, with no room for another.
+    disc[2] = 0x05;
+    disc[4] = 1; disc[5] = 1; disc[6] = 1;
+    disc[17] = 97; disc[18] = 26; disc[19] = 66;
+    auto interrupted = oac::mmc::parse_disc_information(disc, sizeof(disc));
+    require(interrupted.session_incomplete && interrupted.sessions == 0, "incomplete");
+    details = oac::mmc::disc_details(interrupted);
+    require(details["status"] == "open" && details["next_lead_in"].is_null(),
+            "incomplete details");
+
     disc[2] = 0x0e;
     disc[8] = 0x20;
     details = oac::mmc::disc_details(oac::mmc::parse_disc_information(disc, sizeof(disc)));

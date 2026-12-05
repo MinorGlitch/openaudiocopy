@@ -2,10 +2,12 @@
 #define NOMINMAX
 #include <windows.h>
 #include <imapi2.h>
+#include <imapi2error.h>
 #include <wrl/client.h>
 #include <cstdio>
 #include <sstream>
 #include <limits>
+#include "mmc.hpp"
 #include "raw_image.hpp"
 
 namespace oac {
@@ -16,6 +18,13 @@ inline void checked(HRESULT result, const char* operation) {
         message << operation << " failed (0x" << std::hex << static_cast<unsigned long>(result) << ")";
         throw std::runtime_error(message.str());
     }
+}
+// IMAPI answers a command the drive refused with a success code and the
+// drive's sense data, which the raw writer needs to see as a refusal.
+inline void command_checked(HRESULT result, const BYTE (&sense)[18], const char* operation) {
+    if (result == S_IMAPI_COMMAND_HAS_SENSE_DATA)
+        throw mmc::CommandError(operation, mmc::parse_sense(sense, sizeof(sense)));
+    checked(result, operation);
 }
 inline void wincheck(BOOL result, const char* operation) {
     if (!result) checked(HRESULT_FROM_WIN32(GetLastError()), operation);

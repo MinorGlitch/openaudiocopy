@@ -26,6 +26,9 @@ struct DiscInformation {
     // and the latest start of the outermost lead-out.
     int sessions = 0;
     int next_track = 1;
+    // The last session was started and never finished, as after an
+    // interrupted write.
+    bool session_incomplete = false;
     std::int64_t next_lead_in = 0;
     std::int64_t last_lead_out = 0;
     int disc_type = -1;

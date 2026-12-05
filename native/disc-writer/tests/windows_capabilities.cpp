@@ -36,5 +36,21 @@ int main() {
     try { oac::numbers(values(VT_VARIANT, VT_BOOL, 1)); }
     catch (const std::runtime_error&) { rejected = true; }
     require(rejected);
+
+    // IMAPI reports a drive's refusal as success with sense data: illegal
+    // request, logical block address out of range.
+    const BYTE sense[18] = {0x70, 0, 5, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0x21, 0};
+    bool refused = false;
+    try { oac::command_checked(S_IMAPI_COMMAND_HAS_SENSE_DATA, sense, "Writing"); }
+    catch (const oac::mmc::CommandError& error) {
+        refused = error.sense.key == 5 && error.sense.code == 0x21;
+    }
+    require(refused);
+    oac::command_checked(S_OK, sense, "Writing");
+    bool failed = false;
+    try { oac::command_checked(E_FAIL, sense, "Writing"); }
+    catch (const oac::mmc::CommandError&) {}
+    catch (const std::runtime_error&) { failed = true; }
+    require(failed);
     return 0;
 }

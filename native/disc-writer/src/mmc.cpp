@@ -64,10 +64,13 @@ DiscInformation parse_disc_information(const std::uint8_t* bytes, std::size_t re
     }
     result.erasable = (bytes[2] & 0x10) != 0;
     // The session count includes the empty session an open disc has room for;
-    // its first track is the number the next track gets.
+    // its first track is the number the next track gets. A drive interrupted
+    // during a write reports that session as incomplete instead: it is not
+    // complete, and it leaves no room for another.
     int sessions = bytes[4] | (received > 9 ? bytes[9] << 8 : 0);
-    bool last_session_empty = ((bytes[2] >> 2) & 3) == 0;
-    result.sessions = last_session_empty ? sessions - 1 : sessions;
+    int last_session = (bytes[2] >> 2) & 3;
+    result.session_incomplete = last_session == 1;
+    result.sessions = last_session == 3 ? sessions : sessions - 1;
     result.next_track = bytes[5] | (received > 10 ? bytes[10] << 8 : 0);
     result.disc_type = bytes[8];
     result.next_lead_in = sector(bytes[17], bytes[18], bytes[19]);
@@ -84,7 +87,8 @@ Json disc_details(const DiscInformation& information) {
             result["status"] = "open";
             result["sessions"] = information.sessions;
             result["last_track"] = information.next_track - 1;
-            result["next_lead_in"] = information.next_lead_in;
+            if (information.sessions > 0 && !information.session_incomplete)
+                result["next_lead_in"] = information.next_lead_in;
             break;
         case DiscInformation::Status::finished: result["status"] = "finished"; break;
         default: break;

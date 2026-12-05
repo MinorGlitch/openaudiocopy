@@ -148,7 +148,10 @@ Json inspect(DRDeviceRef device, std::uint64_t registry_id) {
         {"atip_lead_in", nullptr}, {"sessions", 0}, {"last_track", 0}, {"next_lead_in", nullptr}};
 
     auto facts = mmc_facts(registry_id);
-    if (facts.mastering) capabilities = with_raw(capabilities, *facts.mastering);
+    if (facts.mastering) {
+        capabilities = with_raw(capabilities, *facts.mastering);
+        capabilities = with_raw_capacity(capabilities, *facts.mastering);
+    }
     if (facts.details.is_object()) {
         facts.details["used"] = used;
         details = facts.details;
@@ -355,13 +358,25 @@ void write_session_at_once(DRDeviceRef device, const Json& request, const Plan& 
     status_check(DRBurnWriteLayout(burn, tracks), "Starting disc writing");
     wait_burn(burn);
 }
+
+// DiscRecording burns only within the capacity it reports, and its test flag
+// does not promise to keep the laser off. The raw writer takes those writes on
+// a drive that writes raw.
+bool raw_preferred(std::uint64_t registry_id, const Json& media, const Json& request,
+                   const Plan& plan) {
+    if (raw_required(plan, false) || past_capacity(media, plan)) return true;
+    if (!request.at("simulate").get<bool>()) return false;
+    auto mastering = mmc_facts(registry_id).mastering;
+    return mastering && mastering->raw && mastering->test_write;
+}
 } // namespace
 
 std::string platform_write(const Json& request, const Plan& plan) {
     auto identifier = text(request, "device");
     auto device = open_device(identifier);
-    check_media(inspect(device, registry(identifier)), request, &plan);
-    if (raw_required(plan, false)) {
+    auto media = inspect(device, registry(identifier));
+    check_media(media, request, &plan);
+    if (raw_preferred(registry(identifier), media, request, plan)) {
         MacTransport transport(registry(identifier));
         require_generation(device, request);
         write_raw(transport, plan, raw_write_request(request));
@@ -371,10 +386,17 @@ std::string platform_write(const Json& request, const Plan& plan) {
     return completed_generation([&] { return media_generation(device); });
 }
 
-Json platform_capacity(const Json&) {
-    // DiscRecording burns only within the capacity it reports, so it cannot
-    // measure overburn.
-    throw std::runtime_error("Testing a disc's capacity is not available on macOS");
+// DiscRecording burns only within the capacity it reports, so the raw writer's
+// test write measures the disc.
+Json platform_capacity(const Json& request) {
+    auto identifier = text(request, "device");
+    auto device = open_device(identifier);
+    require_generation(device, request);
+    if (!inspect(device, registry(identifier)).at("blank").get<bool>())
+        throw std::runtime_error("Insert a blank CD-R or CD-RW to test its capacity");
+    MacTransport transport(registry(identifier));
+    require_generation(device, request);
+    return test_capacity_raw(transport, request);
 }
 
 void platform_erase(const Json& request) {

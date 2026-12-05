@@ -88,6 +88,23 @@ struct TrayLock {
     ~TrayLock() { try { drive.prevent_removal(false); } catch (...) {} }
     TrayLock(const TrayLock&) = delete;
 };
+
+// Lets the drive finish with the data it has before it is released.
+void settle(mmc::Drive& drive) {
+    drive.synchronize_cache();
+    drive.wait_until_ready(closing_limit);
+}
+
+// One first-session track of silence, as long as the capacity test asks for.
+Plan silent_plan(std::int64_t sectors) {
+    Plan plan;
+    plan.silence = true;
+    plan.lead_out = sectors;
+    plan.tracks.push_back({.number = 1, .start = -session_pregap, .index_one = 0,
+        .end = sectors, .indices = {}, .title = {}, .performer = {}, .composer = {},
+        .isrc = {}, .emphasis = false, .copy = false});
+    return plan;
+}
 } // namespace
 
 RawWrite raw_write_request(const Json& request) {
@@ -117,19 +134,77 @@ void write_raw(mmc::Transport& transport, const Plan& plan, const RawWrite& requ
         write_image(drive, image, plan);
     } catch (...) {
         // Whatever was written stays: let the drive settle before releasing it.
-        try { drive.synchronize_cache(); drive.wait_until_ready(closing_limit); } catch (...) {}
+        try { settle(drive); } catch (...) {}
         throw;
     }
     progress("Finishing disc", plan.lead_out - plan.session.program,
              plan.lead_out - plan.session.program, plan.last_track());
-    drive.synchronize_cache();
-    drive.wait_until_ready(closing_limit);
+    settle(drive);
+}
+
+Json test_capacity_raw(mmc::Transport& transport, const Json& request) {
+    auto sectors = integer(request, "sectors", shortest_track, 99 * 60 * 75);
+    auto speed = integer(request, "speed_kbps", 0, 1000000);
+    mmc::Drive drive(transport);
+    progress("Checking recorder");
+    drive.test_unit_ready();
+    auto mastering = drive.mastering();
+    if (!mastering.raw || !mastering.test_write)
+        throw std::runtime_error("This recorder cannot test-write in raw mode");
+
+    auto plan = silent_plan(sectors);
+    TrayLock tray(drive);
+    RawImage image(plan, session_lead_in(drive, plan, false));
+    // Only a test write may run here: a real write past the capacity would
+    // ruin the disc.
+    drive.mode_select(mmc::raw_write_parameters(drive.mode_sense(0x05), true, false));
+    select_speed(drive, speed);
+    check_cancel();
+
+    // The first write the drive refuses marks the disc's real end.
+    std::int64_t reached = 0;
+    bool complete = true;
+    std::vector<char> buffer(static_cast<std::size_t>(sectors_per_write) * RawImage::block_bytes);
+    try {
+        for (auto sector = image.first_sector(); sector < image.end_sector();) {
+            check_cancel();
+            auto count = static_cast<int>(
+                std::min<std::int64_t>(sectors_per_write, image.end_sector() - sector));
+            image.read_sectors(sector, count, buffer.data());
+            try {
+                drive.write(sector, count, buffer.data(), RawImage::block_bytes);
+            } catch (const mmc::CommandError&) {
+                complete = false;
+                break;
+            }
+            sector += count;
+            reached = std::clamp<std::int64_t>(sector, 0, sectors);
+            progress("Testing capacity", reached, sectors);
+        }
+    } catch (...) {
+        try { settle(drive); } catch (...) {}
+        throw;
+    }
+
+    // A drive that took every block may still refuse the end of the session.
+    try {
+        settle(drive);
+    } catch (const mmc::CommandError&) {
+        complete = false;
+    }
+    return {{"reached", reached}, {"complete", complete}};
 }
 
 Json with_raw(Json capabilities, const mmc::Mastering& mastering) {
     const auto raw = raw_capabilities(mastering);
     for (const auto& [name, value] : raw.items())
         if (value == true) capabilities[name] = true;
+    return capabilities;
+}
+
+Json with_raw_capacity(Json capabilities, const mmc::Mastering& mastering) {
+    capabilities["overburn"] = mastering.raw;
+    capabilities["capacity_test"] = mastering.raw && mastering.test_write;
     return capabilities;
 }
 

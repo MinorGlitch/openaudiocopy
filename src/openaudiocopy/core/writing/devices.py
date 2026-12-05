@@ -424,6 +424,9 @@ def check_media(media: WritableMedia, plan: WritePlan, options: WriteOptions) ->
             raise ValueError("The project exceeds this disc's capacity")
         if not caps.overburn:
             raise ValueError(CANNOT_OVERBURN)
+        # Past the nominal capacity there is no room for another session.
+        if options.leave_open:
+            raise ValueError("A CD written past its capacity cannot be left open")
     if options.simulate and not caps.simulation:
         raise ValueError("This recorder cannot simulate this write")
     if options.speed_kbps and options.speed_kbps not in media.speeds:
