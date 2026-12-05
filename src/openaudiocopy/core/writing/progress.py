@@ -9,11 +9,15 @@ on the disc, the bytes written and the track being written.
 from collections import deque
 from dataclasses import dataclass
 
-from .devices import WriteProgress
+from .devices import WriteProgress, WriteStage
 from .model import WritePlan
 
 SECTOR_BYTES = 2352
 SECTORS_PER_SECOND = 75
+# 1x in kB/s, as writing speeds are given.
+SINGLE_SPEED_KBPS = SECTORS_PER_SECOND * SECTOR_BYTES / 1000
+# A recorder this much slower than the selected speed chose its own.
+SLOWER_THAN_SELECTED = 0.85
 # Speed is measured over the last few seconds, so it settles between updates.
 SPEED_WINDOW = 3.0
 
@@ -62,3 +66,54 @@ class SpeedMeter:
         if elapsed < 0.5 or sector < first_sector:
             return None
         return (sector - first_sector) / elapsed / SECTORS_PER_SECOND
+
+
+class AverageSpeed:
+    """The recorder's speed over the whole write, from its progress.
+
+    Measured between the first and last progress of the Writing stage, so the
+    lead-in and the disc's finishing are left out.
+    """
+
+    def __init__(self, plan: WritePlan) -> None:
+        self.plan = plan
+        self.first: tuple[float, int] | None = None
+        self.last: tuple[float, int] | None = None
+
+    def add(self, seconds: float, value: WriteProgress) -> None:
+        if value.stage != WriteStage.WRITING:
+            return
+        position = write_position(self.plan, value)
+        if position is None:
+            return
+        if self.first is None:
+            self.first = (seconds, position.sector)
+        self.last = (seconds, position.sector)
+
+    @property
+    def speed(self) -> float | None:
+        """A multiple of 1x; None over less than a second of writing."""
+        if self.first is None or self.last is None:
+            return None
+        elapsed = self.last[0] - self.first[0]
+        sectors = self.last[1] - self.first[1]
+        if elapsed < 1 or sectors <= 0:
+            return None
+        return sectors / elapsed / SECTORS_PER_SECOND
+
+
+def speed_note(selected_kbps: int, measured: float) -> str:
+    """Say when the recorder wrote clearly slower than the speed selected.
+
+    A recorder may accept a speed and still write some discs slower, choosing
+    from its own table for that kind of disc.
+    """
+    if not selected_kbps:
+        return ""
+    selected = selected_kbps / SINGLE_SPEED_KBPS
+    if measured >= selected * SLOWER_THAN_SELECTED:
+        return ""
+    return (
+        f"The recorder wrote at about {measured:.0f}x; {selected:.0f}x was "
+        "selected. It chose a slower speed for this disc."
+    )

@@ -6,6 +6,7 @@ from contextlib import AbstractContextManager, nullcontext
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from time import monotonic
 from uuid import uuid4
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
@@ -22,14 +23,20 @@ from openaudiocopy.core.writing.devices import (
     WritableMedia,
     WriteCompletionAction,
     WriteOptions,
+    WriteProgress,
     WriterBackend,
 )
 from openaudiocopy.core.writing.model import plan_disc
+from openaudiocopy.core.writing.progress import (
+    SINGLE_SPEED_KBPS,
+    AverageSpeed,
+    speed_note,
+)
 from openaudiocopy.persistence.documents import report_header
 
 from .prepare import prepare_disc
 from .project import OpenProject
-from .verification import WriteVerification, verify_written_disc
+from .verification import REREADS, WriteVerification, verify_written_disc
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +71,26 @@ class CopySourceRead:
     read_problems_accepted: bool
 
 
+def _samples(count: int) -> str:
+    return f"{count} sample" if count == 1 else f"{count} samples"
+
+
+def _reread_note(verified: WriteVerification) -> str:
+    """What reading the differing passages again showed."""
+    first = verified.comparison.mismatched_frames
+    if verified.matched_on_reread:
+        return (
+            f"The first read differed in {_samples(first)}; read again, past the "
+            "drive's cache, the disc matched."
+        )
+    if verified.still_differing_frames:
+        return (
+            f"{_samples(verified.still_differing_frames)} still differed after "
+            f"reading the passage {REREADS} times."
+        )
+    return ""
+
+
 def _uncompared_note(verified: WriteVerification) -> str:
     ends = []
     if verified.uncompared_leading_frames:
@@ -94,6 +121,7 @@ class WritingService:
         ] = lambda _: nullcontext(),
         *,
         finish_disc: FinishDisc | None = None,
+        clock: Callable[[], float] = monotonic,
     ) -> None:
         self.backend = backend
         self.root = root
@@ -101,6 +129,8 @@ class WritingService:
         self.reserve = reserve
         self.reserve_all = reserve_all
         self.finish_disc = finish_disc
+        # Seconds, for the speed the recorder wrote at.
+        self.clock = clock
 
     def discover(self, cancel: CancellationToken) -> tuple[Recorder, ...]:
         with self.reserve_all(cancel):
@@ -195,14 +225,29 @@ class WritingService:
                 # The report states what the correction drops before the burn.
                 self._save(report, result, details)
 
+                # The speed the recorder actually wrote at, which it may
+                # choose for itself whatever speed was selected.
+                speed = AverageSpeed(prepared.plan)
+
+                def observed(value: WriteProgress) -> None:
+                    speed.add(self.clock(), value)
+                    progress(value)
+
                 with self.reserve(media.recorder.identifier, cancel):
                     completed = self.backend.write(
-                        media, prepared, options, cancel, progress
+                        media, prepared, options, cancel, observed
                     )
                     generation = completed.generation
                     details["written_generation"] = generation
                     details["recorder_diagnostics"] = list(completed.diagnostics)
                     warnings.extend(completed.warnings)
+                if speed.speed is not None:
+                    details["write_speed"] = {
+                        "selected_kbps": options.speed_kbps,
+                        "measured_kbps": round(speed.speed * SINGLE_SPEED_KBPS),
+                    }
+                    if note := speed_note(options.speed_kbps, speed.speed):
+                        notes.append(note)
                 result = replace(
                     result,
                     status="Simulation completed" if options.simulate else "Written",
@@ -232,6 +277,8 @@ class WritingService:
                             status = "Incomplete"
                         if verified.uncompared_frames:
                             notes.append(_uncompared_note(verified))
+                        if note := _reread_note(verified):
+                            notes.append(note)
                         result = replace(
                             result, verification=verified, verification_status=status
                         )

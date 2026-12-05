@@ -2,7 +2,7 @@
 
 import hashlib
 import wave
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -58,6 +58,10 @@ from .catalog import TITLES, Album
 
 SPEED_REFUSED = "Writing speed refused"
 FEATURES_UNDETERMINED = "Features not determined"
+# The recorder accepts the selected speed but writes this disc at 10x.
+SPEED_LOWERED = "Writes slower than selected"
+# The disc is written correctly; the first read of one passage fails.
+READ_GLITCH = "One bad read on read-back"
 CONDITIONS = (
     "Blank CD-RW",
     "Read-back mismatch",
@@ -65,7 +69,21 @@ CONDITIONS = (
     "Insufficient capacity",
     SPEED_REFUSED,
     FEATURES_UNDETERMINED,
+    SPEED_LOWERED,
+    READ_GLITCH,
 )
+# The byte of the recorded session the damage conditions change: inside the
+# first track, past its two-second pregap.
+DAMAGED_BYTE = 150 * 2352 + 1000
+# The speed the SPEED_LOWERED recorder writes at, in kB/s (10x).
+LOWERED_KBPS = 1764
+
+type Pace = Callable[[float, CancellationToken], None]
+
+
+def _wait(seconds: float, cancel: CancellationToken) -> None:
+    cancel.wait(seconds)
+
 
 REPORTED_FEATURES = WriteCapabilities(
     cd_text=True,
@@ -259,6 +277,13 @@ class _RecordedSession:
                 DeviceErrorCode.READ_FAILED, "Virtual recording is truncated"
             )
         pcm = bytes(leading * 4) + observed
+        # One bad read, as dust gives: this read only, the disc is intact.
+        glitch = DAMAGED_BYTE - max(0, position) * 4
+        if owner.read_glitch and index == 0 and 0 <= glitch < len(observed):
+            owner.read_glitch = False
+            changed = bytearray(pcm)
+            changed[leading * 4 + glitch] ^= 1
+            pcm = bytes(changed)
         # The virtual recorder declares silence beyond its generated physical
         # image. A read offset changes address mapping, never the stored PCM.
         if owner.read_correction:
@@ -343,6 +368,10 @@ class VirtualWriter:
             BLANK_DISC,
         )
         self.condition = CONDITIONS[0]
+        # Waits the virtual recorder's own time; tests replace it with a clock.
+        self.pace: Pace = _wait
+        # READ_GLITCH: the next read of the damaged passage fails once.
+        self.read_glitch = False
         # The sessions written to the inserted disc.
         self.sessions: list[WritePlan] = []
         self.tray_open = False
@@ -461,10 +490,13 @@ class VirtualWriter:
                 f"its own. {refusal}"
             )
         damaged = (
-            150 * 2352 + 1000
+            DAMAGED_BYTE
             if self.condition == CONDITIONS[1] and not options.simulate
             else None
         )
+        # A real recorder's time: writing at 10x when it lowers the speed.
+        paced = self.condition == SPEED_LOWERED and options.speed_kbps > LOWERED_KBPS
+        self.read_glitch = self.condition == READ_GLITCH and not options.simulate
         try:
             with disc.written_pcm.open("rb") as source, working.open("wb") as output:
                 done = 0
@@ -512,6 +544,8 @@ class VirtualWriter:
                         block = bytes(block)
                     chunks.write(block)
                     done += len(block)
+                    if paced:
+                        self.pace(len(block) / (LOWERED_KBPS * 1000), cancel)
                     # The virtual recorder is never short of data: its buffer
                     # stays full, as a recorder fed fast enough reports it.
                     progress(
