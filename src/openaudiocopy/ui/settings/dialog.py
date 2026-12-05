@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from openaudiocopy.core.shortcuts import check_shortcuts
+from openaudiocopy.external.lrclib.search import server_address
 from openaudiocopy.library.export_lines import validate_export_line
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.preferences.catalog import catalog_settings
@@ -73,6 +74,7 @@ PAGE_FACTORIES: dict[SettingsCategory, tuple[tuple[str, PageFactory], ...]] = {
         ("Metadata Provider", database.provider),
         ("Proxy", database.proxy),
         ("Export", database.export),
+        ("Lyrics", database.lyrics),
     ),
 }
 
@@ -183,6 +185,7 @@ class SettingsDialog(QDialog):
                 check_cover_name(self.settings.snapshot.with_changes(values))
             if self.category == "database":
                 validate_export_line(str(values["database/export_line"]))
+                server_address(str(values["metadata/lyrics/server"]))
                 proxy_server(self.settings.snapshot.with_changes(values))
             additional_files: tuple[tuple[Path, bytes], ...] = ()
             if self.drive_pages is not None:

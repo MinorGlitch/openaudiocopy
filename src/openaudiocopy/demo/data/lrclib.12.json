@@ -1,0 +1,22 @@
+[
+ {
+  "id": 9012,
+  "trackName": "Home Again",
+  "artistName": "The Example Ensemble",
+  "albumName": "Open Horizons",
+  "duration": 192.0,
+  "instrumental": false,
+  "plainLyrics": "Leave the bags beside the door\nThe kettle knows the way\nNothing here has moved at all\nAnd nothing needs to stay",
+  "syncedLyrics": null
+ },
+ {
+  "id": 9100,
+  "trackName": "Home Again",
+  "artistName": "The Example Ensemble",
+  "albumName": "Open Horizons (Live)",
+  "duration": 201.0,
+  "instrumental": false,
+  "plainLyrics": null,
+  "syncedLyrics": "[00:01.00] Leave the bags beside the door\n[00:05.50] The kettle knows the way"
+ }
+]

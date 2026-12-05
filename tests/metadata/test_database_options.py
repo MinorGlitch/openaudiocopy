@@ -85,6 +85,7 @@ def test_the_sheet_has_eac_pages_in_order(dialog: SettingsDialog) -> None:
         "Metadata Provider",
         "Proxy",
         "Export",
+        "Lyrics",
     ]
 
 
@@ -425,10 +426,19 @@ def test_database_menu_places_exports_as_eac_does(qtbot: QtBot, tmp_path: Path) 
         "&Clipboard",
         "&Text File...",
         "&DB Text File...",
+        "CD&PLAYER.INI",
         "&CSV File...",
         "&.CDT File",
     ]
-    assert entries(whole) == ["&DB Text File..."]
+    assert entries(whole) == ["CD&PLAYER.INI", "&DB Text File..."]
     assert not window.menus.actions["export_library_db_text"].property("unimplemented")
-    for name in ("export_text", "export_db_text", "export_csv"):
+    for name in (
+        "export_text",
+        "export_db_text",
+        "export_csv",
+        "export_cdplayer",
+        "export_library_cdplayer",
+        "import_cdplayer",
+        "get_lyrics",
+    ):
         assert not window.menus.actions[name].property("unimplemented")

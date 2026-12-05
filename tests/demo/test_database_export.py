@@ -6,6 +6,15 @@ import pytest
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 from pytestqt.qtbot import QtBot
 
+from openaudiocopy.application.cdplayer_ini import layout_key
+from openaudiocopy.core.disc_metadata.cdplayer_ini import (
+    CdPlayerEntry,
+    IniEncoding,
+    decode_ini,
+    encode_ini,
+    read_entry,
+    write_entries,
+)
 from openaudiocopy.core.identifiers import cddb_id
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.external.http import HttpxTransport
@@ -130,3 +139,65 @@ def test_an_invalid_saved_line_is_reported_before_choosing_a_file(
         assert isinstance(message, QMessageBox)
         assert "%nothing%" in message.text()
         message.reject()
+
+
+def test_cdplayer_ini_round_trip_in_the_virtual_workspace(
+    window: MainWindow, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unexpected(*_args: object) -> tuple[str, str]:
+        pytest.fail("CDPLAYER.INI has a fixed place and needs no file dialog")
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", unexpected)
+    controller = window.controller
+    drive = controller.audio_drive
+    assert drive is not None and controller.virtual_workspace is not None
+    path = controller.persistence.cdplayer_ini_location()
+    # The virtual workspace keeps its own file, apart from the user's.
+    assert path == controller.virtual_workspace.library_path.parent / "cdplayer.ini"
+    key = layout_key(drive.layout)
+
+    # Before any export the disc has no entry, and nothing changes.
+    title = controller.disc.title
+    controller.execute("import_cdplayer")
+    message = window.active_dialog
+    assert isinstance(message, QMessageBox) and "no entry" in message.text()
+    message.reject()
+    assert controller.disc.title == title
+
+    controller.execute("export_cdplayer")
+    export = window.active_dialog
+    assert isinstance(export, MetadataExportDialog)
+    qtbot.waitUntil(lambda: export.button.text() == "Close")
+    assert export.message.text() == f"CD information written to {path}."
+    export.reject()
+    entry = read_entry(decode_ini(path.read_bytes())[0], key)
+    assert entry is not None
+    assert entry.title == controller.disc.title
+    assert entry.tracks[0] == controller.disc.tracks[0].title
+
+    path.write_bytes(
+        encode_ini(
+            write_entries(
+                decode_ini(path.read_bytes())[0],
+                [(key, CdPlayerEntry("Player artist", "Player album", ("First",)))],
+            ),
+            IniEncoding.UTF16,
+        )
+    )
+    second = controller.disc.tracks[1].title
+    controller.execute("import_cdplayer")
+    assert controller.disc.artist == "Player artist"
+    assert controller.disc.title == "Player album"
+    assert controller.disc.tracks[0].title == "First"
+    assert controller.disc.tracks[0].artist == "Player artist"
+    # The file updated key by key keeps the second title EAC wrote before.
+    assert controller.disc.tracks[1].title == second
+
+    path.unlink()
+    controller.execute("export_library_cdplayer")
+    whole = window.active_dialog
+    assert isinstance(whole, LibraryExportDialog)
+    qtbot.waitUntil(lambda: whole.button.text() == "Close")
+    assert whole.message.text() == f"Exported 1 saved disc to {path}."
+    whole.reject()
+    assert read_entry(decode_ini(path.read_bytes())[0], key) is not None

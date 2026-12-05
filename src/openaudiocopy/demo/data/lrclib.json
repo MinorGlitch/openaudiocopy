@@ -1,0 +1,88 @@
+{
+  "responses": [
+    {
+      "namespace": "lrclib-search",
+      "url": "https://lrclib.net/api/search?track_name=First+Light&artist_name=The+Example+Ensemble",
+      "file": "lrclib.01.json",
+      "status": 200,
+      "sha256": "1897eddb37f0a4ebf279b84f3c372d5e7c039e85ff8bf9f43fb8aaba04fc93c6"
+    },
+    {
+      "namespace": "lrclib-search",
+      "url": "https://lrclib.net/api/search?track_name=Open+Water&artist_name=The+Example+Ensemble",
+      "file": "lrclib.02.json",
+      "status": 200,
+      "sha256": "215d4b91301e88821b92b2b2c374aa39667627c6c1edf1c7042e5ba33aeb2881"
+    },
+    {
+      "namespace": "lrclib-search",
+      "url": "https://lrclib.net/api/search?track_name=The+Long+Way+Home&artist_name=The+Example+Ensemble",
+      "file": "lrclib.03.json",
+      "status": 200,
+      "sha256": "c2af115022e65bb437ea6fad724779b7f8a8fa12c7429118ccec9ae19a9e5f62"
+    },
+    {
+      "namespace": "lrclib-search",
+      "url": "https://lrclib.net/api/search?track_name=Small+Hours&artist_name=The+Example+Ensemble",
+      "file": "lrclib.04.json",
+      "status": 200,
+      "sha256": "74a81c251eecc290390e9c2484c5cbd24f6852d93c8337d666724ce002287a45"
+    },
+    {
+      "namespace": "lrclib-search",
+      "url": "https://lrclib.net/api/search?track_name=Between+Stations&artist_name=The+Example+Ensemble",
+      "file": "lrclib.05.json",
+      "status": 200,
+      "sha256": "830d8f641dc2ed6958773cc4718c4c029b56112ab0a89f53c8f7c4897013885c"
+    },
+    {
+      "namespace": "lrclib-search",
+      "url": "https://lrclib.net/api/search?track_name=Northern+Lights&artist_name=The+Example+Ensemble",
+      "file": "lrclib.06.json",
+      "status": 200,
+      "sha256": "9f089dcd60369b185cc0ee90fc4ebc8cc88630c8d5387b3fdb05e213836ea248"
+    },
+    {
+      "namespace": "lrclib-search",
+      "url": "https://lrclib.net/api/search?track_name=After+the+Rain&artist_name=The+Example+Ensemble",
+      "file": "lrclib.07.json",
+      "status": 200,
+      "sha256": "fdf8bd5f86273c7b5fc19e181b36dbc1c8a661cf4697310bce8957751fe77d27"
+    },
+    {
+      "namespace": "lrclib-search",
+      "url": "https://lrclib.net/api/search?track_name=Still+Life&artist_name=The+Example+Ensemble",
+      "file": "lrclib.08.json",
+      "status": 200,
+      "sha256": "93fdeca20605ede1ff32bd0fea47814d2cffa831368963f49fbb1a1ca7456b68"
+    },
+    {
+      "namespace": "lrclib-search",
+      "url": "https://lrclib.net/api/search?track_name=Last+Train&artist_name=The+Example+Ensemble",
+      "file": "lrclib.09.json",
+      "status": 200,
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "namespace": "lrclib-search",
+      "url": "https://lrclib.net/api/search?track_name=A+Quiet+Place&artist_name=The+Example+Ensemble",
+      "file": "lrclib.10.json",
+      "status": 200,
+      "sha256": "2c3523368a8e72baa2c50134fc6d0dac8b3ed53021ce6bbc83717a0675d6a078"
+    },
+    {
+      "namespace": "lrclib-search",
+      "url": "https://lrclib.net/api/search?track_name=Daybreak&artist_name=The+Example+Ensemble",
+      "file": "lrclib.11.json",
+      "status": 200,
+      "sha256": "df79fd8bb4e3b046eae675625f1696b997e82a29a22bb0379199e32851df1d2f"
+    },
+    {
+      "namespace": "lrclib-search",
+      "url": "https://lrclib.net/api/search?track_name=Home+Again&artist_name=The+Example+Ensemble",
+      "file": "lrclib.12.json",
+      "status": 200,
+      "sha256": "90778072622f32f71749671853a39c6c6ed982e1aa12e6f68ba7c40fbe849d50"
+    }
+  ]
+}

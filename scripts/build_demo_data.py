@@ -22,6 +22,7 @@ from openaudiocopy.core.verification.ctdb.accumulator import CTDBAccumulator
 from openaudiocopy.core.verification.ctdb.disc import disc_geometry, lookup_toc
 from openaudiocopy.demo.audio import AlbumPcm
 from openaudiocopy.demo.catalog import ALBUMS, ARTIST, TITLES, Album
+from openaudiocopy.external.lrclib.search import DEFAULT_SERVER, search_url
 from openaudiocopy.external.musicbrainz.disc import disc_id as musicbrainz_id
 
 ROOT = Path(__file__).resolve().parents[1] / "src/openaudiocopy/demo/data"
@@ -290,10 +291,81 @@ def disc_photo(album: Album, edition: int) -> bytes:
     return data.getvalue()
 
 
+# Original lines written for the virtual albums. Most of the album is
+# instrumental; one title has no record at all, and one has two versions.
+LYRICS = {
+    "After the Rain": (
+        "The street is shining, the gutters sing\n"
+        "Every window holds a borrowed light\n"
+        "We wait it out beneath the awning\n"
+        "And walk home slowly through the night"
+    ),
+    "Home Again": (
+        "Leave the bags beside the door\n"
+        "The kettle knows the way\n"
+        "Nothing here has moved at all\n"
+        "And nothing needs to stay"
+    ),
+}
+NO_RECORD = "Last Train"
+
+
+def build_lyrics() -> None:
+    """Frozen LRCLIB searches for the virtual albums' titles and artist."""
+    entries = []
+    for number, title in enumerate(TITLES, 1):
+        records = []
+        if title != NO_RECORD:
+            lyrics = LYRICS.get(title)
+            record = {
+                "id": 9000 + number,
+                "trackName": title,
+                "artistName": ARTIST,
+                "albumName": "Open Horizons",
+                "duration": 180.0 + number,
+                "instrumental": lyrics is None,
+                "plainLyrics": lyrics,
+                "syncedLyrics": None,
+            }
+            records.append(record)
+            if title == "Home Again":
+                records.append(
+                    record
+                    | {
+                        "id": 9100,
+                        "albumName": "Open Horizons (Live)",
+                        "duration": 201.0,
+                        "plainLyrics": None,
+                        "syncedLyrics": "[00:01.00] Leave the bags beside the door\n"
+                        "[00:05.50] The kettle knows the way",
+                    }
+                )
+        body = json.dumps(records, indent=1).encode()
+        filename = f"lrclib.{number:02d}.json"
+        (ROOT / filename).write_bytes(body)
+        entries.append(
+            {
+                "namespace": "lrclib-search",
+                "url": search_url(DEFAULT_SERVER, ARTIST, title),
+                "file": filename,
+                "status": 200,
+                "sha256": hashlib.sha256(body).hexdigest(),
+            }
+        )
+    (ROOT / "lrclib.json").write_text(
+        json.dumps({"responses": entries}, indent=2) + "\n"
+    )
+
+
 if __name__ == "__main__":
+    import sys
+
     from build_demo_metadata import build as build_metadata
 
     ROOT.mkdir(parents=True, exist_ok=True)
+    build_lyrics()
+    if sys.argv[1:] == ["lyrics"]:
+        raise SystemExit
     # Small albums first so UI integration can be checked during generation.
     for album in (*ALBUMS[1:], ALBUMS[0]):
         build(album)

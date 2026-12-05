@@ -70,6 +70,8 @@ FIELDS = MappingProxyType(
         "metadata/gnudb/email": Field(""),
         # Clear Actual CD Information: track titles become this and a number.
         "metadata/clear_base_name": Field("Track"),
+        # EAC's "Lyrics search server"; OAC searches LRCLIB there.
+        "metadata/lyrics/server": Field("https://lrclib.net"),
         "metadata/gd3/username": Field("", account=True),
         "metadata/gd3/password": Field("", account=True),
         "metadata/gd3/eac_subscription": Field(False),

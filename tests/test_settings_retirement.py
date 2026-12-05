@@ -109,7 +109,12 @@ def test_settings_offer_one_current_configuration_for_each_feature(
     for dialog in (compression, database, editor, general):
         qtbot.addWidget(dialog)
     assert tuple(compression.pages) == ("Output Presets", "ID3 Tag", "Comment")
-    assert tuple(database.pages) == ("Metadata Provider", "Proxy", "Export")
+    assert tuple(database.pages) == (
+        "Metadata Provider",
+        "Proxy",
+        "Export",
+        "Lyrics",
+    )
     assert tuple(editor.pages) == ("Editor",)
     assert "Additional Filename" not in general.pages
     pages = tuple(general.pages)

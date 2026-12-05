@@ -8,6 +8,7 @@ from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
+from openaudiocopy.application.cdplayer_ini import FILE_NAME, cdplayer_ini_location
 from openaudiocopy.library.model import DiscRecord
 from openaudiocopy.library.query import LibraryRow
 from openaudiocopy.preferences import ProfileStore
@@ -37,6 +38,14 @@ class PersistenceController:
 
     def library_location(self) -> Path:
         return self.library_path or library_directory() / "library.sqlite"
+
+    def cdplayer_ini_location(self) -> Path:
+        """The virtual workspace keeps its own CDPLAYER.INI beside its library."""
+        controller = self.window.controller
+        if controller.virtual_workspace is not None:
+            return controller.virtual_workspace.library_path.parent / FILE_NAME
+        assert controller.settings.path is not None
+        return cdplayer_ini_location(controller.settings.path.parent)
 
     def open_app_folder(self, folder: Literal["settings", "library", "cache"]) -> None:
         controller = self.window.controller

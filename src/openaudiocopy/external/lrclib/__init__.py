@@ -1,0 +1,1 @@
+"""LRCLIB lyrics search adapter."""

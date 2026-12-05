@@ -71,8 +71,9 @@ from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
 from openaudiocopy.external.cache import ResponseCache
 from openaudiocopy.external.ctdb.provider import CTDBProvider
 from openaudiocopy.external.http import HttpxTransport
+from openaudiocopy.external.lrclib.search import LrclibSearch
 from openaudiocopy.external.proxy import ProxyRoute, ProxyServer
-from openaudiocopy.external.resources import ResourceClient
+from openaudiocopy.external.resources import FetchMode, ResourceClient
 from openaudiocopy.library.model import DiscRecord
 from openaudiocopy.metadata.providers import provider_info
 from openaudiocopy.preferences import Preferences, ProfileStore, SettingsSnapshot
@@ -123,6 +124,7 @@ from openaudiocopy.ui.workflows import (
     CompressionQueueDialog,
 )
 from openaudiocopy.ui.workflows.about import AboutDialog
+from openaudiocopy.ui.workflows.cdplayer_ini import import_cdplayer_ini
 from openaudiocopy.ui.workflows.clear_information import ClearInformationDialog
 from openaudiocopy.ui.workflows.cue_export import CuePreparationDialog, CueSaveDialog
 from openaudiocopy.ui.workflows.drive_features import DriveFeaturesDialog
@@ -144,7 +146,7 @@ from openaudiocopy.ui.workflows.gap_silence import GapSilenceDialog
 from openaudiocopy.ui.workflows.hardware import HardwareDialog
 from openaudiocopy.ui.workflows.hidden_audio import show_hidden_audio
 from openaudiocopy.ui.workflows.layout_discovery import LayoutDiscoveryDialog
-from openaudiocopy.ui.workflows.lyrics import LyricsDialog
+from openaudiocopy.ui.workflows.lyrics import LyricsDialog, LyricsSearchDialog
 from openaudiocopy.ui.workflows.range_extraction import show_range
 from openaudiocopy.ui.workflows.split_audio import show_split
 from openaudiocopy.ui.workflows.submit_metadata import (
@@ -425,7 +427,15 @@ class WindowController(QObject):
             "export_csv": lambda: show_metadata_export(
                 self, export_format=ExportFormat.CSV
             ),
+            "export_cdplayer": lambda: show_metadata_export(
+                self, export_format=ExportFormat.CDPLAYER_INI
+            ),
             "export_library_db_text": lambda: show_library_export(self),
+            "export_library_cdplayer": lambda: show_library_export(
+                self, export_format=ExportFormat.CDPLAYER_INI
+            ),
+            "import_cdplayer": lambda: import_cdplayer_ini(self),
+            "get_lyrics": self._get_lyrics,
             "detect_gaps": self._detect_gaps,
             "test_gaps": self._test_gaps,
             "hidden_audio": lambda: show_hidden_audio(self),
@@ -1882,6 +1892,33 @@ class WindowController(QObject):
 
         dialog.accepted.connect(save)
         self.window.show_dialog(dialog)
+
+    def _get_lyrics(self) -> None:
+        """EAC's Get Lyrics: every track in turn, searched on LRCLIB."""
+        if self.window.closing or self.workspaces.busy:
+            return
+        drive = self.audio_drive
+        if drive is None or not self.disc.tracks:
+            self._message("Get Lyrics", "Load an audio source first.")
+            return
+        try:
+            search = LrclibSearch(
+                self.resources, str(self.settings.get("metadata/lyrics/server"))
+            )
+        except ValueError as error:
+            self._message("Get Lyrics", str(error))
+            return
+
+        offline = bool(self.settings.get("metadata/provider/offline"))
+        dialog = LyricsSearchDialog(
+            sorted(self.disc.tracks, key=lambda track: track.number),
+            search,
+            FetchMode.OFFLINE if offline else FetchMode.ONLINE,
+            self.window,
+            album_artist=self.disc.artist,
+        )
+        dialog.finished.connect(lambda _result: self.window.model.refresh())
+        self.window.show_dialog(dialog, media_id=drive.layout.media_id)
 
     def _shuffle(self) -> None:
         tracks = list(self.window.model.tracks)

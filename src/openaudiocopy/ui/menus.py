@@ -178,9 +178,15 @@ MENUS = (
                 (
                     Command("get_metadata", "&Metadata Provider", requires_disc=True),
                     Command("get_cdtext", "CD-&TEXT", requires_disc=True),
+                    Command("import_cdplayer", "CD&PLAYER.INI", requires_disc=True),
                     Command("import_cdt", ".CDT &File…", requires_disc=True),
                     Command("paste_metadata", "&Clipboard", requires_disc=True),
                 ),
+            ),
+            Command(
+                "get_lyrics",
+                "Get &Lyrics From Metadata Provider",
+                requires_disc=True,
             ),
             Command("batch_metadata", "&Process Batch Metadata Queries"),
             Command(
@@ -194,13 +200,17 @@ MENUS = (
                     Command("copy_metadata", "&Clipboard", requires_disc=True),
                     Command("export_text", "&Text File...", requires_disc=True),
                     Command("export_db_text", "&DB Text File...", requires_disc=True),
+                    Command("export_cdplayer", "CD&PLAYER.INI", requires_disc=True),
                     Command("export_csv", "&CSV File...", requires_disc=True),
                     Command("export_cdt", "&.CDT File", requires_disc=True),
                 ),
             ),
             Menu(
                 "Export Whole Database To",
-                (Command("export_library_db_text", "&DB Text File..."),),
+                (
+                    Command("export_library_cdplayer", "CD&PLAYER.INI"),
+                    Command("export_library_db_text", "&DB Text File..."),
+                ),
             ),
             Command("browse_database", "&Browse Database..."),
             Command("import_database", "Import &Database..."),

@@ -306,7 +306,7 @@ def test_database_options_save_no_proxy_password_unless_one_is_typed(
     dialog = SettingsDialog("database", settings=preferences)
     qtbot.addWidget(dialog)
 
-    assert tuple(dialog.pages) == ("Metadata Provider", "Proxy", "Export")
+    assert tuple(dialog.pages) == ("Metadata Provider", "Proxy", "Export", "Lyrics")
 
     dialog.accept()
 

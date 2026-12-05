@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QMainWindow,
+    QMenu,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -287,21 +288,68 @@ class MainWindow(QMainWindow):
     def _track_menu(self, position: QPoint) -> None:
         if not self.model.tracks:
             return
+        menu = self.track_menu()
+        menu.exec(self.table.viewport().mapToGlobal(position))
+        menu.deleteLater()
 
+    def track_menu(self) -> FeatureMenu:
+        """EAC's track-list popup, built from the main menu's own actions."""
+        actions = self.menus.actions
         menu = FeatureMenu(self)
         menu.setToolTipsVisible(True)
 
-        for name in (
-            "copy_wav",
-            "copy_compressed",
-            "test_copy_wav",
-            "test_tracks",
-            "rename",
-        ):
-            menu.addAction(self.menus.actions[name])
+        def submenu(parent: QMenu, title: str, names: tuple[str | None, ...]) -> QMenu:
+            child = FeatureMenu(title, parent)
+            child.setToolTipsVisible(True)
+            for name in names:
+                if name is None:
+                    child.addSeparator()
+                else:
+                    child.addAction(actions[name])
+            parent.addMenu(child)
+            return child
 
+        submenu(menu, "&Copy Selected Tracks", ("copy_wav", "copy_compressed"))
+        # EAC's popup says "Copy & Test" where its Action menu says "Test & Copy".
+        submenu(
+            menu,
+            "C&opy && Test Selected Tracks",
+            ("test_copy_wav", "test_copy_compressed"),
+        )
+        menu.addAction(actions["test_tracks"])
         menu.addSeparator()
-        menu.addAction(self.menus.actions["select_all"])
-        menu.addAction(self.menus.actions["invert_selection"])
 
-        menu.exec(self.table.viewport().mapToGlobal(position))
+        edit = submenu(
+            menu,
+            "Edit",
+            ("select_all", "invert_selection", None, "rename", None, "shuffle"),
+        )
+        submenu(edit, "&Sort", ("sort_number", "sort_title", "sort_length"))
+
+        player = FeatureMenu("CD Player Functions", menu)
+        for name, label in (
+            ("play", "Play"),
+            ("pause", "Pause"),
+            ("stop", "Stop"),
+            ("next", "Next Title"),
+            ("previous", "Previous Title"),
+        ):
+            # The toolbar buttons keep Pause's pressed state in step.
+            button = self.drive.buttons[name]
+            action = player.addAction(label)
+            action.setEnabled(button.isEnabled())
+            action.triggered.connect(button.click)
+        menu.addMenu(player)
+
+        submenu(
+            menu,
+            "Options",
+            (
+                "settings_drive",
+                "settings_eac",
+                "settings_compression",
+                "settings_database",
+                "settings_editor",
+            ),
+        )
+        return menu

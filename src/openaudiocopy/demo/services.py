@@ -66,6 +66,9 @@ def resources(album: Album, scenario: Scenario, cache: ResponseCache) -> Resourc
         items.extend(
             item for item in saved["responses"] if item["namespace"] not in verification
         )
+    # Lyrics searches name a title and artist, not a disc, so every album
+    # shares the frozen LRCLIB answers.
+    items.extend(json.loads(root.joinpath("lrclib.json").read_text())["responses"])
     # Some demo editions share an audio TOC. Preserve the active album's frozen
     # answer when their request keys overlap, as before library-wide lookup.
     items.extend(manifest["responses"])

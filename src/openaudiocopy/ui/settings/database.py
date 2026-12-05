@@ -1,7 +1,8 @@
 """Database Options: EAC's freedb / Database Options sheet (F12).
 
 Metadata Provider, Proxy and Export follow EAC 1.8's pages. Work offline is
-OAC's addition to the provider page.
+OAC's addition to the provider page. Lyrics holds EAC's "Lyrics search server",
+a page EAC 1.8 has but never opens; OAC searches LRCLIB at that address.
 """
 
 from PySide6.QtCore import Qt
@@ -112,6 +113,19 @@ def proxy(settings: Preferences) -> SettingsPage:
     authentication.toggled.connect(refresh_credentials)
 
     refresh_credentials()
+    return page.finish()
+
+
+def lyrics(settings: Preferences) -> SettingsPage:
+    page = SettingsPage(settings, "metadata/lyrics")
+
+    server = page.field("server")
+    server.setMaxLength(256)
+    page.row("Lyrics search server :", server)
+    page.label(
+        "Get Lyrics From Metadata Provider (Database menu) searches an LRCLIB "
+        "server, such as https://lrclib.net."
+    )
     return page.finish()
 
 
