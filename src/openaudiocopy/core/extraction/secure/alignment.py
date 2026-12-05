@@ -10,20 +10,27 @@ Both procedures follow Exact Audio Copy 1.8: its aligned read command for the
 search, and its start of an extraction for the position.
 """
 
-from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, replace
 
 import numpy as np
 
+from openaudiocopy.core.devices import ReadBlock
 from openaudiocopy.core.models.units import (
     FRAME_BYTES,
     FRAMES_PER_SECTOR,
     SECTOR_BYTES,
+    SampleRange,
+    SectorAddress,
+    SectorCount,
 )
 
 # Sectors a command reads before and after the audio it is to deliver, so that
 # all of it is there when the command begins late or early.
 GUARD_SECTORS = 2
+# A command that does not hold dependable known audio exactly is issued this
+# often before its nearest match is accepted, as Exact Audio Copy does.
+ALIGNMENT_ATTEMPTS = 3
 
 # Whole sectors by which known audio is looked for, in this order, after the
 # place it should lie and before any single frame is tried.
@@ -108,6 +115,120 @@ def audio_from(read: bytes, begin: int, size: int, known: bytes) -> bytes | None
     if len(pcm) != size:
         return None
     return pcm
+
+
+@dataclass(frozen=True, slots=True)
+class KnownAudio:
+    """Audio at a known position, by which a command's audio is aligned."""
+
+    # The sector at which `pcm` begins.
+    sector: SectorAddress
+    pcm: bytes
+    # The byte of `pcm` from which it is looked for. What lies before it only
+    # restores the beginning of a command that began late.
+    search_from: int = 0
+    # Confirmed audio, or a position taken from trial reads. A command that
+    # does not hold it exactly is worth repeating.
+    dependable: bool = True
+
+    @property
+    def end(self) -> int:
+        return self.sector + len(self.pcm) // SECTOR_BYTES
+
+
+@dataclass(slots=True)
+class AlignmentCounts:
+    """What aligning a reader's commands found, for its ReadAlignment."""
+
+    shifted_reads: int = 0
+    minimum_shift_frames: int = 0
+    maximum_shift_frames: int = 0
+    unmatched_reads: int = 0
+    incomplete_reads: int = 0
+
+    def note(self, found: Alignment) -> None:
+        if not found.exact:
+            self.unmatched_reads += 1
+        elif found.shift_frames:
+            shifts = [found.shift_frames]
+            if self.shifted_reads:
+                shifts += [self.minimum_shift_frames, self.maximum_shift_frames]
+            self.minimum_shift_frames = min(shifts)
+            self.maximum_shift_frames = max(shifts)
+            self.shifted_reads += 1
+
+
+@dataclass(frozen=True, slots=True)
+class AlignedRead:
+    """A command's audio cut out at its address, or None when there was none."""
+
+    read: ReadBlock | None
+    # Its known audio was found byte for byte, not only at the nearest match.
+    exact: bool
+
+
+def command_window(
+    available: SampleRange, first: SectorAddress, total: SectorCount, after: int
+) -> tuple[SectorAddress, SectorCount]:
+    """Return the sectors an aligned command reads around its audio.
+
+    It reads GUARD_SECTORS before the audio and `after` sectors beyond it,
+    as far as the readable audio allows.
+    """
+    lower = available.start // FRAMES_PER_SECTOR
+    upper = available.end // FRAMES_PER_SECTOR
+    begin = max(lower, first - GUARD_SECTORS)
+    end = min(upper, first + total + after)
+    return SectorAddress(begin), SectorCount(end - begin)
+
+
+def read_aligned(
+    issue: Callable[[SectorAddress, SectorCount], ReadBlock | None],
+    available: SampleRange,
+    first: SectorAddress,
+    total: SectorCount,
+    known: KnownAudio,
+    counts: AlignmentCounts,
+) -> AlignedRead:
+    """Issue a command with guard sectors and cut out the audio at its address.
+
+    `issue` makes one command and returns None when it failed. A command
+    that does not hold dependable known audio exactly is issued again, up to
+    ALIGNMENT_ATTEMPTS times in all, and the last one's audio is placed at
+    its nearest match. A failed command, or one that began too far off to
+    hold all its audio, gives no read.
+    """
+    # The known audio must be there even when the command begins early.
+    after = max(GUARD_SECTORS, known.end + 1 - (first + total))
+    window_first, window_total = command_window(available, first, total, after)
+    attempts = ALIGNMENT_ATTEMPTS if known.dependable else 1
+
+    placed = AlignedRead(read=None, exact=False)
+    for _ in range(attempts):
+        read = issue(window_first, window_total)
+        if read is None:
+            return AlignedRead(read=None, exact=False)
+
+        expected = (known.sector - read.start) * SECTOR_BYTES + known.search_from
+        found = locate(read.pcm, known.pcm[known.search_from :], expected)
+        counts.note(found)
+
+        begin = (first - read.start) * SECTOR_BYTES - found.shift_frames * FRAME_BYTES
+        # A command that began late lacks its first frames. They are known.
+        restored = known.pcm[(first - known.sector) * SECTOR_BYTES :]
+        pcm = audio_from(read.pcm, begin, total * SECTOR_BYTES, restored)
+        if pcm is None:
+            counts.incomplete_reads += 1
+            placed = AlignedRead(read=None, exact=found.exact)
+            continue
+
+        placed = AlignedRead(
+            read=replace(read, start=first, pcm=pcm), exact=found.exact
+        )
+        if found.exact:
+            break
+
+    return placed
 
 
 def holds_position(audio: bytes) -> bool:

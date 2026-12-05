@@ -5,8 +5,10 @@ from typing import cast
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import ReadBlock, ReadSession
+from openaudiocopy.core.extraction.secure.alignment import (
+    ALIGNMENT_ATTEMPTS as ATTEMPTS,
+)
 from openaudiocopy.core.extraction.synchronized import (
-    ATTEMPTS,
     BLOCK_SECTORS,
     SynchronizedReader,
 )

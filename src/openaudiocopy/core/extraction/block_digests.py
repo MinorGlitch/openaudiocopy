@@ -12,13 +12,13 @@ gap policy; blocks fixed on the disc hold the same audio in both passes.
 """
 
 import hashlib
-from collections.abc import Iterable
 
 from openaudiocopy.core.models.units import (
     FRAME_BYTES,
     FRAMES_PER_SECTOR,
     SampleFramePosition,
     SampleRange,
+    merge_ranges,
 )
 
 # The secure reader's block size: damage is reread a block at a time too.
@@ -82,14 +82,4 @@ def differing_ranges(
         for source, digest in copy.items()
         if source in test and test[source] != digest
     )
-    return _merged(sorted(differing, key=lambda source: source.start))
-
-
-def _merged(ranges: Iterable[SampleRange]) -> tuple[SampleRange, ...]:
-    merged: list[SampleRange] = []
-    for item in ranges:
-        if merged and merged[-1].end == item.start:
-            merged[-1] = SampleRange(merged[-1].start, item.end)
-        else:
-            merged.append(item)
-    return tuple(merged)
+    return merge_ranges(differing)

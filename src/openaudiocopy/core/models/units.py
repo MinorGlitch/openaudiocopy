@@ -1,5 +1,6 @@
 """Explicit CD addressing units; all ranges in the engine are half-open."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import NewType
 
@@ -43,6 +44,18 @@ class SampleRange:
             SampleFramePosition(self.start + offset),
             SampleFramePosition(self.end + offset),
         )
+
+
+def merge_ranges(ranges: Iterable[SampleRange]) -> tuple[SampleRange, ...]:
+    """Return ranges in order, with those that overlap or touch joined."""
+    merged: list[SampleRange] = []
+    for item in sorted(ranges, key=lambda value: (value.start, value.end)):
+        if merged and item.start <= merged[-1].end:
+            end = max(merged[-1].end, item.end)
+            merged[-1] = SampleRange(merged[-1].start, SampleFramePosition(end))
+        else:
+            merged.append(item)
+    return tuple(merged)
 
 
 def sector_position(address: SectorAddress) -> SampleFramePosition:
