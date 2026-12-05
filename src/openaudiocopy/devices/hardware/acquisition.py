@@ -63,8 +63,17 @@ def read_transfer(
         code = (
             error.code.value if isinstance(error, DeviceError) else type(error).__name__
         )
+        # A drive that cannot overread refuses reads past the disc's edges; its
+        # caller reports that as no overread, so it is not a failure to warn of.
+        refused_edge = (
+            edge
+            and isinstance(error, DeviceError)
+            and error.code
+            in (DeviceErrorCode.UNSUPPORTED, DeviceErrorCode.OUT_OF_RANGE)
+        )
+        warn = isinstance(error, DeviceError) and not refused_edge
         logger.log(
-            logging.WARNING if isinstance(error, DeviceError) else logging.DEBUG,
+            logging.WARNING if warn else logging.DEBUG,
             "Drive %s read failed at sector %s (%s sectors): %s",
             purpose,
             start,
