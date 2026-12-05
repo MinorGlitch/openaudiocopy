@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
@@ -22,6 +23,7 @@ from openaudiocopy.application.offsets import (
     measure_with_test_cd,
 )
 from openaudiocopy.application.writing.calibration import is_offset_test_disc
+from openaudiocopy.core.offsets import OffsetCdMeaning
 from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.offsets.model import DriveOffset, OffsetOrigin
@@ -48,9 +50,13 @@ class DriveOffsetDialog(TaskDialog):
         store: OffsetStore,
         provider: AccurateRipProvider,
         parent: QWidget | None = None,
+        *,
+        burned_with: int | None = None,
     ) -> None:
         super().__init__(parent)
         self.drive, self.store, self.provider = disc, store, provider
+        # How OAC burned this drive's offset test CD, when it did.
+        self.burned_with = burned_with
         self.record = DriveOffset(identity) if identity is not None else None
         self.setWindowTitle("Configure AccurateRip")
         self.setMinimumWidth(520)
@@ -60,6 +66,7 @@ class DriveOffsetDialog(TaskDialog):
         self.published = QLabel("Not looked up")
         self.status = QLabel()
         self.status.setWordWrap(True)
+        self.status.setMinimumWidth(460)
 
         self.offline = QCheckBox("Use cached data only (offline)")
         self.lookup_button = QPushButton("Look up drive offset")
@@ -103,6 +110,8 @@ class DriveOffsetDialog(TaskDialog):
         bottom.addWidget(self.buttons)
 
         layout = QVBoxLayout(self)
+        # The window grows with its messages instead of squeezing the rows.
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         layout.addLayout(form)
         layout.addWidget(self.status)
         layout.addLayout(actions)
@@ -194,7 +203,9 @@ class DriveOffsetDialog(TaskDialog):
         if is_offset_test_disc(drive.layout):
             self.status.setText("Searching Passage...")
             self.runner.start(
-                lambda cancel: measure_with_test_cd(drive, record, cancel)
+                lambda cancel: measure_with_test_cd(
+                    drive, record, cancel, burned_with=self.burned_with
+                )
             )
             self._refresh()
             return
@@ -233,9 +244,22 @@ class DriveOffsetDialog(TaskDialog):
         else:
             if not isinstance(result.value, OffsetUpdate):
                 raise TypeError("Invalid offset operation result")
-            self.record = result.value.record
-            self.status.setText(result.value.detail + " Save to retain these results.")
+            update = result.value
+            self.record = update.record
+            reading = update.offset_cd
+            if reading is not None and reading.meaning == OffsetCdMeaning.COMBINED:
+                # Nothing here changes: the read offset stays as it was.
+                text = update.detail
+                if reading.write is not None:
+                    text += (
+                        f" With the read offset here, the write offset is "
+                        f"{reading.write:+d}: set it on Drive Options → Writer."
+                    )
+                self.status.setText(text)
+            else:
+                self.status.setText(f"{update.detail} Save keeps it.")
         self._refresh()
+        self.adjustSize()
 
     def save(self) -> None:
         if self.busy or self.record is None:

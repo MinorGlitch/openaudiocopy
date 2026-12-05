@@ -60,7 +60,7 @@ def test_accepting_calibration_unchanged_does_not_copy_it_to_shared_preferences(
         assert isinstance(drive, HardwareDrive) and drive.identity is not None
         record = WriterOffset(
             identity=drive.identity,
-            frames=-113,
+            frames=113,
             origin=WriterOffsetOrigin.CALIBRATED,
             test_id="ab" * 16,
             reader_identity=drive.identity,
@@ -73,7 +73,7 @@ def test_accepting_calibration_unchanged_does_not_copy_it_to_shared_preferences(
         dialog = window.active_dialog
         assert isinstance(dialog, SettingsDialog)
         control = dialog.writer_offset
-        assert control is not None and control.value() == -113
+        assert control is not None and control.value() == 113
         # The correction is saved per drive, not as a preference.
         assert "drive/writer/offset" not in dialog.values()
         dialog.accept()
@@ -179,8 +179,9 @@ def test_create_offset_test_cd_writes_eacs_disc_with_the_typed_offset(
         assert messages == ["The offset test CD has been written."]
         assert dialog.isVisible() and spin_up.isChecked()
 
-        # EAC's search on the written disc gives the write offset: the virtual
-        # writer and reader have no offsets of their own.
+        # The virtual writer and reader have no offsets of their own, so the
+        # disc written with a write offset of +30 holds the audio 30 samples
+        # early, and EAC's search finds -30.
         workspace = window.controller.virtual_workspace
         assert workspace is not None
         token = CancellationToken()
@@ -189,7 +190,7 @@ def test_create_offset_test_cd_writes_eacs_disc_with_the_typed_offset(
         recorded = workspace.writer.load(recorder, token)
         assert is_offset_test_disc(recorded.layout)
         search = read_offset_test(recorded, token)
-        assert search == MarkerSearch(offset=30, confirmed=True)
+        assert search == MarkerSearch(offset=-30, confirmed=True)
 
         dialog.accept()
         assert window.controller.drive_snapshot().get("drive/read/spin_up") is True

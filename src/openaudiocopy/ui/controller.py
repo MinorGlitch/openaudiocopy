@@ -22,8 +22,14 @@ from openaudiocopy.application.cue_export import (
     standalone_cue_sheets,
 )
 from openaudiocopy.application.extraction_records import ExtractionRecords
+from openaudiocopy.application.offsets import OffsetDetection
 from openaudiocopy.application.power import PowerControl, SystemPower
 from openaudiocopy.application.setup import SetupService
+from openaudiocopy.application.writing.burn_reports import (
+    burned_with,
+    offset_test_burns,
+)
+from openaudiocopy.application.writing.calibration import is_offset_test_disc
 from openaudiocopy.core.cue.model import SplitMode
 from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.identifiers import cddb_id
@@ -55,6 +61,7 @@ from openaudiocopy.core.planning.plan import (
     make_plan,
 )
 from openaudiocopy.core.planning.requirements import ExtractionLayoutRequirements
+from openaudiocopy.core.writing.offset_test_disc import DISC_NAME as OFFSET_CD_NAME
 from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.demo.power import VirtualPower
 from openaudiocopy.demo.workspace import DemoWorkspace, open_workspace
@@ -69,6 +76,7 @@ from openaudiocopy.devices.hardware.detection.strategy import (
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.hardware.gap_settings import GapSettingsStore
 from openaudiocopy.devices.names import DriveNames
+from openaudiocopy.devices.offsets.model import DriveOffset
 from openaudiocopy.devices.offsets.store import OffsetStore
 from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
 from openaudiocopy.external.cache import ResponseCache
@@ -118,7 +126,11 @@ from openaudiocopy.ui.state import (
     clear_disc_information,
     format_frames,
 )
-from openaudiocopy.ui.storage import default_preferences, preference_directory
+from openaudiocopy.ui.storage import (
+    default_preferences,
+    library_directory,
+    preference_directory,
+)
 from openaudiocopy.ui.task_runner import TaskDialog
 from openaudiocopy.ui.theme import apply_preferences
 from openaudiocopy.ui.workflows import (
@@ -624,9 +636,10 @@ class WindowController(QObject):
         self.load_drive(
             workspace.drive, workspace=workspace, record=workspace.load_record()
         )
-        self.window.profiles.notice.setText(
-            f"Virtual CD · {scenario.value} · Offline sample services"
-        )
+        if not is_offset_test_disc(workspace.drive.layout):
+            self.window.profiles.notice.setText(
+                f"Virtual CD · {scenario.value} · Offline sample services"
+            )
 
     def choose_virtual(self) -> None:
         from openaudiocopy.ui.workflows.virtual_disc import VirtualDiscDialog
@@ -775,9 +788,18 @@ class WindowController(QObject):
 
         self._use_workspace(workspace)
         self.audio_drive = drive
+        # EAC's offset test CD is for measuring offsets: it has a name, and no
+        # service knows it, so nothing is looked up for it.
+        offset_cd = is_offset_test_disc(drive.layout)
+        if offset_cd:
+            title = OFFSET_CD_NAME
+        elif drive.info.virtual:
+            title = UNTITLED_VIRTUAL_DISC
+        else:
+            title = UNTITLED_DISC
         self._set_disc(
             Disc(
-                title=UNTITLED_VIRTUAL_DISC if drive.info.virtual else UNTITLED_DISC,
+                title=title,
                 artist=VIRTUAL_DISC_ARTIST if drive.info.virtual else "",
                 metadata_defaults={
                     "track_number_start": 1,
@@ -787,7 +809,7 @@ class WindowController(QObject):
                 tracks=[
                     Track(
                         source.number,
-                        f"Track {source.number:02d}",
+                        "Offset test" if offset_cd else f"Track {source.number:02d}",
                         start_frames=int(source.start),
                         length_frames=int(source.sectors),
                         gap_frames=(
@@ -804,11 +826,16 @@ class WindowController(QObject):
         )
         self.window.drive.selector.setItemText(0, drive.info.name)
         self._refresh_gaps(drive.layout)
-        self.window.profiles.notice.setText(
-            "Virtual audio · WAV extraction available"
-            if drive.info.virtual
-            else "Audio CD · WAV extraction available"
-        )
+        if offset_cd:
+            notice = (
+                "EAC's offset test CD · Measure it in Drive Options → Offset / "
+                "Speed → Detect read sample offset correction"
+            )
+        elif drive.info.virtual:
+            notice = "Virtual audio · WAV extraction available"
+        else:
+            notice = "Audio CD · WAV extraction available"
+        self.window.profiles.notice.setText(notice)
         if isinstance(drive, HardwareDrive):
             self.media.loaded(drive)
         else:
@@ -816,7 +843,7 @@ class WindowController(QObject):
 
         if record is not None:
             self._apply_library_record(record)
-        self.insertion.loaded(known=record is not None)
+        self.insertion.loaded(known=record is not None or offset_cd)
 
     @property
     def drive_identity(self) -> HardwareIdentity | None:
@@ -872,13 +899,68 @@ class WindowController(QObject):
         if record is not None and isinstance(self.audio_drive, HardwareDrive):
             self.audio_drive = configure(self.audio_drive, record)
 
-    def show_drive_offset(self) -> None:
+    def show_offset_detection(
+        self, runs: list[str], apply: Callable[[OffsetDetection], None]
+    ) -> None:
+        """EAC's Detect read sample offset correction, for the CD in the drive."""
+        from openaudiocopy.ui.workflows.offset_detection import OffsetDetectionDialog
+
+        if self.workspaces.busy or self.window.closing:
+            return
+        drive = self.audio_drive
+        if not isinstance(drive, HardwareDrive) or drive.identity is None:
+            self._message(
+                "Detect read sample offset correction",
+                "Insert an audio CD known to AccurateRip, or EAC's offset test CD, "
+                "to detect this drive's sample offset.",
+            )
+            return
+        try:
+            record = self.drive_offsets.load(drive.identity) or DriveOffset(
+                drive.identity
+            )
+        except (OSError, ValueError) as error:
+            self._message("Detect read sample offset correction", str(error))
+            return
+
+        disc = self.disc
+        named = disc.title not in ("", UNTITLED_DISC, UNTITLED_VIRTUAL_DISC)
+        album = f"{disc.artist} / {disc.title}" if named else ""
+        dialog = OffsetDetectionDialog(
+            drive,
+            record,
+            self.accuraterip,
+            FetchMode.ONLINE,
+            album=album,
+            burned_with=self._offset_cd_burn(drive),
+            runs=runs,
+            apply=apply,
+            parent=self.window,
+        )
+        self.window.show_dialog(dialog, media_id=drive.layout.media_id)
+
+    def _offset_cd_burn(self, drive: HardwareDrive) -> int | None:
+        """The write offset OAC burned this drive's offset test CD with, from
+        its own write reports, when it did and they agree."""
+        workspace = self.virtual_workspace
+        if workspace is not None:
+            reports = workspace.writer.root / "jobs"
+            recorder = workspace.writer.recorder.identifier
+        else:
+            reports = library_directory() / "writing"
+            recorder = drive.info.identifier
+        return burned_with(offset_test_burns(reports), recorder)
+
+    def show_drive_offset(
+        self, *, saved: Callable[[DriveOffset], None] | None = None
+    ) -> None:
         """Configure the selected drive's read offset.
 
         Looking up the published offset and typing one need no disc;
         calibration reads the audio CD in the drive, when there is one.
+        saved receives the record Save stores, for an open Drive Options.
         """
-        if self.playback.handoff(self.show_drive_offset):
+        if self.playback.handoff(lambda: self.show_drive_offset(saved=saved)):
             return
         if self.workspaces.busy:
             return
@@ -891,16 +973,21 @@ class WindowController(QObject):
             return
         disc = self.audio_drive if isinstance(self.audio_drive, HardwareDrive) else None
         info = disc.info if disc is not None else self.media.selected_info
+        dialog = DriveOffsetDialog(
+            identity,
+            info.name if info is not None else identity.model,
+            disc,
+            self.drive_offsets,
+            self.accuraterip,
+            self.window,
+            burned_with=self._offset_cd_burn(disc) if disc is not None else None,
+        )
+        if saved is not None:
+            dialog.accepted.connect(
+                lambda: saved(dialog.record) if dialog.record is not None else None
+            )
         self.window.show_dialog(
-            DriveOffsetDialog(
-                identity,
-                info.name if info is not None else identity.model,
-                disc,
-                self.drive_offsets,
-                self.accuraterip,
-                self.window,
-            ),
-            media_id=disc.layout.media_id if disc is not None else None,
+            dialog, media_id=disc.layout.media_id if disc is not None else None
         )
 
     def _plan_output(

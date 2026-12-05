@@ -33,6 +33,7 @@ OFFSET_SOURCES = {
     OffsetOrigin.CALIBRATED: "measured from key discs",
     OffsetOrigin.MANUAL: "entered by you",
     OffsetOrigin.TEST_CD: "from the offset test CD",
+    OffsetOrigin.DETECTED: "detected from one CD",
 }
 
 Row = tuple[str, str]

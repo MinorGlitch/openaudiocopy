@@ -28,10 +28,12 @@ def test_corrected_readback_leaves_unreachable_edge_samples_uncompared(
         service = WritingService(
             backend, tmp_path / "jobs", backend.load, backend.reserve
         )
+        # A write offset of -correction moves the audio `correction` samples
+        # later on the disc, which the read correction then takes back.
         result = service.write(
             opened,
             backend.media,
-            WriteOptions(write_offset=correction, overread=overread),
+            WriteOptions(write_offset=-correction, overread=overread),
             cancel,
             lambda _: None,
             read_correction=correction,

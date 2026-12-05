@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from enum import StrEnum
 from pathlib import Path
 
+from openaudiocopy.core.offsets import write_offset
 from openaudiocopy.core.writing.offset_test_disc import MEASURE_LIMIT
 from openaudiocopy.devices.hardware.capabilities import HardwareIdentity
 from openaudiocopy.preferences.commit import save_group
@@ -62,13 +63,15 @@ class WriterOffset:
             or abs(self.measured_frames) > MEASURE_LIMIT
         ):
             raise ValueError("Invalid measured test displacement")
-        if self.frames != self.read_correction - self.measured_frames:
+        if self.frames != write_offset(self.measured_frames, self.read_correction):
             raise ValueError("Writer correction differs from its calibration")
 
 
 def encode(record: WriterOffset) -> bytes:
     parser = configparser.ConfigParser(interpolation=None)
-    parser["format"] = {"version": "1"}
+    # Format 2: frames is EAC's write offset (combined minus read offset).
+    # Format 1 held its negative and is set aside, not reinterpreted.
+    parser["format"] = {"version": "2"}
     parser["writer"] = {
         key: json.dumps(value) for key, value in asdict(record.identity).items()
     }
@@ -103,7 +106,7 @@ def decode(data: bytes) -> WriterOffset:
         parser.read_string(data.decode("utf-8"))
         if (
             parser.defaults()
-            or dict(parser["format"]) != {"version": "1"}
+            or dict(parser["format"]) != {"version": "2"}
             or set(parser["offset"]) != {"frames", "origin"}
         ):
             raise ValueError("Unsupported writer-offset format")
@@ -158,10 +161,16 @@ class WriterOffsetStore:
     def load(self, identity: HardwareIdentity | None) -> WriterOffset | None:
         if identity is None:
             return None
+        path = self.path(identity)
         try:
-            with self.path(identity).open("rb") as source:
+            with path.open("rb") as source:
                 record = decode(source.read(MAX_BYTES + 1))
         except FileNotFoundError:
+            return None
+        except ValueError:
+            # A record OAC can no longer read, such as one saved with the old
+            # sign, is set aside, and the writer is treated as not set up.
+            path.replace(path.with_suffix(".unreadable"))
             return None
         if record.identity != identity:
             raise ValueError("Writer offset belongs to another drive or firmware")

@@ -42,15 +42,17 @@ def dropped_samples_note(write_offset: int) -> str:
     if not write_offset:
         return ""
 
+    # A positive write offset is a writer that puts the audio late, so the
+    # audio is sent earlier; a negative one, later.
     count = abs(write_offset)
     if write_offset > 0:
         return (
-            f"This correction writes the audio {count} samples later. "
-            f"The last {count} samples of the disc are not written."
+            f"This correction writes the audio {count} samples earlier. "
+            f"The first {count} samples of the disc are not written."
         )
     return (
-        f"This correction writes the audio {count} samples earlier. "
-        f"The first {count} samples of the disc are not written."
+        f"This correction writes the audio {count} samples later. "
+        f"The last {count} samples of the disc are not written."
     )
 
 

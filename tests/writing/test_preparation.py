@@ -140,17 +140,19 @@ def test_write_correction_keeps_unshifted_reference(
         shift = abs(offset) * 4
         assert len(moved) == len(prefix) + len(pcm)
 
-        # The audio moves; what leaves the disc is dropped and counted. The
-        # recorder's own silent prefix never receives audio moved earlier.
+        # As in EAC, a positive write offset is a writer that puts the audio
+        # late, so the audio is sent earlier. What leaves the disc is dropped
+        # and counted; the recorder's own silent prefix never receives audio
+        # moved earlier.
         if offset > 0:
-            assert moved == prefix + bytes(shift) + pcm[:-shift]
-            assert prepared.dropped == DroppedEdgeFrames(
-                trailing=47, trailing_silent=False
-            )
-        else:
             assert moved == prefix + pcm[shift:] + bytes(shift)
             assert prepared.dropped == DroppedEdgeFrames(
                 leading=47, leading_silent=False
+            )
+        else:
+            assert moved == prefix + bytes(shift) + pcm[:-shift]
+            assert prepared.dropped == DroppedEdgeFrames(
+                trailing=47, trailing_silent=False
             )
         assert prepared.dropped.audio_lost
         assert len(prepared.dropped.messages()) == 1
@@ -178,7 +180,7 @@ def test_write_correction_longer_than_the_disc_is_not_refused(tmp_path: Path) ->
     token = CancellationToken()
     opened = open_files((source,), token)
     with prepare_disc(
-        opened, token, lambda _: None, directory=tmp_path, write_offset=-999999
+        opened, token, lambda _: None, directory=tmp_path, write_offset=999999
     ) as prepared:
         # Every program sample falls off the start; only silence is written.
         assert prepared.dropped.leading == 300 * 588

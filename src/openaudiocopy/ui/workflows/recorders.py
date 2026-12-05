@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 from openaudiocopy.application.writing.service import WritingService
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import AudioDrive
+from openaudiocopy.core.offsets import OffsetMode
+from openaudiocopy.core.offsets import corrections as offset_corrections
 from openaudiocopy.core.writing.devices import (
     Recorder,
     RecorderCorrections,
@@ -109,18 +111,18 @@ def recording_context(controller: WindowController) -> RecordingContext:
             drive_settings.load(settings_identity)
         )
         saved = offsets.load(drive)
-        write = saved.frames if saved is not None else 0
         read = read_correction(drive) if drive is not None else None
-        if values.get("drive/offset/mode") == "combined":
-            # The combined read/write correction is applied when reading, so
-            # writing with this drive adds no separate write offset.
-            write = 0
-            read = int(values.get("drive/offset/combined_samples"))
         # Shared profiles, even assigned to a device path, do not establish which
         # recorder and firmware a correction was measured or entered for.
-        return RecorderCorrections(
-            write=write,
+        used = offset_corrections(
+            OffsetMode(str(values.get("drive/offset/mode"))),
             read=read if read is not None else 0,
+            write=saved.frames if saved is not None else 0,
+            combined=int(values.get("drive/offset/combined_samples")),
+        )
+        return RecorderCorrections(
+            write=used.write,
+            read=used.read,
             completion=WriteCompletionAction(
                 str(values.get("drive/writer/eject_mode"))
             ),

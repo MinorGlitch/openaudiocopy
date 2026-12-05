@@ -110,7 +110,7 @@ def test_calibration_burn_measure_save_uses_workers_and_zero_offset(
     measure(qtbot, window)
     assert window.reader_correction.text() == "+6 samples"
     assert window.combined.text() == "+119 samples"
-    assert window.writer_correction.text() == "-113 samples"
+    assert window.writer_correction.text() == "+113 samples"
     assert window.measurement_progress.offset.text() == "+119 samples"
     assert window.measurement_progress.disc.text() == "Offset test disc"
     assert window.status.text() == ""
@@ -121,10 +121,10 @@ def test_calibration_burn_measure_save_uses_workers_and_zero_offset(
     window.save_offset.click()
     qtbot.waitUntil(lambda: not window.busy)
     saved = window.offsets.load(identity())
-    assert saved is not None and saved.frames == -113
+    assert saved is not None and saved.frames == 113
     assert saved.test_id == window.burned.test.test_id
     assert threads and all(thread != threading.get_ident() for thread in threads)
-    assert window.status.text().startswith("Saved -113 samples")
+    assert window.status.text().startswith("Saved +113 samples")
     window.reject()
 
 
@@ -174,7 +174,7 @@ def test_restart_receipt_can_be_measured_by_a_read_only_drive(
     window.open_test.click()
     qtbot.waitUntil(lambda: not window.busy)
     measure(qtbot, window)
-    assert window.writer_correction.text() == "-113 samples"
+    assert window.writer_correction.text() == "+113 samples"
 
     window.save_offset.click()
     qtbot.waitUntil(lambda: not window.busy)

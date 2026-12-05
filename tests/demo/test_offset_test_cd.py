@@ -64,3 +64,28 @@ def test_drive_options_measures_the_offset_test_cd(
     assert dialog.record is not None
     assert dialog.record.origin == OffsetOrigin.TEST_CD
     assert "Found CD: EAC Offset CD. Sample offset: +30" in dialog.status.text()
+
+
+def test_the_offset_test_cd_loads_named_and_starts_no_lookup(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    window = MainWindow(settings=Preferences(tmp_path / "current.cfg"))
+    qtbot.addWidget(window)
+    window.show()
+    controller = window.controller
+    # An unknown CD would open the lookup, which for GD3 asks to sign in.
+    controller.settings.update(
+        {
+            "general/handle_unknown_cd": True,
+            "general/unknown_cd_action": "lookup",
+            "metadata/provider/name": "gd3",
+        }
+    )
+
+    controller.load_virtual("offset")
+    qtbot.wait(500)
+
+    assert controller.disc.title == "EAC Offset CD"
+    assert [track.title for track in controller.disc.tracks] == ["Offset test"]
+    assert "Detect read sample offset correction" in window.profiles.notice.text()
+    assert window.active_dialog is None

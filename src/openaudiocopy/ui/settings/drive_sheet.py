@@ -16,12 +16,15 @@ from openaudiocopy.core.layout.settings import GapAccuracy, GapMethod, GapSettin
 from openaudiocopy.core.models.recovery import SecureSettings
 from openaudiocopy.devices.drive_settings import drive_values
 from openaudiocopy.devices.hardware.detection.model import DriveRecord, Outcome
+from openaudiocopy.devices.offsets.model import DriveOffset
 from openaudiocopy.preferences.fields import SettingValue
 
 from . import drive
 from .page import SettingsPage
 
 if TYPE_CHECKING:
+    from openaudiocopy.application.offsets import OffsetDetection
+
     from .dialog import SettingsDialog
 
 type Prepared = tuple[Path, bytes]
@@ -47,10 +50,18 @@ class DriveSheet:
     selectable_speeds: tuple[int, ...] | None = None
 
     # Offsets: Configure drive offset..., the saved read offset and saving a
-    # typed one.
-    configure_offset: Callable[[], None] | None = None
+    # typed one. Detect read sample offset correction... opens EAC's
+    # Analyzing window with the runs so far and a function receiving the
+    # result Apply hands over, which OK saves whole.
+    # Configure drive offset... opens with a function receiving the record it
+    # saves, so this sheet shows what was saved and does not save over it.
+    configure_offset: Callable[[Callable[[DriveOffset], None]], None] | None = None
     read_offset: int | None = None
     prepare_read_offset: Callable[[int], Prepared] | None = None
+    detect_read_offset: (
+        Callable[[list[str], Callable[[OffsetDetection], None]], None] | None
+    ) = None
+    prepare_offset_record: Callable[[DriveOffset], Prepared] | None = None
 
     gap_settings: GapSettings | None = None
     prepare_gap_settings: Callable[[GapSettings], Prepared] | None = None
@@ -76,6 +87,12 @@ class DrivePages:
         # A detection applied in this sheet; saved only with OK.
         self.staged = False
         self.writer_offset_saved = sheet.writer_offset or 0
+        # Detect read sample offset correction: this window's runs, and the
+        # result Apply staged, saved only with OK.
+        self.offset_runs: list[str] = []
+        self.staged_offset: OffsetDetection | None = None
+        # The read offset already saved for the drive; OK saves a different one.
+        self.read_offset_saved = sheet.read_offset
 
         pages = dialog.pages
         self.method = pages["Extraction Method"]
@@ -195,9 +212,19 @@ class DrivePages:
     def _setup_offsets(self) -> None:
         button = self.offset.findChild(QPushButton, "configure_offset")
         assert button is not None
-        button.setEnabled(self.sheet.configure_offset is not None)
-        if self.sheet.configure_offset is not None:
-            button.clicked.connect(self.sheet.configure_offset)
+        configure = self.sheet.configure_offset
+        button.setEnabled(configure is not None)
+        if configure is not None:
+            button.clicked.connect(lambda: configure(self.offset_saved))
+
+        detect_button = self.offset.findChild(QPushButton, "detect_offset")
+        assert detect_button is not None
+        detect = self.sheet.detect_read_offset
+        detect_button.setEnabled(detect is not None)
+        if detect is not None:
+            detect_button.clicked.connect(
+                lambda: detect(self.offset_runs, self.offset_detected)
+            )
 
         if self.sheet.selectable_speeds is not None:
             drive.show_selectable_speeds(self.offset, self.sheet.selectable_speeds)
@@ -211,6 +238,35 @@ class DrivePages:
         # offset... finds one from AccurateRip or measures it.
         read.setToolTip("Saved for this drive.")
         self._unbind(("read_samples",))
+
+    def offset_saved(self, record: DriveOffset) -> None:
+        """Configure drive offset saved the drive's record: show it here."""
+        frames = record.frames if record.frames is not None else 0
+        read = self.offset.controls["read_samples"]
+        assert isinstance(read, QSpinBox)
+        read.setValue(frames)
+        self.read_offset_saved = frames
+        self.staged_offset = None
+
+    def offset_detected(self, found: OffsetDetection) -> None:
+        """EAC's Apply: the sample offset, and Overread when the drive reads
+        the edge that offset moves toward."""
+        assert found.offset is not None
+        if found.combined:
+            # A test CD burned with no write offset measures the combined
+            # offset: it fills that field and the write offset, never the
+            # read offset.
+            combined = self.offset.controls["combined_samples"]
+            assert isinstance(combined, QSpinBox)
+            combined.setValue(found.offset)
+            if found.write_offset is not None and self.writer_offset.isEnabled():
+                self.writer_offset.setValue(found.write_offset)
+            return
+        read = self.offset.controls["read_samples"]
+        assert isinstance(read, QSpinBox)
+        read.setValue(found.offset)
+        self._check(self.offset, "overread").setChecked(found.overread_needed)
+        self.staged_offset = found
 
     # Gap Detection
 
@@ -293,10 +349,18 @@ class DrivePages:
             if self.staged or chosen != getattr(self, "saved_features", chosen):
                 files.append(sheet.prepare_detection(self.record, *chosen))
 
-        if sheet.prepare_read_offset is not None and sheet.read_offset is not None:
+        if sheet.prepare_read_offset is not None and self.read_offset_saved is not None:
             read = self.offset.controls["read_samples"]
             assert isinstance(read, QSpinBox)
-            if read.value() != sheet.read_offset:
+            staged = self.staged_offset
+            if (
+                staged is not None
+                and staged.offset == read.value()
+                and sheet.prepare_offset_record is not None
+            ):
+                # A detected offset keeps where it came from and its discs.
+                files.append(sheet.prepare_offset_record(staged.record))
+            elif read.value() != self.read_offset_saved:
                 files.append(sheet.prepare_read_offset(read.value()))
 
         if sheet.prepare_values is not None:

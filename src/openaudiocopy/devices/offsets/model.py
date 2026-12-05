@@ -15,6 +15,9 @@ class OffsetOrigin(StrEnum):
     CALIBRATED = "calibrated"
     # EAC's offset test CD, read as EAC's Detect read sample offset does.
     TEST_CD = "offset test CD"
+    # Applied from EAC's Detect read sample offset with one CD in AccurateRip,
+    # before calibration has the discs to settle the offset itself.
+    DETECTED = "detected from one CD"
 
 
 # A published correction confirmed by more drives than this refuses a
@@ -121,6 +124,25 @@ class DriveOffset:
             return False
         confirmations = self.published_confirmations
         return confirmations is None or confirmations > VETO_CONFIRMATIONS
+
+    @property
+    def measured_read(self) -> tuple[int, str] | None:
+        """The drive's read offset from evidence, with where it comes from.
+
+        A calibrated or detected offset was measured on this drive; otherwise
+        AccurateRip's published offset for the model. A typed or test-CD value
+        is not evidence of the read offset alone, so it is never used here.
+        """
+        if self.frames is not None and self.origin in (
+            OffsetOrigin.CALIBRATED,
+            OffsetOrigin.DETECTED,
+        ):
+            return self.frames, self.origin.value
+        if self.published_frames is not None:
+            count = self.published_confirmations
+            source = "AccurateRip" if count is None else f"AccurateRip, {count} drives"
+            return self.published_frames, source
+        return None
 
     @property
     def description(self) -> str:

@@ -9,6 +9,7 @@ from tempfile import mkdtemp
 from typing import BinaryIO
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.offsets import burn_delay
 from openaudiocopy.core.writing.devices import (
     DroppedEdgeFrames,
     PreparedDisc,
@@ -132,10 +133,12 @@ def prepare_disc(
         dropped = DroppedEdgeFrames()
         if write_offset:
             written = root / "corrected.pcm"
+            # The write offset is where the writer puts the audio; the burn
+            # cancels it (see core.offsets).
             dropped = _shift(
                 image,
                 written,
-                write_offset,
+                burn_delay(write_offset),
                 cancel,
                 silent_prefix=not plan.project.prefix,
             )
@@ -189,11 +192,11 @@ def _shift(
     *,
     silent_prefix: bool,
 ) -> DroppedEdgeFrames:
-    """Move the audio by the write correction and drop what leaves the disc.
+    """Move the audio by `offset` samples and drop what leaves the disc.
 
-    A positive correction delays the audio, as EAC's splice does. The session's
-    first two seconds are its first track's silent pregap, so they stay in
-    place and audio moved earlier cannot enter them.
+    A positive offset delays the audio, a negative one sends it earlier. The
+    session's first two seconds are its first track's silent pregap, so they
+    stay in place and audio moved earlier cannot enter them.
     """
     size = source.stat().st_size
     fixed = PREFIX_BYTES if silent_prefix else 0

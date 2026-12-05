@@ -108,9 +108,10 @@ def test_measurement_separates_writer_from_reader_correction(
         burned, drive, identity("Fixture reader"), read_correction, CancellationToken()
     )
     assert measured.combined_frames == write_shift + read_correction
-    assert measured.writer_frames == -write_shift
+    # As in EAC, a writer that puts the audio late has that positive write offset.
+    assert measured.writer_frames == write_shift
     record = calibrated_offset(burned, measured)
-    assert record.frames == -write_shift
+    assert record.frames == write_shift
     assert record.origin == WriterOffsetOrigin.CALIBRATED
 
 
@@ -223,7 +224,7 @@ def test_receipt_failure_keeps_successful_burn_available_for_measurement(
     measurement = measure_test_disc(
         burned, backend.load(backend.recorder.identifier, token), identity(), 6, token
     )
-    assert calibrated_offset(burned, measurement).frames == -113
+    assert calibrated_offset(burned, measurement).frames == 113
     # Only this live successful result is usable; the old receipt cannot claim it.
     with pytest.raises(ValueError, match="not been written"):
         load_test_disc(test.receipt, token)
@@ -294,7 +295,8 @@ def test_calibration_and_corrected_write_through_virtual_recorder(
         burned, drive, recorder_identity, read_correction, token
     )
     assert measured.combined_frames == write_shift + read_correction
-    assert measured.writer_frames == -write_shift
+    # As in EAC, a writer that puts the audio late has that positive write offset.
+    assert measured.writer_frames == write_shift
     saved = calibrated_offset(burned, measured)
     store = WriterOffsetStore(tmp_path / "settings")
     store.save(saved)

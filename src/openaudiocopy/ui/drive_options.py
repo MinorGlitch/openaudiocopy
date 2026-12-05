@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from openaudiocopy.application.offsets import OffsetDetection
 from openaudiocopy.core.layout.settings import GapSettings
 from openaudiocopy.core.models.recovery import SecureSettings
 from openaudiocopy.devices.hardware.detection.model import DriveRecord, Outcome
@@ -78,6 +79,14 @@ def drive_sheet(controller: WindowController) -> DriveSheet:
     def detect_read_features(apply: Callable[[DriveRecord], None]) -> None:
         controller.show_drive_features(stage=apply)
 
+    def prepare_offset_record(record: DriveOffset) -> Prepared:
+        return controller.drive_offsets.prepare(record)
+
+    def detect_read_offset(
+        runs: list[str], apply: Callable[[OffsetDetection], None]
+    ) -> None:
+        controller.show_offset_detection(runs, apply)
+
     def prepare_read_offset(frames: int) -> Prepared:
         # A typed offset becomes this drive's own, as in EAC.
         record = DriveOffset(
@@ -122,13 +131,15 @@ def drive_sheet(controller: WindowController) -> DriveSheet:
             if detection is not None and detection.detection.selectable_speeds
             else None
         ),
-        configure_offset=controller.show_drive_offset,
+        configure_offset=lambda saved: controller.show_drive_offset(saved=saved),
         read_offset=(
             read_offset.frames
             if read_offset is not None and read_offset.frames is not None
             else 0
         ),
         prepare_read_offset=prepare_read_offset,
+        detect_read_offset=detect_read_offset,
+        prepare_offset_record=prepare_offset_record,
         gap_settings=(
             gap_record.settings
             if gap_record is not None

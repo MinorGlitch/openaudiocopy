@@ -3,7 +3,7 @@
 import hashlib
 import time
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from openaudiocopy.core.control import CancellationToken
@@ -169,18 +169,72 @@ def detect_overread(
         return unknown("This disc has no audio next to the lead-in or lead-out.")
 
     for name, start, count in edges:
-        cancel.check()
-        try:
-            block = session.read_edge(SectorAddress(start), SectorCount(count), cancel)
-        except DeviceError as error:
-            if error.code in (DeviceErrorCode.MEDIA_CHANGED, DeviceErrorCode.NO_MEDIA):
-                raise
-            return Finding(
-                Outcome.NO, f"The drive did not read into the {name}: {error}", 1
-            )
-        if len(block.pcm) != count * 2352:
-            return Finding(
-                Outcome.NO, f"The drive returned too little audio from the {name}.", 1
-            )
+        failure = _edge_failure(session, name, start, count, cancel)
+        if failure is not None:
+            return Finding(Outcome.NO, failure, 1)
     names = " and the ".join(name for name, _start, _count in edges)
     return Finding(Outcome.YES, f"The drive read into the {names}.", len(edges))
+
+
+def _edge_failure(
+    session: EdgeReadSession,
+    name: str,
+    start: int,
+    count: int,
+    cancel: CancellationToken,
+) -> str | None:
+    """Why the drive did not read this edge, or None when it did."""
+    cancel.check()
+    try:
+        block = session.read_edge(SectorAddress(start), SectorCount(count), cancel)
+    except DeviceError as error:
+        if error.code in (DeviceErrorCode.MEDIA_CHANGED, DeviceErrorCode.NO_MEDIA):
+            raise
+        return f"The drive did not read into the {name}: {error}"
+    if len(block.pcm) != count * 2352:
+        return f"The drive returned too little audio from the {name}."
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class EdgeReads:
+    """Whether the drive read into each edge of the disc."""
+
+    lead_in: bool
+    lead_out: bool
+
+    @property
+    def text(self) -> str:
+        """EAC's Overread line in its offset detection."""
+        if self.lead_in and self.lead_out:
+            return "Lead In & Lead Out"
+        if self.lead_in:
+            return "Only Lead In"
+        if self.lead_out:
+            return "Only Lead Out"
+        return "None"
+
+    def covers(self, offset: int) -> bool:
+        """The edge a read offset moves past is readable, as EAC's Apply asks.
+
+        A negative offset reads earlier samples, into the lead-in; a positive
+        one reads later samples, into the lead-out.
+        """
+        return (self.lead_in and offset < 0) or (self.lead_out and offset > 0)
+
+
+def read_edges(
+    session: object, layout: DiscLayout, cancel: CancellationToken
+) -> EdgeReads:
+    """EAC's overread check in its offset detection: both edges, always."""
+    if not isinstance(session, EdgeReadSession):
+        return EdgeReads(lead_in=False, lead_out=False)
+    lead_in = _edge_failure(session, "lead-in", LEAD_IN_START, LEAD_IN_SECTORS, cancel)
+    lead_out = _edge_failure(
+        session,
+        "lead-out",
+        layout.lead_out - LEAD_OUT_BEFORE,
+        LEAD_OUT_SECTORS,
+        cancel,
+    )
+    return EdgeReads(lead_in=lead_in is None, lead_out=lead_out is None)

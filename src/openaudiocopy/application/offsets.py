@@ -4,10 +4,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.offsets import OffsetCdMeaning, OffsetCdReading, read_offset_cd
 from openaudiocopy.core.verification.accuraterip.disc import (
     disc_id,
     verification_unavailable_reason,
 )
+from openaudiocopy.devices.hardware.detection.run import EdgeReads, read_edges
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.offsets.model import (
     DriveOffset,
@@ -26,6 +28,8 @@ from .writing.calibration import is_offset_test_disc, read_offset_test
 class OffsetUpdate:
     record: DriveOffset
     detail: str
+    # What an offset test CD's measurement is, for a test CD.
+    offset_cd: OffsetCdReading | None = None
 
 
 def lookup_offset(
@@ -46,23 +50,37 @@ def lookup_offset(
         )
     if any(result.offset.frames not in item.offsets for item in record.calibrations):
         raise ValueError("Published offset conflicts with saved disc calibrations")
+    published = result.offset.frames
     if record.origin in (OffsetOrigin.UNCONFIGURED, OffsetOrigin.PUBLISHED):
         updated = replace(
             record,
-            frames=result.offset.frames,
+            frames=published,
             origin=OffsetOrigin.PUBLISHED,
-            published_frames=result.offset.frames,
+            published_frames=published,
             published_sha256=result.source_sha256,
             published_confirmations=result.offset.confirmations,
+        )
+        detail = (
+            f"AccurateRip publishes {published:+d} samples for this drive model. "
+            "It is not measured on this drive."
         )
     else:
         updated = replace(
             record,
-            published_frames=result.offset.frames,
+            published_frames=published,
             published_sha256=result.source_sha256,
             published_confirmations=result.offset.confirmations,
         )
-    return OffsetUpdate(updated, result.detail)
+        # The drive's own correction stays; say whether the two agree.
+        detail = f"AccurateRip publishes {published:+d} samples for this drive model."
+        if record.frames is not None:
+            agreement = "agrees with" if record.frames == published else "differs from"
+            detail = (
+                f"AccurateRip publishes {published:+d} samples for this drive "
+                f"model, which {agreement} this drive's {record.origin.value} "
+                f"correction of {record.frames:+d} samples. That correction is kept."
+            )
+    return OffsetUpdate(updated, detail)
 
 
 def calibrate_offset(
@@ -95,13 +113,15 @@ def measure_with_test_cd(
     drive: HardwareDrive,
     record: DriveOffset,
     cancel: CancellationToken,
+    *,
+    burned_with: int | None = None,
 ) -> OffsetUpdate:
     """EAC's Detect read sample offset with its offset test CD.
 
-    The value is the drive's read offset when the CD was written with the
-    writer's correct write offset. On a CD written with no write offset it is
-    the combined read/write offset of the writer and this drive, for Drive
-    Options' combined correction.
+    What the value is depends on how the CD was burned (see core.offsets):
+    burned_with is the write offset OAC burned this drive's test CD with, from
+    its own report, or None when OAC did not burn it. The record changes only
+    when the value is the drive's read offset, or may be, as EAC takes it.
     """
     if drive.identity != record.identity:
         raise ValueError("Drive identity differs from offset settings")
@@ -115,13 +135,47 @@ def measure_with_test_cd(
             "Found CD: EAC Offset CD. The marker was found, but the read does "
             "not match the test CD; no offset was taken."
         )
-    updated = replace(record, frames=search.offset, origin=OffsetOrigin.TEST_CD)
-    return OffsetUpdate(
-        updated,
-        f"Found CD: EAC Offset CD. Sample offset: {search.offset:+d}. Written "
-        "with no write offset, this is the combined read/write offset of the "
-        "writer and this drive.",
+
+    # The write offset is worked out from the read offset's evidence, never
+    # from a typed value.
+    evidence = record.measured_read
+    reading = read_offset_cd(
+        search.offset,
+        burned_with=burned_with,
+        read=evidence[0] if evidence is not None else None,
     )
+    measured = reading.measured
+    if reading.meaning == OffsetCdMeaning.COMBINED:
+        detail = (
+            "OAC burned this CD here with no write offset: this is the combined "
+            "read/write offset."
+        )
+        if evidence is None:
+            detail += (
+                " The write offset needs the drive's read offset: look it up in "
+                "Configure drive offset."
+            )
+        elif record.frames != evidence[0]:
+            in_use = "none" if record.frames is None else f"{record.frames:+d}"
+            detail += (
+                f" The read offset in use ({in_use}) differs from {evidence[1]} "
+                f"({evidence[0]:+d})."
+            )
+        return OffsetUpdate(record, detail, reading)
+
+    updated = replace(record, frames=measured, origin=OffsetOrigin.TEST_CD)
+    if reading.meaning == OffsetCdMeaning.READ_OFFSET:
+        assert burned_with is not None
+        detail = (
+            f"OAC burned this CD here with write offset {burned_with:+d}: this is "
+            "the read offset."
+        )
+    else:
+        detail = (
+            f"Found CD: EAC Offset CD. Sample offset: {measured:+d}. If it was "
+            "burned with no write offset, this is the combined offset instead."
+        )
+    return OffsetUpdate(updated, detail, reading)
 
 
 def _calibration_detail(record: DriveOffset, offsets: tuple[int, ...]) -> str:
@@ -148,3 +202,111 @@ def _calibration_detail(record: DriveOffset, offsets: tuple[int, ...]) -> str:
         f"corrections so far: {possible}. Save these results, then use another "
         "unrelated album."
     )
+
+
+NO_CD_FOUND = "No CD Found"
+OFFSET_TEST_CD = "EAC Offset CD"
+
+
+@dataclass(frozen=True, slots=True)
+class OffsetDetection:
+    """EAC's Detect read sample offset correction: one pass over the CD."""
+
+    overread: EdgeReads
+    # EAC's Found CD: the offset test CD, the album AccurateRip knows, or none.
+    found_cd: str
+    # The sample offset to apply, when the CD settles one.
+    offset: int | None
+    # The drive's offset record with this CD's result, for saving.
+    record: DriveOffset
+    detail: str
+    # For an offset test CD OAC burned on this drive with no write offset: the
+    # sample offset is the combined read/write offset, and with the drive's
+    # read offset known, this is its write offset as EAC defines it, worked out
+    # from the read offset's evidence and its source (never a typed value).
+    combined: bool = False
+    write_offset: int | None = None
+    read_offset: tuple[int, str] | None = None
+
+    @property
+    def overread_needed(self) -> bool:
+        """EAC's Apply ticks Overread when the drive reads the edge needed."""
+        return self.offset is not None and self.overread.covers(self.offset)
+
+
+def detect_read_offset(
+    drive: HardwareDrive,
+    record: DriveOffset,
+    provider: AccurateRipProvider,
+    cancel: CancellationToken,
+    mode: FetchMode,
+    *,
+    album: str,
+    burned_with: int | None = None,
+    progress: Callable[[str], None] = lambda _text: None,
+) -> OffsetDetection:
+    """Test overreading, find the CD and measure its sample offset.
+
+    EAC finds the CD in a table of pressings built into it; OAC knows EAC's
+    offset test CD and any CD in AccurateRip, whose name is `album`.
+    burned_with is the write offset OAC burned this drive's test CD with,
+    from its own report, or None when OAC did not burn it.
+    """
+    progress("Detecting overreading")
+    with drive.inspect(cancel) as session:
+        edges = read_edges(session, drive.layout, cancel)
+
+    if is_offset_test_disc(drive.layout):
+        progress("Searching the offset test CD")
+        try:
+            update = measure_with_test_cd(
+                drive, record, cancel, burned_with=burned_with
+            )
+        except ValueError as error:
+            return OffsetDetection(edges, OFFSET_TEST_CD, None, record, str(error))
+        reading = update.offset_cd
+        assert reading is not None
+        detail = update.detail
+        combined = reading.meaning == OffsetCdMeaning.COMBINED
+        if combined and reading.write is not None:
+            detail += " Apply sets the write offset and keeps the read offset."
+        return OffsetDetection(
+            edges,
+            OFFSET_TEST_CD,
+            reading.measured,
+            update.record,
+            detail,
+            combined=combined,
+            write_offset=reading.write,
+            read_offset=record.measured_read if combined else None,
+        )
+
+    # Found only when AccurateRip knows the CD; the lookup is cached for the
+    # calibration that follows.
+    progress("Looking up the CD in AccurateRip")
+    if reason := verification_unavailable_reason(drive.layout):
+        return OffsetDetection(edges, NO_CD_FOUND, None, record, reason)
+    snapshot = provider.lookup(disc_id(drive.layout), cancel, mode)
+    if snapshot.database is None:
+        return OffsetDetection(edges, NO_CD_FOUND, None, record, snapshot.detail)
+    found = album or "Audio CD in AccurateRip"
+    try:
+        update = calibrate_offset(drive, record, provider, cancel, mode, progress)
+    except ValueError as error:
+        return OffsetDetection(edges, found, None, record, str(error))
+    offsets = update.record.calibrations[-1].offsets
+    offset = None
+    if len(offsets) == 1:
+        offset = offsets[0]
+    elif update.record.frames in offsets:
+        # A CD of several pressings settles the offset the drive's record holds.
+        offset = update.record.frames
+    if offset is None:
+        return OffsetDetection(edges, found, None, update.record, update.detail)
+
+    # As in EAC, Apply takes this CD's offset. Until three discs settle it,
+    # it is kept as detected from one CD, with the disc saved for calibration.
+    saved = update.record
+    if saved.origin != OffsetOrigin.CALIBRATED or saved.frames != offset:
+        saved = replace(saved, frames=offset, origin=OffsetOrigin.DETECTED)
+    return OffsetDetection(edges, found, offset, saved, update.detail)

@@ -148,9 +148,12 @@ def offset(settings: SettingsSource) -> SettingsPage:
     )
     read = page.number("read_samples", 0, -999999, 999999)
     page.row(read, "Read sample offset correction value", indent=24)
-    detect = QPushButton("Configure drive offset...")
-    detect.setObjectName("configure_offset")
-    page.row(detect, indent=24)
+    # EAC's detection, beside OAC's configuration of the offset.
+    detect = QPushButton("Detect read sample offset correction...")
+    detect.setObjectName("detect_offset")
+    configure = QPushButton("Configure drive offset...")
+    configure.setObjectName("configure_offset")
+    page.row(detect, configure, indent=24)
     page.content.addSpacing(20)
 
     combined_mode = page.radio(

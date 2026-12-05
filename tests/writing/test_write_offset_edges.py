@@ -24,8 +24,8 @@ def test_corrected_burn_on_an_offset_recorder_matches_and_counts_lost_audio(
     wave_file(path, 300 * 588)
     cancel = CancellationToken()
 
-    # The recorder places audio `displacement` samples late (or early); the
-    # write correction that cancels it has the opposite sign.
+    # The recorder places audio `displacement` samples late (or early). As in
+    # EAC, that is its write offset, which the burn cancels.
     backend = VirtualWriter(tmp_path / "recorder", write_shift=displacement)
     service = WritingService(backend, tmp_path / "jobs", backend.load, backend.reserve)
     before_burn: list[dict[str, Any]] = []
@@ -38,7 +38,7 @@ def test_corrected_burn_on_an_offset_recorder_matches_and_counts_lost_audio(
     result = service.write(
         open_files((path,), cancel),
         backend.media,
-        WriteOptions(write_offset=-displacement),
+        WriteOptions(write_offset=displacement),
         cancel,
         progress,
     )
@@ -100,12 +100,14 @@ def test_write_options_state_what_a_correction_drops_before_writing(
     note = window.write_options.offset_note
     assert note.text() == "" and note.isHidden()
 
+    # A negative write offset is a writer that puts audio early: the audio is
+    # sent later, so the end of the disc is lost.
     window.write_offset.setValue(-30)
-    assert "first 30 samples of the disc are not written" in note.text()
+    assert "last 30 samples of the disc are not written" in note.text()
     assert not note.isHidden()
 
     window.write_offset.setValue(588)
-    assert "last 588 samples of the disc are not written" in note.text()
+    assert "first 588 samples of the disc are not written" in note.text()
 
     window.write_offset.setValue(0)
     assert note.text() == "" and note.isHidden()
@@ -125,4 +127,4 @@ def test_written_result_lists_dropped_samples_in_the_window(
     qtbot.waitUntil(lambda: window.last_result is not None, timeout=15000)
 
     assert window.last_result is not None and window.last_result.written
-    assert "drops the last 30 samples" in window.status.text()
+    assert "drops the first 30 samples" in window.status.text()

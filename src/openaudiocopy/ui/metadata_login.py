@@ -25,6 +25,9 @@ class GD3Login(QDialog):
 
         self.credentials: GD3Credentials | None = None
         self.setWindowTitle("Sign in to GD3")
+        # Wide enough for the title and the wrapped notice, which a narrow
+        # dialog cuts off.
+        self.setMinimumWidth(400)
         self.username = QLineEdit(username)
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.EchoMode.Password)

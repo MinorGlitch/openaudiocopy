@@ -13,6 +13,7 @@ from openaudiocopy.core.models.units import (
     SampleRange,
     SectorCount,
 )
+from openaudiocopy.core.offsets import write_offset
 from openaudiocopy.core.writing.devices import Progress, WritableMedia, WriteOptions
 from openaudiocopy.core.writing.offset_test_disc import (
     DISC_ID,
@@ -81,7 +82,7 @@ class CalibrationMeasurement:
         combined = self.combined_frames
         if combined is None or self.read_correction is None:
             return None
-        return self.read_correction - combined
+        return write_offset(combined, self.read_correction)
 
 
 def write_offset_test_cd(

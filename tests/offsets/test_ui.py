@@ -100,7 +100,7 @@ def test_saved_hardware_offset_overrides_profile_in_plan(
         "drive",
         settings=preferences,
         drive=DriveSheet(
-            configure_offset=lambda: None,
+            configure_offset=lambda _saved: None,
             read_offset=-6,
             prepare_read_offset=prepare,
         ),

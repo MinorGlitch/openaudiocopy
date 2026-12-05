@@ -7,6 +7,7 @@ from openaudiocopy.core.models.drive_speed import SpeedSettings
 from openaudiocopy.core.models.read_policy import ReadPolicy
 from openaudiocopy.core.models.recovery import ReadMode, RecoveryQuality, SecureSettings
 from openaudiocopy.core.models.units import SampleFrameOffset
+from openaudiocopy.core.offsets import OffsetMode
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.devices.offsets.store import OffsetStore
 from openaudiocopy.preferences.model import SettingsSource
@@ -60,9 +61,10 @@ def reading_settings(
         else MODES[str(preferences.get("drive/extraction/mode"))]
     )
 
+    offset_mode = OffsetMode(str(preferences.get("drive/offset/mode")))
     key = (
         "drive/offset/read_samples"
-        if preferences.get("drive/offset/mode") == "read"
+        if offset_mode == OffsetMode.READ
         else "drive/offset/combined_samples"
     )
     correction = SampleFrameOffset(int(preferences.get(key)))
@@ -76,9 +78,10 @@ def reading_settings(
     )
     description = "Manual extraction setting"
     if isinstance(drive, HardwareDrive):
-        if preferences.get("drive/offset/mode") == "combined":
+        if offset_mode == OffsetMode.COMBINED:
             # The combined read/write correction replaces the read offset; a
-            # recorder set this way writes without a separate write offset.
+            # recorder set this way writes without a separate write offset
+            # (see core.offsets).
             description = "Combined read/write offset for this drive"
         else:
             saved = offsets.load(drive.identity)
