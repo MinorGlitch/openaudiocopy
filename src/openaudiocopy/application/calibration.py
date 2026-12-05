@@ -24,7 +24,7 @@ from openaudiocopy.core.verification.accuraterip.offset import (
     WINDOW_FRAMES,
     CalibrationResult,
     TrackOffsetCandidates,
-    candidates,
+    track_candidates,
 )
 from openaudiocopy.core.verification.accuraterip.records import AccurateRipDatabase
 
@@ -50,10 +50,12 @@ def measure_offset(
             raise DeviceError(DeviceErrorCode.MEDIA_CHANGED, "Calibration disc changed")
         for ordinal, track in enumerate(tracks, 1):
             cancel.check()
+            # As in EAC, a record's confidence does not keep it out of the
+            # search; only a zero checksum, which identifies nothing, does.
             expected = frozenset(
                 item.offset_checksum
                 for item in database.tracks[ordinal - 1]
-                if item.confidence > 0 and item.offset_checksum != 0
+                if item.offset_checksum != 0
             )
             if not expected:
                 continue
@@ -92,7 +94,9 @@ def measure_offset(
                 # Audio the drive could not confirm cannot identify an offset.
                 continue
             track_offsets.append(
-                TrackOffsetCandidates(track.number, candidates(pcm, expected, cancel))
+                TrackOffsetCandidates(
+                    track.number, track_candidates(pcm, expected, cancel)
+                )
             )
         cancel.check()
     return CalibrationResult(

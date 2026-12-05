@@ -77,7 +77,7 @@ def test_conflicting_reobservation_keeps_prior_results(offset: int) -> None:
     with pytest.raises(ValueError, match="disagree"):
         add_calibration(original, observation(1, offset))
 
-    assert original.calibrations[0].frames == -6
+    assert original.calibrations[0].offsets == (-6,)
     assert original.frames is None
 
 

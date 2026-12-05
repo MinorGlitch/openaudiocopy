@@ -28,6 +28,7 @@ def encode(record: DriveOffset) -> bytes:
         "origin": record.origin.value,
         "published_frames": json.dumps(record.published_frames),
         "published_sha256": json.dumps(record.published_sha256),
+        "published_confirmations": json.dumps(record.published_confirmations),
     }
     for index, item in enumerate(record.calibrations):
         parser[f"disc.{index}"] = {
@@ -59,7 +60,10 @@ def decode(data: bytes) -> DriveOffset:
             **{key: json.loads(parser["identity"][key]) for key in IDENTITY_KEYS}
         )
         fields = parser["offset"]
-        if set(fields) != {"frames", "origin", "published_frames", "published_sha256"}:
+        # A record looked up before the number of confirmations was saved
+        # does not have it; it then counts as unknown.
+        known = {"frames", "origin", "published_frames", "published_sha256"}
+        if set(fields) not in (known, known | {"published_confirmations"}):
             raise ValueError("Unknown drive-offset fields")
         count = len(parser.sections()) - 3
         if not 0 <= count <= 10 or set(parser.sections()) != {
@@ -76,14 +80,15 @@ def decode(data: bytes) -> DriveOffset:
                 "disc_id",
                 "toc_hash",
                 "source_sha256",
-                "frames",
+                "offsets",
                 "tracks",
             }:
                 raise ValueError("Invalid calibration fields")
             values = {key: json.loads(value) for key, value in section.items()}
-            if not isinstance(values["tracks"], list):
-                raise ValueError("Expected calibration track list")
-            values["tracks"] = tuple(values["tracks"])
+            for key in ("offsets", "tracks"):
+                if not isinstance(values[key], list):
+                    raise ValueError(f"Expected calibration {key} list")
+                values[key] = tuple(values[key])
             calibrations.append(DiscCalibration(**values))
         return DriveOffset(
             identity=identity,
@@ -92,6 +97,9 @@ def decode(data: bytes) -> DriveOffset:
             published_frames=json.loads(fields["published_frames"]),
             published_sha256=json.loads(fields["published_sha256"]),
             calibrations=tuple(calibrations),
+            published_confirmations=json.loads(
+                fields.get("published_confirmations", "null")
+            ),
         )
     except (configparser.Error, KeyError, UnicodeError, TypeError) as error:
         raise ValueError("Malformed drive-offset record") from error

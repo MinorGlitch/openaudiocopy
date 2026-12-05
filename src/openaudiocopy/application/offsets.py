@@ -13,6 +13,7 @@ from openaudiocopy.devices.offsets.model import (
     DriveOffset,
     OffsetOrigin,
     add_calibration,
+    shared_offsets,
 )
 from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
 from openaudiocopy.external.resources import FetchMode
@@ -43,7 +44,7 @@ def lookup_offset(
         raise ValueError(
             "Published offset conflicts with saved calibration; correction retained"
         )
-    if any(item.frames != result.offset.frames for item in record.calibrations):
+    if any(result.offset.frames not in item.offsets for item in record.calibrations):
         raise ValueError("Published offset conflicts with saved disc calibrations")
     if record.origin in (OffsetOrigin.UNCONFIGURED, OffsetOrigin.PUBLISHED):
         updated = replace(
@@ -52,12 +53,14 @@ def lookup_offset(
             origin=OffsetOrigin.PUBLISHED,
             published_frames=result.offset.frames,
             published_sha256=result.source_sha256,
+            published_confirmations=result.offset.confirmations,
         )
     else:
         updated = replace(
             record,
             published_frames=result.offset.frames,
             published_sha256=result.source_sha256,
+            published_confirmations=result.offset.confirmations,
         )
     return OffsetUpdate(updated, result.detail)
 
@@ -85,14 +88,7 @@ def calibrate_offset(
         progress=progress,
     )
     updated = add_calibration(record, result)
-    if updated.origin == OffsetOrigin.CALIBRATED:
-        detail = f"Calibration agrees across {len(updated.calibrations)} disc(s)."
-    else:
-        detail = (
-            f"{len(updated.calibrations)} of 3 distinct calibration discs collected. "
-            "Save these results, then use another unrelated album."
-        )
-    return OffsetUpdate(updated, detail)
+    return OffsetUpdate(updated, _calibration_detail(updated, result.offsets))
 
 
 def measure_with_test_cd(
@@ -125,4 +121,30 @@ def measure_with_test_cd(
         f"Found CD: EAC Offset CD. Sample offset: {search.offset:+d}. Written "
         "with no write offset, this is the combined read/write offset of the "
         "writer and this drive.",
+    )
+
+
+def _calibration_detail(record: DriveOffset, offsets: tuple[int, ...]) -> str:
+    """Say what a calibration disc showed and how far the drive's offset is settled."""
+    pressings = ""
+    if len(offsets) > 1:
+        pressings = (
+            f"This CD matches {len(offsets)} offsets, one for each of its pressings "
+            "in AccurateRip. "
+        )
+    discs = len(record.calibrations)
+    if record.origin == OffsetOrigin.CALIBRATED:
+        assert record.frames is not None
+        if record.frames == record.published_frames:
+            return (
+                f"{pressings}It confirms the published correction of "
+                f"{record.frames:+d} samples."
+            )
+        return f"{pressings}{discs} discs agree on {record.frames:+d} samples."
+
+    possible = ", ".join(f"{value:+d}" for value in shared_offsets(record))
+    return (
+        f"{pressings}{discs} of 3 distinct calibration discs collected; possible "
+        f"corrections so far: {possible}. Save these results, then use another "
+        "unrelated album."
     )

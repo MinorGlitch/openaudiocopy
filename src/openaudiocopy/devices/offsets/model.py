@@ -17,12 +17,19 @@ class OffsetOrigin(StrEnum):
     TEST_CD = "offset test CD"
 
 
+# A published correction confirmed by more drives than this refuses a
+# calibration disc that disagrees with it, as in EAC.
+VETO_CONFIRMATIONS = 6
+
+
 @dataclass(frozen=True, slots=True)
 class DiscCalibration:
     disc_id: str
     toc_hash: str
     source_sha256: str
-    frames: int
+    # The offsets at which at least six of its tracks matched: one for each
+    # pressing of the disc in AccurateRip.
+    offsets: tuple[int, ...]
     tracks: tuple[int, ...]
 
     def __post_init__(self) -> None:
@@ -33,8 +40,15 @@ class DiscCalibration:
         for digest in (self.toc_hash, self.source_sha256):
             if not re.fullmatch(r"[a-f0-9]{64}", digest):
                 raise ValueError("Invalid calibration response digest")
-        if type(self.frames) is not int or not -1763 <= self.frames <= 1763:
-            raise ValueError("Calibration offset outside the search window")
+        if (
+            not 1 <= len(self.offsets) <= 99
+            or self.offsets != tuple(sorted(set(self.offsets)))
+            or any(
+                type(offset) is not int or not -1763 <= offset <= 1763
+                for offset in self.offsets
+            )
+        ):
+            raise ValueError("Calibration offsets outside the search window")
         if not 6 <= len(self.tracks) <= 99 or self.tracks != tuple(
             sorted(set(self.tracks))
         ):
@@ -51,6 +65,9 @@ class DriveOffset:
     published_frames: int | None = None
     published_sha256: str | None = None
     calibrations: tuple[DiscCalibration, ...] = ()
+    # Drives of this model that confirmed the published correction in
+    # AccurateRip. None when it was looked up before OAC saved the number.
+    published_confirmations: int | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.origin, OffsetOrigin):
@@ -64,6 +81,12 @@ class DriveOffset:
             raise ValueError("Configured correction and its source must agree")
         if (self.published_frames is None) != (self.published_sha256 is None):
             raise ValueError("Published correction needs its source digest")
+        if self.published_confirmations is not None and (
+            self.published_frames is None
+            or type(self.published_confirmations) is not int
+            or not 0 <= self.published_confirmations <= 255
+        ):
+            raise ValueError("Invalid published offset confirmations")
         if self.published_sha256 is not None and not re.fullmatch(
             r"[a-f0-9]{64}", self.published_sha256
         ):
@@ -82,9 +105,22 @@ class DriveOffset:
         if self.origin == OffsetOrigin.CALIBRATED:
             required = 1 if self.frames == self.published_frames else 3
             if len(self.calibrations) < required or any(
-                item.frames != self.frames for item in self.calibrations
+                self.frames not in item.offsets for item in self.calibrations
             ):
                 raise ValueError("Not enough calibration discs agree on the offset")
+
+    @property
+    def published_veto(self) -> bool:
+        """Whether a disc that disagrees with the published correction is refused.
+
+        As in EAC, only a correction confirmed by more than six drives refuses
+        it; a weaker one leaves the drive's offset to three key discs. A number
+        that was never saved counts as confirmed.
+        """
+        if self.published_frames is None:
+            return False
+        confirmations = self.published_confirmations
+        return confirmations is None or confirmations > VETO_CONFIRMATIONS
 
     @property
     def description(self) -> str:
@@ -95,41 +131,70 @@ class DriveOffset:
 
 
 def add_calibration(record: DriveOffset, result: CalibrationResult) -> DriveOffset:
-    frames = result.offset
-    if frames is None:
+    """Add a disc's calibration to a drive's offset record.
+
+    The disc gives one offset for each of its pressings in AccurateRip. It
+    confirms the published correction when that is one of them, and is refused
+    when not, unless few drives confirmed the correction. Otherwise three
+    distinct discs must share exactly one offset.
+    """
+    offsets = result.offsets
+    if not offsets:
         raise ValueError(
-            "Calibration is inconclusive: need six unambiguous agreeing tracks"
+            "Calibration is inconclusive: no offset matched six tracks of this CD"
         )
-    if record.published_frames is not None and record.published_frames != frames:
-        raise ValueError(
-            "Disc disagrees with the published drive correction; "
-            "possible pressing difference"
-        )
-    if record.origin == OffsetOrigin.CALIBRATED and record.frames != frames:
+    published = record.published_frames
+    if published is not None and published not in offsets:
+        if record.published_veto:
+            raise ValueError(
+                "None of this CD's pressings in AccurateRip agrees with the "
+                "published drive correction"
+            )
+        # Few drives confirmed it: three key discs settle the offset instead.
+        published = None
+    if record.origin == OffsetOrigin.CALIBRATED and record.frames not in offsets:
         raise ValueError(
             "Disc disagrees with the calibrated correction; saved offset retained"
         )
-    if any(item.frames != frames for item in record.calibrations):
+
+    # Every disc read so far, this one included if it was read before, must
+    # share an offset with it.
+    shared = set(offsets).intersection(*(item.offsets for item in record.calibrations))
+    if not shared:
         raise ValueError("Calibration discs disagree; saved offset retained")
+    # The same disc read again replaces its earlier result.
+    earlier = tuple(
+        item
+        for item in record.calibrations
+        if item.toc_hash != result.toc_hash and item.disc_id != result.disc_id
+    )
+
     entry = DiscCalibration(
         result.disc_id,
         result.toc_hash,
         result.source_sha256,
-        frames,
+        offsets,
         tuple(item.track for item in result.tracks),
     )
-    calibrations = tuple(
-        item
-        for item in record.calibrations
-        if item.toc_hash != entry.toc_hash and item.disc_id != entry.disc_id
+    calibrations = (*earlier[-9:], entry)
+    if published is not None:
+        frames = published
+    elif record.origin == OffsetOrigin.CALIBRATED:
+        frames = record.frames
+    elif len(calibrations) >= 3 and len(shared) == 1:
+        frames = next(iter(shared))
+    else:
+        return replace(record, calibrations=calibrations)
+    return replace(
+        record, frames=frames, origin=OffsetOrigin.CALIBRATED, calibrations=calibrations
     )
-    calibrations = (*calibrations[-9:], entry)
-    required = 1 if record.published_frames == frames else 3
-    if len(calibrations) >= required:
-        return replace(
-            record,
-            frames=frames,
-            origin=OffsetOrigin.CALIBRATED,
-            calibrations=calibrations,
-        )
-    return replace(record, calibrations=calibrations)
+
+
+def shared_offsets(record: DriveOffset) -> tuple[int, ...]:
+    """The offsets every calibration disc of a record agrees with."""
+    if not record.calibrations:
+        return ()
+    shared = set(record.calibrations[0].offsets).intersection(
+        *(item.offsets for item in record.calibrations[1:])
+    )
+    return tuple(sorted(shared))
