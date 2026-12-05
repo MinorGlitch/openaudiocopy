@@ -174,7 +174,7 @@ def test_extraction_runs_the_users_encoder_with_eac_placeholders(
     track = window.controller.disc.tracks[0]
     encoded = [item for item in result.outputs if item.path.suffix == ".flac"]
     assert [item.path.name for item in encoded] == [
-        f"{track.number:02d} - {track.title}.flac"
+        f"{track.number:02d} {track.title}.flac"
     ]
     # OAC did not tag the file: everything in it came through the command line.
     tags = Counter(read_metadata(encoded[0].path).tags)

@@ -129,7 +129,7 @@ def test_ok_refuses_an_invalid_scheme_and_keeps_the_options_open(
     dialog.accept()
     assert dialog.isVisible()
     assert warnings and "track title or a track number" in warnings[0]
-    assert preferences.get("naming/scheme") == "%tracknr2% - %title%"
+    assert preferences.get("naming/scheme") == "%tracknr2% %title%"
 
     scheme.setText("%albumartist%\\%albumtitle%\\%tracknr2% - %title%")
     example = dialog.pages["Filename"].findChild(QLineEdit, "filename_example")
@@ -179,3 +179,18 @@ def test_extraction_writes_into_the_schemes_folders(
     assert (album / f"{first.number:02d} - {first.title}.wav").is_file()
     # The log goes into the album's folder, beside the tracks.
     assert result.log_path is not None and result.log_path.parent == album
+
+
+def test_eac_s_default_scheme_and_a_literal_percent_sign() -> None:
+    assert NamingSettings().track == "%tracknr2% %title%"
+    values = {"tracknr2": "03", "title": "Northern Lights"}
+
+    check_scheme("%tracknr2% %% %title%")
+    assert render("%tracknr2% %title%", values, NamingSettings()) == (
+        "03 Northern Lights"
+    )
+    assert render("%tracknr2% 100%% %title%", values, NamingSettings()) == (
+        "03 100% Northern Lights"
+    )
+    with pytest.raises(ValueError, match="closing %"):
+        check_scheme("%tracknr2% 100% %title")

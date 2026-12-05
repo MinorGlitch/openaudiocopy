@@ -247,6 +247,8 @@ class ReadingPage(SettingsPage):
 
 NAMING_CHOICES = (
     ("Current naming", None),
+    # EAC's default scheme.
+    ("03 Northern Lights", "%tracknr2% %title%"),
     ("03 - Northern Lights", "%tracknr2% - %title%"),
     ("Artist - 03 - Northern Lights", "%artist% - %tracknr2% - %title%"),
     (

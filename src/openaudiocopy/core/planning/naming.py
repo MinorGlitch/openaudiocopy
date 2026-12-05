@@ -16,7 +16,8 @@ from openaudiocopy.core.models.output import AlbumMetadata
 UNKNOWN_ARTIST = "Unknown Artist"
 UNKNOWN_TITLE = "Unknown Title"
 
-TOKEN = re.compile(r"%([a-z][a-z0-9]*)%")
+# A field such as %title%, or %% for a literal percent sign, as in EAC.
+TOKEN = re.compile(r"%([a-z][a-z0-9]*)?%")
 RESERVED = re.compile(
     r"^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.IGNORECASE
 )
@@ -119,6 +120,11 @@ def cue_values(values: Mapping[str, str]) -> dict[str, str]:
     return named
 
 
+def fields(template: str) -> set[str]:
+    """The naming fields a template uses; %% is a percent sign, not a field."""
+    return {name for name in TOKEN.findall(template) if name}
+
+
 def split_scheme(template: str) -> tuple[str, str]:
     """A naming scheme's subfolders and filename; a backslash starts a folder.
 
@@ -142,7 +148,7 @@ def check_scheme(template: str) -> None:
             "The naming scheme cannot start at an absolute position, such as "
             "a drive or the top folder"
         )
-    unknown = set(TOKEN.findall(template)) - {*TRACK_FIELDS, *ALBUM_FIELDS}
+    unknown = fields(template) - {*TRACK_FIELDS, *ALBUM_FIELDS}
     if unknown:
         names = ", ".join(f"%{name}%" for name in sorted(unknown))
         raise ValueError(f"Unknown naming field: {names}")
@@ -159,14 +165,14 @@ def check_scheme(template: str) -> None:
         raise ValueError("Each folder and the filename in the scheme need a name")
     if len(parts) - 1 > MAX_FOLDERS:
         raise ValueError(f"The naming scheme can make at most {MAX_FOLDERS} folders")
-    track_folders = set(TOKEN.findall(folder)) & set(TRACK_FIELDS)
+    track_folders = fields(folder) & set(TRACK_FIELDS)
     if track_folders:
         names = ", ".join(f"%{name}%" for name in sorted(track_folders))
         raise ValueError(
             "Folders in the naming scheme are shared by the whole album and "
             f"can use album fields only, not {names}"
         )
-    if not set(TOKEN.findall(filename)) & set(TRACK_IDENTIFYING):
+    if not fields(filename) & set(TRACK_IDENTIFYING):
         raise ValueError(
             "The filename needs the track title or a track number, such as "
             "%title% or %tracknr2%"
@@ -178,13 +184,15 @@ def render(template: str, values: Mapping[str, str], settings: NamingSettings) -
         raise ValueError("A naming template must contain 1–1024 characters")
     if "/" in template or "\\" in template or template.strip() in (".", ".."):
         raise ValueError("Use the album folder template for directories")
-    missing = set(TOKEN.findall(template)) - values.keys()
+    missing = fields(template) - values.keys()
     if missing or "%" in TOKEN.sub("", template):
         raise ValueError(
             "Unknown or malformed naming token: " + ", ".join(sorted(missing))
         )
 
     def field(match: re.Match[str]) -> str:
+        if match[1] is None:
+            return "%"
         value = values[match[1]]
         if not value:
             return ""

@@ -78,7 +78,8 @@ FIELDS = MappingProxyType(
         "metadata/ctdb/search": Field(
             "default", choices=("default", "fast", "extensive")
         ),
-        "naming/scheme": Field("%tracknr2% - %title%"),
+        # EAC's default scheme.
+        "naming/scheme": Field("%tracknr2% %title%"),
         "naming/use_various_scheme": Field(False),
         "naming/various_scheme": Field("%tracknr2% - %artist% - %title%"),
         "naming/replace_spaces": Field(False),

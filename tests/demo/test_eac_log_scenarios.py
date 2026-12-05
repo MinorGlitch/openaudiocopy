@@ -57,7 +57,7 @@ def test_file_write_error_is_reported_in_its_block_and_the_rip_goes_on(
     assert second.rstrip().endswith("     Copy OK")
     assert "File write error" not in _block(log, 3)
     assert "There were errors" in log
-    assert "Output not published: 02 - Track 02.wav" in log.split(NATIVE)[1]
+    assert "Output not published: 02 Track 02.wav" in log.split(NATIVE)[1]
 
     # The failed file is never published; every other track is.
     statuses = [track.status for track in rip.result.tracks]
@@ -66,7 +66,7 @@ def test_file_write_error_is_reported_in_its_block_and_the_rip_goes_on(
     names = sorted(path.name[:2] for path in rip.plan.output_directory.glob("*.wav"))
     assert "02" not in names and len(names) == TRACKS - 1
     errors = saved_manifest(rip.result)["result"]["output_errors"]
-    assert [error["path"] for error in errors] == ["02 - Track 02.wav"]
+    assert [error["path"] for error in errors] == ["02 Track 02.wav"]
 
 
 def test_suspicious_positions_finish_the_track_with_errors(tmp_path: Path) -> None:

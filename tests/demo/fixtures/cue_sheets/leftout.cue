@@ -10,7 +10,7 @@ REM WARNING "Track 01: 300 pregap sectors are omitted; PREGAP represents silence
 REM WARNING "Track 02: 150 pregap sectors are omitted; PREGAP represents silence, not the original audio."
 REM WARNING "Track 04: 150 pregap sectors are omitted; PREGAP represents silence, not the original audio."
 REM WARNING "Track 05: 150 pregap sectors are omitted; PREGAP represents silence, not the original audio."
-FILE "01 - First Light.wav" WAVE
+FILE "01 First Light.wav" WAVE
   TRACK 01 AUDIO
     TITLE "First Light"
     PERFORMER "The Example Ensemble"
@@ -19,7 +19,7 @@ FILE "01 - First Light.wav" WAVE
     FLAGS DCP
     PREGAP 00:04:00
     INDEX 01 00:00:00
-FILE "02 - Open Water.wav" WAVE
+FILE "02 Open Water.wav" WAVE
   TRACK 02 AUDIO
     TITLE "Open Water"
     PERFORMER "A Guest Soloist"
@@ -27,7 +27,7 @@ FILE "02 - Open Water.wav" WAVE
     FLAGS DCP
     PREGAP 00:02:00
     INDEX 01 00:00:00
-FILE "03 - The Long Way Home.wav" WAVE
+FILE "03 The Long Way Home.wav" WAVE
   TRACK 03 AUDIO
     TITLE "The Long Way Home"
     PERFORMER "The Example Ensemble"
@@ -35,7 +35,7 @@ FILE "03 - The Long Way Home.wav" WAVE
     FLAGS DCP
     INDEX 01 00:00:00
     INDEX 02 00:03:00
-FILE "04 - Small Hours.wav" WAVE
+FILE "04 Small Hours.wav" WAVE
   TRACK 04 AUDIO
     TITLE "Small Hours"
     PERFORMER "The Example Ensemble"
@@ -43,7 +43,7 @@ FILE "04 - Small Hours.wav" WAVE
     FLAGS DCP
     PREGAP 00:02:00
     INDEX 01 00:00:00
-FILE "05 - Between ''Stations''.wav" WAVE
+FILE "05 Between ''Stations''.wav" WAVE
   TRACK 05 AUDIO
     TITLE "Between 'Stations'"
     PERFORMER "The Example Ensemble"
@@ -51,7 +51,7 @@ FILE "05 - Between ''Stations''.wav" WAVE
     FLAGS DCP
     PREGAP 00:02:00
     INDEX 01 00:00:00
-FILE "06 - Northern Lights, and a title longer than EAC's eighty bytes and a title longer than EAC's eighty bytes.wav" WAVE
+FILE "06 Northern Lights, and a title longer than EAC's eighty bytes and a title longer than EAC's eighty bytes.wav" WAVE
   TRACK 06 AUDIO
     TITLE "Northern Lights, and a title longer than EAC's eighty bytes and a title longe..."
     PERFORMER "The Example Ensemble"

@@ -37,7 +37,7 @@ TOC of the extracted CD
 
 Track  1
 
-     Filename 01 - Track 01.wav
+     Filename 01 Track 01.wav
 
      Pre-gap length  0:00:06.00
 
@@ -53,7 +53,7 @@ Track  1
 
 Track  2
 
-     Filename 02 - Track 02.wav
+     Filename 02 Track 02.wav
 
      Pre-gap length  0:00:02.00
 
@@ -67,7 +67,7 @@ Track  2
 
 Track  3
 
-     Filename 03 - Track 03.wav
+     Filename 03 Track 03.wav
 
      Peak level 11.2 %
      Extraction speed 8.0 X
@@ -79,7 +79,7 @@ Track  3
 
 Track  4
 
-     Filename 04 - Track 04.wav
+     Filename 04 Track 04.wav
 
      Pre-gap length  0:00:02.00
 
@@ -93,7 +93,7 @@ Track  4
 
 Track  5
 
-     Filename 05 - Track 05.wav
+     Filename 05 Track 05.wav
 
      Pre-gap length  0:00:02.00
 
@@ -107,7 +107,7 @@ Track  5
 
 Track  6
 
-     Filename 06 - Track 06.wav
+     Filename 06 Track 06.wav
 
      Peak level 11.2 %
      Extraction speed 8.5 X
@@ -139,4 +139,4 @@ Track | CTDB Status
   6   | (12/12) Accurately ripped
 If you are sure that your rip contains errors, you can use CUETools to repair it.
 
-==== Log checksum 86D03850D1C1E82AA842B05E26F7EF114CFE61267FA8325402C504E7C66CD2B2 ====
+==== Log checksum FD8FE6EB65F36373AF881C86769746AC46903BB6562EE2AAB7F9F259153470DC ====

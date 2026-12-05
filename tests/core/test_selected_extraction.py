@@ -68,12 +68,12 @@ def test_indices_keep_own_gaps_and_read_real_tracks_once(
     result = run_extraction(plan, drive, CancellationToken(), events.append)
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert [o.path.name for o in result.outputs] == [
-        "01.00 - A.wav",
-        "01.01 - A.wav",
-        "01.02 - A.wav",
-        "02.00 - B.wav",
-        "02.01 - B.wav",
-        "02.02 - B.wav",
+        "01.00 A.wav",
+        "01.01 A.wav",
+        "01.02 A.wav",
+        "02.00 B.wav",
+        "02.01 B.wav",
+        "02.02 B.wav",
     ]
     assert b"".join(read_wave(o.path) for o in result.outputs) == PCM
     assert [t.number for t in result.tracks] == [1, 2]

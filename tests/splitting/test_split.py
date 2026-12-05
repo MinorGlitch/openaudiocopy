@@ -210,8 +210,8 @@ def test_file_metadata_fills_unknown_cue_names_and_disc_naming(tmp_path: Path) -
     result = run_split(plan, token)
     assert result.status == "Completed", result.error
     assert [p.path.name for p in result.outputs] == [
-        "01 - File First.flac",
-        "02 - File Second.flac",
+        "01 File First.flac",
+        "02 File Second.flac",
     ]
     assert ("ARTIST", "First artist") in read_metadata(result.outputs[0].path).tags
     assert ("ARTIST", "Second artist") in read_metadata(result.outputs[1].path).tags

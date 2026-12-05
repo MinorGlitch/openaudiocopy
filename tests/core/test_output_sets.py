@@ -83,7 +83,7 @@ def test_an_invalid_preset_folder_template_stops_planning(tmp_path: Path) -> Non
             (OutputPreset(), OutputPreset(identifier="fast", name="Fast")),
             False,
             "The output preset “FLAC” and the output preset “Fast” would both "
-            "write “An Artist/Second Album/01 - Track 01.flac”. Give “Fast” its "
+            "write “An Artist/Second Album/01 Track 01.flac”. Give “Fast” its "
             "own folder template",
         ),
         (
@@ -106,7 +106,7 @@ def test_an_invalid_preset_folder_template_stops_planning(tmp_path: Path) -> Non
                 OutputPreset(identifier="two", name="Two", folder="copies"),
             ),
             False,
-            "would both write “copies/01 - Track 01.flac”",
+            "would both write “copies/01 Track 01.flac”",
         ),
     ],
 )

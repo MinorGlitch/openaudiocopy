@@ -33,7 +33,7 @@ MANIFEST = f"{ARTIST} - {ALBUM.title}.json"
 SHEET = f"{ALBUM.title}.cue"
 PLAYLIST = f"{ALBUM.title}.m3u8"
 TRACKS = [
-    f"{track.number:02d} - Track {track.number:02d}" for track in ALBUM.layout.tracks
+    f"{track.number:02d} Track {track.number:02d}" for track in ALBUM.layout.tracks
 ]
 SEPARATOR = REPORT_SEPARATOR.replace("\r\n", "\n")
 

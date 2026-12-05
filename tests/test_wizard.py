@@ -81,7 +81,7 @@ def test_finish_applies_reviewed_settings_and_preserves_existing_presets(
     assert loaded.get("drive/extraction/mode") == "burst"
     assert loaded.get("metadata/musicbrainz/contact") == "test@example.invalid"
     assert loaded.output_presets[: len(original)] == original
-    assert loaded.get("naming/scheme") == "%tracknr2% - %title%"
+    assert loaded.get("naming/scheme") == "%tracknr2% %title%"
     assert loaded.get("metadata/musicbrainz/contact") == "test@example.invalid"
     assert "Upper drive" in service.names.path.read_text()
 

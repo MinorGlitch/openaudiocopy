@@ -261,7 +261,7 @@ def filename(settings: Preferences) -> SettingsPage:
     page.row("Image filename", page.field("image"))
     page.row("Track CUE filename", page.field("cue"))
     page.label("Naming scheme (without extension)")
-    scheme = page.field("scheme", "%tracknr2% - %title%")
+    scheme = page.field("scheme", "%tracknr2% %title%")
     page.content.addWidget(scheme)
 
     various = page.check("use_various_scheme", "Use various artist naming scheme")

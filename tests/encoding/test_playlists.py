@@ -139,8 +139,8 @@ def test_playlist_request_survives_failed_encoding_and_process_restart(
         paths = queue.completion.playlist_paths(snapshot.request.batch_id or "")
         assert len(paths) == 1 and paths[0].suffix == ".m3u"
         assert paths[0].read_text().splitlines() == [
-            "./01 - First.flac",
-            "./02 - Second.flac",
+            "./01 First.flac",
+            "./02 Second.flac",
         ]
         assert len(tuple(plan.output_directory.rglob("*.cue"))) == 1
     finally:

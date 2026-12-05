@@ -21,7 +21,8 @@ DEFAULT_REPLACEMENTS: tuple[tuple[str, str], ...] = (
 
 @dataclass(frozen=True, slots=True)
 class NamingSettings:
-    track: str = "%tracknr2% - %title%"
+    # EAC's default scheme.
+    track: str = "%tracknr2% %title%"
     folder: str = ""
     image: str = "Audio image"
     cue: str = "%albumtitle%"

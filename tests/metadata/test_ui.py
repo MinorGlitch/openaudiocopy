@@ -77,7 +77,7 @@ def test_wizard_folder_choice_and_cddb_token_plan_output(
     settings = window.controller.settings
     wizard = ConfigurationWizard(service=make_setup(settings))
     qtbot.addWidget(wizard)
-    wizard.filename.naming.setCurrentIndex(3)
+    wizard.filename.naming.setCurrentIndex(4)
     settings.update(wizard.pending_values())
     assert settings.get("naming/folder") == "%albumartist%/%albumtitle%"
     assert settings.get("naming/scheme") == "%tracknr2% - %title%"

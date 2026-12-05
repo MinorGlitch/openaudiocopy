@@ -8,7 +8,7 @@ TITLE "Open Horizons"
 REM COMPOSER ""
 REM WARNING "EAC noncompliant CUE: a track's INDEX 00 and INDEX 01 refer to different files."
 REM WARNING "Track 01: 300 pregap sectors are omitted; PREGAP represents silence, not the original audio."
-FILE "01 - First Light.wav" WAVE
+FILE "01 First Light.wav" WAVE
   TRACK 01 AUDIO
     TITLE "First Light"
     PERFORMER "The Example Ensemble"
@@ -23,9 +23,9 @@ FILE "01 - First Light.wav" WAVE
     REM COMPOSER ""
     FLAGS DCP
     INDEX 00 00:10:00
-FILE "02 - Open Water.wav" WAVE
+FILE "02 Open Water.wav" WAVE
     INDEX 01 00:00:00
-FILE "03 - The Long Way Home.wav" WAVE
+FILE "03 The Long Way Home.wav" WAVE
   TRACK 03 AUDIO
     TITLE "The Long Way Home"
     PERFORMER "The Example Ensemble"
@@ -39,7 +39,7 @@ FILE "03 - The Long Way Home.wav" WAVE
     REM COMPOSER ""
     FLAGS DCP
     INDEX 00 00:14:00
-FILE "04 - Small Hours.wav" WAVE
+FILE "04 Small Hours.wav" WAVE
     INDEX 01 00:00:00
   TRACK 05 AUDIO
     TITLE "Between 'Stations'"
@@ -47,9 +47,9 @@ FILE "04 - Small Hours.wav" WAVE
     REM COMPOSER ""
     FLAGS DCP
     INDEX 00 00:11:00
-FILE "05 - Between ''Stations''.wav" WAVE
+FILE "05 Between ''Stations''.wav" WAVE
     INDEX 01 00:00:00
-FILE "06 - Northern Lights, and a title longer than EAC's eighty bytes and a title longer than EAC's eighty bytes.wav" WAVE
+FILE "06 Northern Lights, and a title longer than EAC's eighty bytes and a title longer than EAC's eighty bytes.wav" WAVE
   TRACK 06 AUDIO
     TITLE "Northern Lights, and a title longer than EAC's eighty bytes and a title longe..."
     PERFORMER "The Example Ensemble"

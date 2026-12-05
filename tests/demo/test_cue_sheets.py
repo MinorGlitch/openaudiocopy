@@ -339,10 +339,10 @@ def test_text_encoding_of_a_virtual_rip(tmp_path: Path, encoding: CueEncoding) -
         assert 'TITLE ".ód."' in written.track_lines[2]
         assert any("cannot represent" in line for line in written.album_lines)
         # A file name that lost characters no longer names its file.
-        assert ("02 - .ód..wav", "WAVE") in written.files
-        assert not (cue.parent / "02 - .ód..wav").exists()
+        assert ("02 .ód..wav", "WAVE") in written.files
+        assert not (cue.parent / "02 .ód..wav").exists()
     else:
         written = read_sheet(data)
-        assert ("02 - Łódź.wav", "WAVE") in written.files
+        assert ("02 Łódź.wav", "WAVE") in written.files
         assert all((cue.parent / name).is_file() for name, _ in written.files)
     assert workspace.backend.layout.tracks[0].start * FRAMES_PER_SECTOR > 0

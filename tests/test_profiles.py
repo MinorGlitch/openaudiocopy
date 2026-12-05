@@ -77,7 +77,7 @@ def test_invalid_batch_does_not_apply_earlier_valid_values(tmp_path: Path) -> No
             {"naming/scheme": "changed", "drive/extraction/mode": "unknown"}
         )
 
-    assert preferences.get("naming/scheme") == "%tracknr2% - %title%"
+    assert preferences.get("naming/scheme") == "%tracknr2% %title%"
     assert not (tmp_path / "current.cfg").exists()
 
 

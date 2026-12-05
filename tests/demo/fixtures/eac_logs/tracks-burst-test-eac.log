@@ -33,7 +33,7 @@ TOC of the extracted CD
 
 Track  1
 
-     Filename 01 - Track 01.wav
+     Filename 01 Track 01.wav
 
      Pre-gap length  0:00:06.00
 
@@ -45,7 +45,7 @@ Track  1
 
 Track  2
 
-     Filename 02 - Track 02.wav
+     Filename 02 Track 02.wav
 
      Pre-gap length  0:00:02.00
 
@@ -57,7 +57,7 @@ Track  2
 
 Track  3
 
-     Filename 03 - Track 03.wav
+     Filename 03 Track 03.wav
 
      Peak level 11.2 %
      Extraction speed 8.0 X
@@ -67,7 +67,7 @@ Track  3
 
 Track  4
 
-     Filename 04 - Track 04.wav
+     Filename 04 Track 04.wav
 
      Pre-gap length  0:00:02.00
 
@@ -79,7 +79,7 @@ Track  4
 
 Track  5
 
-     Filename 05 - Track 05.wav
+     Filename 05 Track 05.wav
 
      Pre-gap length  0:00:02.00
 
@@ -91,7 +91,7 @@ Track  5
 
 Track  6
 
-     Filename 06 - Track 06.wav
+     Filename 06 Track 06.wav
 
      Peak level 11.2 %
      Extraction speed 8.5 X
@@ -106,4 +106,4 @@ No errors occurred
 
 End of status report
 
-==== Log checksum EDC8C90A3CD0628FCCBD495F931D85F5D480EF9FBB77BEE6399E5F39CF3B1CD6 ====
+==== Log checksum 48F48574922C76F38672998571468DA51DDF1896592C40FFDAD6E2445490886A ====
