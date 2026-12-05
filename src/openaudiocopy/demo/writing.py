@@ -512,8 +512,15 @@ class VirtualWriter:
                         block = bytes(block)
                     chunks.write(block)
                     done += len(block)
+                    # The virtual recorder is never short of data: its buffer
+                    # stays full, as a recorder fed fast enough reports it.
                     progress(
-                        WriteProgress(WriteStage.WRITING, done, disc.plan.frames * 4)
+                        WriteProgress(
+                            WriteStage.WRITING,
+                            done,
+                            disc.plan.frames * 4,
+                            buffer=100,
+                        )
                     )
                 chunks.close()
             cancel.check()

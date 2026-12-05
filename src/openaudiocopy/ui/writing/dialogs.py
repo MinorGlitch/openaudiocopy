@@ -29,6 +29,7 @@ from openaudiocopy.core.writing.devices import (
     WriteStage,
 )
 from openaudiocopy.core.writing.model import SESSION_PREGAP, WritePlan
+from openaudiocopy.core.writing.progress import SpeedMeter, write_position
 
 from .results import write_message
 
@@ -232,7 +233,16 @@ class WriteProgressDialog(QDialog):
         self.simulated = False
         self.stage: WriteStage | None = None
         self.clock = QElapsedTimer()
-        self.track = QLabel("—")
+        self.plan: WritePlan | None = None
+        self.speed_meter = SpeedMeter()
+        self.track = QProgressBar()
+        self.track.setRange(0, 1000)
+        self.track.setFormat("—")
+        self.buffer = QProgressBar()
+        self.buffer.setRange(0, 100)
+        self.buffer.setFormat("—")
+        self.written = QLabel("0.00 MB")
+        self.speed = QLabel("—")
         self.status = QLabel()
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
@@ -275,25 +285,29 @@ class WriteProgressDialog(QDialog):
         buttons.setCenterButtons(True)
         buttons.setMinimumHeight(self.cancel.sizeHint().height())
 
+        # EAC's layout: Track, CD, Status and Buffer, then Written and Speed
+        # beside Time and Est. Remaining.
         form = QGridLayout()
         form.setColumnStretch(1, 1)
+        form.setColumnStretch(3, 1)
         form.setHorizontalSpacing(14)
         form.setVerticalSpacing(10)
         self._field_labels: dict[str, QLabel] = {}
-        for row, (name, field) in enumerate(
-            (
-                ("Track", self.track),
-                ("CD", self.progress),
-                ("Status", self.status),
-                ("Time", self.elapsed),
-                ("Est. Remaining", self.remaining),
-            )
+        for row, column, span, name, field in (
+            (0, 0, 3, "Track", self.track),
+            (1, 0, 3, "CD", self.progress),
+            (2, 0, 3, "Status", self.status),
+            (3, 0, 3, "Buffer", self.buffer),
+            (4, 0, 1, "Written", self.written),
+            (5, 0, 1, "Speed", self.speed),
+            (4, 2, 1, "Time", self.elapsed),
+            (5, 2, 1, "Est. Remaining", self.remaining),
         ):
             label = QLabel(name)
             label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
             self._field_labels[name] = label
-            form.addWidget(label, row, 0)
-            form.addWidget(field, row, 1)
+            form.addWidget(label, row, column)
+            form.addWidget(field, row, column + 1, 1, span)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(14)
@@ -305,26 +319,46 @@ class WriteProgressDialog(QDialog):
         self.set_compact(False)
 
     def set_compact(self, compact: bool) -> None:
-        """Use EAC's small offset-test template with the same job lifecycle."""
+        """EAC's small template: Done and Est. Remaining, same job lifecycle."""
         self.compact = compact
         self._field_labels["CD"].setText("Done" if compact else "CD")
-        for name, field in (("Track", self.track), ("Time", self.elapsed)):
+        for name, field in (
+            ("Track", self.track),
+            ("Status", self.status),
+            ("Buffer", self.buffer),
+            ("Written", self.written),
+            ("Speed", self.speed),
+            ("Time", self.elapsed),
+        ):
             self._field_labels[name].setVisible(not compact)
             field.setVisible(not compact)
-        self._field_labels["Status"].setVisible(not compact)
-        self.status.setVisible(not compact)
-        self._field_labels["Est. Remaining"].setVisible(compact)
-        self.remaining.setVisible(compact)
 
-    def begin(self, title: str = "CD Write", *, simulated: bool = False) -> None:
+    def begin(
+        self,
+        title: str | None = None,
+        *,
+        simulated: bool = False,
+        plan: WritePlan | None = None,
+    ) -> None:
+        """plan, when known, places the progress on the disc's tracks."""
+        if title is None:
+            title = "CD Write Simulation" if simulated else "CD Write"
         self.setWindowTitle(title)
         self.running = True
         self.stopping = False
         self.simulated = simulated
         self.stage = None
+        self.plan = plan
+        self.speed_meter = SpeedMeter()
         self.set_compact(self.compact)
         self.clock.start()
-        self.track.setText("—")
+        self.track.setValue(0)
+        self.track.setFormat("—")
+        self.buffer.setValue(0)
+        self.buffer.setFormat("—")
+        self.written.setText("0.00 MB")
+        self.speed.setText("—")
+        self.remaining.setText("—")
         self.status.setText("Preparing audio…")
         self.progress.setRange(0, 0)
         self.result_prompt.reject()
@@ -335,7 +369,10 @@ class WriteProgressDialog(QDialog):
 
     def update_progress(self, value: WriteProgress) -> None:
         self.stage = value.stage
-        self.track.setText(f"{value.track:02d}" if value.track is not None else "—")
+        self._show_position(value)
+        if value.buffer is not None:
+            self.buffer.setValue(value.buffer)
+            self.buffer.setFormat("%p%")
         if not self.stopping:
             self.status.setText(value.stage.value)
         if value.total:
@@ -349,6 +386,25 @@ class WriteProgressDialog(QDialog):
         if value.total and value.completed and value.stage in RECORDING_STAGES:
             left = seconds * (value.total - value.completed) // value.completed
             self.remaining.setText(f"{left // 60:02d}:{left % 60:02d}")
+
+    def _show_position(self, value: WriteProgress) -> None:
+        number = f"{value.track:02d}" if value.track is not None else "—"
+        position = None
+        if self.plan is not None and value.stage in RECORDING_STAGES:
+            position = write_position(self.plan, value)
+        if position is None:
+            self.track.setFormat(number)
+            return
+        if position.track is not None:
+            number = f"{position.track:02d}"
+        self.track.setValue(round((position.track_share or 0) * 1000))
+        self.track.setFormat(f"{number} · %p%")
+        self.written.setText(f"{position.written_bytes / 1_048_576:.2f} MB")
+        seconds = self.clock.elapsed() / 1000 if self.clock.isValid() else 0.0
+        if value.stage == WriteStage.WRITING:
+            speed = self.speed_meter.add(seconds, position.sector)
+            if speed is not None:
+                self.speed.setText(f"{speed:.1f} X")
 
     def finish(
         self,

@@ -78,11 +78,15 @@ def _progress(event: Mapping[str, object]) -> WriteProgress:
     if done < 0 or total < 0:
         done = 0
         total = 0
+    buffer = event.get("buffer")
+    if buffer is not None and (type(buffer) is not int or not 0 <= buffer <= 100):
+        raise ValueError("Invalid recorder buffer level")
     return WriteProgress(
         WriteStage(event["stage"]),
         done,
         total,
         track if track > 0 else None,
+        buffer,
     )
 
 

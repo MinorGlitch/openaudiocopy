@@ -167,7 +167,7 @@ class CopyDiscWindow(RecorderJobWindow):
         self._message(value.message)
         if self.job_progress.running:
             track = value.track_number
-            self.job_progress.track.setText(
+            self.job_progress.track.setFormat(
                 f"{track:02d}" if track is not None else "—"
             )
             seconds = self.job_progress.clock.elapsed() // 1000

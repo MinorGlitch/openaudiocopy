@@ -1382,7 +1382,7 @@ class WritingWindow(TaskDialog):
         )
         self.write_options.accept()
         self.last_result = None
-        self.write_progress.begin(simulated=options.simulate)
+        self.write_progress.begin(simulated=options.simulate, plan=plan)
         media = self.media
         correction = self.read_offset.value()
         progress = ProgressThrottle(self.progress_changed.emit)

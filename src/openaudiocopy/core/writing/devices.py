@@ -29,6 +29,8 @@ class WriteProgress:
     completed: int = 0
     total: int = 0
     track: int | None = None
+    # How full the recorder's buffer is, in percent, when the recorder says.
+    buffer: int | None = None
 
 
 Progress = Callable[[WriteProgress], None]

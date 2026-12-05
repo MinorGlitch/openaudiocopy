@@ -27,9 +27,11 @@ void emit(const Json& event) {
 }
 
 void progress(const std::string& stage, std::int64_t done,
-              std::int64_t total, int track) {
-    emit({{"event", "progress"}, {"stage", stage}, {"completed", done},
-          {"total", total}, {"track", track}});
+              std::int64_t total, int track, int buffer) {
+    Json event = {{"event", "progress"}, {"stage", stage}, {"completed", done},
+                  {"total", total}, {"track", track}};
+    if (buffer >= 0) event["buffer"] = std::min(buffer, 100);
+    emit(event);
 }
 
 std::string completed_generation(const std::function<std::string()>& read_generation) {

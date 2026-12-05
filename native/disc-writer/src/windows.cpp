@@ -264,8 +264,15 @@ void write(IDiscFormat2RawCD* format, const Plan& plan, const LeadIn& lead_in) {
             abort_sent = true;
             checked(format->CancelWrite(), "Cancelling disc writing");
         }
+        // IMAPI reports its own buffer between the stream and the recorder.
+        LONG used = 0, capacity = 0;
+        int buffer = -1;
+        if (SUCCEEDED(state->get_UsedSystemBuffer(&used)) &&
+            SUCCEEDED(state->get_TotalSystemBuffer(&capacity)) && capacity > 0 && used >= 0)
+            buffer = static_cast<int>(100LL * std::min(used, capacity) / capacity);
         progress(abort_sent ? "Cancelling" : action == IMAPI_FORMAT2_RAW_CD_WRITE_ACTION_WRITING ?
-            "Writing" : "Finishing disc", std::max<LONG>(0, written - start + 1), std::max<LONG>(0, count));
+            "Writing" : "Finishing disc", std::max<LONG>(0, written - start + 1), std::max<LONG>(0, count),
+            0, buffer);
     };
     Subscription subscription(format, __uuidof(DDiscFormat2RawCDEvents), events.Get());
     check_cancel();

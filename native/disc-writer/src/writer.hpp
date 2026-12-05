@@ -20,8 +20,9 @@ struct Cancelled : std::runtime_error {
 extern std::atomic<bool> cancelled;
 void check_cancel();
 void emit(const Json& event);
+// buffer is how full the recorder's buffer is in percent, or -1 when unknown.
 void progress(const std::string& stage, std::int64_t done = 0,
-              std::int64_t total = 0, int track = 0);
+              std::int64_t total = 0, int track = 0, int buffer = -1);
 std::string completed_generation(const std::function<std::string()>& read_generation);
 
 // CD layout constants, in sectors.

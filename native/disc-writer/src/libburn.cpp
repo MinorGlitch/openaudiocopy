@@ -290,7 +290,13 @@ void wait_write(Drive& drive, Journal& journal, const Plan& plan) {
         else if (phase == BURN_DRIVE_WRITING && state.sectors > 0)
             done = std::clamp<std::int64_t>(
                 static_cast<std::int64_t>(state.start_sector) + state.sector, 0, plan.lead_out);
-        progress(stage, done, plan.lead_out, plan.session.first_track + std::max(0, state.track));
+        // The drive's buffer, as libburn last read it.
+        int buffer = -1;
+        if (writing && state.buffer_capacity > 0 && state.buffer_available <= state.buffer_capacity)
+            buffer = static_cast<int>(100ULL * (state.buffer_capacity - state.buffer_available) /
+                                      state.buffer_capacity);
+        progress(stage, done, plan.lead_out, plan.session.first_track + std::max(0, state.track),
+                 buffer);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 

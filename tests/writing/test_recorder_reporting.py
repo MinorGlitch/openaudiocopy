@@ -245,7 +245,13 @@ def test_indeterminate_progress_and_diagnostics_do_not_stop_the_recorder(
                 "code": "0x0002010f",
                 "message": "SCSI error condition on command BBh SET CD SPEED",
             },
-            {"event": "progress", "stage": "Writing", "completed": 5, "total": 10},
+            {
+                "event": "progress",
+                "stage": "Writing",
+                "completed": 5,
+                "total": 10,
+                "buffer": 87,
+            },
             {"event": "result", "value": {"complete": True}},
         ],
         code=0,
@@ -264,7 +270,7 @@ def test_indeterminate_progress_and_diagnostics_do_not_stop_the_recorder(
     assert result == {"complete": True}
     assert seen == [
         WriteProgress(WriteStage.WRITING, 0, 0, None),
-        WriteProgress(WriteStage.WRITING, 5, 10, None),
+        WriteProgress(WriteStage.WRITING, 5, 10, None, buffer=87),
     ]
     assert diagnostics == [
         "DEBUG 0x0002010f: SCSI error condition on command BBh SET CD SPEED"
