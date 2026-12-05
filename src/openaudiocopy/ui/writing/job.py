@@ -77,7 +77,8 @@ class RecorderJobWindow(TaskDialog):
         self.media_label = QLabel("No recorder selected")
         self.media_label.setTextFormat(Qt.TextFormat.PlainText)
         self.write_options = WriteOptionsDialog(self)
-        # A copy is written for real, as the copy's own two steps ask.
+        # Test CDs are written for real; a window that offers a test write
+        # shows the Write mode row again.
         self.write_options.form.setRowVisible(self.write_options.write_mode, False)
         self.speed = self.write_options.speed
         self.write_offset = self.write_options.write_offset
@@ -136,6 +137,7 @@ class RecorderJobWindow(TaskDialog):
         show_progress: bool = False,
         progress_title: str | None = None,
         show_write_result: bool = False,
+        simulated: bool = False,
     ) -> None:
         if self.busy or self._closing:
             return
@@ -143,7 +145,9 @@ class RecorderJobWindow(TaskDialog):
         self._show_write_result = show_write_result
         if show_progress:
             self.write_options.hide()
-            self.job_progress.begin(progress_title or name.rstrip("…"))
+            self.job_progress.begin(
+                progress_title or name.rstrip("…"), simulated=simulated
+            )
         self.status.setText(name)
         self.progress.setRange(0, 0)
         self.runner.start(operation)
@@ -194,7 +198,7 @@ class RecorderJobWindow(TaskDialog):
                 self.status.setText(str(error))
         if self.job_progress.running:
             if isinstance(result.value, WriteResult):
-                success = success and result.value.written
+                success = success and (result.value.written or result.value.simulated)
             self.job_progress.finish(
                 self.status.text(),
                 success=success,
@@ -325,14 +329,16 @@ class RecorderJobWindow(TaskDialog):
             completion=self.completion,
             leave_open=self.write_options.leave_open(),
             first_track=self.write_options.chosen_first_track(),
+            simulate=self.write_options.test_write(),
         )
 
     def written(self, value: object) -> None:
         assert isinstance(value, WriteResult)
         notify_written(value, enabled=self.beep, closing=self._closing)
         self.last_result = value
-        self.media = None
-        self.media_label.setText("Refresh to check the recorded disc")
+        if not value.simulated:
+            self.media = None
+            self.media_label.setText("Refresh to check the recorded disc")
         lines = [value.status]
         if value.written:
             lines.append(f"Read-back: {value.verification_status}")

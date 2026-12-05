@@ -166,6 +166,8 @@ IMPLEMENTED_SETTINGS = frozenset(
         "catalog/fade_out",
         "write/uppercase",
         "write/append_gap",
+        "write/copy_delete_image",
+        "write/copy_ask_before_writing",
         "write/include_artist",
         "write/disable_copy_flag",
         "drive/writer/eject_mode",

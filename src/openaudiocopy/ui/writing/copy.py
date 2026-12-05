@@ -7,6 +7,7 @@ from time import monotonic
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QFileDialog,
     QGroupBox,
     QHBoxLayout,
@@ -33,6 +34,13 @@ from openaudiocopy.external.resources import FetchMode
 
 from .job import RecorderJobWindow
 from .limits import ask_write_limits, saved_disc_type
+
+# EAC's question when Ask before actually writing is ticked.
+ACTUALLY_WRITE = (
+    "This function will actually write data to your empty CD-R/CD-RW !\n\n"
+    "A CD-R can't be written again afterwards. A CD-RW can be erased and "
+    "rewritten though.\n\nDo you really want to continue ?"
+)
 
 
 class CopyDiscWindow(RecorderJobWindow):
@@ -69,6 +77,15 @@ class CopyDiscWindow(RecorderJobWindow):
         self.metadata_label.setWordWrap(True)
         self.metadata_label.hide()
         self.write = QPushButton("Write copy…")
+        # EAC's image Write Options: test write, and its two copy options.
+        self.write_options.form.setRowVisible(self.write_options.write_mode, True)
+        self.delete_image = QCheckBox("Delete image file after write")
+        self.delete_image.setToolTip(
+            "Deletes the image once the disc is written and read-back, when "
+            "requested, matches it. Extraction and writing reports are kept."
+        )
+        self.ask_before_writing = QCheckBox("Ask before actually writing")
+        self.write_options.add_options(self.delete_image, self.ask_before_writing)
         read_group = QGroupBox("1. Read source CD")
         read_layout = QVBoxLayout(read_group)
         read_layout.addWidget(self.copy_label)
@@ -311,8 +328,12 @@ class CopyDiscWindow(RecorderJobWindow):
             short_tracks=answers.short_tracks,
             overburn=answers.overburn,
         )
+        if not options.simulate and not self._actually_write():
+            return
+
         correction = self.read_offset.value()
         accepted = image.receipt in self._accepted_problems
+        delete_image = self.delete_image.isChecked()
         progress = ProgressThrottle(self.progress_changed.emit)
         self.progress_changed.emit(WriteProgress(WriteStage.PREPARING))
         self.run(
@@ -325,12 +346,36 @@ class CopyDiscWindow(RecorderJobWindow):
                 progress,
                 read_correction=correction,
                 accept_read_problems=accepted,
+                delete_image=delete_image,
             ),
             self.written,
             show_progress=True,
-            progress_title="CD Write",
+            progress_title="CD Write Simulation" if options.simulate else "CD Write",
             show_write_result=True,
+            simulated=options.simulate,
         )
+
+    def _actually_write(self) -> bool:
+        if not self.ask_before_writing.isChecked():
+            return True
+        answer = QMessageBox.question(
+            self.write_options,
+            "Copy Audio CD",
+            ACTUALLY_WRITE,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def written(self, value: object) -> None:
+        super().written(value)
+        image = self.image
+        # Delete image file after write removed it: nothing is left to write.
+        if image is not None and not image.receipt.exists():
+            self.image = None
+            self.copy_label.setText("Image file deleted after writing")
+            self._show_metadata_summary(())
+            self._controls()
 
     def done(self, result: int) -> None:
         self._handoff_pending = False

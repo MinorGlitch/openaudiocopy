@@ -13,6 +13,7 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.demo.catalog import Scenario
 from openaudiocopy.demo.writing import CONDITIONS
 from openaudiocopy.devices.writing.offsets import WriterOffset
+from openaudiocopy.ui.main_window import MainWindow
 from openaudiocopy.ui.workflows.recorders import recording_context
 from openaudiocopy.ui.workflows.virtual_disc import VirtualDiscDialog
 from openaudiocopy.ui.writing.copy import CopyDiscWindow
@@ -310,3 +311,120 @@ def test_closed_copy_window_ignores_pending_source_handoff(
         assert copier not in main.document_windows
     finally:
         close(qtbot, main)
+
+
+def _read_copy(qtbot: QtBot, window: MainWindow) -> CopyDiscWindow:
+    window.controller.execute("copy_disc")
+    copier = window.document_windows[-1]
+    assert isinstance(copier, CopyDiscWindow)
+    qtbot.waitUntil(lambda: not copier.busy and copier.media is not None)
+    copier.read.click()
+    qtbot.waitUntil(lambda: not copier.busy, timeout=30000)
+    assert copier.image is not None, copier.status.text()
+    return copier
+
+
+def test_copy_asks_before_writing_and_deletes_the_image_after(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window, _ = window_for(qtbot, tmp_path)
+    answers = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
+    asked: list[str] = []
+
+    def question(_parent: object, _title: str, text: str, *_args: object) -> object:
+        asked.append(text)
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+    try:
+        copier = _read_copy(qtbot, window)
+        image = copier.image
+        assert image is not None
+        # EAC's two options sit under the image Write Options' fields.
+        assert not copier.delete_image.isChecked()
+        assert not copier.ask_before_writing.isChecked()
+        copier.delete_image.setChecked(True)
+        copier.ask_before_writing.setChecked(True)
+        settings = window.controller.settings
+        assert settings.get("write/copy_delete_image") is True
+        assert settings.get("write/copy_ask_before_writing") is True
+
+        # No leaves the options open and writes nothing.
+        copier.write.click()
+        copier.write_options.write.click()
+        assert asked and "actually write data" in asked[0]
+        assert copier.last_result is None and not copier.busy
+        assert copier.write_options.isVisible()
+
+        copier.write_options.write.click()
+        qtbot.waitUntil(lambda: not copier.busy, timeout=30000)
+        result = copier.last_result
+        assert result is not None and result.verification_status == "Matched"
+        assert "The image file was deleted after writing." in result.notes
+        assert not image.image.exists() and not image.receipt.exists()
+        assert copier.image is None and not copier.write.isEnabled()
+        assert "deleted after writing" in copier.copy_label.text()
+        # The extraction report stays beside where the image was.
+        assert any(image.receipt.parent.rglob("*.log"))
+    finally:
+        close(qtbot, window)
+
+
+def test_a_test_write_of_a_copy_keeps_the_image_and_the_blank_disc(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window, _ = window_for(qtbot, tmp_path)
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *_args: pytest.fail("a test write asks nothing")
+    )
+    try:
+        copier = _read_copy(qtbot, window)
+        image = copier.image
+        assert image is not None
+        copier.delete_image.setChecked(True)
+        copier.ask_before_writing.setChecked(True)
+
+        copier.write.click()
+        options = copier.write_options
+        assert options.form.isRowVisible(options.write_mode)
+        options.write_mode.setCurrentIndex(options.write_mode.findData(True))
+        options.write.click()
+        assert copier.job_progress.windowTitle() == "CD Write Simulation"
+        qtbot.waitUntil(lambda: not copier.busy, timeout=30000)
+
+        result = copier.last_result
+        assert result is not None and result.simulated and not result.written
+        assert copier.image is image and image.receipt.exists()
+        assert copier.media is not None and copier.media.blank
+        assert copier.write.isEnabled()
+    finally:
+        close(qtbot, window)
+
+
+def test_a_copy_that_does_not_read_back_keeps_its_image(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window, _ = window_for(qtbot, tmp_path)
+    try:
+        copier = _read_copy(qtbot, window)
+        image = copier.image
+        assert image is not None
+        writer = copier.copy_service.writer
+        write = writer.write
+
+        def mismatched(*args: object, **kwargs: object) -> object:
+            result = write(*args, **kwargs)  # type: ignore[arg-type]
+            return replace(result, verification_status="Mismatched")
+
+        monkeypatch.setattr(writer, "write", mismatched)
+        copier.delete_image.setChecked(True)
+        copier.write.click()
+        copier.write_options.write.click()
+        qtbot.waitUntil(lambda: not copier.busy, timeout=30000)
+
+        result = copier.last_result
+        assert result is not None and result.written
+        assert "The image file was kept: read-back was mismatched." in result.notes
+        assert copier.image is image and image.receipt.exists()
+    finally:
+        close(qtbot, window)

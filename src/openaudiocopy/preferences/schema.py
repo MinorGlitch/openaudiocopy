@@ -129,6 +129,9 @@ FIELDS = MappingProxyType(
         "write/disable_copy_flag": Field(True),
         # Layout → Add 2 Second Gap On Append, remembered between sessions.
         "write/append_gap": Field(False),
+        # Copy CD's Write Options, remembered as EAC does.
+        "write/copy_delete_image": Field(False),
+        "write/copy_ask_before_writing": Field(False),
         "drive/extraction/mode": Field(
             "burst", choices=("secure", "paranoid", "fast", "burst")
         ),

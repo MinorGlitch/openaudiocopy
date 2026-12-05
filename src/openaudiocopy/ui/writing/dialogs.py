@@ -152,6 +152,7 @@ class WriteOptionsDialog(QDialog):
         form.addRow("Write mode :", self.write_mode)
         form.addRow("Close mode :", self.close_mode)
         layout = QVBoxLayout(self)
+        self.layout_ = layout
         layout.addLayout(form)
         for option in (self.verify, self.cdtext, self.codes):
             layout.addWidget(option)
@@ -178,6 +179,11 @@ class WriteOptionsDialog(QDialog):
         note = dropped_samples_note(write_offset)
         self.offset_note.setText(note)
         self.offset_note.setVisible(bool(note))
+
+    def add_options(self, *options: QWidget) -> None:
+        """A window's own options, under EAC's fields as in its image dialog."""
+        for position, option in enumerate(options, 1):
+            self.layout_.insertWidget(position, option)
 
     def test_write(self) -> bool:
         return bool(self.write_mode.currentData())

@@ -35,7 +35,13 @@ from openaudiocopy.outputs.replacement import file_sha256
 
 from .copy_metadata import CopyMetadata, apply_copy_metadata, read_copy_metadata
 from .copy_problems import read_problems, silent_edge_notices
-from .copy_storage import CopyImage, discard_unfinished_copy, load_copy, save_copy
+from .copy_storage import (
+    CopyImage,
+    discard_copy,
+    discard_unfinished_copy,
+    load_copy,
+    save_copy,
+)
 from .project import OpenProject
 from .service import CopySourceRead, WriteResult, WritingService
 from .sources import inspect_source
@@ -69,6 +75,11 @@ def _open_boundary_reasons(issues: tuple[LayoutIssue, ...]) -> dict[int, str]:
             messages.append(issue.message)
 
     return {number: "; ".join(messages) for number, messages in reasons.items()}
+
+
+# Read-back results after which Delete image file after write removes the
+# image: the disc matched it, or was not compared.
+DELETES_IMAGE_AFTER = ("Matched", "Not requested")
 
 
 class DiscCopyService:
@@ -292,7 +303,11 @@ class DiscCopyService:
         *,
         read_correction: int = 0,
         accept_read_problems: bool = False,
+        delete_image: bool = False,
     ) -> WriteResult:
+        """Write a retained copy. With delete_image, EAC's Delete image file
+        after write: the image goes once a disc is written and nothing says it
+        differs from the image; extraction and writing reports stay."""
         checked = load_copy(image.receipt, cancel)
         if (
             checked.opened.project != image.opened.project
@@ -307,7 +322,7 @@ class DiscCopyService:
             warnings=checked.warnings,
             read_problems_accepted=bool(checked.read_problems),
         )
-        return self.writer.write(
+        result = self.writer.write(
             checked.opened,
             media,
             options,
@@ -316,3 +331,19 @@ class DiscCopyService:
             read_correction=read_correction,
             copy_source=source,
         )
+        if not delete_image or not result.written or result.simulated:
+            return result
+
+        if result.verification_status not in DELETES_IMAGE_AFTER:
+            note = (
+                "The image file was kept: read-back was "
+                f"{result.verification_status.lower()}."
+            )
+            return replace(result, notes=(*result.notes, note))
+        try:
+            discard_copy(checked, CancellationToken())
+        except (OSError, ValueError) as error:
+            warning = f"The image file could not be deleted: {error}"
+            return replace(result, warnings=(*result.warnings, warning))
+        note = "The image file was deleted after writing."
+        return replace(result, notes=(*result.notes, note))

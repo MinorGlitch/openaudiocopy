@@ -100,6 +100,14 @@ def show_copying(controller: WindowController) -> None:
     window.cdtext.setChecked(bool(snapshot.get("drive/writer/write_cd_text")))
     window.codes.setChecked(bool(snapshot.get("drive/writer/write_codes")))
     window.corrections = context.corrections
+    for box, key in (
+        (window.delete_image, "write/copy_delete_image"),
+        (window.ask_before_writing, "write/copy_ask_before_writing"),
+    ):
+        box.setChecked(bool(snapshot.get(key)))
+        box.toggled.connect(
+            lambda checked, key=key: controller.settings.update({key: checked})
+        )
     # Beside the drive offsets, as for the CD Layout Editor.
     window.disc_types = DiscTypeStore(
         controller.drive_offsets.directory.parent / "cdr-types.json"
