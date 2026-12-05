@@ -247,16 +247,20 @@ def test_a_test_cd_oac_burned_says_which_offset_it_measures(
     assert (found.combined, found.write_offset) == (combined, write)
     if combined:
         # Read +6, measured +30 with no write offset: the write offset is +24.
-        assert found.record == record
-        assert "this is the combined read/write offset" in found.detail
-        # The typed 0 is not used: the read offset is AccurateRip's +6.
+        # The typed 0 is not used: the read offset is AccurateRip's +6, and
+        # Apply saves it as published in place of the typed value.
         assert found.read_offset == (6, "AccurateRip, 255 drives")
-        assert "read offset in use (+0) differs from AccurateRip" in found.detail
+        assert found.read_to_apply == 6
+        assert (found.record.frames, found.record.origin) == (
+            6,
+            OffsetOrigin.PUBLISHED,
+        )
+        assert found.detail == "Apply sets Read Offset +6 and Write Offset +24."
     else:
         assert (found.record.frames, found.record.origin) == (30, OffsetOrigin.TEST_CD)
 
 
-def test_apply_on_a_combined_result_fills_the_writer_and_keeps_the_read_offset(
+def test_apply_on_a_combined_result_sets_the_writer_and_the_read_offset_used(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
@@ -290,10 +294,13 @@ def test_apply_on_a_combined_result_fills_the_writer_and_keeps_the_read_offset(
     read, _overread = controls(sheet)
     combined = sheet.pages["Offset / Speed"].controls["combined_samples"]
     assert isinstance(combined, QSpinBox)
-    assert read.value() == 0 and combined.value() == 30
+    # The typed 0 gives way to the read offset the write offset came from.
+    assert read.value() == 6 and combined.value() == 30
     assert sheet.writer_offset is not None and sheet.writer_offset.value() == 24
     sheet.accept()
-    assert window.controller.drive_offsets.load(identity) == typed_zero(identity)
+    saved = window.controller.drive_offsets.load(identity)
+    assert saved is not None
+    assert (saved.frames, saved.origin) == (6, OffsetOrigin.PUBLISHED)
 
 
 def test_configure_accuraterip_keeps_the_read_offset_for_a_combined_cd(
@@ -378,4 +385,6 @@ def test_a_typed_read_offset_alone_gives_no_write_offset(
 
     assert found.combined and found.write_offset is None
     assert found.read_offset is None
-    assert "look it up in Configure drive offset" in found.detail
+    assert "Look up the drive's read offset in Configure drive offset" in found.detail
+    # Nothing to apply but the combined field: the typed read offset stays.
+    assert found.read_to_apply is None and found.record.frames == 6

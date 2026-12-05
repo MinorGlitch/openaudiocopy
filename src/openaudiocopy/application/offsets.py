@@ -229,9 +229,55 @@ class OffsetDetection:
     read_offset: tuple[int, str] | None = None
 
     @property
+    def read_to_apply(self) -> int | None:
+        """The read offset Apply sets: the CD's sample offset, or for a
+        combined measurement the read offset the write offset came from."""
+        if self.combined:
+            return None if self.read_offset is None else self.read_offset[0]
+        return self.offset
+
+    @property
     def overread_needed(self) -> bool:
         """EAC's Apply ticks Overread when the drive reads the edge needed."""
-        return self.offset is not None and self.overread.covers(self.offset)
+        read = self.read_to_apply
+        return read is not None and self.overread.covers(read)
+
+
+def _combined_detection(
+    edges: EdgeReads, record: DriveOffset, reading: OffsetCdReading
+) -> OffsetDetection:
+    """A test CD this drive burned with no write offset: Apply sets the write
+    offset and the read offset it was worked out from."""
+    evidence = record.measured_read
+    if evidence is None or reading.write is None:
+        detail = (
+            "This is the combined read/write offset. Look up the drive's read "
+            "offset in Configure drive offset to work out its write offset."
+        )
+        return OffsetDetection(
+            edges, OFFSET_TEST_CD, reading.measured, record, detail, combined=True
+        )
+
+    read, _source = evidence
+    saved = record
+    detail = f"Apply sets Write Offset {reading.write:+d}."
+    if record.frames != read:
+        # The read offset in use is not the evidence: a typed value, say.
+        # Measured offsets already are, so only a published one differs.
+        saved = replace(record, frames=read, origin=OffsetOrigin.PUBLISHED)
+        detail = (
+            f"Apply sets Read Offset {read:+d} and Write Offset {reading.write:+d}."
+        )
+    return OffsetDetection(
+        edges,
+        OFFSET_TEST_CD,
+        reading.measured,
+        saved,
+        detail,
+        combined=True,
+        write_offset=reading.write,
+        read_offset=evidence,
+    )
 
 
 def detect_read_offset(
@@ -266,20 +312,11 @@ def detect_read_offset(
             return OffsetDetection(edges, OFFSET_TEST_CD, None, record, str(error))
         reading = update.offset_cd
         assert reading is not None
-        detail = update.detail
-        combined = reading.meaning == OffsetCdMeaning.COMBINED
-        if combined and reading.write is not None:
-            detail += " Apply sets the write offset and keeps the read offset."
-        return OffsetDetection(
-            edges,
-            OFFSET_TEST_CD,
-            reading.measured,
-            update.record,
-            detail,
-            combined=combined,
-            write_offset=reading.write,
-            read_offset=record.measured_read if combined else None,
-        )
+        if reading.meaning != OffsetCdMeaning.COMBINED:
+            return OffsetDetection(
+                edges, OFFSET_TEST_CD, reading.measured, update.record, update.detail
+            )
+        return _combined_detection(edges, record, reading)
 
     # Found only when AccurateRip knows the CD; the lookup is cached for the
     # calibration that follows.

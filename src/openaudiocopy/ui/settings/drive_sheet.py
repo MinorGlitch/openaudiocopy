@@ -254,17 +254,19 @@ class DrivePages:
         assert found.offset is not None
         if found.combined:
             # A test CD burned with no write offset measures the combined
-            # offset: it fills that field and the write offset, never the
-            # read offset.
+            # offset. It fills that field and the write offset; the read
+            # offset becomes the evidence the write offset came from.
             combined = self.offset.controls["combined_samples"]
             assert isinstance(combined, QSpinBox)
             combined.setValue(found.offset)
             if found.write_offset is not None and self.writer_offset.isEnabled():
                 self.writer_offset.setValue(found.write_offset)
+        value = found.read_to_apply
+        if value is None:
             return
         read = self.offset.controls["read_samples"]
         assert isinstance(read, QSpinBox)
-        read.setValue(found.offset)
+        read.setValue(value)
         self._check(self.offset, "overread").setChecked(found.overread_needed)
         self.staged_offset = found
 
@@ -355,7 +357,7 @@ class DrivePages:
             staged = self.staged_offset
             if (
                 staged is not None
-                and staged.offset == read.value()
+                and staged.read_to_apply == read.value()
                 and sheet.prepare_offset_record is not None
             ):
                 # A detected offset keeps where it came from and its discs.

@@ -101,8 +101,8 @@ class OffsetDetectionDialog(TaskDialog):
         layout.addWidget(heading)
         layout.addLayout(form)
         layout.addWidget(self.wait)
-        layout.addWidget(self.status)
         layout.addWidget(QLabel("Information :"))
+        layout.addWidget(self.status)
         layout.addWidget(note)
         layout.addWidget(buttons)
 
