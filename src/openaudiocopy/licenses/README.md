@@ -15,7 +15,8 @@
 The other notices are read from installed packages. Python's notice comes from
 its standard-library directory. pybind11's notice is included in the audio-core
 package, copied unchanged from the pybind11 3.1.0 wheel used for the build.
-That package also includes KISS FFT's BSD-3-Clause copyright and license text.
+That package also includes KISS FFT's BSD-3-Clause and libebur128's MIT
+copyright and license texts.
 
 These files support offline reading. Retain the notices included by each package
 when distributing the application; this directory is not a complete inventory

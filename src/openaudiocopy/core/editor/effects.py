@@ -195,7 +195,7 @@ def _fade_gain(effect: Fade, position: int, frames: int) -> float:
         return 0.0
 
     # A finite -96 dB floor defines the interior near a silent endpoint; the actual
-    # endpoint remains exactly silent. This avoids EAC's hidden -48 dB replacement.
+    # endpoint remains exactly silent. EAC's output has -48 dB there instead.
     first = max(effect.start_gain, 10 ** (-96 / 20))
     end = max(effect.end_gain, 10 ** (-96 / 20))
     return math.exp(math.log(first) * (1 - fraction) + math.log(end) * fraction)

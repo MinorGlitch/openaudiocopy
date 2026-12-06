@@ -55,6 +55,21 @@ CREDIT_SECTIONS: Sections = (
             "the application, desktop interface and audio playback.",
             '<a href="https://github.com/xiph/flac">FLAC</a>: '
             "lossless audio encoding and decoding.",
+            '<a href="https://lame.sourceforge.io/">LAME</a> and '
+            '<a href="https://www.mpg123.de/">mpg123</a>: '
+            "MP3 encoding and decoding.",
+            '<a href="https://opus-codec.org/">Opus</a>, opusfile, libopusenc, '
+            'opus-tools and <a href="https://xiph.org/ogg/">libogg</a>: '
+            "Opus encoding and decoding.",
+            '<a href="https://github.com/nu774/qaac">refalac</a> with '
+            "Apple's ALAC codec: Apple Lossless encoding.",
+            '<a href="https://dev.lovelyhq.com/libburnia/web/wiki/Libburn">'
+            "libburn</a>: CD writing on Linux.",
+            '<a href="https://github.com/jiixyj/libebur128">libebur128</a>, '
+            '<a href="https://github.com/mborgerding/kissfft">KISS FFT</a> and '
+            '<a href="https://github.com/nlohmann/json">JSON for Modern C++</a>: '
+            "loudness measurement, spectral analysis and the disc writer's "
+            "data exchange.",
             '<a href="https://github.com/boykopovar/sqlce">SQL CE reader</a> '
             "by boykopovar: EAC library import, with fixes maintained by "
             "OpenAudioCopy.",

@@ -2,7 +2,8 @@
 
 OpenAudioCopy places its files as EAC 1.8 does. EAC builds the WAV file's path
 from its base directory and main naming scheme, where a backslash creates
-folders, and writes the primary encoder's file beside the WAV with the same stem. Its secondary encoder has no folder
+folders, and writes the primary encoder's file beside the WAV with the same
+stem. Its secondary encoder has no folder
 setting of its own: its "Additional Filename" scheme, which starts as a copy of
 the main one, places its files under the same base directory. Each encoder's log
 is written in the folder of its files; when both logs have one path, the second

@@ -1,11 +1,11 @@
 """Every command a shortcut can be given, with its default keys.
 
 Main-window defaults come from Exact Audio Copy. Its menus print some keys
-that its key table does not contain, and its key table sends a few keys to
-other commands than the menus say. Its key table wins. The keys only its
-menus print do nothing in EAC; OpenAudioCopy keeps them as additions.
+that do nothing when pressed, and a few keys run other commands than the
+menus say. What a key does when pressed wins. The keys only its menus print
+are kept in OpenAudioCopy as additions.
 
-The WAV editor and the CD Layout Editor have no EAC key table, so their
+EAC's WAV editor and CD Layout Editor have no keys of their own, so their
 defaults are OpenAudioCopy's own.
 """
 
@@ -32,9 +32,9 @@ SCOPE_TITLES = {
 class ShortcutCommand:
     scope: Scope
     name: str
-    # Keys from EAC's key table, in the order its menus show them.
+    # The keys EAC assigns, in the order its menus show them.
     eac: tuple[str, ...] = ()
-    # Keys EAC's menus print but its key table lacks.
+    # Keys EAC's menus print that do nothing when pressed.
     menu: tuple[str, ...] = ()
     # OpenAudioCopy's own keys.
     oac: tuple[str, ...] = ()
@@ -123,7 +123,7 @@ MAIN_COMMANDS = _commands(
         ("import_cdplayer", _none()),
         ("import_cdt", _none()),
         ("paste_metadata", {"menu": ("Ctrl+Shift+V",)}),
-        # EAC's menu prints Alt+L, which its key table gives Edit CD Information.
+        # EAC's menu prints Alt+L, but pressing it opens Edit CD Information.
         ("get_lyrics", {"eac": ("Alt+Y",)}),
         ("batch_metadata", {"eac": ("Alt+P",)}),
         ("submit_metadata", {"eac": ("Alt+U",)}),
@@ -139,8 +139,7 @@ MAIN_COMMANDS = _commands(
         ("import_database", _none()),
         ("accuraterip_submit", _none()),
         ("write_disc", {"menu": ("Alt+W",)}),
-        # EAC's menu prints Alt+Y here too, but its key table sends Alt+Y to
-        # Get Lyrics.
+        # EAC's menu prints Alt+Y here too, but pressing it runs Get Lyrics.
         ("copy_disc", _none()),
         ("writer_calibration", _none()),
         ("print_disc_label", _none()),

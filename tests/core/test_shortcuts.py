@@ -64,10 +64,10 @@ def test_a_saved_list_keeps_its_order_and_drops_repeats() -> None:
 def test_eac_key_table_wins_over_its_menu_text() -> None:
     windows = Platform.WINDOWS
 
-    # EAC's menus print Ctrl+W and Ctrl+E; its key table uses Alt+C and Alt+E.
+    # EAC's menus print Ctrl+W and Ctrl+E; the keys that work are Alt+C and Alt+E.
     assert default_keys(main("compare_wavs"), windows) == ("Alt+C", "Ctrl+W")
     assert default_keys(main("process_wav"), windows) == ("Alt+E", "Ctrl+E")
-    # Keys only in EAC's key table.
+    # Keys EAC assigns that no menu shows.
     assert default_keys(main("tag_files"), windows) == ("Alt+A",)
     assert default_keys(main("about"), windows) == ("Ctrl+Alt+Shift+P",)
     # Keys only EAC's menus print are kept.

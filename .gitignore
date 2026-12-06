@@ -17,3 +17,6 @@ wheels/
 .coverage
 htmlcov/
 .DS_Store
+
+# Local agent and editor settings
+.claude/

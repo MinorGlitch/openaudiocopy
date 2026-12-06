@@ -1,7 +1,7 @@
 # refalac component licenses
 
 This package distributes a separate, unmodified upstream `refalac` executable.
-Its source archive is included under `upstream/`.
+Its source is the qaac Git submodule at `upstream/qaac`.
 
 - qaac/refalac application code: public domain, with the exceptions in COPYING.QAAC.
 - Apple ALAC: Apache License 2.0.
