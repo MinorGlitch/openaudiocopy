@@ -18,5 +18,9 @@ wheels/
 htmlcov/
 .DS_Store
 
+# Output of scripts/render_*.py; only the README screenshot is published
+docs/screenshots/*
+!docs/screenshots/openaudiocopy.png
+
 # Local agent and editor settings
 .claude/
