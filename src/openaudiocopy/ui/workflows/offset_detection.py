@@ -55,7 +55,7 @@ class OffsetDetectionDialog(TaskDialog):
         self.apply = apply
         self.found_offset: OffsetDetection | None = None
 
-        self.setWindowTitle("Analyzing")
+        self.setWindowTitle("Detect Read Sample Offset")
         self.setMinimumWidth(460)
 
         heading = QLabel("Detecting Overreading capability and Sample Offset")

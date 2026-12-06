@@ -32,7 +32,7 @@ class LayoutDiscoveryDialog(TaskDialog):
         self.error = ""
         self._started = False
         self._dismissed = False
-        self.setWindowTitle("Analyzing")
+        self.setWindowTitle("Detect Gaps")
         self.setMinimumWidth(300)
         self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
 

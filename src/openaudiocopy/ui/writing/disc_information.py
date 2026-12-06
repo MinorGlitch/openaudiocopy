@@ -64,7 +64,7 @@ class CdrInformationDialog(QDialog):
         saved: DiscType | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("CD Information")
+        self.setWindowTitle("CD-R Information")
         self.setMinimumWidth(460)
 
         details = media.details

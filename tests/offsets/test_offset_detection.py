@@ -94,7 +94,7 @@ def detect(
     button.click()
     analyzing = window.active_dialog
     assert isinstance(analyzing, OffsetDetectionDialog)
-    assert analyzing.windowTitle() == "Analyzing"
+    assert analyzing.windowTitle() == "Detect Read Sample Offset"
     qtbot.waitUntil(lambda: not analyzing.busy, timeout=30000)
     return window, sheet, analyzing
 

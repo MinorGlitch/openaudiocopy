@@ -138,7 +138,7 @@ class PopResultsDialog(QDialog):
         super().__init__(parent)
         self.setWindowFlags(Qt.WindowType.Window)
         self.setWindowModality(Qt.WindowModality.NonModal)
-        self.setWindowTitle("Pop Detection")
+        self.setWindowTitle("Detected Pops")
         self.resize(430, 380)
         self.select = select
         self.model = PopPositionsModel(source, self)

@@ -426,7 +426,7 @@ def test_compact_dialog_shows_real_track_and_index_progress(
     dialog.start()
     qtbot.waitUntil(entered.is_set)
     try:
-        assert dialog.windowTitle() == "Analyzing"
+        assert dialog.windowTitle() == "Detect Gaps"
         assert [b.text() for b in dialog.findChildren(QPushButton)] == ["Cancel"]
         assert dialog.width() <= 360 and dialog.height() <= 180
         dialog._progress(DiscoveryProgress(3, "Pregap", 74))

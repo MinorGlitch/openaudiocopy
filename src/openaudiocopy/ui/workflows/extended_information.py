@@ -23,7 +23,7 @@ class ExtendedInformationDialog(QDialog):
     ) -> None:
         super().__init__(parent)
 
-        self.setWindowTitle("Extended Information")
+        self.setWindowTitle("Extended Track Information")
         self.resize(560, 330)
 
         layout = QVBoxLayout(self)

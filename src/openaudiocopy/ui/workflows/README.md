@@ -12,7 +12,7 @@ engine progress and measured results. `EngineResultsDialog` presents the status
 report, log export and secondary recovery actions. Original read results remain
 unchanged when a later repair succeeds. See [Testing flow](../../../../docs/TEST_FLOW.md).
 
-`LayoutDiscoveryDialog` is the compact Analyzing window used by F4 and automatic
+`LayoutDiscoveryDialog` is the compact Detect Gaps window (EAC's Analyzing) used by F4 and automatic
 layout discovery. It closes after the worker finishes; the controller checks
 whether the requested operation's boundaries are now known before continuing.
 `CopyRangeDialog` selects a half-open audio interval from the supplied layout.

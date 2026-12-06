@@ -41,7 +41,7 @@ WINDOW_PAGES: dict[str, str] = {
     "ConfigurationWizard": "/reference/other-options/#configuration-wizard",
     "ProfileImportDialog": "/reference/other-options/#import-profile",
     # CD information and the library
-    "CDInformationDialog": "/reference/cd-information/#cd-information",
+    "CDInformationDialog": "/reference/cd-information/#edit-cd-information",
     "TrackChooserDialog": "/reference/cd-information/#edit-extended-track-information",
     "ExtendedInformationDialog": (
         "/reference/cd-information/#edit-extended-track-information"

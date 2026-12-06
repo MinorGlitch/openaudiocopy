@@ -47,7 +47,7 @@ class CDInformationDialog(QDialog):
         super().__init__(parent)
 
         source = information or CDInformation()
-        self.setWindowTitle("CD Information")
+        self.setWindowTitle("Edit CD Information")
         self.setMinimumWidth(470)
         self._extended = source.extended
 
@@ -149,7 +149,7 @@ class CDInformationDialog(QDialog):
 
     def edit_extended(self) -> None:
         dialog = QDialog(self)
-        dialog.setWindowTitle("Extended Information")
+        dialog.setWindowTitle("Extended Information for the CD")
         dialog.resize(560, 320)
 
         layout = QVBoxLayout(dialog)

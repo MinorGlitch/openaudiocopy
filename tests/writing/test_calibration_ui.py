@@ -72,7 +72,7 @@ def measure(qtbot: QtBot, window: CalibrationWindow) -> None:
     assert window.measure.isEnabled()
     window.measure.click()
     assert window.measurement_progress.running
-    assert window.measurement_progress.windowTitle() == "Analyzing"
+    assert window.measurement_progress.windowTitle() == "Measure Test Disc"
     assert not window.job_progress.isVisible()
     qtbot.waitUntil(lambda: not window.busy, timeout=15000)
     assert window.measurement is not None, window.status.text()

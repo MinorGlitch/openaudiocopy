@@ -65,9 +65,9 @@ def test_f1_opens_the_page_of_the_window_in_use(
     assert opened[-1] == f"{SITE}/reference/compression-options/#output-presets"
 
 
-def test_windows_that_share_a_title_open_their_own_pages() -> None:
-    # EAC's titles are kept, so F1 tells these windows apart by their kind.
-    analyzing = (
+def test_detection_and_cd_information_windows_open_their_own_pages() -> None:
+    # Windows that once shared a title; each now has its own and its own page.
+    detection = (
         "DriveFeaturesDialog",
         "OffsetDetectionDialog",
         "LayoutDiscoveryDialog",
@@ -78,6 +78,6 @@ def test_windows_that_share_a_title_open_their_own_pages() -> None:
         "DiscInformationDialog",
         "CdrInformationDialog",
     )
-    for windows in (analyzing, cd_information):
+    for windows in (detection, cd_information):
         pages = [WINDOW_PAGES[name] for name in windows]
         assert len(set(pages)) == len(pages)

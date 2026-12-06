@@ -62,7 +62,7 @@ class DriveFeaturesDialog(TaskDialog):
         declared = drive.declared_features
         self._choices = DriveOptions(use_c2=declared is not None and declared.use_c2)
         self._details: DriveFeatureDetailsDialog | None = None
-        self.setWindowTitle("Analyzing")
+        self.setWindowTitle("Detect Read Features")
         self.resize(440, 405)
 
         heading = QLabel("Detecting CD-ROM drive features")

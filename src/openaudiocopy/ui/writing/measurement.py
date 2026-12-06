@@ -19,7 +19,7 @@ class OffsetMeasurementDialog(QDialog):
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Analyzing")
+        self.setWindowTitle("Measure Test Disc")
         self.setWindowModality(Qt.WindowModality.WindowModal)
         self.setMinimumWidth(420)
         self.running = False
