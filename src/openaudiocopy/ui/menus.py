@@ -15,6 +15,7 @@ from openaudiocopy.ui.availability import (
     command_reason,
     mark_unimplemented,
 )
+from openaudiocopy.ui.internet_links import INTERNET_LINKS
 from openaudiocopy.ui.shortcuts import bind_shortcuts
 
 
@@ -258,6 +259,10 @@ MENUS = (
         "&Help",
         (
             Command("about", "&About OpenAudioCopy..."),
+            Menu(
+                "&Internet Links",
+                tuple(Command(link.command, link.text) for link in INTERNET_LINKS),
+            ),
             None,
             Command("help", "&Help"),
             Menu(

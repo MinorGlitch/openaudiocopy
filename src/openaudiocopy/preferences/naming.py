@@ -85,12 +85,15 @@ def check_naming(settings: SettingsSource) -> None:
     # The album folders, with each scheme's own folders, and the image and
     # CUE names must also make valid names for an example album.
     values = album_values(AlbumMetadata("Album", "Artist"), NamingMetadata(), 12)
-    for various in (False, True):
+    for label, various in (
+        ("Album folder", False),
+        ("Various artists folder", True),
+    ):
         naming = naming_settings(settings, various_artists=various)
         try:
             folder_parts(naming, values)
         except ValueError as error:
-            raise ValueError(f"Album folder: {error}") from error
+            raise ValueError(f"{label}: {error}") from error
     naming = naming_settings(settings)
     for label, template in (
         ("Image filename", naming.image),

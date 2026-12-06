@@ -273,7 +273,7 @@ def filename(settings: Preferences) -> SettingsPage:
         "use_various_folder", "Use a different folder for various artists"
     )
     various_folder = page.field("various_folder")
-    page.row("Album folder", various_folder, indent=24)
+    page.row("Various artists folder", various_folder, indent=24)
     enabled_by(various, separate_folder)
 
     def refresh_various_folder() -> None:

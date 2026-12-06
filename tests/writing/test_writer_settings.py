@@ -23,6 +23,7 @@ from openaudiocopy.ui.workflows.recorders import (
     recording_context,
     writer_offsets,
 )
+from openaudiocopy.ui.writing.offset_test_cd import OffsetTestCdWriter
 from openaudiocopy.ui.writing.window import WritingWindow
 
 
@@ -160,6 +161,14 @@ def test_create_offset_test_cd_writes_eacs_disc_with_the_typed_offset(
     monkeypatch.setattr(
         QMessageBox, "information", lambda _parent, _title, text: messages.append(text)
     )
+    questions: list[str] = []
+    answer = QMessageBox.StandardButton.Cancel
+
+    def question(*args: object) -> QMessageBox.StandardButton:
+        questions.append(str(args[2]))
+        return answer
+
+    monkeypatch.setattr(QMessageBox, "question", question)
     try:
         window.controller.execute("settings_drive")
         dialog = window.active_dialog
@@ -174,6 +183,16 @@ def test_create_offset_test_cd_writes_eacs_disc_with_the_typed_offset(
         dialog.writer_offset.setValue(30)
         button = dialog.findChild(QPushButton, "create_offset_test_cd")
         assert button is not None and button.text() == "Create Offset Test CD"
+
+        # The burn is confirmed first; Cancel writes nothing.
+        button.click()
+        assert questions == [
+            "Write EAC's offset test CD, about 29 minutes of noise, with a write "
+            "offset of 30 samples?"
+        ]
+        assert not dialog.findChildren(OffsetTestCdWriter)
+
+        answer = QMessageBox.StandardButton.Yes
         button.click()
         qtbot.waitUntil(lambda: bool(messages), timeout=60000)
         assert messages == ["The offset test CD has been written."]

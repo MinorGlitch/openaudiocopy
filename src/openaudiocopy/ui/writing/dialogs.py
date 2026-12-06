@@ -1,7 +1,7 @@
 """Disc information, write choices and progress stay separate from the layout."""
 
-from PySide6.QtCore import QElapsedTimer, Qt, Signal
-from PySide6.QtGui import QCloseEvent, QFontDatabase
+from PySide6.QtCore import QElapsedTimer, QSignalBlocker, Qt, Signal
+from PySide6.QtGui import QCloseEvent, QFontDatabase, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -44,15 +44,34 @@ def cd_time(sectors: int) -> str:
     return f"{sign}{minutes:02d}:{seconds:02d}.{frames:02d}"
 
 
+# EAC's CD artist for a CD of various artists, and how it recognises one.
+VARIOUS_ARTISTS = "Various Artists"
+UPC_LENGTH_WRONG = "UPC must contain 13 characters !"
+
+
+def is_various_artists(artist: str) -> bool:
+    return artist.strip().casefold().startswith("various")
+
+
 class DiscInformationDialog(QDialog):
+    """EAC's CD Information, with OAC's composer.
+
+    As in EAC, Various artists is the CD artist "Various Artists": the box is
+    ticked for an artist that starts with "various", and ticking it puts that
+    artist in place of the typed one, which unticking brings back.
+    """
+
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.setWindowTitle("CD Information")
         self.resize(480, 230)
         self.title = QLineEdit()
+        self.various = QCheckBox("Various artists")
         self.performer = QLineEdit()
         self.composer = QLineEdit()
         self.catalog = QLineEdit()
+        # The artist typed before Various artists was ticked.
+        self._typed = ""
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -61,16 +80,50 @@ class DiscInformationDialog(QDialog):
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
         form.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        form.addRow("Title", self.title)
-        form.addRow("Performer", self.performer)
-        form.addRow("Composer", self.composer)
-        form.addRow("Catalog number", self.catalog)
+        form.addRow("CD title", self.title)
+        form.addRow("", self.various)
+        form.addRow("CD artist", self.performer)
+        form.addRow("CD composer", self.composer)
+        form.addRow("CD UPC", self.catalog)
         layout = QVBoxLayout(self)
         layout.addLayout(form)
         layout.addWidget(buttons)
 
+        self.various.toggled.connect(self._various_toggled)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        # The box follows the artist each time the dialog opens.
+        various = is_various_artists(self.performer.text())
+        self._typed = "" if various else self.performer.text()
+        with QSignalBlocker(self.various):
+            self.various.setChecked(various)
+        if various:
+            self.performer.setText(VARIOUS_ARTISTS)
+        self.performer.setEnabled(not various)
+        super().showEvent(event)
+
+    def _various_toggled(self, checked: bool) -> None:
+        if checked:
+            self._typed = self.performer.text()
+            self.performer.setText(VARIOUS_ARTISTS)
+        else:
+            self.performer.setText(self._typed)
+        self.performer.setEnabled(not checked)
+
+    def accept(self) -> None:
+        catalog = self.catalog.text().strip()
+        # EAC's 13 characters; OAC also takes a 12-digit UPC-A, which it
+        # writes with its leading zero.
+        if catalog and not (
+            len(catalog) == 13 or (len(catalog) == 12 and catalog.isdigit())
+        ):
+            QMessageBox.warning(self, "Error Message", UPC_LENGTH_WRONG)
+            return
+        if self.various.isChecked() or is_various_artists(self.performer.text()):
+            self.performer.setText(VARIOUS_ARTISTS)
+        super().accept()
 
 
 class WriteOptionsDialog(QDialog):

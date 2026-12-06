@@ -9,7 +9,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QObject, Qt, QTimer
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -21,6 +22,11 @@ from PySide6.QtWidgets import (
 from openaudiocopy.application.cue_export import (
     StandaloneCue,
     standalone_cue_sheets,
+)
+from openaudiocopy.application.drive_presets import (
+    DriveRecords,
+    drive_preset,
+    preset_files,
 )
 from openaudiocopy.application.extraction_records import ExtractionRecords
 from openaudiocopy.application.offsets import OffsetDetection
@@ -89,8 +95,14 @@ from openaudiocopy.external.resources import FetchMode, ResourceClient
 from openaudiocopy.library.model import DiscRecord
 from openaudiocopy.library.repository import Library, NameSuggestions
 from openaudiocopy.metadata.providers import provider_info
-from openaudiocopy.preferences import Preferences, ProfileStore, SettingsSnapshot
+from openaudiocopy.preferences import (
+    DrivePreset,
+    Preferences,
+    ProfileStore,
+    SettingsSnapshot,
+)
 from openaudiocopy.preferences.catalog import catalog_settings
+from openaudiocopy.preferences.commit import save_group
 from openaudiocopy.preferences.id3 import comment_settings, id3_settings
 from openaudiocopy.preferences.naming import naming_settings
 from openaudiocopy.preferences.network import proxy_server
@@ -100,8 +112,10 @@ from openaudiocopy.ui.availability import command_reason, mark_unimplemented
 from openaudiocopy.ui.emphasis_controller import show_emphasis
 from openaudiocopy.ui.engine_bridge import EngineBridge
 from openaudiocopy.ui.extraction_controller import ExtractionController
+from openaudiocopy.ui.help_pages import help_url, open_help
 from openaudiocopy.ui.hidden_audio_controller import HiddenAudioController
 from openaudiocopy.ui.insertion_controller import InsertionController
+from openaudiocopy.ui.internet_links import INTERNET_LINKS
 from openaudiocopy.ui.labels.window import print_disc_label
 from openaudiocopy.ui.library_sync import LibrarySync
 from openaudiocopy.ui.media_controller import MediaController
@@ -500,6 +514,10 @@ class WindowController(QObject):
             "accuraterip_configure": self.show_drive_offset,
             "about": self._about,
             "help": self._help,
+            **{
+                link.command: lambda url=link.url: self._open_link(url)
+                for link in INTERNET_LINKS
+            },
             "open_settings_folder": lambda: self.persistence.open_app_folder(
                 "settings"
             ),
@@ -1610,11 +1628,7 @@ class WindowController(QObject):
                 "test_image_wav",
                 "test_image_compressed",
             ):
-                self._message(
-                    "Extraction mode unavailable",
-                    "Use Copy Selected Tracks or Copy Image → Uncompressed. "
-                    "Other extraction modes are not connected yet.",
-                )
+                # Every extraction command is one of these.
                 return
 
             catalog = command.startswith("catalog_")
@@ -2168,6 +2182,10 @@ class WindowController(QObject):
                 self._cleared is not None and self._cleared[0] is self.disc
             )
 
+    def _open_link(self, url: str) -> None:
+        if not QDesktopServices.openUrl(QUrl(url)):
+            self._message("Internet Links", f"Could not open {url}.")
+
     def _transform_metadata(self, command: str) -> None:
         for track in self.disc.tracks:
             if command == "swap_artist":
@@ -2239,9 +2257,45 @@ class WindowController(QObject):
 
             self._store_profile(name)
 
+    def _drive_records(self) -> DriveRecords:
+        return DriveRecords(
+            settings=self.drive_settings,
+            offsets=self.drive_offsets,
+            gaps=self._gap_store(),
+            capabilities=self.drive_capabilities,
+        )
+
+    def _profile_drives(self) -> tuple[DrivePreset, ...]:
+        """The drive presets to save: the selected drive's current values
+        replace its earlier preset, and other drives' presets are kept."""
+        drives = self.settings.drives
+        identity = self.drive_identity
+        if identity is None:
+            return drives
+
+        drive = self.audio_drive
+        name = drive.info.name if drive is not None else identity.model
+        preset = drive_preset(
+            name, identity, self.settings.snapshot, self._drive_records()
+        )
+        others = tuple(item for item in drives if item.device_id != preset.device_id)
+        return (*others, preset)
+
+    def _apply_drive_presets(self) -> None:
+        """Give each drive in the loaded profile its saved Drive Options."""
+        records = self._drive_records()
+        files = [
+            prepared
+            for preset in self.settings.drives
+            for prepared in preset_files(preset, records)
+        ]
+        if files:
+            save_group(tuple(files))
+            self._apply_saved_read_features()
+
     def _store_profile(self, name: str) -> None:
         try:
-            self.profiles.save(name)
+            self.profiles.save(name, self._profile_drives())
         except (ValueError, OSError) as error:
             self._message("Profile", str(error))
             return
@@ -2261,6 +2315,7 @@ class WindowController(QObject):
 
         try:
             self.profiles.load(None if name == "Default (Complete)" else name)
+            self._apply_drive_presets()
         except (ValueError, OSError) as error:
             self._message("Profile", str(error))
         else:
@@ -2311,22 +2366,7 @@ class WindowController(QObject):
         self.window.show_dialog(AboutDialog(self.window))
 
     def _help(self) -> None:
-        self._message(
-            "OpenAudioCopy Help",
-            "Use Help → Virtual CD drive to choose a full album, a short test disc "
-            "or a CD Extra disc, plus clean or faulty reading conditions. "
-            "Extraction, metadata, verification and repair use the normal engine "
-            "with local sample data. No internet connection is needed.\n\n"
-            "Space checks highlighted tracks. F2 renames a track. "
-            "F5 opens extraction.\n"
-            "F9 / F10 / F11 / F12 open settings.\n\n"
-            "Virtual extraction applies the selected gap policy and sample offset. "
-            "Unavailable boundary samples are reported when filled with silence. "
-            "Secure recovery is available for virtual discs. "
-            "Load audio CD connects macOS, Windows and Linux drives "
-            "for sequential extraction.\n"
-            "Configure AccurateRip in Help to look up or calibrate a drive offset. "
-            "Extraction supports online lookup, cached offline data "
-            "and local responses. "
-            "DSP is not connected.",
-        )
+        """Open the website's page for the window in use."""
+        window = QApplication.activeWindow() or self.window
+        if not open_help(window):
+            self._message("OpenAudioCopy Help", f"Could not open {help_url(window)}.")

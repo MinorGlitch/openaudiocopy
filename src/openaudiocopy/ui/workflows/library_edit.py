@@ -29,6 +29,13 @@ _NUMBERS = {"disc_number", "disc_count", "track_number_start"}
 _TRACK_FIELDS = ("title", "artist", "composer", "extended")
 
 
+# Field names whose generated label would hide an acronym or read oddly.
+FIELD_LABELS = {
+    "upc": "UPC",
+    "track_number_start": "First track number",
+}
+
+
 class _TrackTextDelegate(QStyledItemDelegate):
     def createEditor(
         self,
@@ -109,7 +116,9 @@ class LibraryEditDialog(TaskDialog):
             control.setText("" if value is None else str(value))
             control.textChanged.connect(lambda _value, key=key: self.changed.add(key))
             self.controls[key] = control
-            form.addRow(key.replace("_", " ").capitalize(), control)
+            form.addRow(
+                FIELD_LABELS.get(key, key.replace("_", " ").capitalize()), control
+            )
 
         self.various = QCheckBox("Various artists")
         self.various.setTristate(True)

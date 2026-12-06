@@ -9,6 +9,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
 from openaudiocopy.application.cdplayer_ini import FILE_NAME, cdplayer_ini_location
+from openaudiocopy.application.drive_presets import preset_key
 from openaudiocopy.library.model import DiscRecord
 from openaudiocopy.library.query import LibraryRow
 from openaudiocopy.preferences import ProfileStore
@@ -87,9 +88,15 @@ class PersistenceController:
         if not path:
             return
 
-        drive = self.window.controller.audio_drive
+        # A preset assigned to the selected drive gives it its values when the
+        # profile is loaded; see application/drive_presets.py.
+        controller = self.window.controller
+        drive = controller.audio_drive
+        identity = controller.drive_identity
         devices = (
-            ((drive.info.identifier, drive.info.name),) if drive is not None else ()
+            ((preset_key(identity), drive.info.name),)
+            if drive is not None and identity is not None
+            else ()
         )
         dialog = ProfileImportDialog(
             Path(path), self.profiles, self.window, devices=devices
@@ -243,7 +250,19 @@ class PersistenceController:
                 record = dialog.selected_record
                 QTimer.singleShot(0, self.window, lambda: apply_selected(record))
 
+        def saved(record: DiscRecord) -> None:
+            # The loaded CD's own entry, edited here, is what the main window
+            # shows; otherwise its next change would save over the edit.
+            if (
+                controller.disc is disc
+                and disc.library_id == record.identifier
+                and self.library_location() == path_to_library
+                and not self.window.closing
+            ):
+                self.apply_record(record)
+
         dialog.finished.connect(finished)
+        dialog.record_saved.connect(saved)
         dialog.lookup_requested.connect(
             lambda selected: self.batch_metadata(selected, browser=dialog)
         )

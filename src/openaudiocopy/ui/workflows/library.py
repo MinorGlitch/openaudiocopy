@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QComboBox,
+    QDialog,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -65,6 +66,8 @@ def _clipboard_text(record: DiscRecord) -> str:
 class LibraryDialog(TaskDialog):
     lookup_requested = Signal(object)
     queue_requested = Signal()
+    # A record saved from Extended CD Information.
+    record_saved = Signal(object)
 
     def __init__(
         self, library_path: Path, parent: QWidget, *, can_apply: bool = False
@@ -496,8 +499,10 @@ class LibraryDialog(TaskDialog):
             return
         self._selection_changed()
 
-    def _edited(self, _result: int) -> None:
-        self._editor = None
+    def _edited(self, result: int) -> None:
+        editor, self._editor = self._editor, None
+        if result == QDialog.DialogCode.Accepted and editor is not None:
+            self.record_saved.emit(editor.record)
         if self._closing:
             super().reject()
         else:

@@ -273,7 +273,8 @@ def test_menu_without_drive_and_virtual_queue_isolation(
     # Leaving the virtual workspace waits until its work has settled.
     qtbot.waitUntil(lambda: not window.controller.workspaces.busy, timeout=15000)
     window.controller.clear_disc()
-    assert window.controller.virtual_workspace is None
+    # Clearing waits for playback that is still stopping, then leaves.
+    qtbot.waitUntil(lambda: window.controller.virtual_workspace is None, timeout=15000)
     action.trigger()
     real = window.document_windows[-1]
     assert isinstance(real, VerifyRipsDialog)

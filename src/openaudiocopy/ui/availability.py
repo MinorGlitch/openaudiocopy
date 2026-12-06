@@ -10,6 +10,7 @@ from PySide6.QtGui import QAction, QColor, QIcon, QPalette
 from PySide6.QtWidgets import QApplication, QMenu, QStyle, QStyleOptionMenuItem, QWidget
 
 from openaudiocopy.core.shortcuts import COMMANDS as SHORTCUT_COMMANDS
+from openaudiocopy.ui.internet_links import INTERNET_LINKS
 
 
 def unimplemented_color(palette: QPalette) -> QColor:
@@ -216,6 +217,7 @@ IMPLEMENTED_COMMANDS = frozenset(
         "empty_disc",
         "about",
         "help",
+        *(link.command for link in INTERNET_LINKS),
         "open_settings_folder",
         "open_library_folder",
         "open_cache_folder",

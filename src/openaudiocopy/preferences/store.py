@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .cfg import load_profile, save_profile
-from .model import Preferences, Profile, SettingsSnapshot
+from .model import DrivePreset, Preferences, Profile, SettingsSnapshot
 from .schema import FIELDS
 
 ACCOUNT_KEYS = tuple(key for key, field in FIELDS.items() if field.account)
@@ -70,12 +70,13 @@ class ProfileStore:
 
         return path
 
-    def save(self, name: str) -> None:
+    def save(self, name: str, drives: tuple[DrivePreset, ...] | None = None) -> None:
+        """Save the current settings as a profile, with these drive presets."""
         self.put(
             Profile(
                 name,
                 self.preferences.snapshot,
-                self.preferences.drives,
+                drives if drives is not None else self.preferences.drives,
                 self.preferences.output_presets,
             )
         )

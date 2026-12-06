@@ -217,7 +217,8 @@ class CalibrationWindow(RecorderJobWindow):
         if self.busy or self._closing or self.media is None or not self.media.blank:
             return
         self.burn_confirmation.setText(
-            f"Write a 12-second offset test to {self.recorder.currentText()}?"
+            "Write EAC's offset test CD, about 29 minutes of noise, to "
+            f"{self.recorder.currentText()}?"
         )
         self.burn_confirmation.open()
 

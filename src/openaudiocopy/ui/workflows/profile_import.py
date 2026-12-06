@@ -139,7 +139,8 @@ class ProfileImportDialog(TaskDialog):
         drive_layout.addWidget(
             QLabel(
                 "Choose which drive presets to save. "
-                "Unassigned presets do not change a device."
+                "A preset assigned to a drive gives it these Drive Options "
+                "when you load the profile. Unassigned presets change no drive."
             )
         )
 

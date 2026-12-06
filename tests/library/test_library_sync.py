@@ -135,3 +135,29 @@ def test_placeholders_are_not_information() -> None:
     assert has_information(replace(empty, metadata=AlbumMetadata(year="1999")))
     named = replace(track, title="Overture")
     assert has_information(replace(empty, tracks=(named,)))
+
+
+def test_an_edit_in_browse_database_reaches_the_loaded_cd(
+    qtbot: QtBot, window: MainWindow
+) -> None:
+    from openaudiocopy.ui.workflows.library import LibraryDialog
+
+    controller = window.controller
+    library_id = controller.disc.library_id
+    assert library_id is not None
+    library = saved(window)
+    record = library.get(library_id)
+
+    controller.execute("browse_database")
+    dialog = window.active_dialog
+    assert isinstance(dialog, LibraryDialog)
+    edited = replace(record, metadata=replace(record.metadata, title="Edited there"))
+    library.update(edited, record.content_hash)
+    dialog.record_saved.emit(edited)
+    assert controller.disc.title == "Edited there"
+
+    # The screen now matches the entry, so nothing is saved over it.
+    controller.library_sync.check()
+    qtbot.wait(200)
+    assert library.get(library_id).metadata.title == "Edited there"
+    dialog.reject()

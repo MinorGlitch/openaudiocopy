@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, QPoint, QSize, Qt, QTimer
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QDialog,
     QHBoxLayout,
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.availability import FeatureMenu
 from openaudiocopy.ui.controller import WindowController
+from openaudiocopy.ui.help_pages import HelpKey
 from openaudiocopy.ui.icons import icon
 from openaudiocopy.ui.menus import MenuBar
 from openaudiocopy.ui.models.tracks import Column, TrackModel
@@ -58,6 +60,12 @@ class MainWindow(QMainWindow):
         self._close_retry.timeout.connect(self.close)
 
         self.menus = MenuBar(self)
+        # F1 in any window opens its page on the website; the menu's own
+        # shortcut only reaches the main window.
+        help_key = HelpKey(lambda: self.menus.actions["help"].shortcuts(), self)
+        application = QApplication.instance()
+        if application is not None:
+            application.installEventFilter(help_key)
         self.quit_action = self.menus.actions["quit"]
 
         self.model = TrackModel()

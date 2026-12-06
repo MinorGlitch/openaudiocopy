@@ -4,6 +4,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from PySide6.QtWidgets import QMessageBox
+
 from openaudiocopy.application.writing.service import WritingService
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import AudioDrive
@@ -204,8 +206,22 @@ def write_offset_test_cd(
 
     if controller.window.closing:
         return
-    context = recording_context(controller)
     parent = controller.window.active_dialog or controller.window
+
+    # A burn uses up a blank disc, so it is confirmed first, as Calibrate
+    # Writer Offset confirms the same disc.
+    answer = QMessageBox.question(
+        parent,
+        "Create Offset Test CD",
+        "Write EAC's offset test CD, about 29 minutes of noise, with a write "
+        f"offset of {write_offset} samples?",
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+        QMessageBox.StandardButton.Cancel,
+    )
+    if answer != QMessageBox.StandardButton.Yes:
+        return
+
+    context = recording_context(controller)
     corrections = context.corrections(Recorder(recorder, ""), CancellationToken())
     writer = OffsetTestCdWriter(
         context.service, recorder, write_offset, corrections.completion, parent

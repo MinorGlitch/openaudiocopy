@@ -233,10 +233,8 @@ def folder_parts(
     if len(parts) > MAX_FOLDERS or any(
         not part or part.strip() in (".", "..") or ":" in part for part in parts
     ):
-        raise ValueError(
-            f"Album folder must be a relative path of up to {MAX_FOLDERS} named folders"
-        )
+        raise ValueError(f"Use a relative path of up to {MAX_FOLDERS} named folders")
     result = tuple(render(part, values, settings) for part in parts)
     if sum(len(part.encode("utf-8")) + 1 for part in result) > 480:
-        raise ValueError("Album folder path is too long")
+        raise ValueError("The folder path is too long")
     return result
