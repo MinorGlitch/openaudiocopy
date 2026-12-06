@@ -58,8 +58,10 @@ class DriveSheet:
     configure_offset: Callable[[Callable[[DriveOffset], None]], None] | None = None
     read_offset: int | None = None
     prepare_read_offset: Callable[[int], Prepared] | None = None
+    # Receives the runs, Apply, and a read offset typed but not saved yet.
     detect_read_offset: (
-        Callable[[list[str], Callable[[OffsetDetection], None]], None] | None
+        Callable[[list[str], Callable[[OffsetDetection], None], int | None], None]
+        | None
     ) = None
     prepare_offset_record: Callable[[DriveOffset], Prepared] | None = None
 
@@ -223,7 +225,9 @@ class DrivePages:
         detect_button.setEnabled(detect is not None)
         if detect is not None:
             detect_button.clicked.connect(
-                lambda: detect(self.offset_runs, self.offset_detected)
+                lambda: detect(
+                    self.offset_runs, self.offset_detected, self._typed_read_offset()
+                )
             )
 
         if self.sheet.selectable_speeds is not None:
@@ -238,6 +242,15 @@ class DrivePages:
         # offset... finds one from AccurateRip or measures it.
         read.setToolTip("Saved for this drive.")
         self._unbind(("read_samples",))
+
+    def _typed_read_offset(self) -> int | None:
+        """A read offset typed in this sheet and not saved yet."""
+        read = self.offset.controls.get("read_samples")
+        if not isinstance(read, QSpinBox) or self.read_offset_saved is None:
+            return None
+        if read.value() == self.read_offset_saved:
+            return None
+        return read.value()
 
     def offset_saved(self, record: DriveOffset) -> None:
         """Configure drive offset saved the drive's record: show it here."""

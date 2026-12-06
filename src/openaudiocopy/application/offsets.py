@@ -115,6 +115,7 @@ def measure_with_test_cd(
     cancel: CancellationToken,
     *,
     burned_with: int | None = None,
+    typed_read: int | None = None,
 ) -> OffsetUpdate:
     """EAC's Detect read sample offset with its offset test CD.
 
@@ -136,9 +137,7 @@ def measure_with_test_cd(
             "not match the test CD; no offset was taken."
         )
 
-    # The write offset is worked out from the read offset's evidence, never
-    # from a typed value.
-    evidence = record.measured_read
+    evidence = test_cd_read_offset(record, typed_read)
     reading = read_offset_cd(
         search.offset,
         burned_with=burned_with,
@@ -152,8 +151,8 @@ def measure_with_test_cd(
         )
         if evidence is None:
             detail += (
-                " The write offset needs the drive's read offset: look it up in "
-                "Configure drive offset."
+                " The write offset needs the drive's read offset: enter it, or "
+                "look it up in Configure drive offset."
             )
         elif record.frames != evidence[0]:
             in_use = "none" if record.frames is None else f"{record.frames:+d}"
@@ -205,6 +204,41 @@ def _calibration_detail(record: DriveOffset, offsets: tuple[int, ...]) -> str:
 
 
 NO_CD_FOUND = "No CD Found"
+TYPED_READ = "entered by you"
+
+
+def test_cd_read_offset(
+    record: DriveOffset, typed: int | None = None
+) -> tuple[int, str] | None:
+    """The read offset a test CD's write offset is worked out from, with its
+    source.
+
+    A measured offset comes first, then AccurateRip's published one. A typed
+    offset can be a correction chosen for another reason, such as 0 on a drive
+    whose read and write offsets cancel, so it is used only when neither is
+    known: one typed in Drive Options and not saved yet, else a saved one. A
+    value taken from a test CD is left out, because it may be the combined
+    offset.
+    """
+    evidence = record.measured_read
+    if evidence is not None:
+        return evidence
+    if typed is not None:
+        return typed, TYPED_READ
+    if record.frames is not None and record.origin == OffsetOrigin.MANUAL:
+        return record.frames, TYPED_READ
+    return None
+
+
+def typed_read_offset(record: DriveOffset, typed: int | None = None) -> int | None:
+    """The read offset typed in Drive Options, saved or not."""
+    if typed is not None:
+        return typed
+    if record.origin == OffsetOrigin.MANUAL:
+        return record.frames
+    return None
+
+
 OFFSET_TEST_CD = "EAC Offset CD"
 
 
@@ -223,7 +257,7 @@ class OffsetDetection:
     # For an offset test CD OAC burned on this drive with no write offset: the
     # sample offset is the combined read/write offset, and with the drive's
     # read offset known, this is its write offset as EAC defines it, worked out
-    # from the read offset's evidence and its source (never a typed value).
+    # from that read offset, with its source (see test_cd_read_offset).
     combined: bool = False
     write_offset: int | None = None
     read_offset: tuple[int, str] | None = None
@@ -244,29 +278,41 @@ class OffsetDetection:
 
 
 def _combined_detection(
-    edges: EdgeReads, record: DriveOffset, reading: OffsetCdReading
+    edges: EdgeReads,
+    record: DriveOffset,
+    reading: OffsetCdReading,
+    typed_read: int | None,
 ) -> OffsetDetection:
     """A test CD this drive burned with no write offset: Apply sets the write
     offset and the read offset it was worked out from."""
-    evidence = record.measured_read
+    evidence = test_cd_read_offset(record, typed_read)
     if evidence is None or reading.write is None:
         detail = (
-            "This is the combined read/write offset. Look up the drive's read "
-            "offset in Configure drive offset to work out its write offset."
+            "This is the combined read/write offset. Enter the drive's read "
+            "offset, or look it up in Configure drive offset, to work out its "
+            "write offset."
         )
         return OffsetDetection(
             edges, OFFSET_TEST_CD, reading.measured, record, detail, combined=True
         )
 
-    read, _source = evidence
+    read, source = evidence
     saved = record
     detail = f"Apply sets Write Offset {reading.write:+d}."
     if record.frames != read:
-        # The read offset in use is not the evidence: a typed value, say.
-        # Measured offsets already are, so only a published one differs.
-        saved = replace(record, frames=read, origin=OffsetOrigin.PUBLISHED)
+        # The read offset used is not the one saved: a value typed but not
+        # yet saved, or AccurateRip's published one.
+        origin = OffsetOrigin.MANUAL if source == TYPED_READ else OffsetOrigin.PUBLISHED
+        saved = replace(record, frames=read, origin=origin)
         detail = (
             f"Apply sets Read Offset {read:+d} and Write Offset {reading.write:+d}."
+        )
+    typed = typed_read_offset(record, typed_read)
+    if typed is not None and typed != read:
+        detail = (
+            f"The write offset uses the read offset {read:+d} ({source}). An "
+            "entered read offset is used only when none is measured or "
+            f"published. {detail}"
         )
     return OffsetDetection(
         edges,
@@ -289,6 +335,7 @@ def detect_read_offset(
     *,
     album: str,
     burned_with: int | None = None,
+    typed_read: int | None = None,
     progress: Callable[[str], None] = lambda _text: None,
 ) -> OffsetDetection:
     """Test overreading, find the CD and measure its sample offset.
@@ -296,7 +343,8 @@ def detect_read_offset(
     EAC finds the CD in a table of pressings built into it; OAC knows EAC's
     offset test CD and any CD in AccurateRip, whose name is `album`.
     burned_with is the write offset OAC burned this drive's test CD with,
-    from its own report, or None when OAC did not burn it.
+    from its own report, or None when OAC did not burn it. typed_read is a
+    read offset typed in Drive Options and not saved yet.
     """
     progress("Detecting overreading")
     with drive.inspect(cancel) as session:
@@ -306,7 +354,7 @@ def detect_read_offset(
         progress("Searching the offset test CD")
         try:
             update = measure_with_test_cd(
-                drive, record, cancel, burned_with=burned_with
+                drive, record, cancel, burned_with=burned_with, typed_read=typed_read
             )
         except ValueError as error:
             return OffsetDetection(edges, OFFSET_TEST_CD, None, record, str(error))
@@ -316,7 +364,7 @@ def detect_read_offset(
             return OffsetDetection(
                 edges, OFFSET_TEST_CD, reading.measured, update.record, update.detail
             )
-        return _combined_detection(edges, record, reading)
+        return _combined_detection(edges, record, reading, typed_read)
 
     # Found only when AccurateRip knows the CD; the lookup is cached for the
     # calibration that follows.

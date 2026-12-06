@@ -941,9 +941,15 @@ class WindowController(QObject):
             self.audio_drive = configure(self.audio_drive, record)
 
     def show_offset_detection(
-        self, runs: list[str], apply: Callable[[OffsetDetection], None]
+        self,
+        runs: list[str],
+        apply: Callable[[OffsetDetection], None],
+        typed_read: int | None = None,
     ) -> None:
-        """EAC's Detect read sample offset correction, for the CD in the drive."""
+        """EAC's Detect read sample offset correction, for the CD in the drive.
+
+        typed_read is a read offset typed in Drive Options and not saved yet.
+        """
         from openaudiocopy.ui.workflows.offset_detection import OffsetDetectionDialog
 
         if self.workspaces.busy or self.window.closing:
@@ -974,6 +980,7 @@ class WindowController(QObject):
             FetchMode.ONLINE,
             album=album,
             burned_with=self._offset_cd_burn(drive),
+            typed_read=typed_read,
             runs=runs,
             apply=apply,
             parent=self.window,

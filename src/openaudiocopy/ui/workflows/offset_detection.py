@@ -45,6 +45,7 @@ class OffsetDetectionDialog(TaskDialog):
         *,
         album: str,
         burned_with: int | None,
+        typed_read: int | None = None,
         runs: list[str],
         apply: Callable[[OffsetDetection], None],
         parent: QWidget | None = None,
@@ -119,6 +120,7 @@ class OffsetDetectionDialog(TaskDialog):
                 mode,
                 album=album,
                 burned_with=burned_with,
+                typed_read=typed_read,
                 progress=self.phase.emit,
             )
         )

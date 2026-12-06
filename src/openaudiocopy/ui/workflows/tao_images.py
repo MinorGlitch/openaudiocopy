@@ -68,7 +68,7 @@ class TaoImagesDialog(TaskDialog):
         self.description.setWordWrap(True)
         self.candidates = QTreeWidget()
         self.candidates.setHeaderLabels(
-            ("Remove", "Track boundary", "Silence found", "Remove", "Result")
+            ("Track", "Track boundary", "Silence found", "To remove", "Result")
         )
         self.candidates.setRootIsDecorated(False)
         self.counts = QLabel("")

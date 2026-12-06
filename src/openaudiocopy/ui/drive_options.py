@@ -83,9 +83,11 @@ def drive_sheet(controller: WindowController) -> DriveSheet:
         return controller.drive_offsets.prepare(record)
 
     def detect_read_offset(
-        runs: list[str], apply: Callable[[OffsetDetection], None]
+        runs: list[str],
+        apply: Callable[[OffsetDetection], None],
+        typed_read: int | None,
     ) -> None:
-        controller.show_offset_detection(runs, apply)
+        controller.show_offset_detection(runs, apply, typed_read)
 
     def prepare_read_offset(frames: int) -> Prepared:
         # A typed offset becomes this drive's own, as in EAC.

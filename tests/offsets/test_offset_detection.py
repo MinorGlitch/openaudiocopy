@@ -10,7 +10,11 @@ from support.accuraterip_service import offset_bytes, provider
 from support.http import ScriptedTransport
 from support.scripted_drive import CachedBackend
 
-from openaudiocopy.application.offsets import detect_read_offset, lookup_offset
+from openaudiocopy.application.offsets import (
+    OffsetDetection,
+    detect_read_offset,
+    lookup_offset,
+)
 from openaudiocopy.application.writing.burn_reports import (
     burned_with,
     offset_test_burns,
@@ -255,7 +259,11 @@ def test_a_test_cd_oac_burned_says_which_offset_it_measures(
             6,
             OffsetOrigin.PUBLISHED,
         )
-        assert found.detail == "Apply sets Read Offset +6 and Write Offset +24."
+        assert found.detail == (
+            "The write offset uses the read offset +6 (AccurateRip, 255 drives). "
+            "An entered read offset is used only when none is measured or "
+            "published. Apply sets Read Offset +6 and Write Offset +24."
+        )
     else:
         assert (found.record.frames, found.record.origin) == (30, OffsetOrigin.TEST_CD)
 
@@ -364,7 +372,7 @@ def test_a_saved_configure_offset_shows_in_drive_options_and_ok_keeps_it(
     assert saved is not None and saved.frames == 6
 
 
-def test_a_typed_read_offset_alone_gives_no_write_offset(
+def test_an_entered_read_offset_works_out_the_write_offset_without_evidence(
     qtbot: QtBot, tmp_path: Path
 ) -> None:
     window = MainWindow(settings=Preferences(tmp_path / "current.cfg"))
@@ -372,19 +380,38 @@ def test_a_typed_read_offset_alone_gives_no_write_offset(
     window.controller.load_virtual("offset")
     drive = window.controller.audio_drive
     assert isinstance(drive, HardwareDrive) and drive.identity is not None
+    lookup = provider(tmp_path, ScriptedTransport(Response(404, b"")))
 
-    found = detect_read_offset(
-        drive,
-        DriveOffset(drive.identity, 6, OffsetOrigin.MANUAL),
-        provider(tmp_path, ScriptedTransport(Response(404, b""))),
-        CancellationToken(),
-        FetchMode.OFFLINE,
-        album="",
-        burned_with=0,
-    )
+    def detect(record: DriveOffset, typed: int | None = None) -> OffsetDetection:
+        return detect_read_offset(
+            drive,
+            record,
+            lookup,
+            CancellationToken(),
+            FetchMode.OFFLINE,
+            album="",
+            burned_with=0,
+            typed_read=typed,
+        )
 
+    # With no measured or published read offset, the one entered gives the
+    # write offset: combined = read + write.
+    saved = DriveOffset(drive.identity, 6, OffsetOrigin.MANUAL)
+    found = detect(saved)
+    assert found.combined and found.offset is not None
+    assert found.read_offset == (6, "entered by you")
+    assert found.write_offset == found.offset - 6
+    assert found.read_to_apply == 6 and found.record == saved
+
+    # A value typed in Drive Options and not saved yet comes first, and Apply
+    # saves it as the drive's own.
+    found = detect(saved, typed=-12)
+    assert found.read_offset == (-12, "entered by you")
+    assert found.offset is not None and found.write_offset == found.offset + 12
+    assert found.record.frames == -12
+    assert found.record.origin == OffsetOrigin.MANUAL
+
+    # Without any read offset, only the combined offset is known.
+    found = detect(DriveOffset(drive.identity))
     assert found.combined and found.write_offset is None
-    assert found.read_offset is None
-    assert "Look up the drive's read offset in Configure drive offset" in found.detail
-    # Nothing to apply but the combined field: the typed read offset stays.
-    assert found.read_to_apply is None and found.record.frames == 6
+    assert "Enter the drive's read offset" in found.detail

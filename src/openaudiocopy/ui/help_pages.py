@@ -70,6 +70,10 @@ WINDOW_PAGES: dict[str, str] = {
     "HiddenAudioDialog": "/reference/extraction-windows/#hidden-audio-before-track-1",
     "GapSilenceDialog": "/reference/extraction-windows/#test-gaps-on-silence",
     "LayoutDiscoveryDialog": "/reference/extraction-windows/#detect-gaps",
+    "DriveFeaturesDialog": "/reference/drive-options/#detect-read-features",
+    "OffsetDetectionDialog": (
+        "/reference/drive-options/#detect-read-sample-offset-correction"
+    ),
     "EmphasisDialog": "/reference/extraction-windows/#pre-emphasis",
     "ExtractionTasksDialog": "/reference/extraction-windows/#saved-extractions",
     "CompressionQueueDialog": (

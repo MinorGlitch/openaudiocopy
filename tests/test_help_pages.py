@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
 
 from openaudiocopy.preferences import Preferences
-from openaudiocopy.ui.help_pages import SITE, heading_anchor, help_path
+from openaudiocopy.ui.help_pages import SITE, WINDOW_PAGES, heading_anchor, help_path
 from openaudiocopy.ui.main_window import MainWindow
 from openaudiocopy.ui.settings import SettingsDialog
 
@@ -63,3 +63,21 @@ def test_f1_opens_the_page_of_the_window_in_use(
     qtbot.waitUntil(lambda: QApplication.activeWindow() is dialog)
     qtbot.keyClick(dialog, Qt.Key.Key_F1)
     assert opened[-1] == f"{SITE}/reference/compression-options/#output-presets"
+
+
+def test_windows_that_share_a_title_open_their_own_pages() -> None:
+    # EAC's titles are kept, so F1 tells these windows apart by their kind.
+    analyzing = (
+        "DriveFeaturesDialog",
+        "OffsetDetectionDialog",
+        "LayoutDiscoveryDialog",
+        "OffsetMeasurementDialog",
+    )
+    cd_information = (
+        "CDInformationDialog",
+        "DiscInformationDialog",
+        "CdrInformationDialog",
+    )
+    for windows in (analyzing, cd_information):
+        pages = [WINDOW_PAGES[name] for name in windows]
+        assert len(set(pages)) == len(pages)
