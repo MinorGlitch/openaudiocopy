@@ -100,15 +100,15 @@ packages, Linux libraries and the other steps are in
 
 ## Developer documentation
 
-The [docs](docs/) folder describes how OpenAudioCopy works. Start with:
+The [docs](docs/README.md) folder describes how OpenAudioCopy works. Start with:
 
-- [Core architecture](docs/CORE.md) and [drive access](docs/HARDWARE.md)
-- [Secure extraction](docs/SECURE_EXTRACTION.md)
-- [AccurateRip and CUETools DB verification](docs/ONLINE_VERIFICATION.md)
-- [Extraction logs](docs/EXTRACTION_LOGS.md)
-- [Audio CD writing](docs/CD_WRITING.md)
-- [Virtual discs and test scenarios](docs/virtual-disc.md)
-- [Building installers](docs/PACKAGING.md)
+- [Core architecture](docs/architecture/CORE.md) and [drive access](docs/architecture/HARDWARE.md)
+- [Secure extraction](docs/extraction/SECURE_EXTRACTION.md)
+- [AccurateRip and CUETools DB verification](docs/verification/ONLINE_VERIFICATION.md)
+- [Extraction logs](docs/extraction/EXTRACTION_LOGS.md)
+- [Audio CD writing](docs/writing/CD_WRITING.md)
+- [Virtual discs and test scenarios](docs/development/VIRTUAL_DISC.md)
+- [Building installers](docs/development/PACKAGING.md)
 
 ## Reporting a problem
 

@@ -9,7 +9,7 @@ provider's own options open in a small dialog whose OK stages them in the sheet;
 the same dialog opened from the main window's provider menu saves on OK. The
 proxy password is saved as plain text in the CFG file; left empty, it is asked
 for once per session and kept only in memory. See
-[Database Options](../../../../docs/METADATA.md#database-options).
+[Database Options](../../../../docs/metadata/METADATA.md#database-options).
 
 Settings cover extraction, naming, normalization, output presets, drive reading,
 metadata services and playback. Optional features stay visibly unavailable until
@@ -18,7 +18,7 @@ not write files. A selected encoder executable requires explicit configuration.
 
 OAC Options ends with a Shortcuts page for every menu command of the main
 window, WAV editor and CD Layout Editor. OK refuses a key given to two commands
-of one window. See [keyboard shortcuts](../../../../docs/KEYBOARD_SHORTCUTS.md).
+of one window. See [keyboard shortcuts](../../../../docs/ui/KEYBOARD_SHORTCUTS.md).
 
 The configuration wizard stages its choices until Finish. Drive capabilities and
 sample correction belong to the selected device; virtual workspace settings stay
@@ -26,6 +26,6 @@ separate from real-drive settings.
 
 Tests cover persistence, cancellation, binding-key uniqueness, input validation,
 control dependencies, previews and wizard completion. See
-[disc layout](../../../../docs/DISC_LAYOUT.md),
-[encoding](../../../../docs/ENCODING.md), and
-[MP3](../../../../docs/MP3.md) for the underlying services.
+[disc layout](../../../../docs/extraction/DISC_LAYOUT.md),
+[encoding](../../../../docs/output/ENCODING.md), and
+[MP3](../../../../docs/output/MP3.md) for the underlying services.

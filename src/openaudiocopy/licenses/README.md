@@ -10,7 +10,7 @@
   https://raw.githubusercontent.com/sqlite/sqlite/master/LICENSE.md on 2026-10-28.
 - `SoX.txt` identifies the SoX spectrogram palette and includes the unmodified
   LGPL 2.1 text from the installed SoX 14.4.2 distribution. Source attribution and
-  the pinned reference are also in `docs/SPECTROGRAM.md`.
+  the pinned reference are also in `docs/editor/SPECTROGRAM.md`.
 
 The other notices are read from installed packages. Python's notice comes from
 its standard-library directory. pybind11's notice is included in the audio-core

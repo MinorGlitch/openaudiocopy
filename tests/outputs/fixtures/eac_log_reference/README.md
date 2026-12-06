@@ -1,7 +1,7 @@
 # Extraction-log body expectations
 
 These are hand-authored expected report bodies in EAC 1.8's log format, written
-from the specification in `docs/EXTRACTION_LOGS.md`. They are not captured
+from the specification in `docs/extraction/EXTRACTION_LOGS.md`. They are not captured
 application logs and not logs written by EAC. Each file starts at the first
 item heading ("Track  1", "Track  1, Index  1" or "Range status and errors") and
 runs to the end of the report, including the OpenAudioCopy section that normal

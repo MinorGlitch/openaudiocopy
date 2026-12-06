@@ -2,7 +2,7 @@
 
 These Qt views call the application services. Long operations run on workers;
 configuration, progress and results are separate parts of each task. See the
-[current UI reference](../../../../docs/UI_REFERENCE.md) for the EAC resources
+[current UI reference](../../../../docs/ui/REFERENCE.md) for the EAC resources
 and deliberate OpenAudioCopy additions.
 
 ## Extraction and discs
@@ -10,7 +10,7 @@ and deliberate OpenAudioCopy additions.
 `EngineExtractionDialog` is the active Test/Copy progress view. It receives actual
 engine progress and measured results. `EngineResultsDialog` presents the status
 report, log export and secondary recovery actions. Original read results remain
-unchanged when a later repair succeeds. See [Testing flow](../../../../docs/TEST_FLOW.md).
+unchanged when a later repair succeeds. See [Testing flow](../../../../docs/extraction/TEST_FLOW.md).
 
 `LayoutDiscoveryDialog` is the compact Detect Gaps window (EAC's Analyzing) used by F4 and automatic
 layout discovery. It closes after the worker finishes; the controller checks
@@ -48,7 +48,7 @@ review and tag editing keep their existing replacement/conflict rules.
 
 Submit CD Information checks the information and asks before `SubmissionDialog`
 sends it to GNUDB on a worker; MusicBrainz opens its attach page instead. See
-[Submit CD Information](../../../../docs/METADATA.md#submit-cd-information).
+[Submit CD Information](../../../../docs/metadata/METADATA.md#submit-cd-information).
 
 `CDInformationDialog` stages a frozen `CDInformation` result. Callers commit it
 only after acceptance. Cancel does not modify the source. Offset configuration

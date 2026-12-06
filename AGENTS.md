@@ -35,7 +35,7 @@
 # Extraction logs
 
 - Use EAC's section order, field names and result conventions for human-readable
-  extraction logs. Consult docs/EXTRACTION_LOGS.md when the format is unclear.
+  extraction logs. Consult docs/extraction/EXTRACTION_LOGS.md when the format is unclear.
 - Identify OpenAudioCopy in the log header by default. The opt-in EAC log
   compatibility setting may substitute EAC's header; always retain OpenAudioCopy's
   actual writer identity and version in the manifest. Report only measured facts

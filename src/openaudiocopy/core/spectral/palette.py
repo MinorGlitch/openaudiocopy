@@ -1,7 +1,7 @@
 """SoX's default dark spectrogram colour progression.
 
 The curve follows make_palette in SoX spectrogram.c, copyright 2008–2009
-robs@users.sourceforge.net, LGPL-2.1-or-later. See docs/SPECTROGRAM.md.
+robs@users.sourceforge.net, LGPL-2.1-or-later. See docs/editor/SPECTROGRAM.md.
 """
 
 import math

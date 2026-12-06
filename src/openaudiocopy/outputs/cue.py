@@ -3,7 +3,7 @@
 The layout follows EAC 1.8's CUE writers: the header and per-track line order,
 unquoted CATALOG, ISRC and space-free REM values, FLAGS in the order PRE DCP
 4CH, the 80-byte text limit and CRLF line ends. FILE lines name the files
-OpenAudioCopy actually writes. See docs/AUDIO_OUTPUT.md.
+OpenAudioCopy actually writes. See docs/output/AUDIO_OUTPUT.md.
 """
 
 import os
