@@ -1009,7 +1009,8 @@ class WindowController(QObject):
                 reading = replace(
                     reading, lead_out_method=saved.detection.lead_out_method
                 )
-        return drive.with_audio_reading(reading)
+        reads_cd_text = bool(snapshot.get("drive/read/cd_text"))
+        return drive.with_audio_reading(reading).with_cd_text(reads_cd_text)
 
     def show_read_command_detection(
         self, vendor: bool, apply: Callable[[ReadMethod], None]

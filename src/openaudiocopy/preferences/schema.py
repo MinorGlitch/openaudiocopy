@@ -153,6 +153,8 @@ FIELDS = MappingProxyType(
         ),
         "drive/read/big_endian": Field(False),
         "drive/read/swap_channels": Field(False),
+        # EAC's CD-Text Read capable drive.
+        "drive/read/cd_text": Field(True),
         # Vendor read commands D4, D5 and D8 in Autodetect and Detect Read
         # Features; on Linux they need administrator rights.
         "drive/read/vendor_commands": Field(False),

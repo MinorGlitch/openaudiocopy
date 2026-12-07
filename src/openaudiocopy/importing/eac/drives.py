@@ -153,12 +153,16 @@ def _map(
         notes.append(ImportNote(name, "Unsupported read command; left unchanged."))
     put("read/big_endian", values["big_endian"] != 0)
     put("read/swap_channels", values["swap_channels"] != 0)
+    # EAC starts with CD-Text Read capable cleared and most users never tick
+    # it, so only a ticked box is a choice worth bringing over.
+    if values["cd_text"] != 0:
+        put("read/cd_text", True)
 
     notes.append(
         ImportNote(
             name,
-            "Cache handling and CD-Text reading are set by the native drive "
-            "adapter; writer capabilities need destination-drive setup.",
+            "Cache handling is set by the native drive adapter; writer "
+            "capabilities need destination-drive setup.",
         )
     )
     return SettingsSnapshot(result)

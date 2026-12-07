@@ -8,8 +8,11 @@ from openaudiocopy.importing.eac.profile_reader import WireField
 from openaudiocopy.importing.model import ImportNote
 
 
-def saved_drive(command: int, *, big_endian: int, swap: int) -> tuple[WireField, ...]:
+def saved_drive(
+    command: int, *, big_endian: int, swap: int, cd_text: int = 1
+) -> tuple[WireField, ...]:
     record = bytearray(41)
+    record[10:12] = cd_text.to_bytes(2, "little")
     record[29:31] = big_endian.to_bytes(2, "little")
     record[33:35] = swap.to_bytes(2, "little")
     record[37:39] = command.to_bytes(2, "little", signed=True)
@@ -46,3 +49,13 @@ def test_an_unknown_read_command_is_left_unchanged_with_a_note() -> None:
     assert "drive/read/command" not in drive.settings.values
     assert drive.settings.values["drive/read/swap_channels"] is True
     assert any("Unsupported read command" in note.message for note in notes)
+
+
+def test_cd_text_read_capable_is_imported_only_when_ticked() -> None:
+    notes: list[ImportNote] = []
+
+    (ticked,) = read_drives(saved_drive(0, big_endian=0, swap=0, cd_text=1), notes)
+    (cleared,) = read_drives(saved_drive(0, big_endian=0, swap=0, cd_text=0), notes)
+
+    assert ticked.settings.values["drive/read/cd_text"] is True
+    assert "drive/read/cd_text" not in cleared.settings.values

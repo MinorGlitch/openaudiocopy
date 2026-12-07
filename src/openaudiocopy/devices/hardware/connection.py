@@ -17,6 +17,7 @@ from .interfaces import (
     PositionConnection,
     SpeedConnection,
 )
+from .read_commands import EdgeForms
 from .tray import TrayMechanism
 
 
@@ -64,6 +65,11 @@ class NativeMethodReader(Protocol):
     def use_read_method(
         self, method: ReadMethod, cancel: CancellationToken
     ) -> None: ...
+
+
+@runtime_checkable
+class NativeEdgeForms(Protocol):
+    def edge_forms(self) -> EdgeForms: ...
 
 
 @runtime_checkable
@@ -137,6 +143,11 @@ class SequentialConnection:
                 self._reader.audio(start, count, cancel, c2=True), c2_pointers=True
             )
         return AudioTransfer(self._reader.audio(start, count, cancel))
+
+    def edge_forms(self) -> EdgeForms:
+        if isinstance(self._reader, NativeEdgeForms):
+            return self._reader.edge_forms()
+        return EdgeForms()
 
     def use_read_method(self, method: ReadMethod, cancel: CancellationToken) -> None:
         if isinstance(self._reader, NativeMethodReader):

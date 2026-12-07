@@ -48,7 +48,15 @@ def discover_hidden_audio(
         saved = store.load(drive.identity) if store is not None else None
         policy = (saved.settings if saved is not None else settings).policy()
         with drive.inspect(cancel) as session:
-            discovery = detect_first_pregap(session, cancel, policy=policy)
+            if session.reads_subchannel:
+                discovery = detect_first_pregap(session, cancel, policy=policy)
+            else:
+                discovery = FirstPregapDiscovery(
+                    layout=drive.layout,
+                    reached_limit=False,
+                    reason="This drive path reads no subchannel",
+                    subchannel=False,
+                )
             session.check_media(cancel)
         first = discovery.layout.tracks[0]
         if not first.pregap_known and first.start > 0:

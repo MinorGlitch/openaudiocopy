@@ -29,6 +29,9 @@ class FirstPregapDiscovery:
     layout: DiscLayout
     reached_limit: bool
     reason: str = ""
+    # False when the drive path reads no subchannel at all, so nothing before
+    # the first track could be looked at.
+    subchannel: bool = True
 
 
 def _unconfirmed_prefix(layout: DiscLayout, reason: str) -> FirstPregapDiscovery:

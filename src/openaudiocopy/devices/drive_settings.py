@@ -34,6 +34,7 @@ PER_DRIVE_KEYS = (
     "drive/read/method",
     "drive/read/big_endian",
     "drive/read/swap_channels",
+    "drive/read/cd_text",
     "drive/read/vendor_commands",
     "drive/offset/mode",
     "drive/offset/combined_samples",

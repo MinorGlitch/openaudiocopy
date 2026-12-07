@@ -12,6 +12,7 @@ from openaudiocopy.core.models.read_command import ReadMethod
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
 from .capabilities import HardwareIdentity
+from .read_commands import EdgeForms
 
 
 class ByteOrder(StrEnum):
@@ -85,6 +86,13 @@ class EdgeConnection(Protocol):
         bypass_cache: bool,
         c2: bool,
     ) -> AudioTransfer: ...
+
+
+@runtime_checkable
+class EdgeFormConnection(Protocol):
+    """Optional report of the READ CD form the drive answered at each edge."""
+
+    def edge_forms(self) -> EdgeForms: ...
 
 
 @runtime_checkable

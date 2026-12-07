@@ -9,6 +9,7 @@ remembers what worked for the next edge read.
 """
 
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -21,6 +22,7 @@ from .read_commands import (
     ANY_SECTOR,
     CD_DA,
     Addressing,
+    EdgeForms,
     audio_command,
     read_cd_command,
 )
@@ -32,6 +34,7 @@ __all__ = [
     "ANY_SECTOR",
     "CD_DA",
     "EdgeAddressing",
+    "EdgeForms",
     "read_cd_audio",
     "read_cd_command",
     "read_cd_subchannel",
@@ -80,6 +83,7 @@ class EdgeAddressing:
     def __init__(self) -> None:
         self._before_zero = [Addressing.MSF, Addressing.LBA]
         self._from_zero = [Addressing.LBA, Addressing.MSF]
+        self.answered = EdgeForms()
 
     def order(self, position: int) -> tuple[Addressing, ...]:
         return tuple(self._before_zero if position < 0 else self._from_zero)
@@ -88,6 +92,10 @@ class EdgeAddressing:
         forms = self._before_zero if position < 0 else self._from_zero
         forms.remove(addressing)
         forms.insert(0, addressing)
+        if position < 0:
+            self.answered = replace(self.answered, before_zero=addressing)
+        else:
+            self.answered = replace(self.answered, from_zero=addressing)
 
 
 def read_cd_audio(

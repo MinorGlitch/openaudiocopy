@@ -11,6 +11,7 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import AudioDrive, DeviceError, DeviceErrorCode
 from openaudiocopy.core.disc_metadata.cdtext import DiscTextBlock, parse_cd_text
 from openaudiocopy.core.models.disc import TrackKind
+from openaudiocopy.devices.hardware.drive import HardwareDrive
 
 MAX_METADATA_SECONDS = 60.0
 MAX_FIELD_SECONDS = 8.0
@@ -25,6 +26,8 @@ class MetadataStatus(StrEnum):
     TIMED_OUT = "Read time limit reached"
     PARTIAL = "Some information could not be read"
     SKIPPED = "Not requested"
+    # The drive's CD-Text Read capable box is cleared.
+    OFF = "Not read: this drive is set as unable to read CD-Text"
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,12 +143,17 @@ def read_disc_metadata(
     selected = numbers if track_numbers is None else track_numbers
     if len(set(selected)) != len(selected) or not set(selected) <= set(numbers):
         raise ValueError("Choose audio tracks from the loaded disc")
+    # As EAC, CD-Text is read only from a drive marked CD-Text Read capable.
+    text_off = text and isinstance(drive, HardwareDrive) and not drive.reads_cd_text
+    text = text and not text_off
 
     text_result: MetadataRead[tuple[DiscTextBlock, ...]] = MetadataRead(
         MetadataStatus.SKIPPED
     )
     catalog: MetadataRead[str] = MetadataRead(MetadataStatus.SKIPPED)
     isrcs: list[tuple[int, MetadataRead[str]]] = []
+    if text_off:
+        text_result = MetadataRead(MetadataStatus.OFF)
     if not text and not codes:
         cancel.check()
         return DiscMetadata(layout.media_id, text_result, catalog, ())

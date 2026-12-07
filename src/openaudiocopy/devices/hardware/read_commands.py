@@ -48,6 +48,18 @@ class Addressing(Enum):
     MSF = "msf"
 
 
+@dataclass(frozen=True, slots=True)
+class EdgeForms:
+    """The READ CD form a drive last answered at each edge; None until it has.
+
+    `from_zero` covers edge reads from sector zero on, which are those past
+    the lead-out.
+    """
+
+    before_zero: Addressing | None = None
+    from_zero: Addressing | None = None
+
+
 def read_cd_command(
     position: int,
     amount: int,

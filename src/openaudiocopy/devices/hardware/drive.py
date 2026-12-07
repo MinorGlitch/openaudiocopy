@@ -37,6 +37,8 @@ class HardwareDrive:
     declared_features: SecureSettings | None = None
     # The read command and sample layout chosen or detected for this drive.
     audio_reading: AudioReading = AudioReading()
+    # EAC's CD-Text Read capable drive: whether CD-Text is read from it.
+    reads_cd_text: bool = True
 
     @property
     def insertion_generation(self) -> str:
@@ -138,6 +140,12 @@ class HardwareDrive:
         if reading == self.audio_reading:
             return self
         return replace(self, audio_reading=reading)
+
+    def with_cd_text(self, reads: bool) -> HardwareDrive:
+        """Read CD-Text from this drive, or leave it unread."""
+        if reads == self.reads_cd_text:
+            return self
+        return replace(self, reads_cd_text=reads)
 
     def open(
         self, media_id: str, *, cancel: CancellationToken | None = None

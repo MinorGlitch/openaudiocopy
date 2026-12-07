@@ -141,6 +141,7 @@ IMPLEMENTED_SETTINGS = frozenset(
         "drive/read/method",
         "drive/read/big_endian",
         "drive/read/swap_channels",
+        "drive/read/cd_text",
         "drive/read/vendor_commands",
         "general/show_status",
         "general/display_frames",

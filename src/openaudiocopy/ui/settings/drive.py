@@ -179,6 +179,11 @@ def drive(settings: SettingsSource) -> SettingsPage:
         indent=INDENT,
     )
     page.check("spin_up", "Spin up drive before extraction")
+    page.check("cd_text", "CD-Text Read capable drive")
+    page.label(
+        "Clear it for a drive that hangs or fails when asked for CD-Text.",
+        indent=INDENT,
+    )
 
     return page.finish()
 

@@ -35,6 +35,7 @@ from .cache import (
 from .capabilities import CacheMethod, CacheRule
 from .interfaces import (
     ByteOrder,
+    EdgeFormConnection,
     HardwareConnection,
     MediaSnapshot,
     MetadataConnection,
@@ -44,6 +45,7 @@ from .interfaces import (
     SubchannelConnection,
 )
 from .mmc_metadata import cd_text_size, validate_catalog, validate_isrc, validate_track
+from .read_commands import EdgeForms
 from .read_history import ReadHistory
 
 
@@ -88,6 +90,13 @@ class HardwareSession:
     @property
     def read_method(self) -> ReadMethod:
         return self._audio_reading.method
+
+    def edge_forms(self) -> EdgeForms:
+        """The READ CD form the drive last answered before sector zero and
+        past the lead-out, where the drive path tells."""
+        if isinstance(self._connection, EdgeFormConnection):
+            return self._connection.edge_forms()
+        return EdgeForms()
 
     def use_lead_out_method(self, method: ReadMethod | None) -> None:
         """Read past the lead-out with this method, as Detect Read Features found."""
@@ -365,6 +374,11 @@ class HardwareSession:
             raise
         finally:
             self._reading.release()
+
+    @property
+    def reads_subchannel(self) -> bool:
+        """Whether this drive path can read raw subchannel at all."""
+        return isinstance(self._connection, SubchannelConnection)
 
     def read_subchannel(
         self,

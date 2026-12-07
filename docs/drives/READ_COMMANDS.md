@@ -105,4 +105,7 @@ lead-out with D8 and everything else with the drive's own method.
 ## EAC profiles
 
 An imported EAC drive record brings its Drive read command, saved as the
-choice's place in EAC's list, and its Big Endian and Swap channels boxes.
+choice's place in EAC's list, and its Big Endian and Swap channels boxes. EAC
+starts with CD-Text Read capable drive cleared and few users tick it, so only
+a ticked box is imported; a cleared one leaves OpenAudioCopy's default, which
+reads CD-Text.

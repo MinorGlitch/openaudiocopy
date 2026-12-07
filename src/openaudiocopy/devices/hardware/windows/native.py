@@ -15,6 +15,7 @@ from ..audio import validate_audio_size
 from ..capabilities import HardwareIdentity, native_identity
 from ..mmc_audio import (
     EdgeAddressing,
+    EdgeForms,
     read_cd_audio,
     read_cd_subchannel,
     validate_sector_range,
@@ -88,6 +89,10 @@ class NativeCd:
     @property
     def read_method(self) -> ReadMethod:
         return self._read_method
+
+    def edge_forms(self) -> EdgeForms:
+        """The READ CD form the drive last answered at each edge."""
+        return self._edges.answered
 
     def use_read_method(self, method: ReadMethod, cancel: CancellationToken) -> None:
         """Read audio with this method from now on.

@@ -210,3 +210,17 @@ def test_an_unknown_method_on_a_path_without_choice_is_refused() -> None:
     with pytest.raises(DeviceError) as caught:
         connection.use_read_method(ReadMethod.D8, CancellationToken())
     assert caught.value.code == DeviceErrorCode.UNSUPPORTED
+
+
+def test_the_adapter_reports_the_form_the_drive_answered(tmp_path: Path) -> None:
+    drive = FakeDrive()
+    drive.refuse_negative_lba = True
+    cd = reader(drive, tmp_path)
+    token = CancellationToken()
+    assert cd.edge_forms().before_zero is None
+
+    cd.edge_audio(SectorAddress(-2), SectorCount(1), token)
+    cd.edge_audio(SectorAddress(1000), SectorCount(1), token)
+
+    assert cd.edge_forms().before_zero == Addressing.MSF
+    assert cd.edge_forms().from_zero == Addressing.LBA

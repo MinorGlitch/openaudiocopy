@@ -13,6 +13,7 @@ from openaudiocopy.devices.hardware.mmc_media import read_toc_or_explain
 from ..mmc_audio import (
     ANY_SECTOR,
     EdgeAddressing,
+    EdgeForms,
     read_cd_audio,
     read_cd_command,
     sector_chunks,
@@ -168,6 +169,10 @@ class DirectCd:
     @property
     def read_method(self) -> ReadMethod:
         return self._read_method
+
+    def edge_forms(self) -> EdgeForms:
+        """The READ CD form the drive last answered at each edge."""
+        return self._edges.answered
 
     def use_read_method(self, method: ReadMethod, cancel: CancellationToken) -> None:
         """Read audio with this method from now on."""

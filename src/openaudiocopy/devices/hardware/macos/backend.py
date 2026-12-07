@@ -15,6 +15,7 @@ from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
 from ..capabilities import HardwareIdentity, native_identity
 from ..interfaces import AudioTransfer, DeviceListing, MediaSnapshot
+from ..read_commands import EdgeForms
 from .direct import DirectCd, check_read_method, optical_error
 from .insertion import Insertions
 from .ioctl import NativeCd
@@ -232,6 +233,13 @@ class MacOSConnection:
     @property
     def info(self) -> DriveInfo:
         return _info(self._drive)
+
+    def edge_forms(self) -> EdgeForms:
+        """The ioctl path lets the kernel choose the form, so only the direct
+        path reports one."""
+        if self._direct is not None:
+            return self._direct.edge_forms()
+        return EdgeForms()
 
     def use_read_method(self, method: ReadMethod, cancel: CancellationToken) -> None:
         """Read audio with this method, on whichever reader reads audio.
