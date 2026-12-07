@@ -6,7 +6,6 @@ from uuid import uuid4
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
-from openaudiocopy.core.layout.edges import edge_regions
 from openaudiocopy.core.layout.subchannel import QPosition, decode_position
 from openaudiocopy.core.models.disc import (
     DiscTrack,
@@ -20,6 +19,7 @@ from openaudiocopy.core.models.drive_speed import (
     validate_rate,
 )
 from openaudiocopy.core.models.emphasis import DiscEmphasis
+from openaudiocopy.core.models.read_command import DEFAULT_METHOD, ReadMethod
 from openaudiocopy.core.models.recovery import SecureSettings
 from openaudiocopy.core.models.units import (
     SampleFrameCount,
@@ -43,6 +43,7 @@ from .disc_format import (
     subchannel,
 )
 from .disc_metadata import cd_text, identifier
+from .drive_reads import drive_reach, with_whole_first_pregap
 from .mixed_mode import (
     audio_coded_regions,
     data_pregap_sectors,
@@ -84,6 +85,20 @@ NOT_AUDIO = {
     "dvd": "The drive holds a DVD, not an audio CD.",
 }
 
+# Drives whose read commands differ from the ordinary virtual drive's. Their
+# own model keeps a read command chosen for one from reaching the others.
+DRIVE_MODELS = {
+    Scenario.DENSITY_ONLY: "OpenAudioCopy Virtual CD · older",
+    Scenario.LEAD_OUT_D8: "OpenAudioCopy Virtual CD · vendor commands",
+}
+
+
+def _refused(method: ReadMethod) -> DeviceError:
+    return DeviceError(
+        DeviceErrorCode.UNSUPPORTED,
+        f"The virtual drive refuses Read command {method.label}",
+    )
+
 
 class DemoBackend:
     def __init__(
@@ -117,18 +132,23 @@ class DemoBackend:
             self.layout = replace(self.layout, tracks=(first, *self.layout.tracks[1:]))
         if scenario == Scenario.DATA_PREGAP_UNREADABLE:
             self.layout = with_data_after_audio(self.layout)
-        self.subchannel_layout = self.layout
+        # The subchannel as recorded, with the first pregap from sector -150,
+        # whatever part of it the drive can reach.
+        self.subchannel_layout = with_whole_first_pregap(self.layout)
         if scenario == Scenario.EMPHASIS_CONFLICT:
             self.subchannel_layout = replace(
-                self.layout,
+                self.subchannel_layout,
                 tracks=tuple(
                     replace(track, emphasis=DiscEmphasis(toc=True))
                     if track.number == 1
                     else track
-                    for track in self.layout.tracks
+                    for track in self.subchannel_layout.tracks
                 ),
             )
         self.scenario = scenario
+        self.reach = drive_reach(scenario)
+        # Every read command a connection was asked to use, accepted or not.
+        self.method_requests: list[ReadMethod] = []
         self.subchannel_reads: dict[int, int] = {}
         self.stale_displacement: dict[int, int] = {}
         self.fast = fast
@@ -139,12 +159,16 @@ class DemoBackend:
         accurate_stream = scenario != Scenario.NO_ACCURATE_STREAM
         if not accurate_stream:
             variant = "no-accurate-stream"
+        if scenario in DRIVE_MODELS:
+            variant = scenario.name.lower().replace("_", "-")
+        # Only READ CD returns C2 error pointers.
+        c2 = any(method.read_cd for method in self.reach.methods)
         self.info = DriveInfo(
             identifier=f"virtual:openaudiocopy:{variant}",
             name=f"Virtual CD drive · {album.title}",
             virtual=True,
             max_read_sectors=SectorCount(64),
-            supports_c2=True,
+            supports_c2=c2,
             supports_cache_bypass=True,
             supports_fresh_reads=True,
             requires_cache_bypass=cached,
@@ -155,10 +179,10 @@ class DemoBackend:
         self.read_features = SecureSettings(
             align_reads=not accurate_stream,
             bypass_cache=cached,
-            use_c2=accurate_stream,
+            use_c2=accurate_stream and c2,
         )
         self.hardware_identity = HardwareIdentity(
-            model="OpenAudioCopy Virtual CD",
+            model=DRIVE_MODELS.get(scenario, "OpenAudioCopy Virtual CD"),
             firmware="1",
             transport="simulated",
             connection="virtual",
@@ -284,6 +308,7 @@ class DemoConnection:
             concealed_sectors(backend.scenario, backend.layout)
         )
         self.reads = 0
+        self.read_method = DEFAULT_METHOD
         self._tray_locked = False
 
     def _check(self, cancel: CancellationToken) -> None:
@@ -355,6 +380,13 @@ class DemoConnection:
             )
         # Setting speed does not evict the simulated cache.
 
+    def use_read_method(self, method: ReadMethod, cancel: CancellationToken) -> None:
+        self._check(cancel)
+        self.backend.method_requests.append(method)
+        if method not in self.backend.reach.methods:
+            raise _refused(method)
+        self.read_method = method
+
     def read_cd_text(self, cancel: CancellationToken) -> bytes:
         self.media(cancel)
         return cd_text(self.backend.album, self.backend.scenario)
@@ -389,16 +421,6 @@ class DemoConnection:
         bypass_cache: bool,
         c2: bool,
     ) -> AudioTransfer:
-        if self.backend.scenario not in (
-            Scenario.LEAD_IN,
-            Scenario.LEAD_OUT,
-            Scenario.HTOA_NEGATIVE,
-            Scenario.HTOA_PARTIAL,
-            Scenario.HTOA_UNREADABLE,
-        ):
-            raise DeviceError(
-                DeviceErrorCode.UNSUPPORTED, "Virtual drive cannot read this edge"
-            )
         return self._read_audio(
             start, count, cancel, bypass_cache=bypass_cache, c2=c2, edge=True
         )
@@ -414,12 +436,17 @@ class DemoConnection:
         edge: bool,
     ) -> AudioTransfer:
         self.media(cancel)
+        self._check_method(c2=c2)
         self.reads += 1
         if self.backend.scenario == Scenario.MEDIA_CHANGE and self.reads >= 4:
             self.backend.removed = True
             self.media(cancel)
         layout = self.backend.layout
-        regions = edge_regions(layout) if edge else audio_coded_regions(layout)
+        regions = audio_coded_regions(layout)
+        if edge:
+            regions = self.backend.reach.readable_regions(
+                regions, layout, self.read_method
+            )
         if count <= 0 or not any(
             first <= start and start + count <= last for first, last in regions
         ):
@@ -516,6 +543,17 @@ class DemoConnection:
             blocks.append(pcm + pointers if c2 else pcm)
         return AudioTransfer(b"".join(blocks), c2_pointers=c2, fresh=not hit)
 
+    def _check_method(self, *, c2: bool) -> None:
+        """Refuse a read the drive does not understand, as a drive's sense says."""
+        method = self.read_method
+        if method not in self.backend.reach.methods:
+            raise _refused(method)
+        if c2 and not method.read_cd:
+            raise DeviceError(
+                DeviceErrorCode.UNSUPPORTED,
+                f"Read command {method.label} cannot return C2 error pointers",
+            )
+
     def _skips_turn(self, start: SectorAddress, count: SectorCount) -> bool:
         if self.backend.scenario != Scenario.SKIPPED_TURN:
             return False
@@ -563,12 +601,7 @@ class DemoConnection:
             raise DeviceError(
                 DeviceErrorCode.UNSUPPORTED, "Earlier subchannel is unavailable"
             )
-        first_pregap = self.backend.subchannel_layout.tracks[0].pregap_start
-        if start < first_pregap:
-            raise DeviceError(
-                DeviceErrorCode.OUT_OF_RANGE,
-                f"The drive cannot read before sector {first_pregap}",
-            )
+        self._check_reach(start)
         result = bytearray()
         try:
             for sector in range(start, start + count):
@@ -605,6 +638,15 @@ class DemoConnection:
         except ValueError as error:
             raise DeviceError(DeviceErrorCode.OUT_OF_RANGE, str(error)) from error
         return bytes(result)
+
+    def _check_reach(self, start: SectorAddress) -> None:
+        """Refuse positions before the earliest sector the drive reads."""
+        earliest = self.backend.reach.first_sector
+        if start < earliest:
+            raise DeviceError(
+                DeviceErrorCode.OUT_OF_RANGE,
+                f"The drive cannot read before sector {earliest}",
+            )
 
     def _answered_from_buffer(self, sector: int, faulty: int) -> bool:
         """Whether one sector's first, faulty Q is still what the drive returns.
@@ -666,6 +708,7 @@ class DemoConnection:
             raise DeviceError(
                 DeviceErrorCode.UNSUPPORTED, "Position reports unavailable"
             )
+        self._check_reach(start)
         positions = []
         for address in range(start, end if play else start + 1):
             cancel.check()

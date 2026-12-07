@@ -75,7 +75,7 @@ listening controls. Its settings retain the working folder and playback-follow
 preference.
 
 The removed inactive pages and controls include the old codec and ID3 forms,
-alternate CD playback, manual MMC command selection, local freedb folders,
+alternate CD playback, local freedb folders,
 duplicate encoder queues and unused system power actions. Import reports each
 imported choice that has no supported counterpart. Old native files stay
 readable, and the UI does not show these values as working controls. An old

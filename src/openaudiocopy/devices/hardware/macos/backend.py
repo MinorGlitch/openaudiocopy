@@ -10,11 +10,12 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.disc import DriveInfo
 from openaudiocopy.core.models.drive_speed import DriveSpeed
+from openaudiocopy.core.models.read_command import DEFAULT_METHOD, ReadMethod
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
 from ..capabilities import HardwareIdentity, native_identity
 from ..interfaces import AudioTransfer, DeviceListing, MediaSnapshot
-from .direct import DirectCd, optical_error
+from .direct import DirectCd, check_read_method, optical_error
 from .insertion import Insertions
 from .ioctl import NativeCd
 from .presence import MediaPresence
@@ -200,6 +201,7 @@ class MacOSConnection:
         self._released = released
         self._direct: DirectCd | None = None
         self._closed = False
+        self._read_method = DEFAULT_METHOD
 
     def _reader(self) -> NativeCd | DirectCd:
         return self._direct if self._direct is not None else self._native
@@ -218,6 +220,8 @@ class MacOSConnection:
             self._direct.acquire(
                 int(self._drive.generation), self._drive.bsd_name, cancel
             )
+            if self._read_method != DEFAULT_METHOD:
+                self._direct.use_read_method(self._read_method, cancel)
         except BaseException:
             if self._direct is None:
                 self._closed = True
@@ -228,6 +232,24 @@ class MacOSConnection:
     @property
     def info(self) -> DriveInfo:
         return _info(self._drive)
+
+    def use_read_method(self, method: ReadMethod, cancel: CancellationToken) -> None:
+        """Read audio with this method, on whichever reader reads audio.
+
+        With direct access, audio is read only after taking ownership, so a
+        method chosen before then is checked now and applied once owned.
+        """
+        cancel.check()
+        if self._closed:
+            raise DeviceError(DeviceErrorCode.CLOSED, "The drive session is closed")
+
+        if self._direct is not None:
+            self._direct.use_read_method(method, cancel)
+        elif self._direct_opener is not None:
+            check_read_method(method)
+        else:
+            self._native.use_read_method(method, cancel)
+        self._read_method = method
 
     def identity(self, cancel: CancellationToken) -> HardwareIdentity | None:
         self._check_generation(cancel)

@@ -10,6 +10,7 @@ import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
+from openaudiocopy.core.models.read_command import ReadMethod
 from openaudiocopy.core.models.units import SectorCount
 from openaudiocopy.persistence.records import RecordCodec
 
@@ -72,6 +73,8 @@ def encode(record: DriveRecord) -> bytes:
     parser["selectable_speeds"] = {
         "data": RecordCodec(SelectableSpeeds).encode(result.selectable_speeds),
     }
+    if result.lead_out_method is not None:
+        parser["edges"] = {"lead_out_method": result.lead_out_method.value}
     if result.overread is not None:
         parser["overread"] = {
             "outcome": result.overread.outcome.value,
@@ -107,7 +110,7 @@ def decode(data: bytes) -> DriveRecord:
         if (
             parser.defaults()
             or not required <= set(parser.sections())
-            or set(parser.sections()) - required - {"cache.rule", "overread"}
+            or set(parser.sections()) - required - {"cache.rule", "overread", "edges"}
         ):
             raise ValueError("Invalid drive settings sections")
 
@@ -178,6 +181,11 @@ def decode(data: bytes) -> DriveRecord:
             c2_support=finding("c2_support"),
             selectable_speeds=selectable,
             overread=finding("overread") if "overread" in parser else None,
+            lead_out_method=(
+                ReadMethod(section("edges", ("lead_out_method",))["lead_out_method"])
+                if "edges" in parser
+                else None
+            ),
             version=int(header["version"]),
         )
         settings = section("settings", ("accurate_stream", "caches_audio", "use_c2"))

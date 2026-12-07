@@ -4,6 +4,7 @@ import math
 import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from dataclasses import replace
 from threading import Lock, get_ident
 
 from openaudiocopy.core.control import CancellationToken
@@ -19,19 +20,26 @@ from openaudiocopy.core.layout.intervals import playback_bounds
 from openaudiocopy.core.layout.subchannel import QPosition
 from openaudiocopy.core.models.disc import DiscLayout, DriveInfo
 from openaudiocopy.core.models.drive_speed import DriveSpeed, validate_rate
+from openaudiocopy.core.models.read_command import (
+    DEFAULT_METHOD,
+    AudioReading,
+    ReadMethod,
+)
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
 from .acquisition import acquire, read_transfer, record_audio_result
-from .audio import decode_audio
+from .audio import decode_audio, swap_channels
 from .cache import (
     CachePlanner,
 )
 from .capabilities import CacheMethod, CacheRule
 from .interfaces import (
+    ByteOrder,
     HardwareConnection,
     MediaSnapshot,
     MetadataConnection,
     PositionConnection,
+    ReadMethodConnection,
     SpeedConnection,
     SubchannelConnection,
 )
@@ -51,8 +59,10 @@ class HardwareSession:
         *,
         eject: Callable[[CancellationToken], None] | None = None,
         selectable_speeds: tuple[int, ...] | None = None,
+        reading: AudioReading | None = None,
     ) -> None:
         self._connection = connection
+        self._audio_reading = reading or AudioReading()
         self._layout = layout
         self._snapshot = snapshot
         self._info = info
@@ -74,6 +84,26 @@ class HardwareSession:
     @property
     def layout(self) -> DiscLayout:
         return self._layout
+
+    @property
+    def read_method(self) -> ReadMethod:
+        return self._audio_reading.method
+
+    def use_lead_out_method(self, method: ReadMethod | None) -> None:
+        """Read past the lead-out with this method, as Detect Read Features found."""
+        self._audio_reading = replace(self._audio_reading, lead_out_method=method)
+
+    def use_read_method(self, method: ReadMethod, cancel: CancellationToken) -> None:
+        """Read audio with this method; the drive path may not offer it."""
+        with self._read_guard():
+            if isinstance(self._connection, ReadMethodConnection):
+                self._connection.use_read_method(method, cancel)
+            elif method != DEFAULT_METHOD:
+                raise DeviceError(
+                    DeviceErrorCode.UNSUPPORTED,
+                    f"This drive path cannot read with Read command {method.label}",
+                )
+            self._audio_reading = replace(self._audio_reading, method=method)
 
     @property
     def subchannel_batch_size(self) -> int:
@@ -449,6 +479,11 @@ class HardwareSession:
         )
 
         self.check_media(cancel)
+        lead_out = self._lead_out_method(start, count, edge=edge)
+        if lead_out is not None:
+            return self._read_past_lead_out(
+                lead_out, start, count, cancel, bypass_cache=bypass_cache, c2=c2
+            )
         before = self._clock()
         try:
             if self._cache_rule is None:
@@ -486,7 +521,11 @@ class HardwareSession:
                 DeviceErrorCode.INVALID_RESPONSE, "Invalid native read timing"
             )
         self.check_media(cancel)
+        if self._audio_reading.big_endian:
+            transfer = replace(transfer, byte_order=ByteOrder.BIG)
         pcm, flags = decode_audio(transfer, count, c2=c2)
+        if self._audio_reading.swap_channels:
+            pcm, flags = swap_channels(pcm, flags)
         self.read_seconds = elapsed
 
         if transfer.fresh and not info.supports_fresh_reads:
@@ -506,6 +545,39 @@ class HardwareSession:
             ),
             elapsed,
         )
+
+    def _lead_out_method(
+        self, start: SectorAddress, count: SectorCount, *, edge: bool
+    ) -> ReadMethod | None:
+        method = self._audio_reading.lead_out_method
+        if not edge or method is None or method == self._audio_reading.method:
+            return None
+        if not isinstance(self._connection, ReadMethodConnection):
+            return None
+        return method if start + count > self._layout.lead_out else None
+
+    def _read_past_lead_out(
+        self,
+        method: ReadMethod,
+        start: SectorAddress,
+        count: SectorCount,
+        cancel: CancellationToken,
+        *,
+        bypass_cache: bool,
+        c2: bool,
+    ) -> ReadBlock:
+        """Read across the lead-out with its own method, then switch back."""
+        assert isinstance(self._connection, ReadMethodConnection)
+        reading = self._audio_reading
+        self._connection.use_read_method(method, cancel)
+        self._audio_reading = replace(reading, method=method, lead_out_method=None)
+        try:
+            return self._read(
+                start, count, cancel, bypass_cache=bypass_cache, c2=c2, edge=True
+            )
+        finally:
+            self._audio_reading = reading
+            self._connection.use_read_method(reading.method, cancel)
 
     def _validate_audio_request(
         self,

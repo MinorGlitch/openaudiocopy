@@ -13,6 +13,7 @@ from openaudiocopy.core.devices import (
     ReadSession,
 )
 from openaudiocopy.core.models.disc import DiscLayout, DriveInfo
+from openaudiocopy.core.models.read_command import DEFAULT_METHOD, AudioReading
 from openaudiocopy.core.models.recovery import SecureSettings
 
 from .capabilities import CacheRule, HardwareIdentity, configured_info
@@ -34,6 +35,8 @@ class HardwareDrive:
     _selectable_speeds: tuple[int, ...] | None = None
     secure_settings: SecureSettings | None = None
     declared_features: SecureSettings | None = None
+    # The read command and sample layout chosen or detected for this drive.
+    audio_reading: AudioReading = AudioReading()
 
     @property
     def insertion_generation(self) -> str:
@@ -130,6 +133,12 @@ class HardwareDrive:
             _selectable_speeds=selectable_speeds,
         )
 
+    def with_audio_reading(self, reading: AudioReading) -> HardwareDrive:
+        """Read this drive with a chosen command and sample layout."""
+        if reading == self.audio_reading:
+            return self
+        return replace(self, audio_reading=reading)
+
     def open(
         self, media_id: str, *, cancel: CancellationToken | None = None
     ) -> AbstractContextManager[ReadSession]:
@@ -224,7 +233,10 @@ class HardwareDrive:
                 clock,
                 eject=eject_owned,
                 selectable_speeds=selectable_speeds,
+                reading=self.audio_reading,
             )
+            if self.audio_reading.method != DEFAULT_METHOD:
+                session.use_read_method(self.audio_reading.method, cancel)
             session.check_media(cancel)
             yield session
         finally:

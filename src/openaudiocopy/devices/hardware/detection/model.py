@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from openaudiocopy.core.models.drive_speed import validate_rate
+from openaudiocopy.core.models.read_command import ReadMethod
 
 from ..cache import CacheDirection
 from ..capabilities import CacheMethod, CacheRule, HardwareIdentity
@@ -172,6 +173,9 @@ class DriveDetection:
     # Whether the drive reads into the lead-in and lead-out, as EAC checks
     # for its Overread box. None for results saved before this was tested.
     overread: Finding | None = None
+    # The vendor command that read past the lead-out when the drive's own
+    # command did not; tried only when vendor commands are allowed.
+    lead_out_method: ReadMethod | None = None
     version: int = DETECTOR_VERSION
 
     def __post_init__(self) -> None:

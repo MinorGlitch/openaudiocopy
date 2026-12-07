@@ -20,6 +20,7 @@ from openaudiocopy.application.writing.project import open_files
 from openaudiocopy.application.writing.service import WritingService
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress
+from openaudiocopy.core.layout.edges import MIN_CD_LBA
 from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackIndex
 from openaudiocopy.core.models.recovery import ReadMode
 from openaudiocopy.core.models.units import (
@@ -286,9 +287,10 @@ def sector_zero_source(
     return workspace.drive, workspace.backend.source
 
 
-def authored_pcm(source: PcmSource, layout: DiscLayout) -> bytes:
-    frames = SampleFrameCount(layout.lead_out * 588)
-    return source.read(SampleFramePosition(0), frames)
+def authored_pcm(source: PcmSource, layout: DiscLayout, start: int = 0) -> bytes:
+    """The disc's audio from a sector to the lead-out."""
+    frames = SampleFrameCount((layout.lead_out - start) * 588)
+    return source.read(SampleFramePosition(start * 588), frames)
 
 
 def image_pcm(image: CopyImage) -> bytes:
@@ -300,7 +302,7 @@ def test_first_track_at_sector_zero_is_copied_without_positions_before_it(
     tmp_path: Path,
 ) -> None:
     token = CancellationToken()
-    drive, source = sector_zero_source(tmp_path, Scenario.CLEAN)
+    drive, source = sector_zero_source(tmp_path, Scenario.TRACKS_ONLY)
     assert drive.layout.tracks[0].start == 0
     service, recorder = copy_service(tmp_path)
 
@@ -438,7 +440,10 @@ def test_a_readable_disc_edge_is_copied_without_silence(tmp_path: Path) -> None:
         lambda _: None,
     )
 
-    expected = authored_pcm(workspace.backend.source, workspace.drive.layout)
+    # The drive also reads the first pregap, so the copy begins at sector -150.
+    expected = authored_pcm(
+        workspace.backend.source, workspace.drive.layout, MIN_CD_LBA
+    )
     assert any(expected[-47 * 4 :])
     assert image_pcm(image) == expected
     assert not any("silence" in line for line in image.warnings)
@@ -643,3 +648,28 @@ def test_the_notice_counts_only_the_sectors_left_unchecked() -> None:
         "The first 3 sectors of the disc could not be checked for hidden audio. "
         "Sector -148: SCSI sense 04/3e/02."
     )
+
+
+def test_a_partly_readable_first_pregap_is_copied_from_where_it_was_read(
+    tmp_path: Path,
+) -> None:
+    workspace = open_workspace(
+        tmp_path / "workspace", album_by_key("quick"), Scenario.PARTIAL_PREGAP
+    )
+    service, _ = copy_service(tmp_path)
+
+    image = service.prepare(
+        workspace.drive,
+        ExtractionSettings(use_accuraterip=False),
+        CancellationToken(),
+        lambda _: None,
+        lambda _: None,
+    )
+
+    expected = authored_pcm(workspace.backend.source, workspace.drive.layout, -100)
+    assert image_pcm(image) == expected
+    assert image.read_problems == ()
+    assert (
+        "The first 50 sectors of the disc could not be checked for hidden audio. "
+        "The drive cannot read before sector -100."
+    ) in image.warnings

@@ -26,7 +26,6 @@ def test_eacs_fast_and_paranoid_modes_are_saved(mode: str) -> None:
     [
         ("general/alternate_playback", True),
         ("editor/compare/exact", True),
-        ("drive/read/command", "d8"),
         ("drive/writer/offset", 30),
         ("drive/offset/speed", "actual"),
         ("write/cdrdao", "cdrdao"),

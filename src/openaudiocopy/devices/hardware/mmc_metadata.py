@@ -9,6 +9,12 @@ from openaudiocopy.core.disc_metadata.identifiers import valid_catalog, valid_is
 MAX_CD_TEXT_BYTES = 65535
 IDENTIFIER_BYTES = 24
 TocReader = Callable[[int, CancellationToken], bytes]
+Command = Callable[[bytes, int, CancellationToken], bytes]
+# A CD-Text reply that holds no packs: its length covers the reserved bytes.
+EMPTY_CD_TEXT = b"\x00\x02\x00\x00"
+# GET CONFIGURATION's CD Read feature; its CD-Text bit says the drive reads
+# CD-Text with READ TOC/PMA/ATIP format 5.
+CD_READ_FEATURE = 0x1E
 
 
 def cd_text_size(header: bytes) -> int:
@@ -20,9 +26,24 @@ def cd_text_size(header: bytes) -> int:
     return size
 
 
-def read_cd_text(reader: TocReader, cancel: CancellationToken) -> bytes:
+def read_cd_text(
+    reader: TocReader, cancel: CancellationToken, *, command: Command | None = None
+) -> bytes:
+    """The disc's CD-Text, or an empty reply when the disc has none.
+
+    Drives reject the CD-Text request on a disc without CD-Text, as they do
+    when they cannot read CD-Text at all. With `command`, a rejected request
+    from a drive that declares CD-Text reading counts as a disc without it.
+    """
     cancel.check()
-    header = reader(4, cancel)
+    try:
+        header = reader(4, cancel)
+    except DeviceError as error:
+        if error.code != DeviceErrorCode.UNSUPPORTED or command is None:
+            raise
+        if not reads_cd_text(command, cancel):
+            raise
+        return EMPTY_CD_TEXT
     cancel.check()
     size = cd_text_size(header)
     if size == 4:
@@ -92,3 +113,22 @@ def identifier_command(track: int | None = None) -> bytes:
         command[3], command[6] = 3, track
     command[7:9] = IDENTIFIER_BYTES.to_bytes(2, "big")
     return bytes(command)
+
+
+def reads_cd_text(command: Command, cancel: CancellationToken) -> bool:
+    """Whether the drive declares that it reads CD-Text."""
+    cdb = bytearray(10)
+    cdb[0], cdb[1] = 0x46, 2
+    cdb[2:4] = CD_READ_FEATURE.to_bytes(2, "big")
+    cdb[7:9] = (16).to_bytes(2, "big")
+    try:
+        reply = command(bytes(cdb), 16, cancel)
+    except DeviceError:
+        return False
+
+    feature = reply[8:]
+    return (
+        len(feature) >= 5
+        and int.from_bytes(feature[0:2], "big") == CD_READ_FEATURE
+        and bool(feature[4] & 1)
+    )

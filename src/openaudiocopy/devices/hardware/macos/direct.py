@@ -6,12 +6,13 @@ from typing import Protocol
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.drive_speed import DriveSpeed
+from openaudiocopy.core.models.read_command import DEFAULT_METHOD, ReadMethod
 from openaudiocopy.core.models.units import SECTOR_BYTES, SectorAddress, SectorCount
 from openaudiocopy.devices.hardware.mmc_media import read_toc_or_explain
 
 from ..mmc_audio import (
     ANY_SECTOR,
-    READ_CD_OPCODES,
+    EdgeAddressing,
     read_cd_audio,
     read_cd_command,
     sector_chunks,
@@ -24,11 +25,12 @@ from ..mmc_metadata import (
     read_cd_text,
 )
 from ..mmc_speed import read_speed, set_speed
+from ..read_commands import AUDIO_READ_OPCODES
 from ..scsi_sense import sense_failure, sense_fields
 from ..toc import MAX_TOC_BYTES, decode_toc
 
 COMMAND_TIMEOUT_MS = 10_000
-READ_CD_TIMEOUT_MS = 30_000
+AUDIO_READ_TIMEOUT_MS = 30_000
 MAX_AUDIO_BYTES = 64 * (SECTOR_BYTES + 294)
 SUBCHANNEL_BYTES = 96
 type CommandReply = tuple[int, int, int, int, bytes, bytes]
@@ -51,6 +53,20 @@ class DirectOwner(Protocol):
     def cleanup_error(self) -> str | None: ...
 
     def close(self) -> int | None: ...
+
+
+def check_read_method(method: ReadMethod) -> None:
+    """Refuse a method the native command channel cannot send.
+
+    Density changes the block mode with MODE SELECT, which carries data to the
+    drive. The native channel transfers data only from the drive.
+    """
+    if method.density:
+        raise DeviceError(
+            DeviceErrorCode.UNSUPPORTED,
+            f"Read command {method.label} needs a mode change this macOS drive "
+            "path cannot send",
+        )
 
 
 def optical_error(error: BaseException) -> DeviceError:
@@ -146,6 +162,21 @@ class DirectCd:
         self._closed = False
         self._media_valid = True
         self._closed_media: int | None = None
+        self._read_method = DEFAULT_METHOD
+        self._edges = EdgeAddressing()
+
+    @property
+    def read_method(self) -> ReadMethod:
+        return self._read_method
+
+    def use_read_method(self, method: ReadMethod, cancel: CancellationToken) -> None:
+        """Read audio with this method from now on."""
+        cancel.check()
+        check_read_method(method)
+        if method == self._read_method:
+            return
+        self._read_method = method
+        self._edges = EdgeAddressing()
 
     @property
     def owner(self) -> DirectOwner:
@@ -199,8 +230,8 @@ class DirectCd:
         # The native call returns only after the command has settled. Its timeout
         # is a transport request, not a guaranteed wall-clock cancellation bound.
         timeout_ms = COMMAND_TIMEOUT_MS
-        if cdb[0] in READ_CD_OPCODES:
-            timeout_ms = READ_CD_TIMEOUT_MS
+        if cdb[0] in AUDIO_READ_OPCODES:
+            timeout_ms = AUDIO_READ_TIMEOUT_MS
         try:
             reply = self._owner.command(cdb, capacity, timeout_ms)
         except RuntimeError as error:
@@ -270,7 +301,7 @@ class DirectCd:
             raise DeviceError(
                 DeviceErrorCode.OUT_OF_RANGE, "Audio read precedes the program area"
             )
-        return self.edge_audio(start, count, cancel, c2=c2)
+        return self._audio(start, count, cancel, c2=c2, edges=None)
 
     def edge_audio(
         self,
@@ -280,8 +311,26 @@ class DirectCd:
         *,
         c2: bool = False,
     ) -> bytes:
+        return self._audio(start, count, cancel, c2=c2, edges=self._edges)
+
+    def _audio(
+        self,
+        start: SectorAddress,
+        count: SectorCount,
+        cancel: CancellationToken,
+        *,
+        c2: bool,
+        edges: EdgeAddressing | None,
+    ) -> bytes:
         return read_cd_audio(
-            self._command, start, count, MAX_AUDIO_BYTES, cancel, c2=c2
+            self._command,
+            start,
+            count,
+            MAX_AUDIO_BYTES,
+            cancel,
+            c2=c2,
+            method=self._read_method,
+            edges=edges,
         )
 
     def subchannel(
@@ -327,7 +376,7 @@ class DirectCd:
             cdb[7:9] = size.to_bytes(2, "big")
             return self._command(bytes(cdb), size, token)
 
-        return read_cd_text(read, cancel)
+        return read_cd_text(read, cancel, command=self._command)
 
     def catalog(self, cancel: CancellationToken) -> str | None:
         data = self._command(identifier_command(), IDENTIFIER_BYTES, cancel)

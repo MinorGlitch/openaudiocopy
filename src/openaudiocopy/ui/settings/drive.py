@@ -6,11 +6,15 @@ Hardware detection and settings are bound by the owning dialog.
 from PySide6.QtWidgets import QComboBox, QPushButton, QSpinBox
 
 from openaudiocopy.core.models.drive_speed import CD_RATE_KBPS
+from openaudiocopy.core.models.read_command import ReadCommand
 from openaudiocopy.preferences.model import SettingsSource
 from openaudiocopy.preferences.reading import AUTOMATIC_SPEED, CURRENT_SPEED
 from openaudiocopy.ui.drive_speeds import speed_label, speed_multiple
 
 from .page import SettingsPage, enabled_by, indented
+
+# Indent of a setting's explanation under it.
+INDENT = 24
 
 # Requests offered until the drive's own rates are known. A drive answers a
 # rate it does not have with the next one at or above it.
@@ -139,6 +143,41 @@ def extraction_method(settings: SettingsSource) -> SettingsPage:
 
 def drive(settings: SettingsSource) -> SettingsPage:
     page = SettingsPage(settings, "drive/read")
+
+    page.label("Drive read command")
+    command = page.choice(
+        "command",
+        [choice.label for choice in ReadCommand],
+        ReadCommand.AUTODETECT.value,
+    )
+    command.setObjectName("read_command")
+    autodetect = QPushButton("Autodetect read command now")
+    autodetect.setObjectName("autodetect_read_command")
+    autodetect.setToolTip("Try each read command on the audio CD in this drive.")
+    page.row(command, autodetect)
+    page.label(
+        "Drives made since the late 1990s read with MMC. The other commands are "
+        "for older drives, and a wrong one can return silence or stop the drive.",
+        indent=INDENT,
+    )
+    page.check("vendor_commands", "Allow vendor read commands (D4, D5, D8)")
+    page.label(
+        "Autodetect and Detect Read Features try them last. On Linux they need "
+        "administrator rights, and OpenAudioCopy asks for the password the first "
+        "time it sends one.",
+        indent=INDENT,
+    )
+
+    page.check("big_endian", "Big Endian")
+    page.label(
+        "For drives that return each sample with its two bytes swapped.",
+        indent=INDENT,
+    )
+    page.check("swap_channels", "Swap channels")
+    page.label(
+        "For drives that return the right channel before the left.",
+        indent=INDENT,
+    )
     page.check("spin_up", "Spin up drive before extraction")
 
     return page.finish()

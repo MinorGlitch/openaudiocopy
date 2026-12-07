@@ -1,5 +1,6 @@
 """Decode saved drive preferences without attaching them to local hardware."""
 
+from openaudiocopy.core.models.read_command import EAC_COMMAND_ORDER
 from openaudiocopy.importing.model import DriveCandidate, ImportNote, NoteKind
 from openaudiocopy.preferences.fields import SettingValue
 from openaudiocopy.preferences.model import SettingsSnapshot
@@ -144,12 +145,20 @@ def _map(
             )
         )
 
+    # EAC saves the Drive read command as its place in EAC's list.
+    command = values["command"]
+    if 0 <= command < len(EAC_COMMAND_ORDER):
+        put("read/command", EAC_COMMAND_ORDER[command].value)
+    else:
+        notes.append(ImportNote(name, "Unsupported read command; left unchanged."))
+    put("read/big_endian", values["big_endian"] != 0)
+    put("read/swap_channels", values["swap_channels"] != 0)
+
     notes.append(
         ImportNote(
             name,
-            "Read command, cache handling, byte order, channel order and CD-Text "
-            "are selected by the native drive adapter; writer capabilities "
-            "need destination-drive setup.",
+            "Cache handling and CD-Text reading are set by the native drive "
+            "adapter; writer capabilities need destination-drive setup.",
         )
     )
     return SettingsSnapshot(result)

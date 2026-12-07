@@ -1,13 +1,43 @@
-"""Bounded READ CD commands, including the first track's pregap before zero."""
+"""Bounded audio and subchannel reads, with each drive's read method.
+
+Reads are split at the transfer limit and at sector zero. At the disc's edges
+READ CD has two forms, and drives differ in which they accept: many refuse a
+negative READ CD address but read the first track's pregap by MSF, and a drive
+may answer only one form past the lead-out. An edge read tries the likelier
+form first, falls back to the other when the drive rejects the command, and
+remembers what worked for the next edge read.
+"""
 
 from collections.abc import Callable, Iterator
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.layout.edges import MIN_CD_LBA
+from openaudiocopy.core.models.read_command import DEFAULT_METHOD, ReadMethod
 from openaudiocopy.core.models.units import SECTOR_BYTES, SectorAddress, SectorCount
 
 from .audio import validate_audio_size
+from .read_commands import (
+    ANY_SECTOR,
+    CD_DA,
+    Addressing,
+    audio_command,
+    read_cd_command,
+)
+
+Command = Callable[[bytes, int, CancellationToken], bytes]
+C2_BYTES = 294
+
+__all__ = [
+    "ANY_SECTOR",
+    "CD_DA",
+    "EdgeAddressing",
+    "read_cd_audio",
+    "read_cd_command",
+    "read_cd_subchannel",
+    "sector_chunks",
+    "validate_sector_range",
+]
 
 
 def validate_sector_range(start: SectorAddress, count: SectorCount) -> None:
@@ -40,83 +70,98 @@ def sector_chunks(
         count = SectorCount(count - amount)
 
 
-# READ CD, and READ CD MSF for the positions before zero.
-READ_CD_OPCODES = (0xBE, 0xB9)
-# Expected sector types of READ CD and READ CD MSF.
-ANY_SECTOR = 0
-CD_DA = 1
+class EdgeAddressing:
+    """The READ CD forms one drive answers at the disc's edges, likeliest first.
 
-
-def read_cd_command(
-    position: int,
-    amount: int,
-    *,
-    sector_type: int,
-    main_channel: int,
-    subchannel: int,
-) -> bytes:
-    """READ CD for positions from zero, and READ CD MSF before zero.
-
-    Drives refuse a negative address in READ CD, but read the first track's
-    pregap when it is addressed as 00:00:00 to 00:01:74. The chunks never cross
-    zero, so each command uses one form.
+    Before sector zero MSF comes first; past the lead-out the block address
+    comes first. A form the drive accepted moves to the front.
     """
-    cdb = bytearray(12)
-    cdb[1] = sector_type << 2
-    cdb[9], cdb[10] = main_channel, subchannel
-    if position >= 0:
-        cdb[0] = 0xBE
-        cdb[2:6] = position.to_bytes(4, "big")
-        cdb[6:9] = amount.to_bytes(3, "big")
-    else:
-        cdb[0] = 0xB9
-        cdb[3:6] = _msf(position)
-        cdb[6:9] = _msf(position + amount)
-    return bytes(cdb)
 
+    def __init__(self) -> None:
+        self._before_zero = [Addressing.MSF, Addressing.LBA]
+        self._from_zero = [Addressing.LBA, Addressing.MSF]
 
-def _msf(position: int) -> bytes:
-    """Minute, second and frame of an address, counted from the pregap start."""
-    frames = position - MIN_CD_LBA
-    return bytes((frames // 4500, frames // 75 % 60, frames % 75))
+    def order(self, position: int) -> tuple[Addressing, ...]:
+        return tuple(self._before_zero if position < 0 else self._from_zero)
+
+    def accepted(self, position: int, addressing: Addressing) -> None:
+        forms = self._before_zero if position < 0 else self._from_zero
+        forms.remove(addressing)
+        forms.insert(0, addressing)
 
 
 def read_cd_audio(
-    command: Callable[[bytes, int, CancellationToken], bytes],
+    command: Command,
     start: SectorAddress,
     count: SectorCount,
     maximum_bytes: int,
     cancel: CancellationToken,
     *,
     c2: bool,
+    method: ReadMethod = DEFAULT_METHOD,
+    edges: EdgeAddressing | None = None,
 ) -> bytes:
-    stride = SECTOR_BYTES + (294 if c2 else 0)
+    """Read audio sectors with one method.
+
+    With edge addressing, READ CD tries its other form when the drive rejects
+    the first one. Ordinary reads inside the program area pass no edge
+    addressing and send each command once.
+    """
+    stride = SECTOR_BYTES + (C2_BYTES if c2 else 0)
     chunks = []
     for position, amount in sector_chunks(start, count, maximum_bytes // stride):
         cancel.check()
-        cdb = read_cd_command(
-            position,
-            amount,
-            sector_type=CD_DA,
-            main_channel=0x12 if c2 else 0x10,
-            subchannel=0,
-        )
         capacity = amount * stride
-        data = command(cdb, capacity, cancel)
+        data = _read_chunk(
+            command, method, position, amount, capacity, cancel, c2=c2, edges=edges
+        )
         cancel.check()
         validate_audio_size(data, capacity)
         chunks.append(data)
     return b"".join(chunks)
 
 
+def _read_chunk(
+    command: Command,
+    method: ReadMethod,
+    position: int,
+    amount: int,
+    capacity: int,
+    cancel: CancellationToken,
+    *,
+    c2: bool,
+    edges: EdgeAddressing | None,
+) -> bytes:
+    if edges is None or not method.read_cd:
+        cdb = audio_command(method, position, amount, c2=c2)
+        return command(cdb, capacity, cancel)
+
+    refused: DeviceError | None = None
+    for addressing in edges.order(position):
+        try:
+            cdb = audio_command(method, position, amount, c2=c2, addressing=addressing)
+            data = command(cdb, capacity, cancel)
+        except DeviceError as error:
+            # Only a rejected command earns the other form; a failed read of a
+            # sector the drive accepted is a real read error.
+            if error.code != DeviceErrorCode.UNSUPPORTED:
+                raise
+            refused = refused or error
+            continue
+        edges.accepted(position, addressing)
+        return data
+    assert refused is not None
+    raise refused
+
+
 def read_cd_subchannel(
-    command: Callable[[bytes, int, CancellationToken], bytes],
+    command: Command,
     start: SectorAddress,
     count: SectorCount,
     maximum_bytes: int,
     cancel: CancellationToken,
 ) -> bytes:
-    """Read interleaved raw P-W, splitting commands at the signed LBA boundary."""
+    """Read interleaved raw P-W, splitting commands at sector zero."""
     chunks = []
     for position, amount in sector_chunks(start, count, maximum_bytes // 96):
         cancel.check()

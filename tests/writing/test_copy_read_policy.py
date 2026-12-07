@@ -16,6 +16,7 @@ from openaudiocopy.core.control import CancellationToken, ReadClock
 from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.jobs.model import JobProgress
 from openaudiocopy.core.jobs.runner import ExtractionJob
+from openaudiocopy.core.layout.edges import MIN_CD_LBA
 from openaudiocopy.core.models.read_policy import ReadPolicy
 from openaudiocopy.core.models.units import SampleFrameCount, SampleFramePosition
 from openaudiocopy.core.planning.plan import ExtractionSettings
@@ -115,9 +116,10 @@ def test_source_button_applies_current_read_policy(
         assert (60 in clock.waits) == (policy == "cooling")
         workspace = main.controller.virtual_workspace
         assert workspace is not None
-        frames = int(workspace.backend.layout.lead_out) * 588
+        # The drive reads the first pregap, so the copy begins at sector -150.
+        frames = int(workspace.backend.layout.lead_out - MIN_CD_LBA) * 588
         expected = workspace.backend.source.read(
-            SampleFramePosition(0), SampleFrameCount(frames)
+            SampleFramePosition(MIN_CD_LBA * 588), SampleFrameCount(frames)
         )
         with wave.open(str(image.image), "rb") as audio:
             assert audio.getnframes() == frames

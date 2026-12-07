@@ -69,6 +69,12 @@ class NoDrives:
         raise DeviceError(DeviceErrorCode.DISCONNECTED, "No optical drive in tests")
 
 
+def refuse_vendor_helper(arguments: list[str]) -> object:
+    raise AssertionError(
+        "A test tried to start the root helper: " + " ".join(arguments)
+    )
+
+
 @pytest.fixture(autouse=True)
 def no_real_drives(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep tests away from the computer's own CD drives and recorders.
@@ -77,10 +83,14 @@ def no_real_drives(monkeypatch: pytest.MonkeyPatch) -> None:
     drive, which slows parallel tests and touches the user's disc.
     """
     from openaudiocopy.devices.hardware import service
+    from openaudiocopy.devices.hardware.linux import vendor_channel
     from openaudiocopy.devices.writing.native import NativeWriter
 
     monkeypatch.setattr(service, "platform_backend", NoDrives)
     monkeypatch.setattr(NativeWriter, "discover", lambda _self, _cancel: ())
+    # The vendor command helper runs as root through pkexec and opens the
+    # drive; a test must never start it.
+    monkeypatch.setattr(vendor_channel, "_launch", refuse_vendor_helper)
 
 
 @pytest.fixture(autouse=True)

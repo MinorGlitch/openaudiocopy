@@ -8,11 +8,17 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.layout.subchannel import QPosition
 from openaudiocopy.core.models.drive_speed import DriveSpeed, validate_rate
+from openaudiocopy.core.models.read_command import DEFAULT_METHOD, ReadMethod
 from openaudiocopy.core.models.units import SECTOR_BYTES, SectorAddress, SectorCount
 
 from ..audio import validate_audio_size
 from ..capabilities import HardwareIdentity, native_identity
-from ..mmc_audio import read_cd_audio, read_cd_subchannel, validate_sector_range
+from ..mmc_audio import (
+    EdgeAddressing,
+    read_cd_audio,
+    read_cd_subchannel,
+    validate_sector_range,
+)
 from ..mmc_metadata import (
     IDENTIFIER_BYTES,
     MAX_CD_TEXT_BYTES,
@@ -22,6 +28,7 @@ from ..mmc_metadata import (
 )
 from ..mmc_position import position_samples
 from ..mmc_speed import read_speed
+from ..read_commands import BlockMode, enter_audio_blocks, restore_blocks
 from ..toc import MAX_TOC_BYTES
 from .abi import (
     CD_RAW_SECTOR_WITH_C2_SIZE,
@@ -40,6 +47,14 @@ from .discovery import WindowsDevice, discover_devices
 from .kernel import CommandKernelCalls, KernelApi, KernelCalls
 from .presence import DevicePresence
 from .scsi import ScsiTransport
+
+
+def _check_program_range(start: SectorAddress, count: SectorCount) -> None:
+    """Ordinary audio reads start at sector zero or later."""
+    if not 0 <= start <= 0xFFFFFFFF or not 1 <= count <= 64 or start + count > 2**32:
+        raise DeviceError(
+            DeviceErrorCode.OUT_OF_RANGE, "Invalid native CD sector range"
+        )
 
 
 class NativeCd:
@@ -65,6 +80,26 @@ class NativeCd:
         self._alignment = mmap.PAGESIZE
         self._command_handle: int | None = None
         self._tray_locked = False
+        self._read_method = DEFAULT_METHOD
+        self._edges = EdgeAddressing()
+        # The block mode to put back when Density is no longer in use.
+        self._former_blocks: BlockMode | None = None
+
+    @property
+    def read_method(self) -> ReadMethod:
+        return self._read_method
+
+    def use_read_method(self, method: ReadMethod, cancel: CancellationToken) -> None:
+        """Read audio with this method from now on.
+
+        The class driver's raw read sends only the default READ CD, so every
+        other method goes through the SCSI pass-through handle.
+        """
+        if method == self._read_method:
+            return
+        self._leave_audio_blocks(cancel)
+        self._read_method = method
+        self._edges = EdgeAddressing()
 
     def set_tray(self, opened: bool, cancel: CancellationToken) -> None:
         self._control(0x2D4808 if opened else 0x2D480C, b"", 0, cancel)
@@ -314,14 +349,7 @@ class NativeCd:
         stride: int,
     ) -> bytes:
         cancel.check()
-        if (
-            not 0 <= start <= 0xFFFFFFFF
-            or not 1 <= count <= 64
-            or start + count > 0x100000000
-        ):
-            raise DeviceError(
-                DeviceErrorCode.OUT_OF_RANGE, "Invalid native CD sector range"
-            )
+        _check_program_range(start, count)
 
         limit = self._transfer_limit(cancel, stride)
         if limit < 1:
@@ -358,6 +386,10 @@ class NativeCd:
         *,
         c2: bool = False,
     ) -> bytes:
+        if self._read_method != DEFAULT_METHOD:
+            _check_program_range(start, count)
+            return self._command_audio(start, count, cancel, c2=c2, edges=None)
+
         stride = CD_RAW_SECTOR_WITH_C2_SIZE if c2 else SECTOR_BYTES
         data = self._read_raw(
             start,
@@ -457,7 +489,24 @@ class NativeCd:
         *,
         c2: bool = False,
     ) -> bytes:
+        return self._command_audio(start, count, cancel, c2=c2, edges=self._edges)
+
+    def _command_audio(
+        self,
+        start: SectorAddress,
+        count: SectorCount,
+        cancel: CancellationToken,
+        *,
+        c2: bool,
+        edges: EdgeAddressing | None,
+    ) -> bytes:
+        """Read audio with the chosen method through the pass-through handle."""
         transport = self._command_transport(cancel)
+        if self._read_method.density and self._former_blocks is None:
+            self._former_blocks = enter_audio_blocks(
+                transport.command, transport.send, self._read_method, cancel
+            )
+
         return read_cd_audio(
             transport.command,
             start,
@@ -465,7 +514,14 @@ class NativeCd:
             transport.maximum_bytes,
             cancel,
             c2=c2,
+            method=self._read_method,
+            edges=edges,
         )
+
+    def _leave_audio_blocks(self, cancel: CancellationToken) -> None:
+        former, self._former_blocks = self._former_blocks, None
+        if former is not None:
+            restore_blocks(self._command_transport(cancel).send, former, cancel)
 
     def read_speed(self, cancel: CancellationToken) -> DriveSpeed:
         transport = self._command_transport(cancel)
@@ -483,7 +539,10 @@ class NativeCd:
     def close(self) -> None:
         if not self._closed:
             try:
-                self.set_tray_locked(False, CancellationToken())
+                try:
+                    self._leave_audio_blocks(CancellationToken())
+                finally:
+                    self.set_tray_locked(False, CancellationToken())
             finally:
                 self._closed = True
                 try:

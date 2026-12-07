@@ -111,7 +111,9 @@ def test_the_offset_test_cd_is_found_and_applied_with_ok(
 ) -> None:
     window, sheet, analyzing = detect(qtbot, tmp_path, "offset", Scenario.CLEAN)
 
-    assert analyzing.overread.text() == "None"
+    # Like most drives, the virtual drive reads the first pregap before sector
+    # zero, but nothing past the lead-out.
+    assert analyzing.overread.text() == "Only Lead In"
     assert analyzing.found.text() == "EAC Offset CD"
     assert analyzing.sample_offset.text() == "+30"
     assert analyzing.close_button.text() == "OK"

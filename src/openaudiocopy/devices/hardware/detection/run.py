@@ -12,9 +12,11 @@ from openaudiocopy.core.extraction.drive_control import DriveControl
 from openaudiocopy.core.layout.edges import edge_regions
 from openaudiocopy.core.models.disc import DiscLayout
 from openaudiocopy.core.models.drive_speed import SpeedSettings
+from openaudiocopy.core.models.read_command import ReadMethod
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
 from ..drive import HardwareDrive
+from ..session import HardwareSession
 from .c2 import detect_support
 from .cache import detect_cache
 from .io import InconclusiveDetection, Samples
@@ -37,9 +39,13 @@ def detect(
     clock: Callable[[], float] = time.perf_counter,
     progress: Callable[[DetectionProgress], None] | None = None,
     restore_speed: int | None = None,
+    vendor: bool = False,
 ) -> DriveDetection:
+    """Detect the drive's read features; with `vendor`, also try D8 past the
+    lead-out when the drive's own command cannot read there."""
     cache = CacheDetection(unknown())
     stream = support = overread = unknown()
+    lead_out_method: ReadMethod | None = None
     with drive.inspect(cancel, clock=clock) as session:
         samples = Samples(
             session, cancel, drive.info.max_read_sectors, clock=clock, progress=progress
@@ -111,6 +117,10 @@ def detect(
                 unknown,
                 seconds=30,
             )
+            if vendor and overread.outcome == Outcome.NO:
+                lead_out_method = vendor_lead_out(session, drive.layout, cancel)
+                if lead_out_method is not None:
+                    overread = detect_overread(session, drive.layout, cancel)
             session.check_media(cancel)
         finally:
             restored = control.restore()
@@ -137,6 +147,7 @@ def detect(
         c2_support=support,
         selectable_speeds=selectable_speeds,
         overread=overread,
+        lead_out_method=lead_out_method,
     )
 
 
@@ -238,3 +249,27 @@ def read_edges(
         cancel,
     )
     return EdgeReads(lead_in=lead_in is None, lead_out=lead_out is None)
+
+
+def vendor_lead_out(
+    session: HardwareSession, layout: DiscLayout, cancel: CancellationToken
+) -> ReadMethod | None:
+    """Whether D8 reads past the lead-out where the drive's command could not.
+
+    Plextor-type drives overread the lead-out only with their vendor read. On
+    success the session keeps D8 for the lead-out, so the overread test that
+    follows sees what a rip would read; otherwise it returns to its method.
+    """
+    if not any(last > layout.lead_out for _first, last in edge_regions(layout)):
+        return None
+
+    start = SectorAddress(layout.lead_out - LEAD_OUT_BEFORE)
+    session.use_lead_out_method(ReadMethod.D8)
+    try:
+        session.read_edge(start, SectorCount(LEAD_OUT_SECTORS), cancel)
+    except DeviceError as error:
+        if error.code in (DeviceErrorCode.MEDIA_CHANGED, DeviceErrorCode.NO_MEDIA):
+            raise
+        session.use_lead_out_method(None)
+        return None
+    return ReadMethod.D8

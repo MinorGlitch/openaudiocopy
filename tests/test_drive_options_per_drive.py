@@ -443,3 +443,54 @@ def test_cancel_stops_examine_c2_feature_and_keeps_its_window(
     assert dialog.close_button.text() == "OK"
     dialog.close_button.click()
     assert not dialog.isVisible()
+
+
+@pytest.mark.parametrize(
+    ("scenario", "label", "method"),
+    [
+        (Scenario.CLEAN, "Read command MMC 1", "mmc-1"),
+        (Scenario.DENSITY_ONLY, "Read command Density", "density-1"),
+    ],
+)
+def test_autodetect_read_command_shows_the_result_and_saves_with_ok(
+    qtbot: QtBot, tmp_path: Path, scenario: Scenario, label: str, method: str
+) -> None:
+    from openaudiocopy.ui.workflows.read_command_detection import (
+        ReadCommandDetectionDialog,
+    )
+
+    window = MainWindow(
+        settings=Preferences(tmp_path / "current.cfg"),
+        library_path=tmp_path / "library.sqlite3",
+    )
+    qtbot.addWidget(window)
+    controller = window.controller
+    # Autodetect needs a track of 2000 sectors, which only the full album has.
+    controller.load_virtual("horizons", scenario)
+    drive = controller.audio_drive
+    assert isinstance(drive, HardwareDrive) and drive.identity is not None
+
+    controller.execute("settings_drive")
+    dialog = window.active_dialog
+    assert isinstance(dialog, SettingsDialog)
+    button = dialog.pages["Drive"].findChild(QPushButton, "autodetect_read_command")
+    assert isinstance(button, QPushButton) and button.isEnabled()
+    button.click()
+    detection = next(
+        child
+        for child in window.findChildren(ReadCommandDetectionDialog)
+        if child.isVisible()
+    )
+    qtbot.waitUntil(lambda: not detection.busy, timeout=30000)
+    assert detection.detection is not None, detection.status.text()
+    detection.apply_button.click()
+
+    choice = control(dialog, "Drive", "command")
+    assert isinstance(choice, QComboBox) and choice.currentText() == label
+    dialog.accept()
+
+    saved = controller.drive_settings.load(drive.identity)
+    assert saved["drive/read/method"] == method
+    loaded = controller.audio_drive
+    assert isinstance(loaded, HardwareDrive)
+    assert loaded.audio_reading.method.value == method

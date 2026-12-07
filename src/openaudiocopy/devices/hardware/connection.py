@@ -7,6 +7,7 @@ from openaudiocopy.core.devices import DeviceError, DeviceErrorCode, TrayLockSes
 from openaudiocopy.core.layout.subchannel import QPosition
 from openaudiocopy.core.models.disc import DriveInfo
 from openaudiocopy.core.models.drive_speed import DriveSpeed
+from openaudiocopy.core.models.read_command import DEFAULT_METHOD, ReadMethod
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
 from .capabilities import HardwareIdentity
@@ -56,6 +57,13 @@ class NativeEdgeReader(Protocol):
         *,
         c2: bool = False,
     ) -> bytes: ...
+
+
+@runtime_checkable
+class NativeMethodReader(Protocol):
+    def use_read_method(
+        self, method: ReadMethod, cancel: CancellationToken
+    ) -> None: ...
 
 
 @runtime_checkable
@@ -129,6 +137,15 @@ class SequentialConnection:
                 self._reader.audio(start, count, cancel, c2=True), c2_pointers=True
             )
         return AudioTransfer(self._reader.audio(start, count, cancel))
+
+    def use_read_method(self, method: ReadMethod, cancel: CancellationToken) -> None:
+        if isinstance(self._reader, NativeMethodReader):
+            self._reader.use_read_method(method, cancel)
+        elif method != DEFAULT_METHOD:
+            raise DeviceError(
+                DeviceErrorCode.UNSUPPORTED,
+                f"This drive path cannot read with Read command {method.label}",
+            )
 
     def close(self) -> None:
         self._reader.close()

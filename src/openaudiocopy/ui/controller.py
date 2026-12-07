@@ -59,6 +59,7 @@ from openaudiocopy.core.models.output import (
     OutputMode,
 )
 from openaudiocopy.core.models.playlist import PlaylistSettings
+from openaudiocopy.core.models.read_command import ReadMethod
 from openaudiocopy.core.models.tags import edit_tag_fields, overlay_tags, tag_text
 from openaudiocopy.core.models.units import SampleRange
 from openaudiocopy.core.planning.audio import track_audio_ranges
@@ -107,7 +108,7 @@ from openaudiocopy.preferences.id3 import comment_settings, id3_settings
 from openaudiocopy.preferences.naming import naming_settings
 from openaudiocopy.preferences.network import proxy_server
 from openaudiocopy.preferences.normalization import normalization_settings
-from openaudiocopy.preferences.reading import read_speed
+from openaudiocopy.preferences.reading import audio_reading, read_speed
 from openaudiocopy.ui.availability import command_reason, mark_unimplemented
 from openaudiocopy.ui.emphasis_controller import show_emphasis
 from openaudiocopy.ui.engine_bridge import EngineBridge
@@ -761,11 +762,15 @@ class WindowController(QObject):
         *,
         on_complete: Callable[[], None] | None = None,
         stage: Callable[[DriveRecord], None] | None = None,
+        vendor: bool | None = None,
     ) -> None:
         """Open Detect Read Features. With `stage`, from Drive Options, Apply
-        hands the result to the sheet instead of saving it."""
+        hands the result to the sheet instead of saving it. `vendor` allows
+        vendor commands; without it the drive's saved choice applies."""
         if self.playback.handoff(
-            lambda: self.show_drive_features(on_complete=on_complete, stage=stage)
+            lambda: self.show_drive_features(
+                on_complete=on_complete, stage=stage, vendor=vendor
+            )
         ):
             return
         if self.workspaces.busy or self.window.closing:
@@ -788,6 +793,11 @@ class WindowController(QObject):
             restore_speed=read_speed(self.drive_snapshot(drive)).requested_kbps,
             stage=stage,
             start=True,
+            vendor=(
+                vendor
+                if vendor is not None
+                else bool(self.drive_snapshot(drive).get("drive/read/vendor_commands"))
+            ),
         )
 
         def apply() -> None:
@@ -869,7 +879,7 @@ class WindowController(QObject):
             return
 
         self._use_workspace(workspace)
-        self.audio_drive = drive
+        self.audio_drive = self._with_audio_reading(drive)
         # EAC's offset test CD is for measuring offsets: it has a name, and no
         # service knows it, so nothing is looked up for it.
         offset_cd = is_offset_test_disc(drive.layout)
@@ -980,6 +990,49 @@ class WindowController(QObject):
         record = self._detected_features()
         if record is not None and isinstance(self.audio_drive, HardwareDrive):
             self.audio_drive = configure(self.audio_drive, record)
+        if self.audio_drive is not None:
+            self.audio_drive = self._with_audio_reading(self.audio_drive)
+
+    def _with_audio_reading(self, drive: AudioDrive) -> AudioDrive:
+        """The drive set to read with its Drive read command and sample layout."""
+        if not isinstance(drive, HardwareDrive):
+            return drive
+        snapshot = self.drive_snapshot(drive)
+        reading = audio_reading(snapshot)
+        if snapshot.get("drive/read/vendor_commands") and drive.identity is not None:
+            # A vendor command Detect Read Features found for the lead-out.
+            try:
+                saved = self.drive_capabilities.load(drive.identity)
+            except OSError, ValueError:
+                saved = None
+            if saved is not None:
+                reading = replace(
+                    reading, lead_out_method=saved.detection.lead_out_method
+                )
+        return drive.with_audio_reading(reading)
+
+    def show_read_command_detection(
+        self, vendor: bool, apply: Callable[[ReadMethod], None]
+    ) -> None:
+        """Autodetect read command, for the CD in the selected drive."""
+        from openaudiocopy.ui.workflows.read_command_detection import (
+            ReadCommandDetectionDialog,
+        )
+
+        if self.workspaces.busy or self.window.closing:
+            return
+        drive = self.audio_drive
+        if not isinstance(drive, HardwareDrive):
+            self._message(
+                "Autodetect read command",
+                "Insert an audio CD to detect this drive's read command.",
+            )
+            return
+        dialog = ReadCommandDetectionDialog(
+            drive, vendor=vendor, apply=apply, parent=self.window
+        )
+        dialog.start()
+        dialog.open()
 
     def show_offset_detection(
         self,

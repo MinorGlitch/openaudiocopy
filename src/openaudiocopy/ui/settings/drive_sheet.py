@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtWidgets import QCheckBox, QComboBox, QPushButton, QRadioButton, QSpinBox
 
 from openaudiocopy.core.layout.settings import GapAccuracy, GapMethod, GapSettings
+from openaudiocopy.core.models.read_command import ReadCommand, ReadMethod, command_for
 from openaudiocopy.core.models.recovery import SecureSettings
 from openaudiocopy.devices.drive_settings import drive_values
 from openaudiocopy.devices.hardware.detection.model import DriveRecord, Outcome
@@ -42,7 +43,10 @@ class DriveSheet:
     # Detect Read Features: opening it with a function that receives the
     # result when Apply is chosen; the saved detection; the features a
     # detection configures; saving a detection with the three boxes.
-    detect_read_features: Callable[[Callable[[DriveRecord], None]], None] | None = None
+    # Also whether vendor commands may be tried past the lead-out.
+    detect_read_features: (
+        Callable[[Callable[[DriveRecord], None], bool], None] | None
+    ) = None
     detection: DriveRecord | None = None
     features: Callable[[DriveRecord], SecureSettings] | None = None
     returns_c2: Callable[[DriveRecord], bool] | None = None
@@ -50,6 +54,11 @@ class DriveSheet:
     selectable_speeds: tuple[int, ...] | None = None
     # Examine C2 Feature: scanning the loaded disc for C2 error reports.
     examine_c2: Callable[[], None] | None = None
+    # Autodetect read command now: opening it with whether vendor commands
+    # are allowed and a function that receives the method Apply hands over.
+    detect_read_command: Callable[[bool, Callable[[ReadMethod], None]], None] | None = (
+        None
+    )
 
     # Offsets: Configure drive offset..., the saved read offset and saving a
     # typed one. Detect read sample offset correction... opens EAC's
@@ -97,9 +106,12 @@ class DrivePages:
         self.staged_offset: OffsetDetection | None = None
         # The read offset already saved for the drive; OK saves a different one.
         self.read_offset_saved = sheet.read_offset
+        # The method Autodetect found here; saved only with OK.
+        self.staged_method: ReadMethod | None = None
 
         pages = dialog.pages
         self.method = pages["Extraction Method"]
+        self.drive = pages["Drive"]
         self.offset = pages["Offset / Speed"]
         self.writer = pages["Writer"]
         self.boxes = {key: self._check(self.method, key) for key in FEATURES}
@@ -108,6 +120,7 @@ class DrivePages:
         self.locked: set[str] = set()
 
         self._setup_features()
+        self._setup_read_command()
         self._setup_offsets()
         self._setup_gaps()
         self._setup_writer()
@@ -120,7 +133,10 @@ class DrivePages:
         detect = self.sheet.detect_read_features
         button.setEnabled(detect is not None)
         if detect is not None:
-            button.clicked.connect(lambda: detect(self.apply_detection))
+            vendor = self._check(self.drive, "vendor_commands")
+            button.clicked.connect(
+                lambda: detect(self.apply_detection, vendor.isChecked())
+            )
         examine_button = self.method.findChild(QPushButton, "examine_c2_feature")
         assert examine_button is not None
         examine = self.sheet.examine_c2
@@ -151,6 +167,28 @@ class DrivePages:
         self._apply_locks()
         for radio in self.method.findChildren(QRadioButton):
             radio.toggled.connect(lambda _on: self._apply_locks())
+
+    # Drive
+
+    def _setup_read_command(self) -> None:
+        button = self.drive.findChild(QPushButton, "autodetect_read_command")
+        assert button is not None
+        detect = self.sheet.detect_read_command
+        button.setEnabled(detect is not None)
+        if detect is None:
+            return
+
+        vendor = self._check(self.drive, "vendor_commands")
+        button.clicked.connect(
+            lambda: detect(vendor.isChecked(), self.apply_read_method)
+        )
+
+    def apply_read_method(self, method: ReadMethod) -> None:
+        """Show Autodetect's result in the choice, as EAC does; OK saves it."""
+        choice = self.drive.controls["command"]
+        assert isinstance(choice, QComboBox)
+        choice.setCurrentIndex(tuple(ReadCommand).index(command_for(method)))
+        self.staged_method = method
 
     def _show_features(self, features: SecureSettings) -> None:
         """Show a detection's features; they are saved with the detection."""
@@ -390,6 +428,8 @@ class DrivePages:
             own = drive_values(values)
             for key in own:
                 del values[key]
+            if self.staged_method is not None:
+                own["drive/read/method"] = self.staged_method.value
             files.append(sheet.prepare_values({**sheet.values, **own}))
         return files
 

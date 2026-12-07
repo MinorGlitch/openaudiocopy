@@ -69,6 +69,14 @@ nothing before zero through it; the direct SCSI path sends READ CD MSF there, as
 Linux and the Windows pass-through do. All three adapters split at zero and
 validate complete transfers.
 
+Each drive reads audio with its chosen read command. Linux and the macOS direct
+SCSI path send every command; macOS cannot send Density's mode change, so it
+refuses Density. Windows reads the default READ CD through RAW_READ and every
+other command through the pass-through handle. The macOS DKIOCCDREAD path can
+only describe READ CD, so it reads with MMC 1 to 4 and refuses the rest. Edge
+reads fall back between READ CD and READ CD MSF on every path that sends its own
+commands, and a drive remembers the form that worked until its command changes.
+
 Tests exercise these native command and lifetime rules with emulated OS APIs.
 Actual drive support, firmware behavior and USB bridge compatibility still need
 physical validation. Probes read individual edge sectors. If some firmware

@@ -201,6 +201,48 @@ physical-drive defaults. Explicit user choices and conclusive detection results
 take precedence. Inconclusive Auto results keep the adapter's guarantees, also
 after reload.
 
+## Read commands and disc edges
+
+The virtual drive behaves like most modern drives. It reads audio with READ CD
+(Read command MMC 1 to 4) and with READ(10), and refuses the Density and vendor
+commands as unsupported. It reads the whole first pregap before sector zero,
+from sector −150: its subchannel reports track 1 INDEX 00 there, and its audio
+is digital silence. The TOC it reports does not change. It refuses every read
+at or past the lead-out. The connection records the read command in use, and
+the backend lists every command a session asked for, accepted or not
+(`tests/demo/test_drive_reads.py`).
+
+On the default drive, **Hidden Audio Before Track 1** and Copy CD confirm the
+first pregap back to sector −150, and a CD copy includes those 150 silent
+sectors. Program audio and the frozen AccurateRip and CTDB responses are
+unchanged, as no verification range reaches before sector zero.
+
+These conditions change only what the drive reads. They use the short albums'
+ordinary audio and verification data:
+
+- **Drive that reads nothing outside the tracks:** refuses subchannel and audio
+  before sector zero and past the lead-out. Hidden-audio checks stop at sector
+  zero and say why. On **Open Horizons · first track at sector zero** a CD copy
+  starts at sector zero and the recorder writes the prefix as silence.
+- **Drive that reads the first pregap only from sector −100:** refuses
+  subchannel and audio before sector −100, as a USB drive did with a pressed
+  CD. Hidden-audio checks confirm the pregap from −100 and report the 50
+  sectors before it as unchecked.
+- **Drive that reads past the lead-out only with Read command D8:** also
+  accepts D8, and reads up to 75 sectors past the lead-out only while D8 is
+  the read command. With D8 it returns no C2 error pointers, as only READ CD
+  does. Otherwise it behaves like the default drive.
+- **Older drive that reads only with Read command Density:** refuses READ CD
+  and READ(10), so every audio read fails until a Density method is chosen.
+  It reports no C2 support. Its subchannel and edges are those of the default
+  drive.
+
+The last two drives have their own drive models, so a read command chosen for
+one does not carry over to the others. **Lead-in recovery** and **Lead-out
+recovery** drives, and the three hidden-audio conditions, read both edges with
+every command they accept. The two **Unavailable** edge conditions read nothing
+outside the tracks.
+
 ## Read damage conditions
 
 Each condition changes what the drive returns for a few sectors of the first
@@ -556,8 +598,10 @@ Use **Action → Hidden Audio Before Track 1…** with the hidden-audio scenario
 The extended scenario supplies confirmed INDEX 00 down to −150. The partial
 scenario stops subchannel access below −75 but preserves the discovered portion.
 The unreadable-beginning scenario supplies valid Q while refusing negative PCM,
-so analysis is inconclusive. Ordinary hidden audio remains available from zero
-when negative positions are unsupported. Program PCM and frozen verification
+so analysis is inconclusive. On the other conditions the drive's own reach
+decides: the default drive confirms the pregap back to −150, the partial-pregap
+drive back to −100, and a drive that reads nothing outside the tracks keeps
+ordinary hidden audio from zero. Program PCM and frozen verification
 responses remain unchanged. These use the ordinary hardware session, analysis,
 playback and extraction interfaces. See [HTOA.md](../extraction/HTOA.md).
 
@@ -608,10 +652,12 @@ provide Insert virtual disc for another blank or a writing-failure scenario.
 See [CD copying and calibration](../writing/COPYING_AND_CALIBRATION.md).
 
 Load **Open Horizons · first track at sector zero** to copy a disc whose first
-track starts at sector zero. The copy starts there, and the recorder writes the
-prefix before it as silence. With **Unavailable lead-in · −47 sample
-correction** the drive cannot read below sector zero, so the copy has silence
-for the first 47 samples and says so (`tests/writing/test_copying.py`).
+track starts at sector zero. The default drive reads its first pregap, so the
+copy starts at sector −150. With **Drive that reads nothing outside the
+tracks**, the copy starts at sector zero, and the recorder writes the prefix
+before it as silence. With **Unavailable lead-in · −47 sample correction** the
+drive cannot read below sector zero, so the copy has silence for the first 47
+samples and says so (`tests/writing/test_copying.py`).
 
 ### Slow readable cache regions
 

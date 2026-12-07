@@ -120,6 +120,17 @@ class DriveFeatureDetailsDialog(QDialog):
             ("C2 Error Info", result.c2_support),
         ):
             lines.append(f"{label}: {finding.outcome.value}. {finding.reason}")
+        if result.overread is not None:
+            lines.append(
+                f"Overread Lead-In/Out: {result.overread.outcome.value}. "
+                f"{result.overread.reason}"
+            )
+        if result.lead_out_method is not None:
+            lines.append(
+                f"The lead-out was read with Read command "
+                f"{result.lead_out_method.label}, which rips use while vendor "
+                "read commands are allowed."
+            )
         rule = result.cache.rule
         if rule is not None:
             lines.append(

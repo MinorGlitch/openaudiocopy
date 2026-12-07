@@ -20,6 +20,7 @@ Drive setup, feature detection, speed control and reading at the disc's edges.
 
 - [Configuration wizard](drives/SETUP.md)
 - [Drive detection and saved settings](drives/DETECTION.md)
+- [Read commands](drives/READ_COMMANDS.md)
 - [Drive-speed control](drives/SPEED.md)
 - [Drive speed, spin-up and recovery](drives/SPEED_REFERENCE.md)
 - [Cache-aware hardware reads](drives/CACHE_READING.md)

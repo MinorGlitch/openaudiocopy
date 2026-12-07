@@ -9,6 +9,7 @@ from collections.abc import Callable
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.drive_speed import DriveSpeed, validate_rate
+from openaudiocopy.core.models.read_command import DEFAULT_METHOD, ReadMethod
 from openaudiocopy.core.models.units import SECTOR_BYTES, SectorAddress, SectorCount
 
 from ..audio import validate_audio_size
@@ -18,6 +19,13 @@ from ..mmc_metadata import (
     validate_catalog,
     validate_isrc,
     validate_track,
+)
+from ..read_commands import (
+    ANY_SECTOR,
+    C2_POINTERS,
+    CD_DA,
+    USER_DATA,
+    WHOLE_SECTOR,
 )
 from ..toc import MAX_TOC_BYTES
 
@@ -70,6 +78,14 @@ SUBCHANNEL_BYTES = 96
 SUBCHANNEL_AREA = 0x01
 FULL_SECTOR_AREA = 0xF8
 UNKNOWN_SECTOR_TYPE = 0
+# The kernel builds READ CD from a sector type and the selected sector areas,
+# which are READ CD's own fields, so the MMC methods map onto them directly.
+METHOD_SECTORS = {
+    ReadMethod.MMC_1: (CD_DA, USER_DATA),
+    ReadMethod.MMC_2: (ANY_SECTOR, USER_DATA),
+    ReadMethod.MMC_3: (CD_DA, WHOLE_SECTOR),
+    ReadMethod.MMC_4: (ANY_SECTOR, WHOLE_SECTOR),
+}
 IoctlCall = Callable[[int, int, bytearray], None]
 
 
@@ -103,6 +119,22 @@ class NativeCd:
         self._fd = fd
         self._call = call
         self._closed = False
+        self._read_method = DEFAULT_METHOD
+
+    @property
+    def read_method(self) -> ReadMethod:
+        return self._read_method
+
+    def use_read_method(self, method: ReadMethod, cancel: CancellationToken) -> None:
+        """Read audio with this method from now on; only READ CD is possible."""
+        cancel.check()
+        if method not in METHOD_SECTORS:
+            raise DeviceError(
+                DeviceErrorCode.UNSUPPORTED,
+                f"This macOS drive path sends only READ CD and cannot read with "
+                f"Read command {method.label}",
+            )
+        self._read_method = method
 
     @classmethod
     def open(cls, path: str) -> NativeCd:
@@ -263,15 +295,19 @@ class NativeCd:
         *,
         c2: bool = False,
     ) -> bytes:
+        # User data and the whole sector are both 2352 bytes for audio.
         stride = SECTOR_BYTES + (294 if c2 else 0)
+        sector_type, sector_area = METHOD_SECTORS[self._read_method]
+        if c2:
+            sector_area |= C2_POINTERS
         chunks = []
         for position, amount in sector_chunks(start, count, 64):
             request = ReadRequest()
             # Apple divides the selected-area byte offset into a UInt32 LBA.
             # Wrap the sector address first, not a negative byte offset.
             request.offset = (position & 0xFFFFFFFF) * stride
-            request.sector_area = 0x12 if c2 else 0x10
-            request.sector_type = 1
+            request.sector_area = sector_area
+            request.sector_type = sector_type
             request.buffer_length = amount * stride
             data = self._transfer(READ_CD, request, cancel)
             validate_audio_size(data, amount * stride)

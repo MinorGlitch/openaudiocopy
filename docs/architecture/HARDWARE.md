@@ -153,18 +153,34 @@ The user chooses whether to use them. The validation section below describes
 the first physical macOS checks. Windows, Linux and broader drive coverage
 remain unverified. [Media lifecycle](../drives/MEDIA_LIFECYCLE.md) describes
 tray movement, extraction locking and insertion refresh. macOS requests a normal
-unmount as part of eject. The adapters do not force unmounts, change permissions
-or invoke a privileged helper. They return permission errors to the user.
+unmount as part of eject. The adapters do not force unmounts or change
+permissions, and only Linux's vendor read commands use a privileged helper. They
+return permission errors to the user.
 
 Drive enumeration has a five-second timeout. A read covers at most 64 sectors.
 The adapters check cancellation before and after native calls and pass it
 through session opening. macOS SCSI tasks request a thirty-second timeout for
-READ CD, including PCM, C2, disc-edge and raw subchannel reads. Short control
-and metadata commands keep a ten-second timeout. The transport adds no retries.
+audio reads with any read command, including PCM, C2, disc-edge and raw
+subchannel reads. Short control and metadata commands keep a ten-second
+timeout. The transport adds no retries.
 A transport timeout is not a hard application deadline. The command, buffer and
 exclusive owner stay alive until the native task settles, and cancellation then
 discards its result. Native calls release Python's GIL. Rereading and cache
 decisions stay in the shared engine.
+
+Each drive has a read command, chosen in Drive Options or detected. What each
+path can send:
+
+| Path | Read commands |
+| --- | --- |
+| Linux SG_IO | All. Vendor commands go through a small root helper, because the kernel refuses them from ordinary users. Density reopens the drive for writing to change the block mode. |
+| Windows | MMC 1 through the class driver's raw read; every other command through the SCSI pass-through handle, including Density's mode change and vendor commands. |
+| macOS SCSI task | All except Density, which needs data sent to the drive that this path cannot carry. |
+| macOS DKIOCCDREAD | MMC 1 to 4, which the kernel builds as READ CD. Nothing else. |
+
+Density puts back the drive's former block mode when the command changes and
+when the session closes. A path that cannot send a command refuses it as
+unsupported rather than reading another way.
 
 The drive dialog also provides **Inspect read behavior**, a bounded background
 probe. Its timings and repeated-read agreement are observations only and cannot

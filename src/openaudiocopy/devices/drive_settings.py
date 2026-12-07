@@ -30,6 +30,11 @@ PER_DRIVE_KEYS = (
     # keeps its feature choices with its detection results.
     "drive/extraction/accurate_stream",
     "drive/read/spin_up",
+    "drive/read/command",
+    "drive/read/method",
+    "drive/read/big_endian",
+    "drive/read/swap_channels",
+    "drive/read/vendor_commands",
     "drive/offset/mode",
     "drive/offset/combined_samples",
     "drive/offset/overread",

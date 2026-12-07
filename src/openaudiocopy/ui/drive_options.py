@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from openaudiocopy.application.offsets import OffsetDetection
 from openaudiocopy.core.layout.settings import GapSettings
+from openaudiocopy.core.models.read_command import ReadMethod
 from openaudiocopy.core.models.recovery import SecureSettings
 from openaudiocopy.devices.hardware.detection.model import DriveRecord, Outcome
 from openaudiocopy.devices.hardware.detection.strategy import (
@@ -76,8 +77,13 @@ def drive_sheet(controller: WindowController) -> DriveSheet:
         )
         return controller.drive_capabilities.prepare(replace(record, options=options))
 
-    def detect_read_features(apply: Callable[[DriveRecord], None]) -> None:
-        controller.show_drive_features(stage=apply)
+    def detect_read_features(
+        apply: Callable[[DriveRecord], None], vendor: bool
+    ) -> None:
+        controller.show_drive_features(stage=apply, vendor=vendor)
+
+    def detect_read_command(vendor: bool, apply: Callable[[ReadMethod], None]) -> None:
+        controller.show_read_command_detection(vendor, apply)
 
     def prepare_offset_record(record: DriveOffset) -> Prepared:
         return controller.drive_offsets.prepare(record)
@@ -125,6 +131,7 @@ def drive_sheet(controller: WindowController) -> DriveSheet:
         prepare_values=prepare_values,
         detect_read_features=detect_read_features,
         examine_c2=controller.show_c2_examination,
+        detect_read_command=detect_read_command,
         detection=detection,
         features=features,
         returns_c2=returns_c2,

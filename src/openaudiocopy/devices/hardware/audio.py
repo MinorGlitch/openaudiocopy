@@ -8,6 +8,8 @@ from .interfaces import AudioTransfer, ByteOrder
 _HIGH_MASKS = bytes(pointer >> 4 for pointer in range(256))
 _LOW_MASKS = bytes(pointer & 0x0F for pointer in range(256))
 _SWAPPED_MASKS = bytes(((mask & 0xA) >> 1) | ((mask & 0x5) << 1) for mask in range(256))
+# A frame's mask holds one bit per byte, the left channel's two bytes high.
+_CHANNEL_MASKS = bytes(((mask & 0xC) >> 2) | ((mask & 0x3) << 2) for mask in range(256))
 
 
 def validate_audio_size(data: bytes, expected_bytes: int) -> None:
@@ -61,3 +63,13 @@ def decode_audio(
         masks = masks.translate(_SWAPPED_MASKS)
 
     return bytes(pcm), bytes(masks) if c2 else None
+
+
+def swap_channels(pcm: bytes, masks: bytes | None) -> tuple[bytes, bytes | None]:
+    """Exchange the left and right samples of every stereo frame."""
+    swapped = bytearray(len(pcm))
+    swapped[0::4], swapped[1::4] = pcm[2::4], pcm[3::4]
+    swapped[2::4], swapped[3::4] = pcm[0::4], pcm[1::4]
+    if masks is None:
+        return bytes(swapped), None
+    return bytes(swapped), masks.translate(_CHANNEL_MASKS)

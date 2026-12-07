@@ -15,6 +15,10 @@ from .kernel import KernelCalls
 SCSI_PASS_THROUGH = 0x4D004
 SENSE_BYTES = 64
 COMMAND_TIMEOUT_SECONDS = 15
+# SCSI_PASS_THROUGH data directions.
+DATA_OUT = 0
+DATA_IN = 1
+DATA_UNSPECIFIED = 2
 
 
 class ScsiPassThrough(ctypes.Structure):
@@ -53,29 +57,50 @@ class ScsiTransport:
     def command(
         self, command: bytes, capacity: int, cancel: CancellationToken
     ) -> bytes:
+        """Send a command that returns at most capacity bytes, or none."""
+        direction = DATA_IN if capacity else DATA_UNSPECIFIED
+        return self._pass_through(command, direction, capacity, b"", cancel)
+
+    def send(self, command: bytes, data: bytes, cancel: CancellationToken) -> None:
+        """Send a command with data out, such as MODE SELECT's parameter list."""
+        if not data:
+            raise ValueError("A data-out SCSI command needs data")
+        self._pass_through(command, DATA_OUT, len(data), data, cancel)
+
+    def _pass_through(
+        self,
+        command: bytes,
+        direction: int,
+        length: int,
+        data: bytes,
+        cancel: CancellationToken,
+    ) -> bytes:
         cancel.check()
-        if not 1 <= len(command) <= 16 or not 0 <= capacity <= self.maximum_bytes:
+        if not 1 <= len(command) <= 16 or not 0 <= length <= self.maximum_bytes:
             raise ValueError("SCSI command exceeds the configured transfer limit")
 
+        # The buffered request carries the header, the sense area and then the
+        # data, aligned for the adapter. Data out travels in the same buffer.
         header_size = ctypes.sizeof(ScsiPassThrough)
         data_offset = (header_size + SENSE_BYTES + self.alignment - 1) & -self.alignment
-        size = data_offset + capacity if capacity else header_size + SENSE_BYTES
+        size = data_offset + length if length else header_size + SENSE_BYTES
         request = ScsiPassThrough()
         request.length = header_size
         request.command_length = len(command)
         request.sense_length = SENSE_BYTES
-        request.direction = 1 if capacity else 2
-        request.data_length = capacity
+        request.direction = direction
+        request.data_length = length
         request.timeout = COMMAND_TIMEOUT_SECONDS
-        request.data_offset = data_offset if capacity else 0
+        request.data_offset = data_offset if length else 0
         request.sense_offset = header_size
         request.command[: len(command)] = command
-        payload = bytes(request) + bytes(size - header_size)
+        payload = bytearray(bytes(request) + bytes(size - header_size))
+        payload[data_offset : data_offset + len(data)] = data
 
         response = self.api.control(
             self.handle,
             SCSI_PASS_THROUGH,
-            payload,
+            bytes(payload),
             size,
             alignment=self.alignment,
         )
@@ -92,7 +117,7 @@ class ScsiTransport:
             or result.direction != request.direction
             or result.data_offset != request.data_offset
             or result.sense_offset != request.sense_offset
-            or result.data_length > capacity
+            or result.data_length > length
             or result.sense_length > SENSE_BYTES
             or result.sense_offset + result.sense_length > len(response)
         ):
@@ -105,6 +130,9 @@ class ScsiTransport:
                 result.sense_offset : result.sense_offset + result.sense_length
             ]
             raise command_error(sense)
+
+        if direction != DATA_IN:
+            return b""
         if result.data_length and result.data_offset + result.data_length > len(
             response
         ):

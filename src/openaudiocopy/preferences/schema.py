@@ -2,6 +2,7 @@
 
 from types import MappingProxyType
 
+from openaudiocopy.core.models.read_command import ReadCommand, ReadMethod
 from openaudiocopy.core.shortcuts import COMMANDS
 from openaudiocopy.core.shortcuts import DEFAULT as DEFAULT_SHORTCUTS
 from openaudiocopy.library.export_lines import DEFAULT_EXPORT_LINE
@@ -142,6 +143,19 @@ FIELDS = MappingProxyType(
         "drive/extraction/audio_cache": Field(True),
         "drive/extraction/c2_errors": Field(False),
         "drive/read/spin_up": Field(False),
+        # EAC's Drive read command, and the method Autodetect found for it.
+        "drive/read/command": Field(
+            ReadCommand.AUTODETECT.value,
+            choices=tuple(command.value for command in ReadCommand),
+        ),
+        "drive/read/method": Field(
+            "", choices=("", *(method.value for method in ReadMethod))
+        ),
+        "drive/read/big_endian": Field(False),
+        "drive/read/swap_channels": Field(False),
+        # Vendor read commands D4, D5 and D8 in Autodetect and Detect Read
+        # Features; on Linux they need administrator rights.
+        "drive/read/vendor_commands": Field(False),
         "drive/offset/mode": Field("read", choices=("read", "combined")),
         "drive/offset/read_samples": Field(0, minimum=-999999, maximum=999999),
         "drive/offset/combined_samples": Field(0, minimum=-999999, maximum=999999),

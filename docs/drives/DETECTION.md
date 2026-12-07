@@ -45,7 +45,8 @@ the lead-out, which reach three sectors into it. It reads only at an edge that
 has audio next to it. A drive that reads every tested edge can overread. A
 refusal at either edge means it cannot. A disc with no audio next to either
 edge leaves the result undetermined. Results saved before OAC had this test show
-it as not tested.
+it as not tested. With vendor read commands allowed, a lead-out the drive's own
+command refuses is tried again with D8; see [Read commands](READ_COMMANDS.md).
 
 Separate modules handle detection, persistence and execution:
 
@@ -315,7 +316,8 @@ saved record to it. Files contain no recorded audio.
 
 Sections are `identity`, `detection`, `cache`, `accurate_stream`, `c2_support`,
 `cache.timings`, `selectable_speeds` and `settings`. A usable cache result adds
-`cache.rule`.
+`cache.rule`, an overread test adds `overread`, and a lead-out read only with
+a vendor command adds `edges` with its `lead_out_method`.
 Findings contain outcome, reason and observation count. The timing section holds
 the cache test's compared read times and is present even when empty. A record
 is limited to 1 MiB, enough for a complete set of cache timings.

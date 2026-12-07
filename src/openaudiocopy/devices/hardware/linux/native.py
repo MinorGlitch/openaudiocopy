@@ -11,10 +11,11 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.layout.subchannel import QPosition
 from openaudiocopy.core.models.drive_speed import DriveSpeed
+from openaudiocopy.core.models.read_command import DEFAULT_METHOD, ReadMethod
 from openaudiocopy.core.models.units import SECTOR_BYTES, SectorAddress, SectorCount
 from openaudiocopy.devices.hardware.mmc_media import read_toc_or_explain
 
-from ..mmc_audio import read_cd_audio, read_cd_subchannel
+from ..mmc_audio import EdgeAddressing, read_cd_audio, read_cd_subchannel
 from ..mmc_metadata import (
     IDENTIFIER_BYTES,
     decode_identifier,
@@ -23,12 +24,15 @@ from ..mmc_metadata import (
 )
 from ..mmc_position import position_samples
 from ..mmc_speed import read_speed, set_speed
+from ..read_commands import BlockMode, enter_audio_blocks, restore_blocks
 from ..scsi_sense import command_error
 from ..toc import MAX_TOC_BYTES
 from .discovery import LinuxDevice
 from .limits import transfer_limit
+from .vendor_channel import VendorChannel, shared_channel
 
 SG_IO = 0x2285
+SG_DXFER_TO_DEV = -2
 SELECT_SPEED = 0x5322
 DRIVE_STATUS = 0x5326
 TIMED_MEDIA_CHANGE = 0x5396
@@ -38,6 +42,8 @@ EJECT = 0x5309
 CLOSE_TRAY = 0x5319
 LOCK_DOOR = 0x5329
 SUBCHANNEL_BYTES = 96
+# Vendor read opcodes, which the kernel refuses from ordinary users.
+VENDOR_OPCODES = (0xD4, 0xD5, 0xD8)
 IoctlCall = Callable[[int, int, int | bytearray], int]
 
 
@@ -105,6 +111,8 @@ class NativeCd:
         closer: Callable[[int], None] = os.close,
         *,
         max_transfer_bytes: int,
+        device: LinuxDevice | None = None,
+        vendor: VendorChannel | None = None,
     ) -> None:
         if max_transfer_bytes < SECTOR_BYTES:
             raise DeviceError(
@@ -115,6 +123,28 @@ class NativeCd:
         self._max_transfer_bytes = max_transfer_bytes
         self._closed = False
         self._tray_locked = False
+        self._device = device
+        # A channel given here belongs to this handle; otherwise the drive's
+        # shared one is used, which lives until the application ends.
+        self._vendor = vendor
+        self._read_method = DEFAULT_METHOD
+        self._edges = EdgeAddressing()
+        # A read-write handle for MODE SELECT, opened only for Density, and the
+        # block mode to put back when Density is no longer in use.
+        self._write_fd: int | None = None
+        self._former_blocks: BlockMode | None = None
+
+    @property
+    def read_method(self) -> ReadMethod:
+        return self._read_method
+
+    def use_read_method(self, method: ReadMethod, cancel: CancellationToken) -> None:
+        """Read audio with this method from now on."""
+        if method == self._read_method:
+            return
+        self._leave_audio_blocks(cancel)
+        self._read_method = method
+        self._edges = EdgeAddressing()
 
     def set_tray(self, opened: bool, cancel: CancellationToken) -> None:
         self._invoke(EJECT if opened else CLOSE_TRAY, 0, cancel)
@@ -158,7 +188,11 @@ class NativeCd:
                             DeviceErrorCode.DISCONNECTED,
                             "Optical device node no longer matches discovery",
                         )
-                    return cls(fd, max_transfer_bytes=transfer_limit(device.sysfs_path))
+                    return cls(
+                        fd,
+                        max_transfer_bytes=transfer_limit(device.sysfs_path),
+                        device=device,
+                    )
                 except BaseException:
                     os.close(fd)
                     raise
@@ -189,7 +223,7 @@ class NativeCd:
             command[7:9] = size.to_bytes(2, "big")
             return self._read_command(bytes(command), size, token)
 
-        return read_cd_text(read, cancel)
+        return read_cd_text(read, cancel, command=self._read_command)
 
     def catalog(self, cancel: CancellationToken) -> str | None:
         data = self._read_command(identifier_command(), IDENTIFIER_BYTES, cancel)
@@ -337,7 +371,7 @@ class NativeCd:
             raise DeviceError(
                 DeviceErrorCode.OUT_OF_RANGE, "Invalid native CD audio range"
             )
-        return self.edge_audio(start, count, cancel, c2=c2)
+        return self._audio(start, count, cancel, c2=c2, edges=None)
 
     def edge_audio(
         self,
@@ -347,14 +381,104 @@ class NativeCd:
         *,
         c2: bool = False,
     ) -> bytes:
+        return self._audio(start, count, cancel, c2=c2, edges=self._edges)
+
+    def _audio(
+        self,
+        start: SectorAddress,
+        count: SectorCount,
+        cancel: CancellationToken,
+        *,
+        c2: bool,
+        edges: EdgeAddressing | None,
+    ) -> bytes:
+        if self._read_method.density and self._former_blocks is None:
+            self._former_blocks = enter_audio_blocks(
+                self._read_command, self._write_command, self._read_method, cancel
+            )
         return read_cd_audio(
-            self._read_command,
+            self._send,
             start,
             count,
             self._max_transfer_bytes,
             cancel,
             c2=c2,
+            method=self._read_method,
+            edges=edges,
         )
+
+    def _send(self, command: bytes, capacity: int, cancel: CancellationToken) -> bytes:
+        """Send an audio read, vendor commands through the root helper."""
+        if command[0] in VENDOR_OPCODES and VendorChannel.needed():
+            return self._vendor_channel().command(command, capacity, cancel)
+        return self._read_command(command, capacity, cancel)
+
+    def _vendor_channel(self) -> VendorChannel:
+        if self._vendor is None:
+            if self._device is None:
+                raise DeviceError(
+                    DeviceErrorCode.PERMISSION_DENIED,
+                    "Vendor read commands need administrator rights",
+                )
+            return shared_channel(self._device)
+        return self._vendor
+
+    def _write_command(
+        self, command: bytes, data: bytes, cancel: CancellationToken
+    ) -> None:
+        """Send a command with data out, on a read-write handle.
+
+        The kernel accepts MODE SELECT only on a handle opened for writing, so
+        Density opens one when it first changes the block mode.
+        """
+        fd = self._writable()
+        buffer = ctypes.create_string_buffer(data)
+        cdb = ctypes.create_string_buffer(command)
+        sense = ctypes.create_string_buffer(64)
+        request = SgRequest()
+        request.interface_id = ord("S")
+        request.direction = SG_DXFER_TO_DEV
+        request.command_length = len(command)
+        request.sense_capacity = 64
+        request.data_length = len(data)
+        request.data = ctypes.addressof(buffer)
+        request.command = ctypes.addressof(cdb)
+        request.sense = ctypes.addressof(sense)
+        request.timeout = 15_000
+        payload = bytearray(bytes(request))
+        cancel.check()
+        try:
+            self._call(fd, SG_IO, payload)
+        except OSError as error:
+            raise device_error(error) from error
+        result = SgRequest.from_buffer_copy(payload)
+        if result.host_status:
+            raise DeviceError(
+                DeviceErrorCode.READ_FAILED, f"SCSI host status {result.host_status}"
+            )
+        if result.status or result.driver_status or result.info & 1:
+            raise command_error(sense.raw[: min(64, result.sense_length)])
+
+    def _writable(self) -> int:
+        if self._write_fd is not None:
+            return self._write_fd
+        if self._device is None:
+            raise DeviceError(
+                DeviceErrorCode.UNSUPPORTED, "This drive handle cannot change modes"
+            )
+        try:
+            self._write_fd = os.open(
+                self._device.path,
+                os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOFOLLOW,
+            )
+        except OSError as error:
+            raise device_error(error) from error
+        return self._write_fd
+
+    def _leave_audio_blocks(self, cancel: CancellationToken) -> None:
+        former, self._former_blocks = self._former_blocks, None
+        if former is not None:
+            restore_blocks(self._write_command, former, cancel)
 
     def subchannel(
         self,
@@ -367,9 +491,18 @@ class NativeCd:
         )
 
     def close(self) -> None:
-        if not self._closed:
+        if self._closed:
+            return
+        try:
             try:
-                self.set_tray_locked(False, CancellationToken())
+                self._leave_audio_blocks(CancellationToken())
             finally:
-                self._closed = True
-                self._closer(self._fd)
+                self.set_tray_locked(False, CancellationToken())
+        finally:
+            self._closed = True
+            self._closer(self._fd)
+            if self._write_fd is not None:
+                self._closer(self._write_fd)
+                self._write_fd = None
+            if self._vendor is not None:
+                self._vendor.close()

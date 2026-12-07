@@ -8,6 +8,7 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.layout.subchannel import QPosition
 from openaudiocopy.core.models.disc import DriveInfo
 from openaudiocopy.core.models.drive_speed import DriveSpeed
+from openaudiocopy.core.models.read_command import ReadMethod
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 
 from .capabilities import HardwareIdentity
@@ -84,6 +85,15 @@ class EdgeConnection(Protocol):
         bypass_cache: bool,
         c2: bool,
     ) -> AudioTransfer: ...
+
+
+@runtime_checkable
+class ReadMethodConnection(Protocol):
+    """Optional choice of the command that reads audio."""
+
+    def use_read_method(
+        self, method: ReadMethod, cancel: CancellationToken
+    ) -> None: ...
 
 
 @runtime_checkable

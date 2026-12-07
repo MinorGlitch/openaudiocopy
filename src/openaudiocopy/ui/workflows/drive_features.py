@@ -48,9 +48,12 @@ class DriveFeaturesDialog(TaskDialog):
         restore_speed: int | None = None,
         stage: Callable[[DriveRecord], None] | None = None,
         start: bool = False,
+        vendor: bool = False,
     ) -> None:
         super().__init__(parent)
         self.drive = drive
+        # Whether D8 may be tried past the lead-out.
+        self.vendor = vendor
         self.store = store
         self.restore_speed = restore_speed
         # From Drive Options, Apply hands the result to the open sheet, which
@@ -248,6 +251,7 @@ class DriveFeaturesDialog(TaskDialog):
                 cancel,
                 progress=self.phase.emit,
                 restore_speed=self.restore_speed,
+                vendor=self.vendor,
             )
         )
         self._controls()

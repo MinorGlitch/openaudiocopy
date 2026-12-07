@@ -70,8 +70,12 @@ def test_hidden_audio_reuses_the_measured_subchannel_address_correction(
 @pytest.mark.parametrize(
     ("scenario", "start", "status"),
     [
-        (Scenario.GAP_AUDIO, 0, GapStatus.SOUND),
-        (Scenario.CLEAN, 0, GapStatus.SILENT),
+        # Like most drives, the default virtual drive reads the first pregap
+        # back to sector -150. Some reach only part of it, or none.
+        (Scenario.GAP_AUDIO, -150, GapStatus.SOUND),
+        (Scenario.CLEAN, -150, GapStatus.SILENT),
+        (Scenario.PARTIAL_PREGAP, -100, GapStatus.SILENT),
+        (Scenario.TRACKS_ONLY, 0, GapStatus.SILENT),
         (Scenario.HTOA_NEGATIVE, -150, GapStatus.SOUND),
         (Scenario.HTOA_PARTIAL, -75, GapStatus.SOUND),
         (Scenario.HTOA_UNREADABLE, -150, GapStatus.INCONCLUSIVE),

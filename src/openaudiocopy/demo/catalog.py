@@ -81,6 +81,10 @@ class Scenario(StrEnum):
     LEAD_OUT = "Lead-out recovery · +47 sample correction"
     LEAD_IN_UNREADABLE = "Unavailable lead-in · −47 sample correction"
     LEAD_OUT_UNREADABLE = "Unavailable lead-out · +47 sample correction"
+    TRACKS_ONLY = "Drive that reads nothing outside the tracks"
+    PARTIAL_PREGAP = "Drive that reads the first pregap only from sector −100"
+    LEAD_OUT_D8 = "Drive that reads past the lead-out only with Read command D8"
+    DENSITY_ONLY = "Older drive that reads only with Read command Density"
 
     @property
     def read_correction(self) -> int:
