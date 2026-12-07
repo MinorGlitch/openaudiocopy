@@ -19,7 +19,12 @@ OpenAudioCopy copies audio CDs to your computer and burns audio CDs from your
 files. It checks both: rips against other people's rips of the same CD, and
 burned discs by reading them back.
 
-> OpenAudioCopy is in active, early development.
+> [!WARNING]
+> **OpenAudioCopy is in beta.** Features, settings, file formats and behaviour
+> may change without notice between builds. Settings, profiles and library
+> entries saved by an older build may not carry over to a newer one, and
+> anything a new build cannot read is set aside. Keep your original discs and
+> check important rips before you rely on them.
 
 [![The OpenAudioCopy main window with the Open Horizons virtual album loaded](docs/screenshots/openaudiocopy.png)](docs/screenshots/openaudiocopy.png)
 
