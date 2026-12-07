@@ -5,6 +5,7 @@ from collections.abc import Callable
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.disc import DiscLayout
+from openaudiocopy.core.release import user_agent
 from openaudiocopy.external.http import Request
 from openaudiocopy.external.resources import FetchMode, ResourceClient
 from openaudiocopy.metadata.errors import MetadataConfigurationError
@@ -80,9 +81,7 @@ class GD3Provider:
             ),
             cache_key=cache_key,
             minimum_interval=1.0,
-            user_agent=EAC_GD3_USER_AGENT
-            if self.eac_subscription
-            else "OpenAudioCopy/0.1",
+            user_agent=EAC_GD3_USER_AGENT if self.eac_subscription else user_agent(),
         )
         resource = self.client.get(
             "gd3-metadata",

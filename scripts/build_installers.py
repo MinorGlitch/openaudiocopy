@@ -20,6 +20,7 @@ import json
 import os
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,7 @@ import tomllib
 import urllib.request
 import zipfile
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from importlib.metadata import distribution
 from pathlib import Path
 
@@ -141,6 +143,31 @@ def frozen_program(product: Product, frozen: Path = FROZEN) -> Path:
     return frozen / product.folder / f"{product.executable}{suffix}"
 
 
+def write_build_info() -> None:
+    """Record the build day, which the title bar shows beside the version.
+
+    SOURCE_DATE_EPOCH, when set, fixes the day for a reproducible build.
+    """
+    epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    if epoch:
+        built = datetime.fromtimestamp(int(epoch), UTC)
+    else:
+        built = datetime.now(UTC)
+    WORK.mkdir(parents=True, exist_ok=True)
+    (WORK / "build-info.json").write_text(
+        json.dumps({"version": version(), "date": built.date().isoformat()}) + "\n",
+        encoding="utf-8",
+    )
+
+
+def apple_version(version: str) -> str:
+    """Apple's bundle versions hold numbers only: 0.1.0b1 becomes 0.1.0."""
+    match = re.match(r"\d+(?:\.\d+)*", version)
+    if match is None:
+        raise ValueError(f"Not a release version: {version}")
+    return match.group(0)
+
+
 def bundle(product: Product) -> Path:
     run(
         sys.executable,
@@ -164,7 +191,7 @@ def check_macos_manifest(product: Product, application: Path, version: str) -> N
     manifest_path = application / "Contents/Info.plist"
     with manifest_path.open("rb") as stream:
         manifest = plistlib.load(stream)
-    if manifest.get("CFBundleShortVersionString") != version:
+    if manifest.get("CFBundleShortVersionString") != apple_version(version):
         raise RuntimeError(f"{product.title}'s manifest has the wrong version")
     if manifest.get("CFBundleExecutable") != product.executable:
         raise RuntimeError(f"{product.title}'s manifest names the wrong program")
@@ -227,6 +254,7 @@ def windows_installer(version: str, architecture: str, compiler: str) -> Path:
     run(
         compiler,
         f"/DAppVersion={version}",
+        f"/DAppNumber={apple_version(version)}",
         f"/DAppArch={architecture}",
         f"/DSourceDir={FROZEN / APPLICATION.folder}",
         f"/DOutputDir={OUTPUT}",
@@ -435,6 +463,7 @@ def main() -> None:
         list(PRODUCTS.values()) if args.product == "all" else [PRODUCTS[args.product]]
     )
     require_wheels()
+    write_build_info()
     for product in products:
         check_frozen([str(bundle(product))])
     if args.bundle_only:

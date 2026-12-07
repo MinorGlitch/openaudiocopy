@@ -33,6 +33,9 @@ PROGRAMS = (
 # pkexec runs this script as root on Linux; a packaged program runs it from
 # the bundle as a plain file (see scripts/frozen_vendor_helper.py).
 VENDOR_HELPER = Path("openaudiocopy/devices/hardware/linux/vendor_helper.py")
+# The build day, which scripts/build_installers.py writes before freezing;
+# openaudiocopy.release reads it for the title bar.
+BUILD_INFO = Path(__file__).resolve().parents[1] / "build/installers/build-info.json"
 EXCLUDES = ["pytest", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets"]
 
 
@@ -49,6 +52,9 @@ def data_files(metadata: tuple[str, ...]) -> list[tuple[str, str]]:
     assert spec is not None and spec.origin is not None
     helper = Path(spec.origin).parent.parent / VENDOR_HELPER
     datas.append((str(helper), str(VENDOR_HELPER.parent)))
+    if not BUILD_INFO.is_file():
+        raise SystemExit("Build through scripts/build_installers.py")
+    datas.append((str(BUILD_INFO), "openaudiocopy"))
 
     python_license = next(
         path

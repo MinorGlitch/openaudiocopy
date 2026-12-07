@@ -9,28 +9,13 @@ from openaudiocopy.core.models.encoding import OutputPreset, WaveSettings
 from openaudiocopy.core.models.operation import ExtractionOperation
 from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.models.recovery import ReadMode
+from openaudiocopy.core.release import MONTHS
 
 from .report_native import NativeNotes
 from .report_paths import ReportPaths
 
 # Header used only when the user enables EAC log compatibility.
 EAC_COMPATIBILITY_HEADER = "Exact Audio Copy V1.8 from 15. July 2024"
-
-# EAC's own English month names, independent of the locale.
-MONTHS = (
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-)
 
 # Longest label of EAC's compression block. Its width does not shrink when
 # the additional options line is left out.

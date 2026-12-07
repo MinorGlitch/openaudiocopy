@@ -424,9 +424,11 @@ def encoder_credit(*, eac: bool) -> str:
     """TENC: OpenAudioCopy and its version; EAC's own text for EAC logs."""
     if eac:
         return "Exact Audio Copy   (V1.8 from 15. July 2024)"
-    from importlib.metadata import PackageNotFoundError, version
+    from importlib.metadata import PackageNotFoundError
+
+    from openaudiocopy.core.release import installed_version
 
     try:
-        return f"OpenAudioCopy ({version('openaudiocopy')})"
+        return f"OpenAudioCopy ({installed_version()})"
     except PackageNotFoundError:
         return "OpenAudioCopy"

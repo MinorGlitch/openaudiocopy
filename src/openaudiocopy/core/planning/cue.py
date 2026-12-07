@@ -1,7 +1,6 @@
 """Map discovered disc indices into the actual output files, never guessed gaps."""
 
 import re
-from importlib.metadata import version
 
 from openaudiocopy.core.identifiers import cddb_id
 from openaudiocopy.core.layout.edges import MIN_CD_LBA
@@ -20,6 +19,7 @@ from openaudiocopy.core.models.units import (
     SampleFramePosition,
     sector_position,
 )
+from openaudiocopy.core.release import installed_version
 
 from .data_boundary import track_data_boundary_warnings
 from .gap_warnings import assumed_gap_warning
@@ -34,7 +34,7 @@ def cue_comment(*, eac_log_compatibility: bool) -> str:
     """The writer a sheet names in REM COMMENT."""
     if eac_log_compatibility:
         return EAC_CUE_COMMENT
-    return f"OpenAudioCopy {version('openaudiocopy')}"
+    return f"OpenAudioCopy {installed_version()}"
 
 
 def cue_disc_id(layout: DiscLayout, album_tags: TagValues) -> str:

@@ -4,6 +4,7 @@ from urllib.parse import urlencode
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.disc import DiscLayout
+from openaudiocopy.core.release import user_agent
 from openaudiocopy.metadata.errors import MetadataConfigurationError
 from openaudiocopy.metadata.models import LookupResult
 
@@ -36,9 +37,7 @@ class MusicBrainzProvider:
         request = Request(
             url=f"https://musicbrainz.org/ws/2/discid/{disc_id(layout)}?{query}",
             max_bytes=8 * 1024 * 1024,
-            user_agent=f"OpenAudioCopy/0.1 ({self.contact})"
-            if self.contact
-            else "OpenAudioCopy/0.1",
+            user_agent=user_agent(self.contact or None),
             minimum_interval=1.1,
         )
         resource = self.client.get(

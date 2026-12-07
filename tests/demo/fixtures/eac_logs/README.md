@@ -14,7 +14,8 @@ EAC log compatibility mode (`-eac`). The rips are defined in
 | `index-unconfirmed` | index | Secure Copy of index files; the third track's AccurateRip records have no confirmations |
 
 Before rendering, the run's start and completion times are set to
-`2026-12-01T09:05:00+00:00` and each file's read time to 2 seconds, in UTC.
+`2026-12-01T09:05:00+00:00`, each file's read time to 2 seconds, in UTC, and the
+program version to `0.1.0`, so a new release leaves the logs unchanged.
 Every other line is the rip's own result. The logs are frozen: a change to them
 is a change to the log format or to the virtual disc, and must be reviewed as
 such. They are not captured EAC logs.

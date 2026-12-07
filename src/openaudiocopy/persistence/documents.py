@@ -1,7 +1,8 @@
 """Shared identity and field validation for native JSON documents."""
 
-from importlib.metadata import version
 from typing import Any
+
+from openaudiocopy.core.release import installed_version
 
 
 def document_header(kind: str) -> dict[str, Any]:
@@ -11,7 +12,7 @@ def document_header(kind: str) -> dict[str, Any]:
 def report_header(kind: str) -> dict[str, Any]:
     return {
         **document_header(kind),
-        "writer": {"name": "OpenAudioCopy", "version": version("openaudiocopy")},
+        "writer": {"name": "OpenAudioCopy", "version": installed_version()},
     }
 
 

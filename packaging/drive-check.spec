@@ -11,6 +11,8 @@ from pathlib import Path
 
 root = Path(SPECPATH).parent
 sys.path.insert(0, str(root / "packaging"))
+sys.path.insert(0, str(root / "scripts"))
+from build_installers import apple_version  # noqa: E402
 from bundle_parts import (  # noqa: E402
     EXCLUDES,
     data_files,
@@ -56,8 +58,8 @@ if sys.platform == "darwin":
         CFBundleName="Drive Check",
         CFBundleIdentifier=manifest["CFBundleIdentifier"] + ".DriveCheck",
         CFBundleExecutable="openaudiocopy-drive-check",
-        CFBundleShortVersionString=project["version"],
-        CFBundleVersion=project["version"],
+        CFBundleShortVersionString=apple_version(project["version"]),
+        CFBundleVersion=apple_version(project["version"]),
     )
     manifest.pop("NSMicrophoneUsageDescription", None)
     app = BUNDLE(

@@ -10,6 +10,7 @@ from support.musicbrainz import png
 from support.outputs import image_drive
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
+from openaudiocopy.core.release import user_agent
 from openaudiocopy.external.gd3 import GD3Credentials, GD3Provider
 from openaudiocopy.external.gd3.parser import disc_toc, parse_album, parse_matches
 from openaudiocopy.external.gd3.soap import NAMESPACE, SOAP, prepare_response
@@ -291,7 +292,7 @@ def test_eac_subscription_is_explicit_and_has_separate_cache(tmp_path: Path) -> 
     assert selected.record.metadata.title == "Detailed album"
     assert len(transport.requests) == 3
     eac_request = transport.requests[1]
-    assert general_request.user_agent == "OpenAudioCopy/0.1"
+    assert general_request.user_agent == user_agent()
     assert general_request.storage_key.startswith("gd3:")
     assert eac_request.storage_key.startswith("gd3-eac:")
     assert general_request.storage_key != eac_request.storage_key

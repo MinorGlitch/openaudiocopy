@@ -119,13 +119,24 @@ def virtual_rip(
     return VirtualRip(workspace, plan, result)
 
 
+# The version the frozen logs name in their header.
+REFERENCE_VERSION = "0.1.0"
+
+
 def frozen_clock(result: JobResult) -> JobResult:
-    """Fix the run's timestamps and read durations; every other fact is kept."""
+    """Fix the run's timestamps, read durations and the program version.
+
+    Every other fact is kept. The version is fixed so that a new release does
+    not change the frozen logs.
+    """
     assert result.details is not None
     return replace(
         result,
         details=replace(
-            result.details, started_at=REFERENCE_TIME, finished_at=REFERENCE_TIME
+            result.details,
+            version=REFERENCE_VERSION,
+            started_at=REFERENCE_TIME,
+            finished_at=REFERENCE_TIME,
         ),
         file_passes=tuple(
             replace(

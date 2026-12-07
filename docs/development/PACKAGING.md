@@ -20,6 +20,24 @@ Both carry the version from the root `pyproject.toml`, because Drive Check tests
 the code of that release. Each job also writes a SHA-256 checksum list and a
 JSON build summary.
 
+## Version and build date
+
+The root `pyproject.toml` holds the only version, in Python's notation, such as
+`0.1.0b1` for the first beta. Everything else reads it from the installed
+package metadata through `openaudiocopy.core.release`: logs and manifests, CUE
+sheets, WAV and ID3 tags, HTTP user agents, package names and the title bar.
+
+The title bar shows it as people read it, `OpenAudioCopy v0.1.0beta-1`, followed
+by the day the package was built, as EAC shows its version and date. Before
+freezing, `build_installers.py` writes that day to `build-info.json`, and both
+programs carry it beside the `openaudiocopy` package. `SOURCE_DATE_EPOCH` fixes
+the day for a reproducible build. A source checkout has no build day, so its
+title ends in `development build`.
+
+macOS bundle versions and the Windows file version hold numbers only, so they
+use the version's numeric part, `0.1.0`. The installers and archives keep the
+full version in their names.
+
 Flatpak is not built for now. `packaging/linux/flatpak.json` and
 `--prepare-flatpak` remain, and the manifest and its tests will be revisited
 before Flatpak returns to CI.
@@ -70,8 +88,8 @@ universal programs are smoke-tested natively and, where Rosetta is installed,
 as x86_64. Each DMG holds its app bundle and an Applications shortcut. Drive
 Check's bundle is `OpenAudioCopy Drive Check.app`. `packaging/macos/Info.plist` declares the bundle
 identity, executable, icon, music category, Retina support and system appearance.
-The build inserts both version keys and checks the generated manifest and ad-hoc
-signature before creating the DMG. The minimum macOS version is 14.4, matching
+The build inserts both version keys, as the numeric part of the version, and
+checks the generated manifest and ad-hoc signature before creating the DMG. The minimum macOS version is 14.4, matching
 [Qt 6.12's supported target](https://doc.qt.io/qt-6/macos.html).
 
 Linux requires a C++ toolchain and Qt's desktop libraries. The apt package list

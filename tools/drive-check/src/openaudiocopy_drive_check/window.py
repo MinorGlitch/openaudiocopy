@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from openaudiocopy import release
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError
 from openaudiocopy.demo.catalog import VIRTUAL_DISCS, Album, Scenario, album_by_key
@@ -126,7 +127,7 @@ class DriveCheckWindow(QMainWindow):
         self._virtual_count = 0
         self._on_finished: Callable[[TaskResult], None] = lambda _result: None
         self.runner = TaskRunner(self)
-        self.setWindowTitle("Drive Check")
+        self.setWindowTitle(release.title("OpenAudioCopy Drive Check"))
         self.resize(1200, 820)
 
         # Drive picker and the virtual drive's disc and condition.

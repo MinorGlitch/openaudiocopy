@@ -6,9 +6,9 @@ provider does, and only when the user asked.
 """
 
 import re
-from importlib.metadata import version
 
 from openaudiocopy.core.models.disc import DiscLayout, TrackKind
+from openaudiocopy.core.release import installed_version, user_agent
 from openaudiocopy.external.http import Request, Response, TransportError
 from openaudiocopy.library.model import DiscRecord
 from openaudiocopy.metadata.errors import SubmissionRefused, SubmissionRejected
@@ -120,7 +120,7 @@ def entry_text(record: DiscRecord, layout: DiscLayout, *, revision: int) -> str:
             f"# Disc length: {toc.seconds} seconds",
             "#",
             f"# Revision: {revision}",
-            f"# Submitted via: OpenAudioCopy {version('openaudiocopy')}",
+            f"# Submitted via: OpenAudioCopy {installed_version()}",
             "#",
         )
     )
@@ -154,7 +154,7 @@ def submit_request(text: str, *, category: str, disc_id: str, email: str) -> Req
         body=text.encode("utf-8"),
         max_bytes=4096,
         timeout=30.0,
-        user_agent=f"OpenAudioCopy/{version('openaudiocopy')}",
+        user_agent=user_agent(),
         headers=(
             ("Category", category),
             ("Discid", disc_id),

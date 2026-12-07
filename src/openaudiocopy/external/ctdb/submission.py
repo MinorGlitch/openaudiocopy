@@ -7,9 +7,9 @@ the transport: a submission is never cached or answered from a cache.
 
 import platform
 import secrets
-from importlib.metadata import version
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.release import installed_version
 from openaudiocopy.core.verification.ctdb.submission import (
     MAX_REPLY_BYTES,
     CTDBReply,
@@ -25,7 +25,7 @@ def user_agent(drive_name: str) -> str:
     """OpenAudioCopy's own name, the system and the drive, in the order the
     CUETools client sends its own."""
     system = f"{platform.system()} {platform.release()}".strip() or "unknown"
-    agent = f"OpenAudioCopy {version('openaudiocopy')} ({system})"
+    agent = f"OpenAudioCopy {installed_version()} ({system})"
     if drive_name:
         agent += f" ({drive_name})"
     return agent.encode("ascii", "replace").decode("ascii")

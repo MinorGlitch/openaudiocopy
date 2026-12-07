@@ -7,7 +7,6 @@ import wave
 from contextlib import ExitStack, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
-from importlib.metadata import version
 from pathlib import Path
 from threading import Lock
 
@@ -42,6 +41,7 @@ from openaudiocopy.core.models.verification import NOT_VERIFIED
 from openaudiocopy.core.pcm.checksums import PcmDigest
 from openaudiocopy.core.planning.batches import OutputBatch, output_batches
 from openaudiocopy.core.planning.plan import ExtractionPlan, PlannedTrack
+from openaudiocopy.core.release import installed_version
 from openaudiocopy.core.repair.model import RepairAudio
 from openaudiocopy.core.verification.accuraterip.service import AccurateRipVerifier
 from openaudiocopy.core.verification.accuraterip.snapshot import AccurateRipSnapshot
@@ -1027,7 +1027,7 @@ class ExtractionJob:
             warnings=self._run_warnings(),
             operation=self.plan.operation,
             details=RunDetails(
-                version=version("openaudiocopy"),
+                version=installed_version(),
                 started_at=self._started_at,
                 finished_at=self._finished_at,
                 drive=self.plan.drive,

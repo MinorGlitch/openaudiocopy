@@ -1,13 +1,13 @@
 """WAV output uses the same checked publication lifecycle as external encoders."""
 
 from collections.abc import Callable
-from importlib.metadata import version
 from pathlib import Path
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.codec import CodecValidation, ValidationKind
 from openaudiocopy.core.models.encoding import OutputPreset, WaveSettings
 from openaudiocopy.core.pcm.checksums import PcmDigest
+from openaudiocopy.core.release import installed_version
 from openaudiocopy.outputs.replacement import file_sha256
 from openaudiocopy.outputs.wave import check_wave, write_wave
 
@@ -35,7 +35,7 @@ class WaveAdapter:
         implementation = Path(wave.__file__).resolve()
         return EncoderIdentity(
             implementation,
-            "OpenAudioCopy WAV " + version("openaudiocopy"),
+            "OpenAudioCopy WAV " + installed_version(),
             file_sha256(implementation, cancel),
             True,
         )

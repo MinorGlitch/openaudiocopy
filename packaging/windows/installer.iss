@@ -1,10 +1,11 @@
-; AppVersion, AppArch (x86_64 or arm64), SourceDir and OutputDir are supplied
-; by build_installers.py. The arm64 installer needs ARM Windows; the x86_64 one
-; also installs there, under emulation.
+; AppVersion, AppNumber (its numeric part), AppArch (x86_64 or arm64), SourceDir
+; and OutputDir are supplied by build_installers.py. The arm64 installer needs
+; ARM Windows; the x86_64 one also installs there, under emulation.
 [Setup]
 AppId={{A4F6FD11-127F-49C7-8466-564EC94668F4}
 AppName=OpenAudioCopy
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppNumber}
 AppPublisher=Alex Stoyanov
 DefaultDirName={localappdata}\Programs\OpenAudioCopy
 DefaultGroupName=OpenAudioCopy

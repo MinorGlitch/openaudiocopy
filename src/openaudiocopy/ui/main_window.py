@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from openaudiocopy import release
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.availability import FeatureMenu
 from openaudiocopy.ui.controller import WindowController
@@ -44,7 +45,7 @@ class MainWindow(QMainWindow):
     ) -> None:
         super().__init__()
 
-        self.setWindowTitle("OpenAudioCopy")
+        self.setWindowTitle(release.title())
         self.resize(1269, 616)
         self.setMinimumSize(1050, 580)
 

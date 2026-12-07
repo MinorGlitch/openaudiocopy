@@ -12,6 +12,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.release import user_agent
 
 from .dns import HttpEventLoop
 
@@ -48,7 +49,7 @@ class Request:
     url: str
     max_bytes: int
     timeout: float = 15.0
-    user_agent: str = "OpenAudioCopy/0.1"
+    user_agent: str = field(default_factory=user_agent)
     minimum_interval: float = 0.0
     redirect_hosts: tuple[str, ...] = ()
     method: str = "GET"

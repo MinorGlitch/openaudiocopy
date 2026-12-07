@@ -7,6 +7,8 @@ from pathlib import Path
 
 root = Path(SPECPATH).parent
 sys.path.insert(0, str(root / "packaging"))
+sys.path.insert(0, str(root / "scripts"))
+from build_installers import apple_version  # noqa: E402
 from bundle_parts import (  # noqa: E402
     EXCLUDES,
     data_files,
@@ -47,8 +49,8 @@ collection = COLLECT(
 if sys.platform == "darwin":
     with (root / "packaging/macos/Info.plist").open("rb") as stream:
         manifest = plistlib.load(stream)
-    manifest["CFBundleShortVersionString"] = project["version"]
-    manifest["CFBundleVersion"] = project["version"]
+    manifest["CFBundleShortVersionString"] = apple_version(project["version"])
+    manifest["CFBundleVersion"] = apple_version(project["version"])
     app = BUNDLE(
         collection,
         name="OpenAudioCopy.app",
