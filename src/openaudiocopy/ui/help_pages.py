@@ -71,6 +71,7 @@ WINDOW_PAGES: dict[str, str] = {
     "GapSilenceDialog": "/reference/extraction-windows/#test-gaps-on-silence",
     "LayoutDiscoveryDialog": "/reference/extraction-windows/#detect-gaps",
     "DriveFeaturesDialog": "/reference/drive-options/#detect-read-features",
+    "C2FeatureDialog": "/reference/drive-options/#examine-c2-feature",
     "OffsetDetectionDialog": (
         "/reference/drive-options/#detect-read-sample-offset-correction"
     ),

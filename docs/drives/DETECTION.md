@@ -45,9 +45,7 @@ the lead-out, which reach three sectors into it. It reads only at an edge that
 has audio next to it. A drive that reads every tested edge can overread. A
 refusal at either edge means it cannot. A disc with no audio next to either
 edge leaves the result undetermined. Results saved before OAC had this test show
-it as not tested. EAC's separate **Examine C2 Feature** scans a damaged disc for
-C2 flags. OAC has no counterpart, because its detection already reports whether
-the drive returns them.
+it as not tested.
 
 Separate modules handle detection, persistence and execution:
 
@@ -59,16 +57,18 @@ Separate modules handle detection, persistence and execution:
 | `detection/speeds.py` | The read rates the drive can be set to |
 | `detection/stream.py` | Accurate-stream overlap comparisons |
 | `detection/c2.py` | Whether the drive returns C2 error pointers |
+| `detection/c2_examination.py` | Examine C2 Feature's scan for C2 error reports |
 | `detection/run.py` | Stage ordering, cancellation and media lifetime |
 | `detection/store.py` | Strict native CFG encoding and atomic persistence |
 | `detection/strategy.py` | Results and choices become cache rules and secure-reader settings |
 | `ui/workflows/drive_features.py` | Compact detection results and Apply/Cancel |
 | `ui/workflows/drive_feature_details.py` | Detailed findings and the three feature boxes |
+| `ui/workflows/c2_feature.py` | The Drive C2 Feature Test window |
 
 Like EAC's, detection reports whether the drive positions reads accurately,
 whether it caches audio and whether it returns C2 error pointers. It runs one
 cache test, in the drive's automatic speed mode, and does not judge how well the
-C2 pointers mark errors.
+C2 pointers mark errors. Examine C2 Feature looks for that on a damaged CD.
 
 The detector first requests Automatic speed, so a previous low-speed request
 cannot slow the tests. It then finds the drive's selectable rates. It requests
@@ -259,6 +259,30 @@ The compact report gives `c2_support`. Cache timings stay in the evidence, and
 the user's choices stay in settings. The report's `strategy` section shows the
 cache rule that reading receives, its origin (`measured`, `user_choice` or
 `assumed`), whether C2 is used and the strategy notes.
+
+## Examine C2 Feature
+
+**Drive Options → Extraction Method → Examine C2 Feature...** opens EAC's
+**Drive C2 Feature Test** window, which needs a damaged CD. It reads every
+audio sector with C2 pointers in groups of 24 sectors. A group counts as an
+error position when one of its pointer bytes marks some, but not all, of the
+eight audio bytes it covers. The scan then reads 40 other groups, so the drive's
+cache no longer holds the position, and reads the position again:
+
+- Pointers that differ on the second read end the scan with **C2 error
+  information found**.
+- Eight positions whose pointers stay the same end it with **Probably not C2
+  capable**, because the drive then marks something other than read errors.
+- A disc read to its end without either gives **NO C2 errors found on this
+  CD**. A drive that refuses C2 reads gives **Can't find matching C2 read mode**.
+- Cancel shows **Test canceled - Up to now NO C2 errors found**.
+
+EAC compares only whether each sector carries a pointer, and once it has seen a
+partly marked byte it counts every later group as a position. OAC compares
+every pointer and judges each group on its own. The result changes no setting:
+C2 stays as the user left it. The **C2 pointers on sound audio** virtual
+condition gives the second result, and the damage conditions with changing
+pointers give the first.
 
 ## Native C2 formats
 

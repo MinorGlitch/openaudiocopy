@@ -124,6 +124,7 @@ def drive_sheet(controller: WindowController) -> DriveSheet:
         values=controller.drive_settings.load(identity),
         prepare_values=prepare_values,
         detect_read_features=detect_read_features,
+        examine_c2=controller.show_c2_examination,
         detection=detection,
         features=features,
         returns_c2=returns_c2,

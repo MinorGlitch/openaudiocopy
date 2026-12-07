@@ -593,6 +593,35 @@ def test_scenarios_without_skipped_turns_report_none(tmp_path: Path) -> None:
 
 
 @BOTH_READ_METHODS
+def test_c2_pointers_on_sound_audio_only_matter_when_c2_is_used(
+    tmp_path: Path, use_c2: bool
+) -> None:
+    rip = read_album(tmp_path, Scenario.STEADY_C2, use_c2=use_c2)
+
+    # The audio is sound either way, and the databases confirm it.
+    first = rip.result.tracks[0].recovery
+    file = rip.file(1)
+    assert rip.delivered(file) == clean_audio(file)
+    assert_later_tracks_were_extracted(rip)
+    assert_databases_confirm_the_album(rip)
+    if not use_c2:
+        assert first.status == RecoveryStatus.CONSISTENT
+        assert not first.reread_ranges and not first.suspicious_ranges
+        assert_log_reports_no_suspicious_position(rip)
+        return
+
+    # Reads confirmed only by flagged reads are suspicious, so the pointers
+    # mark the whole track, which is reread and reported.
+    assert first.status == RecoveryStatus.SUSPICIOUS
+    assert len(first.reread_ranges) == 1
+    assert first.suspicious_ranges
+    report = rip.report
+    assert "Suspicious position 0:00:00 - 0:00:11" in report
+    assert "Track quality 2.0 %" in report
+    assert "There were errors" in report
+
+
+@BOTH_READ_METHODS
 def test_only_the_unreadable_sector_of_a_block_is_delivered_as_silence(
     tmp_path: Path, use_c2: bool
 ) -> None:

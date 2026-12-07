@@ -157,6 +157,7 @@ from openaudiocopy.ui.workflows import (
     CompressionQueueDialog,
 )
 from openaudiocopy.ui.workflows.about import AboutDialog
+from openaudiocopy.ui.workflows.c2_feature import C2FeatureDialog
 from openaudiocopy.ui.workflows.cdplayer_ini import import_cdplayer_ini
 from openaudiocopy.ui.workflows.clear_information import ClearInformationDialog
 from openaudiocopy.ui.workflows.cover_image import get_new_cover, save_cover_image
@@ -798,6 +799,23 @@ class WindowController(QObject):
             dialog.status.setText(
                 "Detect the drive's features before secure extraction."
             )
+
+    def show_c2_examination(self) -> None:
+        """Open Examine C2 Feature, which scans the loaded disc at once."""
+        if self.playback.handoff(self.show_c2_examination):
+            return
+        if self.workspaces.busy or self.window.closing:
+            return
+        drive = self.audio_drive
+        if not isinstance(drive, HardwareDrive):
+            self._message(
+                "Examine C2 Feature",
+                "Insert a damaged audio CD to examine this drive's C2 feature.",
+            )
+            return
+
+        dialog = C2FeatureDialog(drive, self.window)
+        self.window.show_dialog(dialog, media_id=drive.layout.media_id)
 
     def prepare_secure_read(self, resume: Callable[[], None]) -> bool:
         """Offer missing drive setup before opening output or extraction dialogs."""

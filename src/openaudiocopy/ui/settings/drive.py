@@ -128,7 +128,12 @@ def extraction_method(settings: SettingsSource) -> SettingsPage:
 
     detect = QPushButton("Detect Read Features...")
     detect.setObjectName("detect_read_features")
-    page.row(detect)
+    examine = QPushButton("Examine C2 Feature...")
+    examine.setObjectName("examine_c2_feature")
+    examine.setToolTip(
+        "Scan a damaged CD for a place where the drive reports a C2 error."
+    )
+    page.row(detect, examine)
     return page.finish()
 
 

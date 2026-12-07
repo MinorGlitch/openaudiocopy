@@ -79,6 +79,8 @@ def damaged_sectors(scenario: Scenario, layout: DiscLayout) -> range:
             first.start + SCATTERED_SECTOR_OFFSETS.start,
             first.start + SCATTERED_SECTOR_OFFSETS.stop,
         )
+    if scenario == Scenario.STEADY_C2:
+        return range(first.start, first.end)
 
     return range(0)
 
@@ -234,6 +236,14 @@ def read_damaged_sector(
             for index, frame in enumerate(SCATTERED_FRAMES)
         )
         return _damaged(pcm, positions), _c2_pointers(positions)
+
+    if scenario == Scenario.STEADY_C2:
+        # The audio is sound, yet every read flags the same byte of it.
+        return pcm, _c2_pointers((DAMAGED_BYTE,))
+
+    if scenario == Scenario.STEADY_C2:
+        # The audio is sound, yet every read flags the same byte of it.
+        return pcm, _c2_pointers((DAMAGED_BYTE,))
 
     if scenario == Scenario.BIT_RECOVERY:
         # Every read flips a different bit of one byte. No byte value is

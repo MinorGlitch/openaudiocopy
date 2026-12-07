@@ -48,6 +48,8 @@ class DriveSheet:
     returns_c2: Callable[[DriveRecord], bool] | None = None
     prepare_detection: Callable[[DriveRecord, bool, bool, bool], Prepared] | None = None
     selectable_speeds: tuple[int, ...] | None = None
+    # Examine C2 Feature: scanning the loaded disc for C2 error reports.
+    examine_c2: Callable[[], None] | None = None
 
     # Offsets: Configure drive offset..., the saved read offset and saving a
     # typed one. Detect read sample offset correction... opens EAC's
@@ -119,6 +121,12 @@ class DrivePages:
         button.setEnabled(detect is not None)
         if detect is not None:
             button.clicked.connect(lambda: detect(self.apply_detection))
+        examine_button = self.method.findChild(QPushButton, "examine_c2_feature")
+        assert examine_button is not None
+        examine = self.sheet.examine_c2
+        examine_button.setEnabled(examine is not None)
+        if examine is not None:
+            examine_button.clicked.connect(examine)
 
         # As in EAC, C2 is read only with Accurate Stream: ticking C2 ticks
         # Accurate Stream and keeps it ticked until C2 is cleared.

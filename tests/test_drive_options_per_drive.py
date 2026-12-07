@@ -4,7 +4,14 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QCheckBox, QComboBox, QRadioButton, QSpinBox, QWidget
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QPushButton,
+    QRadioButton,
+    QSpinBox,
+    QWidget,
+)
 from pytestqt.qtbot import QtBot
 from support.drive_speed import SpeedBackend
 from support.playback_ui import close, window_for
@@ -30,6 +37,7 @@ from openaudiocopy.preferences import Preferences
 from openaudiocopy.preferences.reading import CURRENT_SPEED, read_speed
 from openaudiocopy.ui.main_window import MainWindow
 from openaudiocopy.ui.settings import SettingsDialog
+from openaudiocopy.ui.workflows.c2_feature import C2FeatureDialog
 from openaudiocopy.ui.workflows.recorders import recording_context
 from openaudiocopy.ui.writing.window import WritingWindow
 
@@ -366,3 +374,72 @@ def test_a_blank_cd_r_keeps_the_drive_and_its_own_options(
         again.reject()
     finally:
         close(qtbot, window)
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        (Scenario.DENSE_ERRORS, "C2 error information found"),
+        (Scenario.STEADY_C2, "Probably not C2 capable"),
+    ],
+)
+def test_examine_c2_feature_scans_the_virtual_disc(
+    qtbot: QtBot, tmp_path: Path, scenario: Scenario, expected: str
+) -> None:
+    window = MainWindow(
+        settings=Preferences(tmp_path / "current.cfg"),
+        library_path=tmp_path / "library.sqlite3",
+    )
+    qtbot.addWidget(window)
+    window.show()
+    controller = window.controller
+    controller.load_virtual("quick", scenario)
+    try:
+        controller.execute("settings_drive")
+        settings = window.active_dialog
+        assert isinstance(settings, SettingsDialog)
+        examine = settings.pages["Extraction Method"].findChild(
+            QPushButton, "examine_c2_feature"
+        )
+        assert isinstance(examine, QPushButton) and examine.isEnabled()
+
+        examine.click()
+        dialog = window.active_dialog
+        assert isinstance(dialog, C2FeatureDialog)
+        qtbot.waitUntil(lambda: dialog.examination is not None, timeout=20000)
+        assert dialog.status.text() == expected
+        assert dialog.close_button.text() == "OK"
+        dialog.close_button.click()
+        qtbot.waitUntil(lambda: window.active_dialog is settings)
+        settings.reject()
+    finally:
+        close(qtbot, window)
+
+
+def test_cancel_stops_examine_c2_feature_and_keeps_its_window(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def wait_for_cancel(
+        _drive: object, cancel: CancellationToken, **_kwargs: object
+    ) -> None:
+        # Waiting raises once the dialog cancels the scan.
+        cancel.wait(60)
+
+    monkeypatch.setattr(
+        "openaudiocopy.ui.workflows.c2_feature.examine_c2", wait_for_cancel
+    )
+    backend = SpeedBackend()
+    drive = HardwareService(backend).load(backend.info.identifier, CancellationToken())
+    dialog = C2FeatureDialog(drive)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(lambda: dialog.busy)
+
+    dialog.close_button.click()
+    qtbot.waitUntil(lambda: not dialog.busy)
+
+    assert dialog.isVisible()
+    assert dialog.status.text() == "Test canceled - Up to now NO C2 errors found"
+    assert dialog.close_button.text() == "OK"
+    dialog.close_button.click()
+    assert not dialog.isVisible()
