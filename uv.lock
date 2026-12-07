@@ -10,6 +10,7 @@ resolution-markers = [
 members = [
     "openaudiocopy",
     "openaudiocopy-alac",
+    "openaudiocopy-drive-check",
     "openaudiocopy-flac",
     "openaudiocopy-kernels",
     "openaudiocopy-mp3",
@@ -997,6 +998,7 @@ dev = [
     { name = "clang-tidy" },
     { name = "cmake" },
     { name = "ninja" },
+    { name = "openaudiocopy-drive-check" },
     { name = "pre-commit" },
     { name = "pybind11" },
     { name = "pyrefly" },
@@ -1036,6 +1038,7 @@ dev = [
     { name = "clang-tidy", specifier = "==23.1.6" },
     { name = "cmake", specifier = ">=4.2,<5" },
     { name = "ninja", specifier = ">=1.13" },
+    { name = "openaudiocopy-drive-check", editable = "tools/drive-check" },
     { name = "pre-commit", specifier = ">=4.7.0" },
     { name = "pybind11", specifier = ">=3.0,<4" },
     { name = "pyrefly", specifier = ">=1.4.0" },
@@ -1051,6 +1054,21 @@ packaging = [{ name = "pyinstaller", specifier = "==6.22.3" }]
 name = "openaudiocopy-alac"
 version = "0.1.0"
 source = { editable = "vendor/alac-runtime" }
+
+[[package]]
+name = "openaudiocopy-drive-check"
+version = "0.1.0"
+source = { editable = "tools/drive-check" }
+dependencies = [
+    { name = "openaudiocopy" },
+    { name = "pyside6" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "openaudiocopy", editable = "." },
+    { name = "pyside6", specifier = ">=6.12.0" },
+]
 
 [[package]]
 name = "openaudiocopy-flac"

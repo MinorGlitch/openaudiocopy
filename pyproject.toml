@@ -36,6 +36,7 @@ members = [
     "vendor/mp3-runtime",
     "vendor/alac-runtime",
     "vendor/opus-runtime",
+    "tools/drive-check",
 ]
 
 [tool.uv.sources]
@@ -47,6 +48,7 @@ openaudiocopy-opus = { workspace = true }
 openaudiocopy-kernels = { workspace = true }
 openaudiocopy-writer = { workspace = true }
 openaudiocopy-optical = { workspace = true }
+openaudiocopy-drive-check = { workspace = true }
 
 [project.scripts]
 openaudiocopy = "openaudiocopy.app:main"
@@ -69,6 +71,8 @@ dev = [
     "pytest-timeout>=2.4.0",
     "pytest-xdist>=3.8.0",
     "ruff>=0.17.2",
+    # Drive Check, the test bench for real drives: `uv run openaudiocopy-drive-check`.
+    "openaudiocopy-drive-check",
 ]
 packaging = [
     "pyinstaller==6.22.3",
@@ -89,8 +93,19 @@ ignore = ["SIM108"]
 skip-magic-trailing-comma = false
 
 [tool.pyrefly]
-project-includes = ["src/**/*.py", "tests/**/*.py", "scripts/**/*.py"]
-search-path = ["src", "tests", "scripts", "native/optical-access/python"]
+project-includes = [
+    "src/**/*.py",
+    "tests/**/*.py",
+    "scripts/**/*.py",
+    "tools/drive-check/src/**/*.py",
+]
+search-path = [
+    "src",
+    "tests",
+    "scripts",
+    "native/optical-access/python",
+    "tools/drive-check/src",
+]
 python-version = "3.14"
 
 [tool.pytest.ini_options]
