@@ -52,6 +52,10 @@ condition, as in OpenAudioCopy's `--virtual-disc` mode.
 4. Tick **Allow online lookups** to let the AccurateRip and CTDB tests, and
    AccurateRip verification in the extraction test, use the internet.
 5. **Export report…** writes a Markdown and a JSON file with the same name.
+6. **Compare with report…** loads an earlier JSON report. A test that passed
+   then and fails now shows "Failed · was Passed" in bold, a fixed one shows
+   what it was, and the log lists both after each run. Compare on the same
+   drive and disc; the log says when the report came from another one.
 
 Statuses: *Passed* (it worked), *Failed* (something went wrong: the detail
 and the log say what), *Not supported* (the drive, disc or system lacks the
@@ -99,7 +103,7 @@ tests**. Declining sends nothing to the drive.
 | Read with vendor commands (D4, D5, D8) | vendor opcodes; another maker's drive may misread them, and a 12-byte D8 can hang some NEC drives. Linux asks for an administrator password |
 | Autodetect read command (all, with vendor) | may use Density and the vendor commands |
 | Detect Read Features, with and without D8 lead-out | probes every read speed, then returns to automatic speed; takes minutes |
-| Find selectable read speeds; Set read speed and restore | set the read speed, then return to the drive's automatic speed (a speed another program set before is not restored) |
+| Find selectable read speeds; Set read speed and restore | set the read speed, then put back the speed the drive had |
 | Lock and unlock the tray; Eject; Close the tray | the tray |
 | Test CD-R capacity | a simulated write of 95 minutes on a blank disc; nothing is recorded |
 | Simulated write (test write) | a simulated write of EAC's offset test CD on a blank disc |

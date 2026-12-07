@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from openaudiocopy_drive_check.app import parse_arguments
 from openaudiocopy_drive_check.checks import ALL_TESTS, reading
+from openaudiocopy_drive_check.checks.speed import speed_to_restore
 from openaudiocopy_drive_check.context import CheckContext
 from openaudiocopy_drive_check.execution import run_test
 from openaudiocopy_drive_check.model import (
@@ -18,11 +19,12 @@ from openaudiocopy_drive_check.model import (
     Status,
 )
 from openaudiocopy_drive_check.report import PathScrubber
-from openaudiocopy_drive_check.window import VIRTUAL, DriveCheckWindow
+from openaudiocopy_drive_check.window import STATUS, VIRTUAL, DriveCheckWindow
 from pytestqt.qtbot import QtBot
 from support.scripted_drive import ScriptedBackend
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.models.drive_speed import DriveSpeed
 from openaudiocopy.demo.workspace import DemoWorkspace
 from openaudiocopy.devices.hardware.interfaces import DeviceListing, HardwareConnection
 from openaudiocopy.devices.hardware.service import HardwareService
@@ -258,6 +260,7 @@ def test_a_minimal_drive_path_reports_what_it_lacks(qtbot: QtBot) -> None:
         "disc-codes",
         "current-speed",
         "subchannel",
+        "hidden-audio",
         "past-lead-out",
     )
 
@@ -270,6 +273,7 @@ def test_a_minimal_drive_path_reports_what_it_lacks(qtbot: QtBot) -> None:
         "disc-codes",
         "current-speed",
         "subchannel",
+        "hidden-audio",
         "past-lead-out",
     ):
         assert window.status(key) == Status.NOT_SUPPORTED, key
@@ -459,3 +463,55 @@ def test_drive_changing_tests_run_together_without_writing(qtbot: QtBot) -> None
     assert batches == [["speed", "tray"]]
     assert ran == ["speed", "tray"]
     assert window.status("burn") == Status.NOT_RUN
+
+
+@pytest.mark.parametrize(
+    ("current", "maximum", "expected"),
+    [(1765, 4234, 1765), (4234, 4234, None), (None, 4234, None)],
+)
+def test_speed_tests_put_back_the_speed_the_drive_had(
+    current: int | None, maximum: int, expected: int | None
+) -> None:
+    assert speed_to_restore(DriveSpeed(current, maximum)) == expected
+
+
+def test_a_test_that_passed_in_an_earlier_report_shows_its_regression(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    def fails(_context: CheckContext, _cancel: CancellationToken) -> Outcome:
+        return Outcome(Status.FAILED, "Broken now")
+
+    def passes(_context: CheckContext, _cancel: CancellationToken) -> Outcome:
+        return Outcome(Status.PASSED, "Fine")
+
+    tests = (
+        DriveTest("edge", Group.EDGES, "Edge", "Reads an edge", fails),
+        DriveTest("read", Group.READING, "Read", "Reads", passes),
+    )
+    window = open_window(qtbot, start_virtual=True, tests=tests)
+    earlier = json.loads(json.dumps(window.report()))
+    for test in earlier["tests"]:
+        test["status"] = Status.PASSED.value
+    path = tmp_path / "earlier.json"
+    path.write_text(json.dumps(earlier))
+
+    window.compare_with(path)
+    run_and_wait(qtbot, window, "edge", "read")
+
+    assert window.items["edge"].text(STATUS) == "Failed · was Passed"
+    assert window.items["read"].text(STATUS) == "Passed"
+    assert any("Regressed since the report: Edge" in line for line in window.log_lines)
+
+
+def test_a_report_from_another_disc_is_named_as_such(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    window = open_window(qtbot, start_virtual=True)
+    earlier = json.loads(json.dumps(window.report()))
+    earlier["drive"]["toc"] = {"tracks": []}
+    path = tmp_path / "earlier.json"
+    path.write_text(json.dumps(earlier))
+
+    window.compare_with(path)
+
+    assert any("another disc" in line for line in window.log_lines)

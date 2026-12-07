@@ -10,7 +10,7 @@ from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 
 from ..context import CheckContext
-from ..model import DriveTest, Group, Outcome, Status
+from ..model import DriveTest, Group, NotSupported, Outcome, Status
 from .common import audio_tracks
 
 # Raw P-W subchannel bytes per sector.
@@ -89,6 +89,8 @@ def hidden_audio(context: CheckContext, cancel: CancellationToken) -> Outcome:
         "reached_limit": found.discovery.reached_limit,
         "reason": found.discovery.reason,
     }
+    if not found.discovery.subchannel and not first.pregap_known:
+        raise NotSupported(found.discovery.reason)
     if not first.pregap_known:
         detail = "The first pregap could not be determined"
         if found.discovery.reason:

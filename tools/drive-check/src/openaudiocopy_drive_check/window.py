@@ -39,6 +39,7 @@ from openaudiocopy.ui.task_runner import TaskResult, TaskRunner
 
 from .checks import ALL_TESTS
 from .checks.common import short_identifier, toc_facts, toc_line
+from .comparison import Baseline, Change, load_baseline
 from .context import CheckContext, DriveChoice
 from .environment import system_facts
 from .execution import run_test
@@ -112,6 +113,8 @@ class DriveCheckWindow(QMainWindow):
         )
         # Tests confirmed together for the run in progress.
         self._confirmed: set[str] = set()
+        # An earlier exported report this run is compared with.
+        self.baseline: Baseline | None = None
         self._start_virtual = start_virtual
         # The virtual drive is for a dry run of the bench itself, offered only
         # when the window was started for one.
@@ -181,6 +184,11 @@ class DriveCheckWindow(QMainWindow):
         self._skipping = False
         self.export_button = QPushButton("Export report…")
         self.export_button.setObjectName("export")
+        self.compare_button = QPushButton("Compare with report…")
+        self.compare_button.setObjectName("compare")
+        self.compare_button.setToolTip(
+            "Mark tests that passed in an earlier report and fail now"
+        )
         self.log_view = TestLog()
 
         picker = QHBoxLayout()
@@ -203,6 +211,7 @@ class DriveCheckWindow(QMainWindow):
         controls.addWidget(self.cancel_button)
         controls.addWidget(self.clear_button)
         controls.addStretch(1)
+        controls.addWidget(self.compare_button)
         controls.addWidget(self.export_button)
         splitter = QSplitter(Qt.Orientation.Vertical)
         splitter.addWidget(self.matrix)
@@ -231,6 +240,7 @@ class DriveCheckWindow(QMainWindow):
         self.skip_button.clicked.connect(self.skip)
         self.clear_button.clicked.connect(self.log_view.clear_log)
         self.export_button.clicked.connect(self._choose_report)
+        self.compare_button.clicked.connect(self._choose_baseline)
 
         self._update_controls()
         QTimer.singleShot(0, self.refresh_drives)
@@ -277,6 +287,59 @@ class DriveCheckWindow(QMainWindow):
         item.setText(DURATION, duration)
         color = status_color(status, self.matrix.palette())
         item.setForeground(STATUS, QBrush(color) if color is not None else QBrush())
+
+        font = item.font(STATUS)
+        change = self._change(record)
+        font.setBold(change == Change.REGRESSED)
+        item.setFont(STATUS, font)
+        if change is not None and self.baseline is not None:
+            previous = self.baseline.statuses[record.test.key].value
+            item.setText(STATUS, f"{status.value} · was {previous}")
+
+    def _change(self, record: DriveTestResult) -> Change | None:
+        if self.baseline is None:
+            return None
+        return self.baseline.change(record.test.key, record.outcome.status)
+
+    def _choose_baseline(self) -> None:
+        chosen, _filter = QFileDialog.getOpenFileName(
+            self, "Compare with report", str(Path.home()), "Drive Check report (*.json)"
+        )
+        if chosen:
+            self.compare_with(Path(chosen))
+
+    def compare_with(self, path: Path) -> None:
+        """Compare this run with an exported report from now on."""
+        try:
+            self.baseline = load_baseline(path)
+        except ValueError as error:
+            QMessageBox.warning(self, "Compare with report", str(error))
+            return
+        self.log(f"Comparing with the report of {self.baseline.created_at}")
+        facts = self.drive_facts()
+        mismatch = self.baseline.mismatch(facts.get("identity"), facts.get("toc"))
+        if mismatch:
+            self.log(mismatch)
+        for record in self.records.values():
+            self._show_record(record)
+        self._log_changes()
+
+    def _log_changes(self, *, quiet: bool = False) -> None:
+        if self.baseline is None:
+            return
+        changes = [
+            (record, self._change(record))
+            for record in self.records.values()
+            if self._change(record) is not None
+        ]
+        regressed = [r.test.name for r, c in changes if c == Change.REGRESSED]
+        fixed = [r.test.name for r, c in changes if c == Change.FIXED]
+        if regressed:
+            self.log(f"Regressed since the report: {', '.join(regressed)}")
+        if fixed:
+            self.log(f"Fixed since the report: {', '.join(fixed)}")
+        if not regressed and not fixed and not quiet:
+            self.log("No test changed between passing and failing since the report")
 
     def status(self, key: str) -> Status:
         return self.records[key].outcome.status
@@ -513,6 +576,8 @@ class DriveCheckWindow(QMainWindow):
                 self._test_finished,
             )
             return
+        if self.current is not None:
+            self._log_changes(quiet=True)
         self.current = None
         self._confirmed = set()
         self._update_controls()

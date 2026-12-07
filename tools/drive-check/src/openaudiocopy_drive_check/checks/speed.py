@@ -9,7 +9,11 @@ import time
 from openaudiocopy.core.control import CancellationToken, ReadClock
 from openaudiocopy.core.devices import DeviceError, SpeedSession
 from openaudiocopy.core.extraction.drive_control import DriveControl
-from openaudiocopy.core.models.drive_speed import CD_RATE_KBPS, SpeedSettings
+from openaudiocopy.core.models.drive_speed import (
+    CD_RATE_KBPS,
+    DriveSpeed,
+    SpeedSettings,
+)
 from openaudiocopy.core.models.units import SectorCount
 from openaudiocopy.devices.hardware.detection.speeds import find_selectable_speeds
 
@@ -37,14 +41,31 @@ def current_speed(context: CheckContext, cancel: CancellationToken) -> Outcome:
     )
 
 
+def speed_to_restore(before: DriveSpeed) -> int | None:
+    """The request that puts the drive back as it was.
+
+    A drive below its maximum was set to that speed; at its maximum it was in
+    automatic mode, or as good as, and is returned there.
+    """
+    if before.current_kbps is None or before.current_kbps == before.maximum_kbps:
+        return None
+    return before.current_kbps
+
+
 def selectable_speeds(context: CheckContext, cancel: CancellationToken) -> Outcome:
     drive = context.require_drive(cancel)
     with drive.inspect(cancel) as session:
+        before = (
+            session.read_speed(cancel) if isinstance(session, SpeedSession) else None
+        )
         control = DriveControl(session, SpeedSettings(), context.log, clock=ReadClock())
         try:
             speeds = find_selectable_speeds(control, cancel, time.perf_counter)
         finally:
             restored = control.restore()
+            request = speed_to_restore(before) if before is not None else None
+            if restored and request is not None and isinstance(session, SpeedSession):
+                session.set_read_speed(request, CancellationToken())
 
     if speeds is None:
         raise NotSupported("The drive's speed could not be set or read back")
@@ -63,7 +84,7 @@ def selectable_speeds(context: CheckContext, cancel: CancellationToken) -> Outco
 
 
 def change_speed(context: CheckContext, cancel: CancellationToken) -> Outcome:
-    """Set 4x, read, and return the drive to its automatic speed."""
+    """Set 4x, read, and put the drive back to the speed it had."""
     drive = context.require_drive(cancel)
     count = SectorCount(min(drive.info.max_read_sectors, 27))
     start = probe_start(drive.layout)
@@ -78,7 +99,7 @@ def change_speed(context: CheckContext, cancel: CancellationToken) -> Outcome:
         finally:
             # Restore even after a cancellation.
             restore = CancellationToken()
-            session.set_read_speed(None, restore)
+            session.set_read_speed(speed_to_restore(before), restore)
         try:
             after = session.read_speed(restore)
         except DeviceError as error:
@@ -114,7 +135,7 @@ TESTS = (
         description="Sets each speed in turn to find those the drive accepts.",
         run=selectable_speeds,
         safety=Safety.CHANGES_DRIVE,
-        confirmation="Changes the read speed many times, then sets it to automatic.",
+        confirmation="Changes the read speed many times, then sets it back.",
     ),
     DriveTest(
         key="change-speed",
@@ -123,6 +144,6 @@ TESTS = (
         description="Sets 4x, reads, and returns the drive to its automatic speed.",
         run=change_speed,
         safety=Safety.CHANGES_DRIVE,
-        confirmation="Sets 4x for a short read, then automatic.",
+        confirmation="Sets 4x for a short read, then sets the speed back.",
     ),
 )

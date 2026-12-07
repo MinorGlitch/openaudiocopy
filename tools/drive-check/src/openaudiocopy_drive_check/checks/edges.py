@@ -17,6 +17,8 @@ from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware.detection.model import Outcome as DetectionOutcome
 from openaudiocopy.devices.hardware.detection.run import detect_overread
 from openaudiocopy.devices.hardware.drive import HardwareDrive
+from openaudiocopy.devices.hardware.read_commands import Addressing
+from openaudiocopy.devices.hardware.session import HardwareSession
 
 from ..context import CheckContext
 from ..model import DriveTest, Group, NotSupported, Outcome, Skipped, Status
@@ -90,6 +92,17 @@ def read_outward(
     return EdgeReach(sectors, audible, "")
 
 
+def form_name(session: object, *, before_zero: bool) -> str:
+    """The READ CD form the drive answered at an edge, where the path tells."""
+    if not isinstance(session, HardwareSession):
+        return ""
+    forms = session.edge_forms()
+    form = forms.before_zero if before_zero else forms.from_zero
+    if form is None:
+        return ""
+    return "READ CD MSF" if form == Addressing.MSF else "READ CD"
+
+
 def before_zero(context: CheckContext, cancel: CancellationToken) -> Outcome:
     drive = context.require_drive(cancel)
     layout = drive.layout
@@ -118,6 +131,7 @@ def before_zero(context: CheckContext, cancel: CancellationToken) -> Outcome:
         if not isinstance(session, EdgeReadSession):
             raise NotSupported("This drive path cannot read outside the tracks")
         reach = read_outward(session, 0, lowest, cancel)
+        form = form_name(session, before_zero=True)
 
     facts = {
         "lowest_known": lowest,
@@ -129,6 +143,9 @@ def before_zero(context: CheckContext, cancel: CancellationToken) -> Outcome:
         raise NotSupported(f"Nothing read before sector 0; refused {reach.stopped}")
 
     detail = f"Read back to sector {-reach.sectors} ({reach.sectors} of {-lowest})"
+    facts["form"] = form
+    if form:
+        detail += f" with {form}"
     if reach.audible:
         detail += f"; {reach.audible} sectors hold audio"
     if reach.stopped:
@@ -148,6 +165,7 @@ def past_lead_out(context: CheckContext, cancel: CancellationToken) -> Outcome:
         if not isinstance(session, EdgeReadSession):
             raise NotSupported("This drive path cannot read outside the tracks")
         reach = read_outward(session, layout.lead_out, highest, cancel)
+        form = form_name(session, before_zero=False)
 
     wanted = highest - layout.lead_out
     facts = {
@@ -162,6 +180,9 @@ def past_lead_out(context: CheckContext, cancel: CancellationToken) -> Outcome:
         f"Read {reach.sectors} of {wanted} sectors past the lead-out at "
         f"{layout.lead_out}"
     )
+    facts["form"] = form
+    if form:
+        detail += f" with {form}"
     if reach.stopped:
         detail += f"; refused {reach.stopped}"
     return Outcome(Status.PASSED, detail, facts)
