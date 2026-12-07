@@ -22,10 +22,12 @@ reports Incomplete. It requests no further read and no online response.
 
 ## Submission
 
-As EAC's bundled CTDB plugin does, OAC offers each whole-disc rip to CTDB when
-it finishes. OAC Options → Audio Plugins has **Submit whole-disc rips to
-CUETools DB** (`verification/ctdb_submit`, on by default) and **Show what will
-be sent before sending** (`verification/ctdb_submit_review`, off). With the
+As EAC's bundled CTDB plugin does, OAC can offer each whole-disc rip to CTDB
+when it finishes. OAC Options → Audio Plugins has **Submit whole-disc rips to
+CUETools DB** (`verification/ctdb_submit`) and **Show what will be sent before
+sending** (`verification/ctdb_submit_review`). Both are off by default.
+EAC's plugin submits by default; OAC keeps submission off while it is in beta,
+so an untested build sends nothing to the shared database unless the user asks. With the
 second option ticked, the rip waits while a window lists every field it would
 post, and **Don't Send** leaves the rip unsent. A real drive submits only when
 online lookups are allowed. A virtual drive submits only into the virtual

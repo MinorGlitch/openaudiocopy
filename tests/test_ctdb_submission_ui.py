@@ -52,6 +52,8 @@ def rip(qtbot: QtBot, window: MainWindow, destination: Path) -> JobResult:
 def test_a_virtual_rip_submits_into_the_closed_transport(
     qtbot: QtBot, window: MainWindow, tmp_path: Path
 ) -> None:
+    window.controller.settings.update({"verification/ctdb_submit": True})
+
     result = rip(qtbot, window, tmp_path)
 
     assert ctdb_submissions(window)
@@ -64,7 +66,12 @@ def test_a_virtual_rip_submits_into_the_closed_transport(
 def test_the_review_shows_the_fields_and_dont_send_sends_nothing(
     qtbot: QtBot, window: MainWindow, tmp_path: Path
 ) -> None:
-    window.controller.settings.update({"verification/ctdb_submit_review": True})
+    window.controller.settings.update(
+        {
+            "verification/ctdb_submit": True,
+            "verification/ctdb_submit_review": True,
+        }
+    )
     review = window.controller.ctdb_submission_review
 
     dialog = window.controller.start_extraction(tmp_path)
@@ -86,11 +93,10 @@ def test_the_review_shows_the_fields_and_dont_send_sends_nothing(
     assert ctdb_submissions(window) == []
 
 
-def test_switched_off_nothing_is_offered(
+def test_by_default_nothing_is_offered(
     qtbot: QtBot, window: MainWindow, tmp_path: Path
 ) -> None:
-    window.controller.settings.update({"verification/ctdb_submit": False})
-
+    # Submission stays off by default while OpenAudioCopy is in beta.
     result = rip(qtbot, window, tmp_path)
 
     assert result.ctdb_submission is None
@@ -104,7 +110,7 @@ def test_oac_options_offer_both_choices(qtbot: QtBot, tmp_path: Path) -> None:
     submit = boxes["Submit whole-disc rips to CUETools DB"]
     review = boxes["Show what will be sent before sending"]
 
-    assert submit.isChecked() and not review.isChecked()
-    assert review.isEnabled()
-    submit.setChecked(False)
+    assert not submit.isChecked() and not review.isChecked()
     assert not review.isEnabled()
+    submit.setChecked(True)
+    assert review.isEnabled()

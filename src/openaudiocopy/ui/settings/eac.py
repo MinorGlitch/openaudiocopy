@@ -439,7 +439,7 @@ def audio_plugins(settings: Preferences) -> SettingsPage:
     page.check("online", "Look up verification results online", True)
     ctdb = page.check("ctdb", "Verify copied audio with CUETools DB", True)
     repair = page.check("ctdb_repair", "Offer CTDB repair when possible", True)
-    submit = page.check("ctdb_submit", "Submit whole-disc rips to CUETools DB", True)
+    submit = page.check("ctdb_submit", "Submit whole-disc rips to CUETools DB", False)
     submit.setToolTip(
         "After a rip of every audio track, send its checksums, the drive model "
         "and the album title to CUETools DB, as EAC's CTDB plugin does"
