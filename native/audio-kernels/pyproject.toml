@@ -10,6 +10,28 @@ authors = [{ name = "Alex Stoyanov" }]
 license = "GPL-3.0-only AND BSD-3-Clause AND MIT"
 license-files = ["LICENSE", "python/openaudiocopy_kernels/licenses/*.txt"]
 requires-python = ">=3.14"
+keywords = [
+    "audio",
+    "dsp",
+    "loudness",
+    "fft",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: C++",
+    "Topic :: Multimedia :: Sound/Audio :: Analysis",
+]
+
+[project.urls]
+Homepage = "https://openaudiocopy.org"
+Documentation = "https://openaudiocopy.org/docs/"
+Source = "https://github.com/MinorGlitch/openaudiocopy"
+Issues = "https://github.com/MinorGlitch/openaudiocopy/issues"
 
 [tool.scikit-build]
 wheel.packages = ["python/openaudiocopy_kernels"]

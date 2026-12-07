@@ -6,9 +6,33 @@ build-backend = "scikit_build_core.build"
 name = "openaudiocopy-opus"
 version = "0.1.0"
 description = "Pinned opusenc and opusdec executables for OpenAudioCopy"
-requires-python = ">=3.14"
 readme = "README.md"
+authors = [{ name = "Xiph.Org Foundation" }]
 license = "BSD-3-Clause AND BSD-2-Clause"
+license-files = ["licenses/*", "upstream/ogg/COPYING"]
+requires-python = ">=3.14"
+keywords = [
+    "opus",
+    "ogg",
+    "opusenc",
+    "encoder",
+    "decoder",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Multimedia :: Sound/Audio :: Conversion",
+]
+
+[project.urls]
+Homepage = "https://openaudiocopy.org"
+Documentation = "https://openaudiocopy.org/docs/"
+Source = "https://github.com/MinorGlitch/openaudiocopy"
+Issues = "https://github.com/MinorGlitch/openaudiocopy/issues"
 
 [tool.scikit-build]
 wheel.packages = ["python/openaudiocopy_opus"]

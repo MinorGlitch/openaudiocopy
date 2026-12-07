@@ -6,9 +6,32 @@ build-backend = "scikit_build_core.build"
 name = "openaudiocopy-flac"
 version = "1.5.0.post1"
 description = "Pinned reference FLAC tools for OpenAudioCopy"
-requires-python = ">=3.14"
 readme = "README.md"
+authors = [{ name = "Josh Coalson and the Xiph.Org Foundation" }]
 license = "GPL-2.0-or-later AND BSD-3-Clause"
+license-files = ["upstream/flac/COPYING.Xiph", "upstream/flac/COPYING.GPL"]
+requires-python = ">=3.14"
+keywords = [
+    "flac",
+    "lossless",
+    "encoder",
+    "decoder",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Multimedia :: Sound/Audio :: Conversion",
+]
+
+[project.urls]
+Homepage = "https://openaudiocopy.org"
+Documentation = "https://openaudiocopy.org/docs/"
+Source = "https://github.com/MinorGlitch/openaudiocopy"
+Issues = "https://github.com/MinorGlitch/openaudiocopy/issues"
 
 [tool.scikit-build]
 wheel.packages = ["python/openaudiocopy_flac"]

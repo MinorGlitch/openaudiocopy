@@ -6,8 +6,33 @@ build-backend = "scikit_build_core.build"
 name = "openaudiocopy-writer"
 version = "0.1.0"
 description = "Native audio-CD writing adapters for OpenAudioCopy"
+authors = [{ name = "Alex Stoyanov" }]
+license = "GPL-3.0-only AND GPL-2.0-or-later AND MIT"
+license-files = ["LICENSE", "vendor/libburn-COPYING", "vendor/json/LICENSE.MIT"]
 requires-python = ">=3.14"
-license = "GPL-3.0-only AND MIT"
+keywords = [
+    "cd-burning",
+    "audio-cd",
+    "optical-drive",
+    "libburn",
+    "imapi",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: C++",
+    "Topic :: Multimedia :: Sound/Audio :: CD Audio :: CD Writing",
+]
+
+[project.urls]
+Homepage = "https://openaudiocopy.org"
+Documentation = "https://openaudiocopy.org/docs/"
+Source = "https://github.com/MinorGlitch/openaudiocopy"
+Issues = "https://github.com/MinorGlitch/openaudiocopy/issues"
 
 [tool.scikit-build]
 wheel.packages = ["python/openaudiocopy_writer"]

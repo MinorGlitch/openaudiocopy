@@ -6,9 +6,36 @@ build-backend = "scikit_build_core.build"
 name = "openaudiocopy-mp3"
 version = "0.1.0"
 description = "Pinned LAME encoder and mpg123 decoder for OpenAudioCopy"
-requires-python = ">=3.14"
 readme = "README.md"
+authors = [
+    { name = "The LAME Project" },
+    { name = "Michael Hipp and the mpg123 project" },
+]
 license = "LGPL-2.0-or-later AND LGPL-2.1-only"
+license-files = ["licenses/*"]
+requires-python = ">=3.14"
+keywords = [
+    "mp3",
+    "lame",
+    "mpg123",
+    "encoder",
+    "decoder",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Multimedia :: Sound/Audio :: Conversion",
+]
+
+[project.urls]
+Homepage = "https://openaudiocopy.org"
+Documentation = "https://openaudiocopy.org/docs/"
+Source = "https://github.com/MinorGlitch/openaudiocopy"
+Issues = "https://github.com/MinorGlitch/openaudiocopy/issues"
 
 [tool.scikit-build]
 wheel.packages = ["python/openaudiocopy_mp3"]
