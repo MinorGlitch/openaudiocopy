@@ -129,3 +129,21 @@ def test_notes_are_grouped_once_with_the_settings_they_cover(
     # Short lists stay open; the review section is always open.
     assert message.isExpanded() and sections[0] is not None
     assert sections[0].isExpanded()
+
+
+def test_a_valid_name_clears_the_name_error(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dialog = review(qtbot, tmp_path, monkeypatch, read_profile(FIXTURE))
+    ready = dialog.status.text()
+
+    # Typing "EAC import" letter by letter passes through "EAC ".
+    dialog.name.setText("EAC ")
+    assert (
+        dialog.status.text() == "Use a profile name valid on macOS, Windows and Linux"
+    )
+    assert not dialog.save_button.isEnabled()
+    dialog.name.setText("EAC import")
+
+    assert dialog.status.text() == ready
+    assert dialog.save_button.isEnabled()

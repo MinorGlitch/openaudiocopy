@@ -27,6 +27,8 @@ MAX_ZOOM = 256
 DRAG_DISTANCE = 6
 # Ruler steps in sectors: from one second up to ten minutes.
 RULER_STEPS = (75, 150, 375, 750, 1500, 2250, 4500, 9000, 22500, 45000)
+# The least space between two ruler labels, in pixels.
+RULER_LABEL_GAP = 8
 
 
 class DiscLayoutView(QWidget):
@@ -233,34 +235,60 @@ class DiscLayoutView(QWidget):
             )
 
     def _paint_ruler(self, painter: QPainter) -> None:
-        palette = self.palette()
         area = self._area()
         top = area.bottom() + 2
-        painter.setPen(palette.color(QPalette.ColorRole.Text))
+        painter.setPen(self.palette().color(QPalette.ColorRole.Text))
 
-        # The smallest step that leaves room for a label between ticks.
+        for x in self._ruler_ticks():
+            painter.drawLine(QPointF(x, top), QPointF(x, top + 4))
+        for label, text in self.ruler_labels():
+            painter.drawText(label, Qt.AlignmentFlag.AlignCenter, text)
+
+    def _ruler_step(self) -> int:
+        """The smallest step that leaves room for a label between ticks."""
         label_width = self.fontMetrics().horizontalAdvance("00:00.00") + 12
-        step = RULER_STEPS[-1]
-        for candidate in RULER_STEPS:
-            if candidate / self.visible_sectors * area.width() >= label_width:
-                step = candidate
-                break
+        for step in RULER_STEPS:
+            if step / self.visible_sectors * self._area().width() >= label_width:
+                return step
+        return RULER_STEPS[-1]
 
+    def _ruler_sectors(self) -> list[int]:
+        step = self._ruler_step()
+        area = self._area()
+        sectors = []
         sector = (self.view_start // step) * step
         while sector <= self.view_start + self.visible_sectors:
-            x = self._x(sector)
-            if area.left() <= x <= area.right():
-                painter.drawLine(QPointF(x, top), QPointF(x, top + 4))
-                label = QRectF(x - label_width / 2, top + 3, label_width, 14)
-                alignment = Qt.AlignmentFlag.AlignHCenter
-                if x - area.left() < label_width / 2:
-                    label.moveLeft(area.left())
-                    alignment = Qt.AlignmentFlag.AlignLeft
-                elif area.right() - x < label_width / 2:
-                    label.moveRight(area.right())
-                    alignment = Qt.AlignmentFlag.AlignRight
-                painter.drawText(label, alignment, cd_time(sector))
+            if area.left() <= self._x(sector) <= area.right():
+                sectors.append(sector)
             sector += step
+        return sectors
+
+    def _ruler_ticks(self) -> list[float]:
+        return [self._x(sector) for sector in self._ruler_sectors()]
+
+    def ruler_labels(self) -> list[tuple[QRectF, str]]:
+        """The ruler's time labels and where they are drawn.
+
+        A label at an edge is pushed inward and can then reach its neighbour;
+        the neighbour's label is left out, and its tick stays.
+        """
+        area = self._area()
+        top = area.bottom() + 5
+        labels: list[tuple[QRectF, str]] = []
+        drawn_right = float("-inf")
+        for sector in self._ruler_sectors():
+            text = cd_time(sector)
+            width = self.fontMetrics().horizontalAdvance(text)
+            label = QRectF(self._x(sector) - width / 2, top, width, 14)
+            if label.left() < area.left():
+                label.moveLeft(area.left())
+            elif label.right() > area.right():
+                label.moveRight(area.right())
+
+            if label.left() >= drawn_right + RULER_LABEL_GAP:
+                labels.append((label, text))
+                drawn_right = label.right()
+        return labels
 
     # Mouse
 

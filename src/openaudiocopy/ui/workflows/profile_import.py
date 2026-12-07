@@ -84,6 +84,8 @@ class ProfileImportDialog(TaskDialog):
         self.saved_name: str | None = None
         self._fingerprint: str | None = None
         self._valid_name = False
+        # The name error on show, so a valid name can put back what it replaced.
+        self._name_error: str | None = None
 
         self.keys: list[str] = []
         self.drive_rows: list[tuple[QCheckBox, QComboBox, QComboBox]] = []
@@ -185,10 +187,14 @@ class ProfileImportDialog(TaskDialog):
         try:
             self._fingerprint = target_fingerprint(self.store, self.name.text())
         except (ValueError, OSError) as error:
-            self.status.setText(str(error))
+            self._name_error = str(error)
+            self.status.setText(self._name_error)
             self.save_button.setEnabled(False)
             return
 
+        if self._name_error is not None and self.status.text() == self._name_error:
+            self.status.setText(self._ready_text())
+        self._name_error = None
         self.overwrite.setVisible(self._fingerprint is not None)
         self._valid_name = True
         self._enable_save()
@@ -265,11 +271,16 @@ class ProfileImportDialog(TaskDialog):
         self._show_notes(self.incoming.notes)
         self.tabs.setTabText(0, f"Settings ({len(self.keys)})")
         self.tabs.setTabText(2, f"Drives ({len(self.incoming.drives)})")
-        self.status.setText(
+        self.status.setText(self._ready_text())
+        self._target_changed()
+
+    def _ready_text(self) -> str:
+        if self.incoming is None:
+            return "Reading profile…"
+        return (
             "Review the selected settings. Import saves a native profile; "
             "load it from the profile list when ready."
         )
-        self._target_changed()
 
     def _show_presets(self, outputs: tuple[OutputPreset, ...] | None) -> None:
         self.import_outputs.setEnabled(outputs is not None)
