@@ -15,6 +15,7 @@ FIELDS = MappingProxyType(
         "playback/volume": Field(100, minimum=0, maximum=100),
         "playback/replay_gain": Field("off", choices=("off", "track", "album")),
         "general/setup_completed": Field(False),
+        "general/show_beta_notice": Field(True),
         "general/theme": Field("native", choices=("native", "stock")),
         "general/appearance": Field("auto", choices=("auto", "light", "dark")),
         "editor/general/follow_playback": Field(True),

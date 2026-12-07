@@ -157,6 +157,7 @@ from openaudiocopy.ui.workflows import (
     CompressionQueueDialog,
 )
 from openaudiocopy.ui.workflows.about import AboutDialog
+from openaudiocopy.ui.workflows.beta_notice import SHOW_BETA_NOTICE, BetaNoticeDialog
 from openaudiocopy.ui.workflows.c2_feature import C2FeatureDialog
 from openaudiocopy.ui.workflows.cdplayer_ini import import_cdplayer_ini
 from openaudiocopy.ui.workflows.clear_information import ClearInformationDialog
@@ -404,6 +405,18 @@ class WindowController(QObject):
     def offer_setup(self) -> None:
         if not self.settings.get("general/setup_completed"):
             self._configuration_wizard()
+
+    def show_startup_notices(self, *, offer_setup: bool) -> None:
+        """The beta notice, then the configuration wizard if setup is not done."""
+        if not self.settings.get(SHOW_BETA_NOTICE):
+            if offer_setup:
+                self.offer_setup()
+            return
+
+        dialog = BetaNoticeDialog(self.settings, self.window)
+        self.window.show_dialog(dialog)
+        if offer_setup:
+            dialog.finished.connect(self.offer_setup)
 
     def execute(self, command: str) -> None:
         from openaudiocopy.ui.workflows.cdtext_files import (

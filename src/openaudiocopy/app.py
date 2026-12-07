@@ -47,14 +47,17 @@ def main() -> int:
     apply_preferences(settings)
     window = MainWindow(demo=False, settings=settings)
 
+    virtual = args.virtual_disc or args.demo
     with shutdown_on_signals(window.close_for_signal):
-        if args.virtual_disc or args.demo:
+        if virtual:
             window.controller.load_virtual(
                 args.virtual_album,
                 Scenario[args.virtual_condition.upper()],
             )
 
         window.show()
-        if not (args.virtual_disc or args.demo):
-            QTimer.singleShot(0, window.controller.offer_setup)
+        QTimer.singleShot(
+            0,
+            lambda: window.controller.show_startup_notices(offer_setup=not virtual),
+        )
         return app.exec()

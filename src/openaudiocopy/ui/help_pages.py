@@ -33,6 +33,7 @@ WINDOW_PAGES: dict[str, str] = {
     "LyricsDialog": "/reference/cd-information/#edit-track-lyrics",
     "HardwareDialog": "/reference/menus/#oac",
     "AboutDialog": "/reference/menus/#help",
+    "BetaNoticeDialog": MANUAL,
     "VirtualDiscDialog": "/start/virtual-drive/",
     "ProviderOptionsDialog": "/reference/database-options/#metadata-provider",
     "ProxyPasswordDialog": "/reference/database-options/#proxy",
