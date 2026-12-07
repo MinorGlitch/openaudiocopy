@@ -76,6 +76,9 @@ class CheckContext:
         # Results of earlier tests on this disc, which later tests use as the
         # application would: a detected read offset and the read features.
         self.read_offset: int | None = None
+        # The drive's offset record for this run. It outlives the disc, so
+        # calibration can go on with the next album.
+        self.offset: DriveOffset | None = None
         self.detection: DriveDetection | None = None
         if workspace is not None:
             self.drive = workspace.drive
@@ -149,8 +152,12 @@ class CheckContext:
         self.detection = None
 
     def offset_record(self) -> DriveOffset:
-        """Drive Check's own offset record: unconfigured until a test measures one."""
-        return DriveOffset(identity=self.require_identity())
+        """Drive Check's own offset record, kept for this run: unconfigured until
+        a published lookup or a measurement sets it."""
+        identity = self.require_identity()
+        if self.offset is None or self.offset.identity != identity:
+            self.offset = DriveOffset(identity=identity)
+        return self.offset
 
     def require_online(self) -> None:
         if not self.online:

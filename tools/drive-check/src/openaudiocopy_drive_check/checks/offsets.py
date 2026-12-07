@@ -23,6 +23,14 @@ def detect_offset(context: CheckContext, cancel: CancellationToken) -> Outcome:
     """
     drive = context.require_drive(cancel)
     provider = AccurateRipProvider(context.resources())
+    record = context.offset_record()
+    if context.online and record.published_frames is None:
+        # A drive set to its published offset can confirm it with one CD
+        # whose pressings include it, as in OpenAudioCopy.
+        context.log("Looking up the drive's published offset")
+        context.offset = lookup_offset(
+            record, provider, cancel, FetchMode.ONLINE
+        ).record
     detection = detect_read_offset(
         drive,
         context.offset_record(),
@@ -50,6 +58,7 @@ def detect_offset(context: CheckContext, cancel: CancellationToken) -> Outcome:
         )
 
     context.read_offset = detection.read_to_apply
+    context.offset = detection.record
     detail = f"{overread}; {detection.found_cd}: offset {detection.offset:+d}"
     if detection.combined:
         detail += " (combined read/write)"
@@ -60,6 +69,7 @@ def published_offset(context: CheckContext, cancel: CancellationToken) -> Outcom
     context.require_online()
     provider = AccurateRipProvider(context.resources())
     update = lookup_offset(context.offset_record(), provider, cancel, FetchMode.ONLINE)
+    context.offset = update.record
     facts = {
         "model": update.record.identity.model,
         "published": update.record.published_frames,
