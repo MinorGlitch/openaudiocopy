@@ -14,7 +14,7 @@ from support.encoding import decode
 from support.read_policy import RecordedWaitsControl
 from support.scripted_drive import ScriptedBackend, ScriptedConnection
 
-from openaudiocopy.core.control import CancellationToken, JobCancelled
+from openaudiocopy.core.control import CancellationToken, JobCancelled, ReadClock
 from openaudiocopy.core.devices import ReadBlock, ReadSession
 from openaudiocopy.core.jobs.control import ExtractionControl, TrackReadAborted
 from openaudiocopy.core.jobs.model import JobPhase, PassStatus, TrackStatus
@@ -207,7 +207,7 @@ def test_connected_outputs_never_publish_partial_images_or_index_sets(
 def test_deadline_is_checked_inside_a_device_wait_and_keeps_skip_local() -> None:
     token = RecordedWaitsControl()
     schedule = ReadingSchedule(
-        ReadPolicy(duration_multiplier=1), clock=lambda: token.now
+        ReadPolicy(duration_multiplier=1), clock=ReadClock(lambda: token.now)
     )
     cancel = schedule.begin_pass(token, 44100)
     with (
@@ -227,7 +227,7 @@ def test_pass_without_a_duration_multiplier_has_no_deadline() -> None:
     token = RecordedWaitsControl()
     schedule = ReadingSchedule(
         ReadPolicy(cooling_interval_seconds=1, cooling_duration_seconds=3),
-        clock=lambda: token.now,
+        clock=ReadClock(lambda: token.now),
     )
     control = schedule.begin_pass(token, 44100)
     token.now += 100_000
@@ -239,7 +239,7 @@ def test_pass_without_a_duration_multiplier_has_no_deadline() -> None:
 def test_pass_limit_counts_reading_time_against_the_duration_multiplier() -> None:
     token = RecordedWaitsControl()
     schedule = ReadingSchedule(
-        ReadPolicy(duration_multiplier=200), clock=lambda: token.now
+        ReadPolicy(duration_multiplier=200), clock=ReadClock(lambda: token.now)
     )
     control = schedule.begin_pass(token, 44100)
     token.now = 200
@@ -261,7 +261,7 @@ def test_cooling_counts_read_time_across_passes_and_excludes_its_own_rest() -> N
             cooling_duration_seconds=3,
         ),
         messages.append,
-        clock=lambda: token.now,
+        clock=ReadClock(lambda: token.now),
     )
     cancel = schedule.begin_pass(token, 44100)
     token.now += 0.75
@@ -283,7 +283,7 @@ def test_cooling_is_cancellable_and_does_not_issue_another_read() -> None:
     token = RecordedWaitsControl()
     schedule = ReadingSchedule(
         ReadPolicy(cooling_interval_seconds=1, cooling_duration_seconds=60),
-        clock=lambda: token.now,
+        clock=ReadClock(lambda: token.now),
     )
     cancel = schedule.begin_pass(token, 44100)
     token.now = 2
@@ -323,7 +323,7 @@ def test_virtual_extraction_cools_between_commands_without_changing_audio(
         drive,
         token,
         ExtractionProgress(plan, lambda update: messages.append(update.message)),
-        read_clock=lambda: token.now,
+        read_clock=ReadClock(lambda: token.now),
     ).run()
 
     assert result.phase == JobPhase.COMPLETED, result.failure
@@ -381,7 +381,9 @@ def test_timed_virtual_extraction_skips_only_expired_track(
             policy=ReadPolicy(duration_multiplier=1),
         ),
     )
-    result = ExtractionJob(plan, drive, token, read_clock=lambda: token.now).run()
+    result = ExtractionJob(
+        plan, drive, token, read_clock=ReadClock(lambda: token.now)
+    ).run()
     assert result.phase == JobPhase.COMPLETED, result.failure
     assert result.tracks[0].status == TrackStatus.SKIPPED
     assert result.tracks[1].status == TrackStatus.WRITTEN

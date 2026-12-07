@@ -44,6 +44,7 @@ class RawImage {
     bool program_q(std::int64_t sector, std::array<unsigned char, 12>& q) const;
     void text_subcode(std::int64_t sector, unsigned char* output) const;
     void subchannels(std::int64_t sector, unsigned char* output) const;
+
 public:
     static constexpr int block_bytes = 2448;
     RawImage(const Plan& plan, const LeadIn& lead_in);
@@ -54,4 +55,4 @@ public:
     // Whole sectors from a disc address.
     void read_sectors(std::int64_t sector, std::int64_t count, char* output);
 };
-} // namespace oac
+}  // namespace oac

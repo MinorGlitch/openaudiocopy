@@ -48,8 +48,8 @@ std::optional<Atip> parse_atip(const std::uint8_t* bytes, std::size_t received);
 
 // Feature 002Eh (CD Mastering), byte 4 of its descriptor.
 struct Mastering {
-    bool session_at_once = false, raw = false, raw_multisession = false,
-        test_write = false, subcode = false;
+    bool session_at_once = false, raw = false, raw_multisession = false, test_write = false,
+         subcode = false;
 };
 Mastering parse_mastering(std::uint8_t flags);
 
@@ -78,13 +78,13 @@ class Transport {
 public:
     virtual ~Transport() = default;
     virtual void execute(const Bytes& cdb, Direction direction, std::uint8_t* data,
-                         std::size_t size, std::chrono::milliseconds timeout,
-                         const char* operation) = 0;
+        std::size_t size, std::chrono::milliseconds timeout, const char* operation) = 0;
 };
 
 // The commands the raw writer sends, over any transport.
 class Drive {
     Transport& transport_;
+
 public:
     explicit Drive(Transport& transport) : transport_(transport) {}
     void test_unit_ready();
@@ -107,4 +107,4 @@ public:
 // The Write Parameters mode page (05h) for a raw write: 2352 bytes of audio
 // with 96 bytes of raw P-W subchannel per sector, written as given.
 Bytes raw_write_parameters(const Bytes& current, bool test_write, bool leave_open);
-} // namespace oac::mmc
+}  // namespace oac::mmc

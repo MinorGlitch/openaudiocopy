@@ -8,16 +8,22 @@ tests and explicit benchmark comparisons.
 
 ## Boundaries
 
-The native module computes AccurateRip weighted sums, CTDB syndrome planes and
-boundary shifts, the CTDB error-locator recurrence, signed stereo peaks, gain and
-fade arithmetic. Track selection, missing coverage, offsets, matching, rereading
-and the vote between reads remain in the Python core. CTDB root validation,
-correction limits, ambiguity checks and final CRC validation are unchanged. Each
-call works on a bounded audio block and uses explicit little-endian decoding and
-integer widths. It holds the immutable input bytes while it releases the Python
-interpreter lock. CTDB state serializes updates and snapshots internally.
-Cancellation stays at the existing reading checkpoints, because no native call
-covers a whole disc.
+The native module computes AccurateRip weighted sums, signed stereo peaks, gain
+and fade arithmetic, and the CTDB repair arithmetic: syndrome planes, the
+checksum window shifted to each read offset, error decoding and the read-offset
+search. Track selection, missing coverage, matching, rereading and the vote
+between reads remain in the Python core. So do the CTDB repair policy that
+chooses probe lanes and hint sets, the limit on candidate offsets, the check
+that offsets agree, and final CRC validation. Each call works on a bounded
+audio block or a bounded batch of offsets and uses explicit little-endian
+decoding and integer widths. It holds the immutable input bytes while it
+releases the Python interpreter lock. CTDB state serializes updates and
+snapshots internally. Cancellation stays at the existing reading checkpoints,
+and the offset search checks it between batches of 256 offsets.
+
+The original Python CTDB decoder is kept in `tests/support/oracles/ctdb_decoder.py`.
+Tests compare the native decoder with it on random syndromes, erasures and
+offset-search settings.
 
 C2 decoding uses byte translation and zero-filled blocks.
 
@@ -91,10 +97,12 @@ Repair-arithmetic comparisons cover arbitrary syndromes, known error
 positions, and both boundary-shift directions. Peak tests exhaust all signed
 16-bit values in both channels.
 
-`check_native.py` compiles the production arithmetic with address and undefined
-behavior sanitizers on macOS and Linux. The Python binding tests also exercise
-bad buffer geometry and lifetime restrictions. CI builds and runs the
-application and wheel checks on macOS, Linux and Windows. Native sanitizer
+`check_native.py` checks formatting, builds every native package with warnings
+as errors, runs its tests and clang-tidy, and runs the arithmetic tests under
+address and undefined-behavior sanitizers; see
+[native code checks](../development/NATIVE_CODE.md). The Python binding tests
+also exercise bad buffer geometry and lifetime restrictions. CI builds and runs
+the application and wheel checks on macOS, Linux and Windows. Native sanitizer
 checks run on macOS and Linux. Local checks cannot replace those platform runs.
 
 Local validation on 2026-10-28 passed all 2,578 tests, the Ruff lint and format

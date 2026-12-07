@@ -1,13 +1,16 @@
 """Saved UI settings reach ordinary extraction and offline reference verifiers."""
 
 import wave
+from functools import partial
 from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.drive_speed import FastForwardClock
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
+from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.models.drive_speed import (
     ControlStatus,
     DriveControlReport,
@@ -115,6 +118,11 @@ def test_virtual_ui_drive_control_and_verification(
         pytest.fail("Virtual speed-control scenario attempted a live request")
 
     monkeypatch.setattr(HttpxTransport, "send", network_forbidden)
+    # Spin-up pauses between its reads; skip those pauses, not the reads.
+    monkeypatch.setattr(
+        "openaudiocopy.application.extraction_tasks.service.ExtractionJob",
+        partial(ExtractionJob, read_clock=FastForwardClock()),
+    )
     settings_path = tmp_path / "current.cfg"
     settings = Preferences(settings_path)
     settings.update(

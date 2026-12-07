@@ -5,6 +5,8 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include "samples.hpp"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -23,6 +25,8 @@
 namespace py = pybind11;
 
 namespace {
+// The most stereo frames one analysis call accepts.
+constexpr std::size_t maximum_frames = 65536;
 
 using Plan = std::unique_ptr<kiss_fftr_state, decltype(&std::free)>;
 
@@ -34,7 +38,8 @@ void validate_size(std::size_t frames) {
 
 Plan make_plan(std::size_t frames, bool inverse) {
     validate_size(frames);
-    auto result = Plan(kiss_fftr_alloc(static_cast<int>(frames), inverse, nullptr, nullptr), &std::free);
+    auto result =
+        Plan(kiss_fftr_alloc(static_cast<int>(frames), inverse, nullptr, nullptr), &std::free);
     if (!result) {
         throw std::bad_alloc();
     }
@@ -104,17 +109,9 @@ private:
     std::mutex mutex_;
 };
 
-int sample_at(std::string_view pcm, std::size_t word) {
-    const auto low = static_cast<unsigned char>(pcm[word * 2]);
-    const auto high = static_cast<unsigned char>(pcm[word * 2 + 1]);
-    const auto value = static_cast<int>(low) | (static_cast<int>(high) << 8);
-    return value < 32768 ? value : value - 65536;
-}
-
 class PopBands {
 public:
-    explicit PopBands(const std::vector<double>& window)
-        : plan_(make_plan(frames_, false)) {
+    explicit PopBands(const std::vector<double>& window) : plan_(make_plan(frames_, false)) {
         if (window.size() != frames_) {
             throw std::invalid_argument("Pop analysis requires a 256-frame window");
         }
@@ -127,14 +124,15 @@ public:
     }
 
     std::array<double, 4> levels(std::string_view pcm, std::size_t first, std::size_t channel) {
-        if (pcm.size() % 4 != 0 || pcm.size() < frames_ * 4 || pcm.size() > 65536 * 4 ||
+        if (pcm.size() % 4 != 0 || pcm.size() < frames_ * 4 || pcm.size() > maximum_frames * 4 ||
             first > pcm.size() / 4 - frames_ || channel > 1) {
             throw std::invalid_argument("Invalid PCM range for pop analysis");
         }
 
         const std::lock_guard lock(mutex_);
         for (std::size_t i = 0; i < frames_; ++i) {
-            samples_[i] = sample_at(pcm, 2 * (first + i) + channel) * window_[i] / 32768.;
+            samples_[i] =
+                oac::sample_at(pcm.data() + 2 * (2 * (first + i) + channel)) * window_[i] / 32768.;
         }
         kiss_fftr(plan_.get(), samples_.data(), bins_.data());
 
@@ -178,12 +176,14 @@ void append_float(std::string& destination, float value) {
 class SpectralPower {
 public:
     explicit SpectralPower(std::size_t frames)
-        : frames_(frames), plan_(make_plan(frames, false)), window_(frames), samples_(frames), bins_(frames / 2 + 1) {
+        : frames_(frames), plan_(make_plan(frames, false)), window_(frames), samples_(frames),
+          bins_(frames / 2 + 1) {
         if (frames < 256 || frames > 16384) {
             throw std::invalid_argument("Spectral window must be from 256 to 16384 frames");
         }
         for (std::size_t i = 0; i < frames; ++i) {
-            window_[i] = .5 - .5 * std::cos(2 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(frames));
+            window_[i] = .5 - .5 * std::cos(2 * std::numbers::pi * static_cast<double>(i) /
+                                            static_cast<double>(frames));
             window_sum_ += window_[i];
         }
         for (auto& channel : powers_) {
@@ -253,7 +253,8 @@ private:
 
     void transform(std::string_view pcm, std::size_t first, std::size_t channel) {
         for (std::size_t i = 0; i < frames_; ++i) {
-            samples_[i] = sample_at(pcm, 2 * (first + i) + channel) / 32768. * window_[i];
+            samples_[i] =
+                oac::sample_at(pcm.data() + 2 * (2 * (first + i) + channel)) / 32768. * window_[i];
         }
         kiss_fftr(plan_.get(), samples_.data(), bins_.data());
     }
@@ -281,13 +282,13 @@ private:
 };
 
 std::array<int, 4> pcm_minmax(std::string_view pcm) {
-    if (pcm.empty() || pcm.size() % 4 != 0 || pcm.size() > 4 * 65536) {
+    if (pcm.empty() || pcm.size() % 4 != 0 || pcm.size() > maximum_frames * 4) {
         throw std::invalid_argument("Peak block must contain 1 to 65536 stereo frames");
     }
     std::array<int, 4> result{32767, -32768, 32767, -32768};
     for (std::size_t frame = 0; frame < pcm.size() / 4; ++frame) {
         for (std::size_t channel = 0; channel < 2; ++channel) {
-            const auto sample = sample_at(pcm, frame * 2 + channel);
+            const auto sample = oac::sample_at(pcm.data() + 2 * (frame * 2 + channel));
             result[channel * 2] = std::min(result[channel * 2], sample);
             result[channel * 2 + 1] = std::max(result[channel * 2 + 1], sample);
         }
@@ -300,23 +301,29 @@ std::array<int, 4> pcm_minmax(std::string_view pcm) {
 void bind_spectral(py::module_& module) {
     py::class_<PopBands>(module, "PopBands")
         .def(py::init<const std::vector<double>&>(), py::arg("window"))
-        .def("levels", [](PopBands& state, const py::bytes& pcm, std::size_t first, std::size_t channel) {
-            const auto data = static_cast<std::string_view>(pcm);
-            std::array<double, 4> result;
-            {
-                const py::gil_scoped_release release;
-                result = state.levels(data, first, channel);
-            }
-            return py::tuple(py::cast(result));
-        }, py::arg("pcm").noconvert(), py::arg("first"), py::arg("channel"));
+        .def(
+            "levels",
+            [](PopBands& state, const py::bytes& pcm, std::size_t first, std::size_t channel) {
+                const auto data = static_cast<std::string_view>(pcm);
+                std::array<double, 4> result;
+                {
+                    const py::gil_scoped_release release;
+                    result = state.levels(data, first, channel);
+                }
+                return py::tuple(py::cast(result));
+            },
+            py::arg("pcm").noconvert(), py::arg("first"), py::arg("channel"));
 
     py::class_<SpectralPower>(module, "SpectralPower")
         .def(py::init<std::size_t>(), py::arg("window_frames"))
-        .def("add", [](SpectralPower& state, const py::bytes& pcm, std::size_t hop, std::size_t columns) {
-            const auto data = static_cast<std::string_view>(pcm);
-            const py::gil_scoped_release release;
-            state.add(data, hop, columns);
-        }, py::arg("pcm").noconvert(), py::arg("hop_frames"), py::arg("columns"))
+        .def(
+            "add",
+            [](SpectralPower& state, const py::bytes& pcm, std::size_t hop, std::size_t columns) {
+                const auto data = static_cast<std::string_view>(pcm);
+                const py::gil_scoped_release release;
+                state.add(data, hop, columns);
+            },
+            py::arg("pcm").noconvert(), py::arg("hop_frames"), py::arg("columns"))
         .def("finish", [](SpectralPower& state) {
             std::array<std::string, 2> result;
             {
@@ -328,41 +335,54 @@ void bind_spectral(py::module_& module) {
 
     py::class_<RealFFT>(module, "RealFFT")
         .def(py::init<std::size_t>(), py::arg("frames"))
-        .def("forward", [](RealFFT& fft, const std::vector<double>& samples) {
-            std::vector<std::complex<double>> result;
+        .def(
+            "forward",
+            [](RealFFT& fft, const std::vector<double>& samples) {
+                std::vector<std::complex<double>> result;
+                {
+                    const py::gil_scoped_release release;
+                    result = fft.forward(samples);
+                }
+                return py::tuple(py::cast(result));
+            },
+            py::arg("samples"))
+        .def(
+            "inverse",
+            [](RealFFT& fft, const std::vector<std::complex<double>>& spectrum) {
+                std::vector<double> result;
+                {
+                    const py::gil_scoped_release release;
+                    result = fft.inverse(spectrum);
+                }
+                return py::tuple(py::cast(result));
+            },
+            py::arg("spectrum"));
+
+    module.def(
+        "pcm_spectra",
+        [](const py::bytes& pcm, std::size_t frames, std::size_t hop, std::size_t columns) {
+            const auto data = static_cast<std::string_view>(pcm);
+            std::array<std::string, 2> result;
             {
                 const py::gil_scoped_release release;
-                result = fft.forward(samples);
+                SpectralPower transform(frames);
+                result = transform.tile(data, hop, columns);
             }
-            return py::tuple(py::cast(result));
-        }, py::arg("samples"))
-        .def("inverse", [](RealFFT& fft, const std::vector<std::complex<double>>& spectrum) {
-            std::vector<double> result;
+            return py::make_tuple(py::bytes(result[0]), py::bytes(result[1]));
+        },
+        py::arg("pcm").noconvert(), py::arg("window_frames"), py::arg("hop_frames"),
+        py::arg("columns"));
+
+    module.def(
+        "pcm_minmax",
+        [](const py::bytes& pcm) {
+            const auto data = static_cast<std::string_view>(pcm);
+            std::array<int, 4> result;
             {
                 const py::gil_scoped_release release;
-                result = fft.inverse(spectrum);
+                result = pcm_minmax(data);
             }
             return py::tuple(py::cast(result));
-        }, py::arg("spectrum"));
-
-    module.def("pcm_spectra", [](const py::bytes& pcm, std::size_t frames, std::size_t hop, std::size_t columns) {
-        const auto data = static_cast<std::string_view>(pcm);
-        std::array<std::string, 2> result;
-        {
-            const py::gil_scoped_release release;
-            SpectralPower transform(frames);
-            result = transform.tile(data, hop, columns);
-        }
-        return py::make_tuple(py::bytes(result[0]), py::bytes(result[1]));
-    }, py::arg("pcm").noconvert(), py::arg("window_frames"), py::arg("hop_frames"), py::arg("columns"));
-
-    module.def("pcm_minmax", [](const py::bytes& pcm) {
-        const auto data = static_cast<std::string_view>(pcm);
-        std::array<int, 4> result;
-        {
-            const py::gil_scoped_release release;
-            result = pcm_minmax(data);
-        }
-        return py::tuple(py::cast(result));
-    }, py::arg("pcm").noconvert());
+        },
+        py::arg("pcm").noconvert());
 }

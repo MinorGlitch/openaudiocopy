@@ -9,4 +9,4 @@ std::string identity(const std::string& path);
 std::string path(const std::string& identity);
 // The inserted disc's insertion count and time, which change when it does.
 std::string generation(const std::string& path);
-} // namespace oac::linux_device
+}  // namespace oac::linux_device

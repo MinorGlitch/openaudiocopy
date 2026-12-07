@@ -7,6 +7,7 @@ import zlib
 from dataclasses import replace
 
 import pytest
+from openaudiocopy_kernels import decode
 from support.ctdb_repair import (
     CHECKS,
     DISC,
@@ -16,6 +17,7 @@ from support.ctdb_repair import (
     damage,
     recovery,
 )
+from support.oracles.ctdb_decoder import multiply, power
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.extraction.samples import PcmBlock
@@ -26,8 +28,6 @@ from openaudiocopy.core.repair.ctdb.analysis import (
     corrected_crc,
     plan_at_offset,
 )
-from openaudiocopy.core.repair.ctdb.decoder import decode
-from openaudiocopy.core.repair.ctdb.field import multiply, power
 from openaudiocopy.core.repair.ctdb.patch import AudioPatch
 from openaudiocopy.core.repair.ctdb.records import LANES, parse_recovery
 from openaudiocopy.core.verification.ctdb.accumulator import CTDBAccumulator

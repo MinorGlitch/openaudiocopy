@@ -38,10 +38,10 @@ public:
     MacOSDrive(const MacOSDrive&) = delete;
     MacOSDrive& operator=(const MacOSDrive&) = delete;
 
-    void acquire(std::uint64_t expected_media_id, const std::string& bsd_name,
-                 const Cancelled& cancelled);
-    Reply command(std::span<const std::uint8_t> cdb, std::size_t capacity,
-                  std::uint32_t timeout_ms);
+    void acquire(
+        std::uint64_t expected_media_id, const std::string& bsd_name, const Cancelled& cancelled);
+    Reply command(
+        std::span<const std::uint8_t> cdb, std::size_t capacity, std::uint32_t timeout_ms);
     bool media_unchanged() const;
     std::optional<std::string> cleanup_error() const;
     std::optional<std::uint64_t> close();

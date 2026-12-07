@@ -18,6 +18,42 @@ def pcm_minmax(pcm: bytes) -> tuple[int, int, int, int]: ...
 def pcm_spectra(
     pcm: bytes, window_frames: int, hop_frames: int, columns: int
 ) -> tuple[bytes, bytes]: ...
+def hint_positions(
+    hints: Sequence[tuple[int, int]],
+    start_word: int,
+    lane: int,
+    lanes: int,
+    blocks: int,
+    maximum: int,
+) -> tuple[int, ...]: ...
+
+class CTDBWindow:
+    def __init__(
+        self,
+        syndromes: Syndromes,
+        before: bytes,
+        first: bytes,
+        last: bytes,
+        after: bytes,
+        powers: tuple[tuple[int, int, int], ...],
+    ) -> None: ...
+    def column(self, offset: int, lane: int) -> tuple[int, ...]: ...
+    def search(
+        self,
+        offsets: Sequence[int],
+        probes: Sequence[tuple[int, tuple[int, ...]]],
+        hint_sets: Sequence[Sequence[tuple[int, int]]],
+        start_word: int,
+        blocks: int,
+    ) -> tuple[int, ...]: ...
+    def corrections(
+        self,
+        offset: int,
+        probes: Sequence[tuple[int, tuple[int, ...]]],
+        hints: Sequence[tuple[int, int]],
+        start_word: int,
+        blocks: int,
+    ) -> tuple[tuple[int, int], ...]: ...
 
 class Syndromes:
     def __init__(self, lanes: int, count: int) -> None: ...
@@ -25,6 +61,13 @@ class Syndromes:
     def column(self, lane: int) -> tuple[int, ...]: ...
 
 def locator(syndrome: tuple[int, ...]) -> tuple[int, ...]: ...
+def decode(
+    syndrome: tuple[int, ...],
+    blocks: int,
+    *,
+    search_offset: bool = False,
+    erasures: tuple[int, ...] = (),
+) -> tuple[tuple[int, int], ...]: ...
 def pcm_peak(pcm: bytes) -> int: ...
 def pcm_silence(pcm: bytes) -> tuple[int, int, int, int]: ...
 def pcm_gain(pcm: bytes, numerator: int, denominator: int) -> bytes: ...

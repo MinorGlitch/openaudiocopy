@@ -1,17 +1,14 @@
 #include "kernels.hpp"
 
-#include <stdexcept>
+#include "samples.hpp"
+
 #include <algorithm>
-#include <limits>
 #include <cmath>
+#include <limits>
+#include <stdexcept>
 
 namespace oac {
 namespace {
-
-std::int32_t signed_word(Bytes pcm, std::size_t index) {
-    const auto word = std::int32_t(pcm[index]) | (std::int32_t(pcm[index + 1]) << 8);
-    return word < 0x8000 ? word : word - 0x10000;
-}
 
 void put_word(std::vector<unsigned char>& pcm, std::size_t index, std::int64_t value) {
     const auto word = static_cast<std::uint16_t>(value);
@@ -36,7 +33,7 @@ std::int32_t attenuate(std::int32_t value, std::uint64_t numerator, std::uint64_
             } else {
                 remainder *= 2;
             }
-            if ((magnitude & (std::uint64_t{1} << bit)) != 0) {
+            if ((magnitude & (std::uint64_t{1} << static_cast<unsigned>(bit))) != 0) {
                 if (remainder >= denominator - numerator) {
                     remainder -= denominator - numerator;
                     ++scaled;
@@ -58,7 +55,7 @@ std::uint32_t pcm_peak(Bytes pcm) {
     }
     std::uint32_t peak = 0;
     for (std::size_t index = 0; index < pcm.size(); index += 2) {
-        const auto word = std::uint32_t(pcm[index]) | (std::uint32_t(pcm[index + 1]) << 8);
+        const std::uint32_t word = word_at(pcm.data() + index);
         // Unsigned magnitude also represents abs(-32768) without signed overflow.
         const auto magnitude = word < 0x8000 ? word : 0x10000U - word;
         if (magnitude > peak) {
@@ -75,10 +72,10 @@ std::array<std::size_t, 4> pcm_silence(Bytes pcm) {
     const auto frames = pcm.size() / 4;
     std::array<std::size_t, 4> result{0, 0, frames, frames};
     for (std::size_t frame = 0; frame < frames; ++frame) {
-        const auto left = signed_word(pcm, frame * 4);
-        const auto right = signed_word(pcm, frame * 4 + 2);
-        const auto peak = static_cast<std::size_t>(std::max(
-            left < 0 ? -left : left, right < 0 ? -right : right));
+        const auto left = sample_at(pcm.data() + frame * 4);
+        const auto right = sample_at(pcm.data() + frame * 4 + 2);
+        const auto peak =
+            static_cast<std::size_t>(std::max(left < 0 ? -left : left, right < 0 ? -right : right));
         if (peak == 0) {
             ++result[0];
         } else {
@@ -98,7 +95,7 @@ std::vector<unsigned char> pcm_gain(Bytes pcm, std::uint32_t numerator, std::uin
     }
     std::vector<unsigned char> result(pcm.size());
     for (std::size_t index = 0; index < pcm.size(); index += 2) {
-        const auto value = std::int64_t(signed_word(pcm, index)) * numerator / denominator;
+        const auto value = std::int64_t(sample_at(pcm.data() + index)) * numerator / denominator;
         put_word(result, index, std::clamp<std::int64_t>(value, -32768, 32767));
     }
     return result;
@@ -109,7 +106,8 @@ std::pair<std::vector<unsigned char>, std::array<double, 8>> pcm_deemphasis(
     if (pcm.size() % 4 != 0 || std::any_of(state.begin(), state.end(), [](double v) {
             return !std::isfinite(v) || std::abs(v) > 1e9;
         })) {
-        throw std::invalid_argument("De-emphasis requires complete stereo frames and finite filter history");
+        throw std::invalid_argument(
+            "De-emphasis requires complete stereo frames and finite filter history");
     }
     // 44.1 kHz approximation of the CD 50/15 us response. Floating-point
     // history is independent for each channel; quantization is output-only.
@@ -122,9 +120,9 @@ std::pair<std::vector<unsigned char>, std::array<double, 8>> pcm_deemphasis(
     for (std::size_t index = 0; index < pcm.size(); index += 4) {
         for (std::size_t channel = 0; channel < 2; ++channel) {
             auto* history = state.data() + channel * 4;
-            const double input = signed_word(pcm, index + channel * 2);
-            const double value = b0 * input + b1 * history[0] + b2 * history[1]
-                - a1 * history[2] - a2 * history[3];
+            const double input = sample_at(pcm.data() + index + channel * 2);
+            const double value =
+                b0 * input + b1 * history[0] + b2 * history[1] - a1 * history[2] - a2 * history[3];
             history[1] = history[0];
             history[0] = input;
             history[3] = history[2];
@@ -136,8 +134,7 @@ std::pair<std::vector<unsigned char>, std::array<double, 8>> pcm_deemphasis(
     return {std::move(output), state};
 }
 
-std::vector<unsigned char> pcm_fade(
-    Bytes pcm, std::uint64_t first, std::uint64_t frames,
+std::vector<unsigned char> pcm_fade(Bytes pcm, std::uint64_t first, std::uint64_t frames,
     std::uint64_t fade_in, std::uint64_t fade_out) {
     if (pcm.size() % 4 != 0 || frames == 0 || first > frames || pcm.size() / 4 > frames - first) {
         throw std::invalid_argument("Fade block is outside the complete stereo extent");
@@ -146,7 +143,7 @@ std::vector<unsigned char> pcm_fade(
     for (std::size_t index = 0; index < pcm.size(); index += 4) {
         const auto position = first + index / 4;
         for (std::size_t channel = 0; channel < 4; channel += 2) {
-            auto value = signed_word(pcm, index + channel);
+            auto value = sample_at(pcm.data() + index + channel);
             if (fade_out != 0 && (fade_out > frames || position > frames - fade_out)) {
                 value = attenuate(value, frames - position, fade_out);
             }

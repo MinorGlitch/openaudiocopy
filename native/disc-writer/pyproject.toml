@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=0.11,<0.12"]
+requires = ["scikit-build-core>=0.11,<2"]
 build-backend = "scikit_build_core.build"
 
 [project]

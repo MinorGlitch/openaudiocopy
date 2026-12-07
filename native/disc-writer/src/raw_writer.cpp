@@ -16,12 +16,14 @@ constexpr auto closing_limit = std::chrono::seconds(15min);
 LeadIn session_lead_in(mmc::Drive& drive, const Plan& plan, bool leave_open) {
     auto disc = drive.disc_information();
     if (plan.session.first()) {
-        if (disc.status != DiscInformation::Status::empty)
+        if (disc.status != DiscInformation::Status::empty) {
             throw std::runtime_error("The disc is no longer blank; inspect it again");
+        }
     } else if (disc.status != DiscInformation::Status::open ||
                disc.sessions + 1 != plan.session.number ||
                disc.next_lead_in != plan.session.lead_in()) {
-        throw std::runtime_error("The disc's next session is no longer where it was; inspect it again");
+        throw std::runtime_error(
+            "The disc's next session is no longer where it was; inspect it again");
     }
 
     LeadIn lead_in{disc.next_lead_in, leave_open, disc.last_lead_out};
@@ -43,14 +45,20 @@ void select_speed(mmc::Drive& drive, std::int64_t kbps) {
     try {
         drive.set_write_speed(kbps);
     } catch (const mmc::CommandError& error) {
-        emit({{"event", "warning"}, {"message",
-            std::string("The recorder did not accept the writing speed and will choose its own. ") +
-            error.what()}});
+        emit({{"event", "warning"},
+            {"message",
+                std::string(
+                    "The recorder did not accept the writing speed and will choose its own. ") +
+                    error.what()}});
     }
 }
 
 int track_at(const Plan& plan, std::int64_t sector) {
-    for (const auto& track : plan.tracks) if (sector < track.end) return track.number;
+    for (const auto& track : plan.tracks) {
+        if (sector < track.end) {
+            return track.number;
+        }
+    }
     return plan.last_track();
 }
 
@@ -64,14 +72,18 @@ void write_image(mmc::Drive& drive, RawImage& image, const Plan& plan) {
     for (auto sector = image.first_sector(); sector < image.end_sector();) {
         bool finishing = sector >= plan.lead_out;
         if (cancelled.load()) {
-            if (!finishing) throw Cancelled();
+            if (!finishing) {
+                throw Cancelled();
+            }
             if (!late_cancel_reported) {
-                emit({{"event", "warning"}, {"message",
-                    "Cancellation arrived after all audio had been written; the recorder is finishing the disc."}});
+                emit({{"event", "warning"},
+                    {"message", "Cancellation arrived after all audio had been written; the "
+                                "recorder is finishing the disc."}});
                 late_cancel_reported = true;
             }
         }
-        auto count = static_cast<int>(std::min<std::int64_t>(sectors_per_write, image.end_sector() - sector));
+        auto count = static_cast<int>(
+            std::min<std::int64_t>(sectors_per_write, image.end_sector() - sector));
         image.read_sectors(sector, count, buffer.data());
         drive.write(sector, count, buffer.data(), RawImage::block_bytes);
         sector += count;
@@ -85,7 +97,9 @@ void write_image(mmc::Drive& drive, RawImage& image, const Plan& plan) {
 struct TrayLock {
     mmc::Drive& drive;
     explicit TrayLock(mmc::Drive& value) : drive(value) { drive.prevent_removal(true); }
-    ~TrayLock() { try { drive.prevent_removal(false); } catch (...) {} }
+    ~TrayLock() {
+        best_effort([this] { drive.prevent_removal(false); });
+    }
     TrayLock(const TrayLock&) = delete;
 };
 
@@ -100,12 +114,20 @@ Plan silent_plan(std::int64_t sectors) {
     Plan plan;
     plan.silence = true;
     plan.lead_out = sectors;
-    plan.tracks.push_back({.number = 1, .start = -session_pregap, .index_one = 0,
-        .end = sectors, .indices = {}, .title = {}, .performer = {}, .composer = {},
-        .isrc = {}, .emphasis = false, .copy = false});
+    plan.tracks.push_back({.number = 1,
+        .start = -session_pregap,
+        .index_one = 0,
+        .end = sectors,
+        .indices = {},
+        .title = {},
+        .performer = {},
+        .composer = {},
+        .isrc = {},
+        .emphasis = false,
+        .copy = false});
     return plan;
 }
-} // namespace
+}  // namespace
 
 RawWrite raw_write_request(const Json& request) {
     RawWrite result;
@@ -119,13 +141,14 @@ void write_raw(mmc::Transport& transport, const Plan& plan, const RawWrite& requ
     mmc::Drive drive(transport);
     progress("Checking recorder");
     drive.test_unit_ready();
-    if (request.simulate && !drive.mastering().test_write)
+    if (request.simulate && !drive.mastering().test_write) {
         throw std::runtime_error("This recorder cannot test-write in raw mode");
+    }
     TrayLock tray(drive);
     RawImage image(plan, session_lead_in(drive, plan, request.leave_open));
 
-    auto parameters = mmc::raw_write_parameters(drive.mode_sense(0x05), request.simulate,
-                                                request.leave_open);
+    auto parameters =
+        mmc::raw_write_parameters(drive.mode_sense(0x05), request.simulate, request.leave_open);
     drive.mode_select(parameters);
     select_speed(drive, request.speed_kbps);
     check_cancel();
@@ -134,23 +157,24 @@ void write_raw(mmc::Transport& transport, const Plan& plan, const RawWrite& requ
         write_image(drive, image, plan);
     } catch (...) {
         // Whatever was written stays: let the drive settle before releasing it.
-        try { settle(drive); } catch (...) {}
+        best_effort([&] { settle(drive); });
         throw;
     }
     progress("Finishing disc", plan.lead_out - plan.session.program,
-             plan.lead_out - plan.session.program, plan.last_track());
+        plan.lead_out - plan.session.program, plan.last_track());
     settle(drive);
 }
 
 Json test_capacity_raw(mmc::Transport& transport, const Json& request) {
-    auto sectors = integer(request, "sectors", shortest_track, 99 * 60 * 75);
+    auto sectors = integer(request, "sectors", shortest_track, last_address);
     auto speed = integer(request, "speed_kbps", 0, 1000000);
     mmc::Drive drive(transport);
     progress("Checking recorder");
     drive.test_unit_ready();
     auto mastering = drive.mastering();
-    if (!mastering.raw || !mastering.test_write)
+    if (!mastering.raw || !mastering.test_write) {
         throw std::runtime_error("This recorder cannot test-write in raw mode");
+    }
 
     auto plan = silent_plan(sectors);
     TrayLock tray(drive);
@@ -182,7 +206,7 @@ Json test_capacity_raw(mmc::Transport& transport, const Json& request) {
             progress("Testing capacity", reached, sectors);
         }
     } catch (...) {
-        try { settle(drive); } catch (...) {}
+        best_effort([&] { settle(drive); });
         throw;
     }
 
@@ -197,8 +221,11 @@ Json test_capacity_raw(mmc::Transport& transport, const Json& request) {
 
 Json with_raw(Json capabilities, const mmc::Mastering& mastering) {
     const auto raw = raw_capabilities(mastering);
-    for (const auto& [name, value] : raw.items())
-        if (value == true) capabilities[name] = true;
+    for (const auto& [name, value] : raw.items()) {
+        if (value == true) {
+            capabilities[name] = true;
+        }
+    }
     return capabilities;
 }
 
@@ -210,7 +237,7 @@ Json with_raw_capacity(Json capabilities, const mmc::Mastering& mastering) {
 
 bool raw_required(const Plan& plan, bool numbers) {
     return !plan.session.first() || plan.has_short_tracks() || !prefix_is_silent(plan) ||
-        (plan.session.first_track != 1 && !numbers);
+           (plan.session.first_track != 1 && !numbers);
 }
 
 Json raw_capabilities(const mmc::Mastering& mastering) {
@@ -220,4 +247,4 @@ Json raw_capabilities(const mmc::Mastering& mastering) {
         {"short_tracks", raw}, {"leave_open", raw}, {"first_track_number", raw},
         {"append_session", raw && mastering.raw_multisession}};
 }
-} // namespace oac
+}  // namespace oac

@@ -1,8 +1,9 @@
-"""Map disputed stereo-frame ranges to bounded CTDB word-column positions."""
+"""Disputed stereo-frame ranges as merged CTDB word intervals.
+
+The native CTDB window maps them to suspect blocks in each word column.
+"""
 
 from openaudiocopy.core.models.units import SampleRange
-
-from .records import LANES
 
 
 class ErasureHints:
@@ -17,21 +18,4 @@ class ErasureHints:
                 intervals.append((previous, max(previous_end, end)))
             else:
                 intervals.append((start, end))
-        self._intervals = tuple(intervals)
-
-    def column(
-        self, start_word: int, lane: int, blocks: int, maximum: int
-    ) -> tuple[int, ...]:
-        positions: list[int] = []
-        origin = start_word + lane
-        for start, end in self._intervals:
-            first = max(0, -((origin - start) // LANES))
-            stop = min(blocks, -((origin - end) // LANES))
-            if stop <= first:
-                continue
-            if len(positions) + stop - first > maximum:
-                # Broad or compacted histories are not precise enough for this
-                # column. Never truncate them into an apparently useful subset.
-                return ()
-            positions.extend(range(first, stop))
-        return tuple(positions)
+        self.intervals = tuple(intervals)

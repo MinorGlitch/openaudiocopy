@@ -1,7 +1,8 @@
 """Run checks locally and in CI using the active uv environment.
 
-`check.py` runs everything. `check.py lint` and `check.py test` run one part,
-as the separate CI jobs do. `--shard INDEX/COUNT` runs one share of the tests.
+`check.py` runs everything. `check.py lint`, `check.py test` and
+`check.py native` run one part, as the separate CI jobs do. `--shard INDEX/COUNT`
+runs one share of the tests. The native part is scripts/check_native.py.
 """
 
 import argparse
@@ -21,7 +22,8 @@ TEST = (
     # scenarios across workers.
     ("pytest", "-n", "logical", "--dist", "worksteal", "--durations=15"),
 )
-PARTS = {"lint": LINT, "test": TEST, "all": LINT + TEST}
+NATIVE = (("scripts/check_native.py",),)
+PARTS = {"lint": LINT, "native": NATIVE, "test": TEST, "all": LINT + NATIVE + TEST}
 
 
 def main() -> int:
@@ -39,9 +41,11 @@ def main() -> int:
         if check[0] == "pytest":
             command += ["--shard", arguments.shard]
 
+        # Modules run with -m; the native checks are a script in this repository.
+        runner = [] if command[0].endswith(".py") else ["-m"]
         print(f"Running {' '.join(command)}", flush=True)
         result = subprocess.run(
-            [sys.executable, "-m", *command],
+            [sys.executable, *runner, *command],
             cwd=root,
             env=environment,
             check=False,

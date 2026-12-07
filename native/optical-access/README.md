@@ -52,14 +52,9 @@ Build with `uv build --wheel` in this directory. The package requires macOS,
 Python 3.14, the Apple SDK, pybind11 and scikit-build-core. It links only Apple's
 CoreFoundation, IOKit and DiskArbitration frameworks.
 
-The pure contract checks do not discover or open drives:
-
-```sh
-clang++ -std=c++20 -Wall -Wextra -Wconversion -Werror -Isrc tests/contract.cpp -o /tmp/oac-optical-contract
-/tmp/oac-optical-contract
-```
-
-They are also available through CMake's `OAC_OPTICAL_TESTS` option. Physical tests
+The pure contract, ownership and volume checks do not discover or open drives.
+CMake's `OAC_NATIVE_TESTS` option builds them, and `scripts/check_native.py`
+runs them on macOS. Physical tests
 of the packaged owner on the development Mac cover mounted and unmounted audio
 CDs, exact reads, failed commands, insertion preservation and mount restoration.
 Cancellation during unmount, media-removal races and other drives/USB bridges

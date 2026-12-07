@@ -4,15 +4,21 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from threading import RLock
 
-from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.control import CancellationToken, ChangeSignal
 from openaudiocopy.outputs.replacement import ReplacementJournal
 
 from .store import JobStore
 
 
 class QueueMaintenance:
-    def __init__(self, store: JobStore, replacements: ReplacementJournal) -> None:
+    def __init__(
+        self,
+        store: JobStore,
+        replacements: ReplacementJournal,
+        settled: ChangeSignal,
+    ) -> None:
         self.store, self.replacements = store, replacements
+        self._settled = settled
         self.cancel = CancellationToken()
         self._lock = RLock()
         self._future: Future[None] | None = None
@@ -32,6 +38,7 @@ class QueueMaintenance:
         if not self.busy and self.pending():
             self.cancel = CancellationToken()
             self._future = pool.submit(self._run)
+            self._future.add_done_callback(lambda _: self._settled.notify())
 
     def _run(self) -> None:
         for identifier, _path, _error in self.pending():

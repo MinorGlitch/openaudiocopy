@@ -12,13 +12,19 @@ unsigned checks{};
 
 void check(bool passed, const char* message) {
     ++checks;
-    if (!passed) throw std::runtime_error(message);
+    if (!passed) {
+        throw std::runtime_error(message);
+    }
 }
 
-template <class Function> void rejects(Function function, const char* message) {
+template <class Function>
+void rejects(Function function, const char* message) {
     bool rejected = false;
-    try { function(); }
-    catch (const std::invalid_argument&) { rejected = true; }
+    try {
+        function();
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
     check(rejected, message);
 }
 
@@ -39,7 +45,8 @@ void sense_checks() {
     check(!changed_sense(fixed, 0), "Sense bytes on a GOOD task do not describe a failure");
     const std::array<std::uint8_t, 4> descriptor{0x72, 6, 0x29, 0};
     check(changed_sense(descriptor, 2), "Descriptor sense must preserve Unit Attention");
-    check(!changed_sense(std::span(fixed).first(8), 2), "Truncated fixed sense must not be indexed");
+    check(
+        !changed_sense(std::span(fixed).first(8), 2), "Truncated fixed sense must not be indexed");
 }
 
 void lock_checks() {
@@ -82,12 +89,15 @@ void command_checks() {
     std::array<std::uint8_t, 12> read_cd{0xbe};
     validate_command(read_cd, 64 * 2352, 10000);
     check(true, "Bounded READ CD must be accepted");
-    rejects([&] { validate_command(std::span(read_cd).first(5), 0, 1000); }, "Invalid CDB size must be rejected");
-    rejects([&] { validate_command(read_cd, 16777217, 1000); }, "Oversized transfer must be rejected");
+    rejects([&] { validate_command(std::span(read_cd).first(5), 0, 1000); },
+        "Invalid CDB size must be rejected");
+    rejects(
+        [&] { validate_command(read_cd, 16777217, 1000); }, "Oversized transfer must be rejected");
     rejects([&] { validate_command(read_cd, 0, 0); }, "Unbounded timeout must be rejected");
     rejects([&] { validate_command(read_cd, 0, 600001); }, "Excessive timeout must be rejected");
     read_cd[0] = 0x1e;
-    rejects([&] { validate_command(read_cd, 0, 1000); }, "Commands must not alter the continuity lock");
+    rejects(
+        [&] { validate_command(read_cd, 0, 1000); }, "Commands must not alter the continuity lock");
     read_cd[0] = 0x1b;
     rejects([&] { validate_command(read_cd, 0, 1000); }, "Commands must not eject owned media");
 }

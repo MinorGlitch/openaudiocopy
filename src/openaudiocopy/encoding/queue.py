@@ -2,14 +2,18 @@
 
 import json
 import logging
-import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import RLock
 from uuid import uuid4
 
-from openaudiocopy.core.control import CancellationToken, JobCancelled
+from openaudiocopy.core.control import (
+    CancellationToken,
+    ChangeSignal,
+    JobCancelled,
+    wait_until,
+)
 from openaudiocopy.core.loudness.model import GainMode
 from openaudiocopy.persistence.documents import report_header
 
@@ -49,13 +53,19 @@ class EncodingQueue:
         self._entries: dict[str, _Entry] = {}
         self._lock = RLock()
         self._paused = False
+        # Notified when a task or cleanup settles, or pausing changes.
+        self._changed = ChangeSignal()
         self.store = JobStore(database)
         self.pcm_files = PcmFiles(self.store)
         self.publications = Publications(self.store)
         self.completion = BatchCompletion(self.store, self.publications)
         self.runner = AttemptRunner(self.publications)
         self._active_batches: set[str] = set()
-        self.maintenance = QueueMaintenance(self.store, self.completion.replacements)
+        self.maintenance = QueueMaintenance(
+            self.store,
+            self.completion.replacements,
+            self._changed,
+        )
         self._closing = False
         self._closed = False
         for snapshot in self.store.tasks(recover=True):
@@ -173,6 +183,7 @@ class EncodingQueue:
     def pause(self, paused: bool) -> None:
         with self._lock:
             self._paused = paused
+        self._changed.notify()
 
     def snapshots(
         self, identifiers: tuple[str, ...] | None = None
@@ -204,16 +215,16 @@ class EncodingQueue:
             )
             for request in requests
         )
+
         # Limit queued source files; several output presets can share one source.
-        while True:
+        def room() -> bool:
             cancel.check()
+            return self._queued_sources() < self.workers * 2
+
+        while True:
+            wait_until(room, cancel, self._changed)
             with self._lock:
-                pending = {
-                    e.snapshot.request.source.path
-                    for e in self._entries.values()
-                    if e.future is not None and not e.future.done()
-                }
-                if len(pending) < self.workers * 2:
+                if room():
                     sources = {request.source.path for request in requests}
                     if any(
                         entry.snapshot.request.source.path in sources
@@ -266,9 +277,22 @@ class EncodingQueue:
                     # Register every consumer before any worker can release its source.
                     if not deferred:
                         for entry in entries:
-                            entry.future = self._pool.submit(self._run, entry)
+                            self._submit(entry)
                     return tuple(e.snapshot.identifier for e in entries)
-            cancel.wait(0.025)
+
+    def _queued_sources(self) -> int:
+        with self._lock:
+            return len(
+                {
+                    e.snapshot.request.source.path
+                    for e in self._entries.values()
+                    if e.future is not None and not e.future.done()
+                }
+            )
+
+    def _submit(self, entry: _Entry) -> None:
+        entry.future = self._pool.submit(self._run, entry)
+        entry.future.add_done_callback(lambda _: self._changed.notify())
 
     def retry_cleanup(self) -> None:
         self._check_open()
@@ -297,7 +321,7 @@ class EncodingQueue:
                 entry = self._entries[identifier]
                 self._check_prepared(entry.snapshot)
                 if entry.future is None:
-                    entry.future = self._pool.submit(self._run, entry)
+                    self._submit(entry)
 
     def complete_batch(
         self, batch_id: str, cancel: CancellationToken
@@ -333,17 +357,19 @@ class EncodingQueue:
     def wait(
         self, identifiers: tuple[str, ...], cancel: CancellationToken
     ) -> tuple[EncodingSnapshot, ...]:
-        while True:
+        # Cancelling stops the tasks; this still waits for them to settle.
+        def settled() -> bool:
             if cancel.cancelled:
                 self.cancel(identifiers)
             with self._lock:
                 futures = [self._entries[i].future for i in identifiers]
-            if (
+            return (
                 all(f is None or f.done() for f in futures)
                 and not self.maintenance.busy
-            ):
-                return self.snapshots(identifiers)
-            time.sleep(0.025)
+            )
+
+        wait_until(settled, cancel, self._changed)
+        return self.snapshots(identifiers)
 
     def retry(self, identifier: str, *, accept_encoder_change: bool = False) -> None:
         self._check_open()
@@ -378,7 +404,7 @@ class EncodingQueue:
                 attempts=entry.snapshot.attempts + 1,
             )
             self.store.update(entry.snapshot, request_changed=accept_encoder_change)
-            entry.future = self._pool.submit(self._run, entry)
+            self._submit(entry)
 
     def discard(self, identifier: str) -> None:
         with self._lock:
@@ -460,9 +486,12 @@ class EncodingQueue:
     def _run(self, entry: _Entry) -> None:
         request = entry.snapshot.request
         try:
-            while self.paused:
-                entry.cancel.wait(0.05)
-            entry.cancel.check()
+
+            def resumed() -> bool:
+                entry.cancel.check()
+                return not self.paused
+
+            wait_until(resumed, entry.cancel, self._changed)
             published = self.runner.run(
                 entry.snapshot,
                 entry.cancel,

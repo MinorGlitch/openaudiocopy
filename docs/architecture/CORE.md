@@ -257,8 +257,10 @@ Fixed v1/v2 values and disc IDs cover full audio TOCs, mixed audio/data TOCs and
 two synthetic discs. See the [fixture guide](../../tests/fixtures/accuraterip/README.md)
 for the generated PCM recipes and expected results.
 
-`scripts/check.py` runs Ruff, formatting, Pyrefly and the complete test suite in
-parallel. `check.py lint` and `check.py test` each run one part.
+`scripts/check.py` runs Ruff, formatting, Pyrefly, the
+[native code checks](../development/NATIVE_CODE.md) and the complete test suite
+in parallel. `check.py lint`, `check.py native` and `check.py test` each run one
+part.
 `scripts/check_package.py` installs the built wheels outside the checkout, runs
 a headless extraction with offline verification, then checks Qt and import
 integration. `scripts/render_core.py` captures a real synthetic extraction with

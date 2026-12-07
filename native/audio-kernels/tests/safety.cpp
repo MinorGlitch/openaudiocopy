@@ -1,6 +1,8 @@
 #include "kernels.hpp"
 
 #include <array>
+#include <cstdio>
+#include <exception>
 #include <limits>
 #include <stdexcept>
 #include <vector>
@@ -29,7 +31,7 @@ void field_words() {
     for (unsigned start = 0; start < 65536; start += 512) {
         oac::Syndromes state(512, 16);
         std::vector<unsigned char> bytes(1024);
-        for (unsigned lane = 0; lane < 512; ++lane) {
+        for (std::size_t lane = 0; lane < 512; ++lane) {
             const auto word = start + lane;
             bytes[2 * lane] = static_cast<unsigned char>(word);
             bytes[2 * lane + 1] = static_cast<unsigned char>(word >> 8);
@@ -50,11 +52,10 @@ void field_words() {
     }
 }
 
-}  // namespace
-
-int main() {
+void arithmetic_and_bounds() {
     const std::array<unsigned char, 4> extremes{0, 128, 255, 127};
-    require(oac::pcm_gain(extremes, 2, 1) == std::vector<unsigned char>(extremes.begin(), extremes.end()));
+    require(oac::pcm_gain(extremes, 2, 1) ==
+            std::vector<unsigned char>(extremes.begin(), extremes.end()));
     require(oac::pcm_gain(extremes, 0, 1) == std::vector<unsigned char>(4));
     invalid([&] { oac::pcm_gain(extremes, 1, 0); });
     invalid([&] { oac::pcm_fade(extremes, 1, 1, 1, 1); });
@@ -76,16 +77,16 @@ int main() {
         require(oac::pcm_peak(pcm) == (word < 32768 ? word : 65536 - word));
     }
     const std::array<unsigned char, 8> ones{255, 255, 255, 255, 255, 255, 255, 255};
-    require(oac::accuraterip(ones, 0, 1, 2) == std::pair<std::uint32_t, std::uint32_t>{
-        0xfffffffe, 0xffffffff});
+    require(oac::accuraterip(ones, 0, 1, 2) ==
+            std::pair<std::uint32_t, std::uint32_t>{0xfffffffe, 0xffffffff});
     require(oac::accuraterip(ones, 0, 2, 0x7ffffffe) ==
             std::pair<std::uint32_t, std::uint32_t>{3, 0xfffffffe});
     invalid([&] { oac::accuraterip(ones, 0, 3, 1); });
     invalid([&] { oac::accuraterip(ones, std::numeric_limits<std::size_t>::max(), 1, 1); });
     invalid([&] { oac::accuraterip(ones, 0, 2, 0x7fffffff); });
     invalid([&] { oac::accuraterip(ones, 0, 1, 0); });
-    invalid([] { oac::Syndromes state(0, 16); });
-    invalid([] { oac::Syndromes state(11760, 17); });
+    invalid([] { const oac::Syndromes state(0, 16); });
+    invalid([] { const oac::Syndromes state(11760, 17); });
     oac::Syndromes state(11760, 16);
     state.update(std::vector<unsigned char>(23520, 255));
     invalid([&] { state.update(ones); });
@@ -110,4 +111,16 @@ int main() {
     require(oac::shift_syndrome(value, 0, 0, factors, true)[0] == 0x100b);
     invalid([&] { oac::shift_syndrome(value, 0, 0, {}, true); });
     field_words();
+}
+
+}  // namespace
+
+int main() {
+    try {
+        arithmetic_and_bounds();
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+        return 1;
+    }
+    return 0;
 }

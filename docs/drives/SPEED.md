@@ -99,7 +99,9 @@ Warm-up reads through a known audio interval near the first requested source
 position, with at most eight reads of up to sixteen sectors each, within the
 adapter's limit. It wraps inside that interval on very short sources. It stops
 after the next completed read at a two-second deadline, or after eight reads,
-with cancellable waits between commands. After a failed scratch read, normal
+with cancellable waits between commands. The deadline and the waits use the
+job's read clock, the same clock as read limits and cooling, so a test can run
+them in simulated time. After a failed scratch read, normal
 extraction still proceeds. Bad transfers and media changes are still treated as
 errors. Completion means only that the warm-up finished. It does not prove a
 steady spindle speed or cache eviction. An in-flight synchronous native call can

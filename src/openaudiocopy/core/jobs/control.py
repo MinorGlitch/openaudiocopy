@@ -1,6 +1,5 @@
 """A bounded skip request interrupts one read pass without cancelling the job."""
 
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from threading import Lock
@@ -39,7 +38,8 @@ class ExtractionControl(CancellationToken):
             ):
                 return False
             self._skip = True
-            return True
+        self._notify_change()
+        return True
 
     @contextmanager
     def track_pass(self, number: int, kind: ReadPass) -> Iterator[None]:
@@ -62,14 +62,3 @@ class ExtractionControl(CancellationToken):
         with self._lock:
             if self._reading and self._skip:
                 raise TrackSkipped("Skipped by user")
-
-    def wait(self, seconds: float) -> None:
-        if seconds < 0:
-            raise ValueError("Wait duration must not be negative")
-        end = time.monotonic() + seconds
-        while True:
-            self.check()
-            remaining = end - time.monotonic()
-            if remaining <= 0:
-                return
-            super().wait(min(remaining, 0.05))

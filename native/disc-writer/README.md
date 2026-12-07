@@ -46,7 +46,8 @@ uses the platform SDK and compiles the pinned libburn archive on Linux; its
 provenance is recorded in `vendor/libburn-source.json`. nlohmann/json is the Git
 submodule `vendor/json` at its v3.12.0 tag; only its single header is used.
 
-Enable `OAC_WRITER_TESTS` in CMake to build platform contract tests. A simulated
+Enable `OAC_NATIVE_TESTS` in CMake to build platform contract tests;
+`scripts/check_native.py` builds and runs them. A simulated
 recorder exercises the production entry point with closed input/output pipes,
 checking that a vanished parent lets a write finish, and that an explicit
 cancellation, finalization and cleanup work for writes and erases. macOS runs

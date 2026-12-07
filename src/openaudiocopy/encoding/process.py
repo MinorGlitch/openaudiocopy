@@ -3,7 +3,6 @@
 import os
 import signal
 import subprocess
-import time
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -11,7 +10,7 @@ from pathlib import Path
 from threading import Thread
 from typing import BinaryIO
 
-from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.control import CancellationToken, ChangeSignal, wait_until
 
 
 class EncoderError(Exception):
@@ -55,6 +54,9 @@ def run_process(
     errors: list[BaseException] = []
     threads = []
     terminated = False
+    # Exit and stream failures wake the owner; cancellation wakes it through
+    # the token.
+    changed = ChangeSignal()
 
     def drain(stream: BinaryIO, index: int) -> None:
         try:
@@ -66,6 +68,17 @@ def run_process(
                     del outputs[index][:-65536]
         except BaseException as error:
             errors.append(error)
+            changed.notify()
+
+    def watch_exit() -> None:
+        process.wait()
+        changed.notify()
+
+    def settled() -> bool:
+        cancel.check()
+        if errors:
+            raise errors[0]
+        return process.poll() is not None
 
     def terminate() -> None:
         nonlocal terminated
@@ -94,14 +107,11 @@ def run_process(
             thread = Thread(target=drain, args=(stream, index), daemon=True)
             threads.append(thread)
             thread.start()
-        deadline = time.monotonic() + timeout
-        while process.poll() is None:
-            cancel.check()
-            if errors:
-                raise errors[0]
-            if time.monotonic() >= deadline:
-                raise EncoderError("Encoder exceeded its time limit")
-            cancel.wait(0.025)
+        watcher = Thread(target=watch_exit, daemon=True)
+        threads.append(watcher)
+        watcher.start()
+        if not wait_until(settled, cancel, changed, timeout=timeout):
+            raise EncoderError("Encoder exceeded its time limit")
         # A descendant must not keep redirected handles open after the encoder exits.
         terminate()
         for thread in threads:

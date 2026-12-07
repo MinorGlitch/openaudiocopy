@@ -4,7 +4,6 @@ import logging
 import tempfile
 import time
 import wave
-from collections.abc import Callable
 from contextlib import ExitStack, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -12,7 +11,7 @@ from importlib.metadata import version
 from pathlib import Path
 from threading import Lock
 
-from openaudiocopy.core.control import CancellationToken, JobCancelled
+from openaudiocopy.core.control import CancellationToken, JobCancelled, ReadClock
 from openaudiocopy.core.devices import (
     AudioDrive,
     DeviceError,
@@ -111,7 +110,7 @@ class ExtractionJob:
         ctdb_recovery_loader: RecoveryLoader | None = None,
         encoding_queue: EncodingQueue | None = None,
         preparation_notices: tuple[str, ...] = (),
-        read_clock: Callable[[], float] = time.monotonic,
+        read_clock: ReadClock | None = None,
     ) -> None:
         self.plan = plan
         self.drive = drive
@@ -295,7 +294,12 @@ class ExtractionJob:
             speed = self.plan.settings.speed
             if not self.plan.settings.read_mode.secure:
                 speed = replace(speed, reduce_speed=False)
-            control = DriveControl(session, speed, self._warnings.append)
+            control = DriveControl(
+                session,
+                speed,
+                self._warnings.append,
+                clock=self._reading_schedule.clock,
+            )
             self._drive_control = control
             tray = ExtractionTray(session, self._warnings.append)
             unlocked = False

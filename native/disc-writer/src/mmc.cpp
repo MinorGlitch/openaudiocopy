@@ -23,44 +23,58 @@ void put32(Bytes& cdb, std::size_t at, std::uint32_t value) {
 }
 
 std::size_t declared_length(const std::uint8_t* bytes, std::size_t received, std::size_t minimum) {
-    if (!bytes || received < minimum || received > 65536) return 0;
+    if (!bytes || received < minimum || received > 65536) {
+        return 0;
+    }
     auto declared = static_cast<std::size_t>(bytes[0]) * 256 + bytes[1] + 2;
     return declared < minimum || declared > received ? 0 : declared;
 }
 
 const char* sense_key_name(std::uint8_t key) {
-    static constexpr std::array<const char*, 16> names{
-        "No sense", "Recovered error", "Not ready", "Medium error", "Hardware error",
-        "Illegal request", "Unit attention", "Data protect", "Blank check",
-        "Vendor specific", "Copy aborted", "Aborted command", "Obsolete",
+    static constexpr std::array<const char*, 16> names{"No sense", "Recovered error", "Not ready",
+        "Medium error", "Hardware error", "Illegal request", "Unit attention", "Data protect",
+        "Blank check", "Vendor specific", "Copy aborted", "Aborted command", "Obsolete",
         "Volume overflow", "Miscompare", "Reserved"};
     return names[key & 15];
 }
-} // namespace
+}  // namespace
 
 std::int64_t sector(int minute, int second, int frame) {
-    if (minute > 99 || second >= 60 || frame >= 75) throw std::runtime_error("Invalid CD time");
+    if (minute > 99 || second >= 60 || frame >= 75) {
+        throw std::runtime_error("Invalid CD time");
+    }
     std::int64_t value = (minute * 60 + second) * 75 + frame - session_pregap;
-    return minute >= 90 ? value - 100 * 60 * 75 : value;
+    return minute >= 90 ? value - msf_cycle : value;
 }
 
 std::string msf_text(std::int64_t value) {
     auto time = value + session_pregap;
-    if (time < 0) time += 100 * 60 * 75;
+    if (time < 0) {
+        time += msf_cycle;
+    }
     char text[16];
-    std::snprintf(text, sizeof(text), "%02d:%02d:%02d", static_cast<int>(time / 4500),
-                  static_cast<int>(time / 75 % 60), static_cast<int>(time % 75));
+    std::snprintf(text, sizeof(text), "%02d:%02d:%02d", static_cast<int>(time / sectors_per_minute),
+        static_cast<int>(time / 75 % 60), static_cast<int>(time % 75));
     return text;
 }
 
 DiscInformation parse_disc_information(const std::uint8_t* bytes, std::size_t received) {
-    if (!declared_length(bytes, received, 24)) throw std::runtime_error("Incomplete disc information");
+    if (!declared_length(bytes, received, 24)) {
+        throw std::runtime_error("Incomplete disc information");
+    }
     DiscInformation result;
     switch (bytes[2] & 3) {
-        case 0: result.status = DiscInformation::Status::empty; break;
-        case 1: result.status = DiscInformation::Status::open; break;
-        case 2: result.status = DiscInformation::Status::finished; break;
-        default: break;
+        case 0:
+            result.status = DiscInformation::Status::empty;
+            break;
+        case 1:
+            result.status = DiscInformation::Status::open;
+            break;
+        case 2:
+            result.status = DiscInformation::Status::finished;
+            break;
+        default:
+            break;
     }
     result.erasable = (bytes[2] & 0x10) != 0;
     // The session count includes the empty session an open disc has room for;
@@ -82,31 +96,49 @@ Json disc_details(const DiscInformation& information) {
     Json result = {{"status", nullptr}, {"used", nullptr}, {"disc_type", nullptr},
         {"atip_lead_in", nullptr}, {"sessions", 0}, {"last_track", 0}, {"next_lead_in", nullptr}};
     switch (information.status) {
-        case DiscInformation::Status::empty: result["status"] = "empty"; result["used"] = 0; break;
+        case DiscInformation::Status::empty:
+            result["status"] = "empty";
+            result["used"] = 0;
+            break;
         case DiscInformation::Status::open:
             result["status"] = "open";
             result["sessions"] = information.sessions;
             result["last_track"] = information.next_track - 1;
-            if (information.sessions > 0 && !information.session_incomplete)
+            if (information.sessions > 0 && !information.session_incomplete) {
                 result["next_lead_in"] = information.next_lead_in;
+            }
             break;
-        case DiscInformation::Status::finished: result["status"] = "finished"; break;
-        default: break;
+        case DiscInformation::Status::finished:
+            result["status"] = "finished";
+            break;
+        default:
+            break;
     }
     switch (information.disc_type) {
-        case 0x00: result["disc_type"] = "CD-DA or CD-ROM"; break;
-        case 0x10: result["disc_type"] = "CD-I"; break;
-        case 0x20: result["disc_type"] = "CD-ROM XA"; break;
-        default: break;
+        case 0x00:
+            result["disc_type"] = "CD-DA or CD-ROM";
+            break;
+        case 0x10:
+            result["disc_type"] = "CD-I";
+            break;
+        case 0x20:
+            result["disc_type"] = "CD-ROM XA";
+            break;
+        default:
+            break;
     }
     return result;
 }
 
 std::optional<Atip> parse_atip(const std::uint8_t* bytes, std::size_t received) {
-    if (!declared_length(bytes, received, 16)) return std::nullopt;
+    if (!declared_length(bytes, received, 16)) {
+        return std::nullopt;
+    }
     int minute = bytes[8], second = bytes[9], frame = bytes[10];
     // Pressed discs answer with no valid lead-in.
-    if (minute < 90 || minute > 99 || second >= 60 || frame >= 75) return std::nullopt;
+    if (minute < 90 || minute > 99 || second >= 60 || frame >= 75) {
+        return std::nullopt;
+    }
     Atip atip;
     atip.lead_in = sector(minute, second, frame);
     atip.last_lead_out = sector(bytes[12], bytes[13], bytes[14]);
@@ -132,7 +164,9 @@ std::string Sense::text() const {
 
 Sense parse_sense(const std::uint8_t* bytes, std::size_t received) {
     Sense sense;
-    if (!bytes || received < 4) return sense;
+    if (!bytes || received < 4) {
+        return sense;
+    }
     auto format = bytes[0] & 0x7f;
     if (format == 0x72 || format == 0x73) {
         sense.key = bytes[1] & 15;
@@ -155,8 +189,8 @@ DiscInformation Drive::disc_information() {
     cdb[0] = 0x51;
     std::array<std::uint8_t, 34> data{};
     put16(cdb, 7, data.size());
-    transport_.execute(cdb, Direction::in, data.data(), data.size(), ordinary_timeout,
-                       "READ DISC INFORMATION");
+    transport_.execute(
+        cdb, Direction::in, data.data(), data.size(), ordinary_timeout, "READ DISC INFORMATION");
     return parse_disc_information(data.data(), data.size());
 }
 
@@ -181,8 +215,8 @@ Mastering Drive::mastering() {
     put16(cdb, 2, 0x002e);
     std::array<std::uint8_t, 16> data{};
     put16(cdb, 7, data.size());
-    transport_.execute(cdb, Direction::in, data.data(), data.size(), ordinary_timeout,
-                       "GET CONFIGURATION");
+    transport_.execute(
+        cdb, Direction::in, data.data(), data.size(), ordinary_timeout, "GET CONFIGURATION");
     bool listed = data[8] == 0x00 && data[9] == 0x2e && data[11] >= 4;
     return listed ? parse_mastering(data[12]) : Mastering{};
 }
@@ -193,14 +227,18 @@ Bytes Drive::mode_sense(int page) {
     cdb[2] = static_cast<std::uint8_t>(page & 0x3f);
     Bytes data(256);
     put16(cdb, 7, static_cast<std::uint32_t>(data.size()));
-    transport_.execute(cdb, Direction::in, data.data(), data.size(), ordinary_timeout, "MODE SENSE");
+    transport_.execute(
+        cdb, Direction::in, data.data(), data.size(), ordinary_timeout, "MODE SENSE");
     // The page follows the 8-byte header and any block descriptors.
     std::size_t length = declared_length(data.data(), data.size(), 10);
     std::size_t offset = 8 + (static_cast<std::size_t>(data[6]) * 256 + data[7]);
-    if (!length || offset + 2 > length || (data[offset] & 0x3f) != page)
+    if (!length || offset + 2 > length || (data[offset] & 0x3f) != page) {
         throw std::runtime_error("The recorder returned no write parameters");
+    }
     std::size_t page_length = static_cast<std::size_t>(data[offset + 1]) + 2;
-    if (offset + page_length > length) throw std::runtime_error("Incomplete write parameters");
+    if (offset + page_length > length) {
+        throw std::runtime_error("Incomplete write parameters");
+    }
     return Bytes(data.begin() + offset, data.begin() + offset + page_length);
 }
 
@@ -209,10 +247,10 @@ void Drive::mode_select(const Bytes& page) {
     parameters.insert(parameters.end(), page.begin(), page.end());
     Bytes cdb(10);
     cdb[0] = 0x55;
-    cdb[1] = 0x10; // page format
+    cdb[1] = 0x10;  // page format
     put16(cdb, 7, static_cast<std::uint32_t>(parameters.size()));
-    transport_.execute(cdb, Direction::out, parameters.data(), parameters.size(), ordinary_timeout,
-                       "MODE SELECT");
+    transport_.execute(
+        cdb, Direction::out, parameters.data(), parameters.size(), ordinary_timeout, "MODE SELECT");
 }
 
 void Drive::set_write_speed(std::int64_t kbps) {
@@ -238,7 +276,9 @@ void Drive::write(std::int64_t first, int count, const char* data, int block_byt
             transport_.execute(cdb, Direction::out, bytes, size, write_timeout, "WRITE");
             return;
         } catch (const CommandError& error) {
-            if (!error.sense.busy() || std::chrono::steady_clock::now() > deadline) throw;
+            if (!error.sense.busy() || std::chrono::steady_clock::now() > deadline) {
+                throw;
+            }
             std::this_thread::sleep_for(20ms);
         }
     }
@@ -247,7 +287,7 @@ void Drive::write(std::int64_t first, int count, const char* data, int block_byt
 void Drive::synchronize_cache() {
     Bytes cdb(10);
     cdb[0] = 0x35;
-    cdb[1] = 0x02; // return at once; wait_until_ready follows it
+    cdb[1] = 0x02;  // return at once; wait_until_ready follows it
     transport_.execute(cdb, Direction::none, nullptr, 0, ordinary_timeout, "SYNCHRONIZE CACHE");
 }
 
@@ -255,8 +295,8 @@ void Drive::prevent_removal(bool prevent) {
     Bytes cdb(6);
     cdb[0] = 0x1e;
     cdb[4] = prevent ? 1 : 0;
-    transport_.execute(cdb, Direction::none, nullptr, 0, ordinary_timeout,
-                       "PREVENT ALLOW MEDIUM REMOVAL");
+    transport_.execute(
+        cdb, Direction::none, nullptr, 0, ordinary_timeout, "PREVENT ALLOW MEDIUM REMOVAL");
 }
 
 void Drive::wait_until_ready(std::chrono::seconds limit) {
@@ -266,14 +306,18 @@ void Drive::wait_until_ready(std::chrono::seconds limit) {
             test_unit_ready();
             return;
         } catch (const CommandError& error) {
-            if (!error.sense.busy() || std::chrono::steady_clock::now() > deadline) throw;
+            if (!error.sense.busy() || std::chrono::steady_clock::now() > deadline) {
+                throw;
+            }
             std::this_thread::sleep_for(1s);
         }
     }
 }
 
 Bytes raw_write_parameters(const Bytes& current, bool test_write, bool leave_open) {
-    if (current.size() < 16) throw std::runtime_error("The recorder's write parameters are incomplete");
+    if (current.size() < 16) {
+        throw std::runtime_error("The recorder's write parameters are incomplete");
+    }
     Bytes page = current;
     page[0] &= 0x3f;
     // Buffer underrun protection, test write, write type 3: raw.
@@ -291,4 +335,4 @@ Bytes raw_write_parameters(const Bytes& current, bool test_write, bool leave_ope
     page[15] = static_cast<std::uint8_t>(session_pregap);
     return page;
 }
-} // namespace oac::mmc
+}  // namespace oac::mmc

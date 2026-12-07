@@ -14,6 +14,7 @@ class MacTransport final : public mmc::Transport {
     SCSITaskDeviceInterface** device_ = nullptr;
     bool exclusive_ = false;
     void dispose() noexcept;
+
 public:
     // Takes the drive exclusively; DiscRecording and mounted volumes must not
     // hold it.
@@ -22,7 +23,6 @@ public:
     MacTransport(const MacTransport&) = delete;
     MacTransport& operator=(const MacTransport&) = delete;
     void execute(const mmc::Bytes& cdb, mmc::Direction direction, std::uint8_t* data,
-                 std::size_t size, std::chrono::milliseconds timeout,
-                 const char* operation) override;
+        std::size_t size, std::chrono::milliseconds timeout, const char* operation) override;
 };
-} // namespace oac
+}  // namespace oac

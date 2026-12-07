@@ -1,7 +1,8 @@
 """Retain signature alignment independently of the whole-program CRC outcome."""
 
+from openaudiocopy_kernels import decode, locator
+
 from openaudiocopy.core.control import CancellationToken
-from openaudiocopy.core.repair.ctdb.decoder import decode, locator
 
 from .accumulator import CTDBAccumulator
 from .disc import MAX_OFFSET, STRIDE_FRAMES

@@ -12,7 +12,7 @@ from support.read_policy import RecordedWaitsControl
 
 from openaudiocopy.application.writing.copy_storage import CopyImage
 from openaudiocopy.application.writing.copying import DiscCopyService
-from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.control import CancellationToken, ReadClock
 from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.jobs.model import JobProgress
 from openaudiocopy.core.jobs.runner import ExtractionJob
@@ -69,7 +69,7 @@ def test_source_button_applies_current_read_policy(
     monkeypatch.setattr(DiscCopyService, "prepare", prepare)
     monkeypatch.setattr(
         "openaudiocopy.application.extraction_tasks.service.ExtractionJob",
-        partial(ExtractionJob, read_clock=lambda: clock.now),
+        partial(ExtractionJob, read_clock=ReadClock(lambda: clock.now)),
     )
 
     try:

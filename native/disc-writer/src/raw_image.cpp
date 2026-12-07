@@ -9,17 +9,19 @@ namespace {
 constexpr unsigned char adr_position = 1, adr_catalog = 2, adr_isrc = 3, adr_mode5 = 5;
 // Lead-in TOC points beyond the tracks.
 constexpr unsigned char point_first = 0xa0, point_last = 0xa1, point_lead_out = 0xa2,
-    point_next_session = 0xb0, point_disc = 0xc0;
+                        point_next_session = 0xb0, point_disc = 0xc0;
 constexpr unsigned char lead_out_track = 0xaa;
 
 unsigned char bcd(std::int64_t number) {
-    if (number < 0 || number > 99) throw std::runtime_error("CD time exceeds the address range");
+    if (number < 0 || number > 99) {
+        throw std::runtime_error("CD time exceeds the address range");
+    }
     return static_cast<unsigned char>((number / 10) * 16 + number % 10);
 }
 
 // A duration as minutes, seconds and frames.
 void msf(unsigned char* destination, std::int64_t sectors) {
-    destination[0] = bcd(sectors / 4500);
+    destination[0] = bcd(sectors / sectors_per_minute);
     destination[1] = bcd(sectors / 75 % 60);
     destination[2] = bcd(sectors % 75);
 }
@@ -28,19 +30,20 @@ void msf(unsigned char* destination, std::int64_t sectors) {
 // the first lead-in counts up to 99:59:74 just before 00:00:00.
 void address(unsigned char* destination, std::int64_t sector) {
     auto time = sector + session_pregap;
-    msf(destination, time < 0 ? time + 100 * 4500 : time);
+    msf(destination, time < 0 ? time + msf_cycle : time);
 }
 
 void crc(unsigned char* data, std::size_t length) {
     std::uint16_t value = 0;
     for (std::size_t i = 0; i < length; ++i) {
         value ^= static_cast<std::uint16_t>(data[i]) << 8;
-        for (int bit = 0; bit < 8; ++bit)
+        for (int bit = 0; bit < 8; ++bit) {
             value = static_cast<std::uint16_t>((value << 1) ^ ((value & 0x8000) ? 0x1021 : 0));
+        }
     }
     value = static_cast<std::uint16_t>(~value);
-    data[length] = value >> 8;
-    data[length + 1] = value & 255;
+    data[length] = static_cast<unsigned char>(value >> 8);
+    data[length + 1] = static_cast<unsigned char>(value & 255);
 }
 
 // The CONTROL nibble, above the ADR nibble: copy permitted and pre-emphasis.
@@ -50,7 +53,7 @@ unsigned char control(const Track& track) {
 
 // CD-Text: the album is item 0, tracks their own numbers.
 void add_text(std::vector<TextPack>& packs, int type, const std::vector<std::string>& values,
-              int first_track) {
+    int first_track) {
     auto number = [first_track](std::size_t item) {
         return item == 0 ? 0 : first_track + static_cast<int>(item) - 1;
     };
@@ -62,10 +65,16 @@ void add_text(std::vector<TextPack>& packs, int type, const std::vector<std::str
         pack[2] = static_cast<unsigned char>(packs.size());
         pack[3] = static_cast<unsigned char>(std::min<std::size_t>(position, 15));
         for (int i = 4; i < 16 && item < values.size(); ++i) {
-            if (position == values[item].size()) { ++item; position = 0; }
-            else pack[i] = static_cast<unsigned char>(values[item][position++]);
+            if (position == values[item].size()) {
+                ++item;
+                position = 0;
+            } else {
+                pack[i] = static_cast<unsigned char>(values[item][position++]);
+            }
         }
-        if (packs.size() >= 253) throw std::runtime_error("The project's CD-Text is too large for a CD");
+        if (packs.size() >= 253) {
+            throw std::runtime_error("The project's CD-Text is too large for a CD");
+        }
         crc(pack.data(), 16);
         packs.push_back(pack);
     }
@@ -80,10 +89,16 @@ void identification(std::array<unsigned char, 12>& q, const std::string& code, b
             prefix = (prefix << 6) | static_cast<unsigned>(c >= 'A' ? c - 'A' + 17 : c - '0');
         }
         prefix <<= 2;
-        for (int i = 0; i < 4; ++i) q[1 + i] = (prefix >> (24 - 8 * i)) & 255;
-        for (int i = 0; i < 7; ++i) q[5 + i / 2] |= (code[5 + i] - '0') << (i % 2 ? 0 : 4);
+        for (int i = 0; i < 4; ++i) {
+            q[1 + i] = (prefix >> (24 - 8 * i)) & 255;
+        }
+        for (int i = 0; i < 7; ++i) {
+            q[5 + i / 2] |= static_cast<unsigned char>((code[5 + i] - '0') << (i % 2 ? 0 : 4));
+        }
     } else {
-        for (int i = 0; i < 13; ++i) q[1 + i / 2] |= (code[i] - '0') << (i % 2 ? 0 : 4);
+        for (int i = 0; i < 13; ++i) {
+            q[1 + i / 2] |= static_cast<unsigned char>((code[i] - '0') << (i % 2 ? 0 : 4));
+        }
     }
 }
 
@@ -95,13 +110,16 @@ std::vector<TocEntry> table_of_contents(const Plan& plan, const LeadIn& lead_in)
         entry.q[2] = point;
         return entry;
     };
-    for (const auto& track : plan.tracks)
+    for (const auto& track : plan.tracks) {
         address(position(track, bcd(track.number)).q.data() + 7, track.index_one);
+    }
     position(plan.tracks.front(), point_first).q[7] = bcd(plan.session.first_track);
     position(plan.tracks.back(), point_last).q[7] = bcd(plan.last_track());
     address(position(plan.tracks.back(), point_lead_out).q.data() + 7, plan.lead_out);
 
-    if (!lead_in.leave_open) return pointers;
+    if (!lead_in.leave_open) {
+        return pointers;
+    }
     bool disc = plan.session.first() && lead_in.writing_power >= 0;
     auto& next = pointers.emplace_back();
     next.running_time = false;
@@ -121,30 +139,36 @@ std::vector<TocEntry> table_of_contents(const Plan& plan, const LeadIn& lead_in)
     }
     return pointers;
 }
-} // namespace
+}  // namespace
 
 std::vector<TextPack> text_packs(const Plan& plan) {
     std::vector<TextPack> packs;
     for (int type : text_types(plan)) {
         std::vector<std::string> values{latin1(album_text(plan, type))};
-        for (const auto& track : plan.tracks) values.push_back(latin1(track_text(track, type)));
+        for (const auto& track : plan.tracks) {
+            values.push_back(latin1(track_text(track, type)));
+        }
         add_text(packs, type, values, plan.session.first_track);
     }
-    if (packs.empty()) return packs;
+    if (packs.empty()) {
+        return packs;
+    }
 
     // The size information block: character code, track range, pack counts.
     std::array<unsigned char, 36> size{};
-    size[0] = 0; // ISO-8859-1
+    size[0] = 0;  // ISO-8859-1
     size[1] = static_cast<unsigned char>(plan.session.first_track);
     size[2] = static_cast<unsigned char>(plan.last_track());
-    for (const auto& pack : packs) ++size[4 + pack[0] - 0x80];
+    for (const auto& pack : packs) {
+        ++size[4 + pack[0] - 0x80];
+    }
     size[4 + 15] = 3;
     size[20] = static_cast<unsigned char>(packs.size() + 2);
     // Block zero is English (EBU code 0x09), as EAC's cdrdao TOC declares it
     // with LANGUAGE_MAP { 0: 9 } and libburn does by default on Linux. The
     // language codes of unused blocks remain zero.
     size[28] = 0x09;
-    for (int i = 0; i < 3; ++i) {
+    for (std::size_t i = 0; i < 3; ++i) {
         TextPack pack{};
         pack[0] = 0x8f;
         pack[1] = static_cast<unsigned char>(i);
@@ -159,10 +183,12 @@ std::vector<TextPack> text_packs(const Plan& plan) {
 RawImage::RawImage(const Plan& plan, const LeadIn& lead_in)
     : plan_(plan), lead_in_(lead_in), pcm_(plan), packs_(text_packs(plan)),
       toc_(table_of_contents(plan, lead_in)) {
-    if (lead_in.start >= plan.session.program)
+    if (lead_in.start >= plan.session.program) {
         throw std::runtime_error("The lead-in must come before the session's tracks");
-    if (!plan.session.first() && lead_in.start != plan.session.lead_in())
+    }
+    if (!plan.session.first() && lead_in.start != plan.session.lead_in()) {
         throw std::runtime_error("A later session's lead-in must end where its tracks begin");
+    }
 }
 
 std::int64_t RawImage::size() const {
@@ -174,20 +200,30 @@ void RawImage::lead_in_q(std::int64_t sector, std::array<unsigned char, 12>& q) 
     auto elapsed = sector - lead_in_.start;
     const auto& entry = toc_[static_cast<std::size_t>(elapsed / 3) % toc_.size()];
     q = entry.q;
-    if (entry.running_time) msf(q.data() + 3, elapsed);
+    if (entry.running_time) {
+        msf(q.data() + 3, elapsed);
+    }
 }
 
 // Position, or a catalog number or ISRC in place of it. Returns whether the
 // P channel's pause flag is set.
 bool RawImage::program_q(std::int64_t sector, std::array<unsigned char, 12>& q) const {
     const Track* track = &plan_.tracks.back();
-    for (const auto& item : plan_.tracks) if (sector < item.end) { track = &item; break; }
+    for (const auto& item : plan_.tracks) {
+        if (sector < item.end) {
+            track = &item;
+            break;
+        }
+    }
     bool lead_out = sector >= plan_.lead_out;
     bool pregap = !lead_out && sector < track->index_one;
     auto relative = lead_out ? sector - plan_.lead_out : std::abs(sector - track->index_one);
     int index = pregap ? 0 : 1;
-    if (!pregap && !lead_out)
-        index += std::upper_bound(track->indices.begin(), track->indices.end(), sector) - track->indices.begin();
+    if (!pregap && !lead_out) {
+        index += static_cast<int>(
+            std::upper_bound(track->indices.begin(), track->indices.end(), sector) -
+            track->indices.begin());
+    }
 
     q[0] = control(*track) | adr_position;
     q[1] = lead_out ? lead_out_track : bcd(track->number);
@@ -197,7 +233,8 @@ bool RawImage::program_q(std::int64_t sector, std::array<unsigned char, 12>& q) 
 
     // Do not replace a boundary's position record with identification data.
     bool boundary = sector == track->start || sector == track->index_one ||
-        sector == plan_.lead_out || std::binary_search(track->indices.begin(), track->indices.end(), sector);
+                    sector == plan_.lead_out ||
+                    std::binary_search(track->indices.begin(), track->indices.end(), sector);
     if (!boundary && !lead_out) {
         int slot = static_cast<int>((sector % 90 + 90) % 90);
         bool isrc = slot == 50 && !track->isrc.empty();
@@ -208,7 +245,9 @@ bool RawImage::program_q(std::int64_t sector, std::array<unsigned char, 12>& q) 
             identification(q, isrc ? track->isrc : plan_.catalog, isrc);
         }
     }
-    if (lead_out) return relative >= session_pregap && ((relative - session_pregap) % 38 < 19);
+    if (lead_out) {
+        return relative >= session_pregap && ((relative - session_pregap) % 38 < 19);
+    }
     return pregap || sector == track->index_one;
 }
 
@@ -222,7 +261,9 @@ void RawImage::text_subcode(std::int64_t sector, unsigned char* output) const {
     for (int i = 0; i < 96; ++i) {
         auto bit = i * 6;
         unsigned pair = static_cast<unsigned>(bytes[bit / 8]) << 8;
-        if (bit / 8 + 1 < 72) pair |= bytes[bit / 8 + 1];
+        if (bit / 8 + 1 < 72) {
+            pair |= bytes[bit / 8 + 1];
+        }
         output[i] = (pair >> (10 - bit % 8)) & 63;
     }
 }
@@ -232,32 +273,42 @@ void RawImage::subchannels(std::int64_t sector, unsigned char* output) const {
     bool pause = false;
     if (sector < plan_.session.program) {
         lead_in_q(sector, q);
-        if (!packs_.empty()) text_subcode(sector, output);
+        if (!packs_.empty()) {
+            text_subcode(sector, output);
+        }
     } else {
         pause = program_q(sector, q);
     }
     crc(q.data(), 10);
-    for (int i = 0; i < 96; ++i)
-        output[i] |= static_cast<unsigned char>((pause ? 0x80 : 0) | (((q[i / 8] >> (7 - i % 8)) & 1) << 6));
+    for (int i = 0; i < 96; ++i) {
+        output[i] |=
+            static_cast<unsigned char>((pause ? 0x80 : 0) | (((q[i / 8] >> (7 - i % 8)) & 1) << 6));
+    }
 }
 
 void RawImage::read(std::int64_t position, char* output, std::size_t bytes) {
-    if (position < 0 || position > size() || bytes > static_cast<std::uint64_t>(size() - position))
+    if (position < 0 || position > size() ||
+        bytes > static_cast<std::uint64_t>(size() - position)) {
         throw std::runtime_error("Raw image read is outside the authored disc");
+    }
     while (bytes) {
         auto sector = first_sector() + position / block_bytes;
         auto offset = static_cast<int>(position % block_bytes);
         auto count = std::min<std::size_t>(bytes, block_bytes - offset);
         std::array<unsigned char, block_bytes> block{};
-        if (sector >= plan_.session.program && sector < plan_.lead_out)
+        if (sector >= plan_.session.program && sector < plan_.lead_out) {
             pcm_.read_sectors(sector, 1, reinterpret_cast<char*>(block.data()));
+        }
         subchannels(sector, block.data() + sector_bytes);
         std::memcpy(output, block.data() + offset, count);
-        output += count; position += count; bytes -= count;
+        output += count;
+        position += count;
+        bytes -= count;
     }
 }
 
 void RawImage::read_sectors(std::int64_t sector, std::int64_t count, char* output) {
-    read((sector - first_sector()) * block_bytes, output, static_cast<std::size_t>(count * block_bytes));
+    read((sector - first_sector()) * block_bytes, output,
+        static_cast<std::size_t>(count * block_bytes));
 }
-} // namespace oac
+}  // namespace oac

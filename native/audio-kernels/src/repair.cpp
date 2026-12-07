@@ -1,53 +1,13 @@
 #include "kernels.hpp"
 
+#include "field.hpp"
+
 #include <array>
 #include <stdexcept>
 
 namespace oac {
-namespace {
 
-constexpr unsigned order = 65535;
-
-struct Field {
-    std::array<std::uint16_t, order * 2> exponents{};
-    std::array<std::uint16_t, order + 1> logarithms{};
-
-    Field() {
-        unsigned value = 1;
-        for (unsigned index = 0; index < order; ++index) {
-            exponents[index] = exponents[index + order] = static_cast<std::uint16_t>(value);
-            logarithms[value] = static_cast<std::uint16_t>(index);
-            value <<= 1;
-            if ((value & 0x10000) != 0) {
-                value ^= 0x1100b;
-            }
-        }
-    }
-
-    std::uint16_t multiply(std::uint16_t left, std::uint16_t right) const {
-        if (left == 0 || right == 0) {
-            return 0;
-        }
-        return exponents[unsigned(logarithms[left]) + logarithms[right]];
-    }
-
-    std::uint16_t divide(std::uint16_t left, std::uint16_t right) const {
-        if (right == 0) {
-            throw std::invalid_argument("Zero divisor in recovery recurrence");
-        }
-        if (left == 0) {
-            return 0;
-        }
-        return exponents[(unsigned(logarithms[left]) + order - logarithms[right]) % order];
-    }
-};
-
-const Field& field() {
-    static const Field result;
-    return result;
-}
-
-}  // namespace
+using gf16::field;
 
 std::vector<std::uint16_t> locator(std::span<const std::uint16_t> syndrome) {
     if (syndrome.size() > 16) {
@@ -89,9 +49,9 @@ std::vector<std::uint16_t> locator(std::span<const std::uint16_t> syndrome) {
     return current;
 }
 
-std::vector<std::uint16_t> shift_syndrome(
-    std::span<const std::uint16_t> values, std::uint16_t first, std::uint16_t last,
-    std::span<const std::array<std::uint16_t, 3>> powers, bool forward) {
+std::vector<std::uint16_t> shift_syndrome(std::span<const std::uint16_t> values,
+    std::uint16_t first, std::uint16_t last, std::span<const std::array<std::uint16_t, 3>> powers,
+    bool forward) {
     if (values.size() > 16 || values.size() != powers.size()) {
         throw std::invalid_argument("Invalid boundary syndrome dimensions");
     }
@@ -100,11 +60,15 @@ std::vector<std::uint16_t> shift_syndrome(
     for (std::size_t index = 0; index < values.size(); ++index) {
         const auto lead = arithmetic.multiply(first, powers[index][2]);
         if (forward) {
-            result[index] = static_cast<std::uint16_t>(arithmetic.multiply(
-                static_cast<std::uint16_t>(values[index] ^ lead), powers[index][0]) ^ last);
+            result[index] = static_cast<std::uint16_t>(
+                arithmetic.multiply(
+                    static_cast<std::uint16_t>(values[index] ^ lead), powers[index][0]) ^
+                last);
         } else {
-            result[index] = static_cast<std::uint16_t>(arithmetic.multiply(
-                static_cast<std::uint16_t>(values[index] ^ last), powers[index][1]) ^ lead);
+            result[index] = static_cast<std::uint16_t>(
+                arithmetic.multiply(
+                    static_cast<std::uint16_t>(values[index] ^ last), powers[index][1]) ^
+                lead);
         }
     }
     return result;

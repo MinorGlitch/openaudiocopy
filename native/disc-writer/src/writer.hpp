@@ -5,13 +5,23 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include <nlohmann/json.hpp>
 
 namespace oac {
 using Json = nlohmann::json;
+
+// Runs cleanup whose failure must not replace the error already being handled,
+// such as releasing a tray lock while an exception unwinds.
+template <typename Cleanup>
+void best_effort(Cleanup cleanup) noexcept {
+    try {
+        cleanup();
+    } catch (...) {  // NOLINT(bugprone-empty-catch): the original outcome is reported instead.
+    }
+}
 
 struct Cancelled : std::runtime_error {
     Cancelled() : std::runtime_error("Cancelled") {}
@@ -21,11 +31,16 @@ extern std::atomic<bool> cancelled;
 void check_cancel();
 void emit(const Json& event);
 // buffer is how full the recorder's buffer is in percent, or -1 when unknown.
-void progress(const std::string& stage, std::int64_t done = 0,
-              std::int64_t total = 0, int track = 0, int buffer = -1);
+void progress(const std::string& stage, std::int64_t done = 0, std::int64_t total = 0,
+    int track = 0, int buffer = -1);
 std::string completed_generation(const std::function<std::string()>& read_generation);
 
-// CD layout constants, in sectors.
+// CD layout constants, in sectors. Addresses count 75 sectors a second;
+// minute:second:frame times wrap at 100 minutes, and no audio CD address
+// passes 99 minutes.
+constexpr std::int64_t sectors_per_minute = std::int64_t{60} * 75;
+constexpr std::int64_t msf_cycle = 100 * sectors_per_minute;
+constexpr std::int64_t last_address = 99 * sectors_per_minute;
 constexpr std::int64_t session_pregap = 150;
 constexpr std::int64_t later_lead_in = 4500;
 constexpr std::int64_t first_lead_out = 6750;
@@ -87,8 +102,7 @@ bool prefix_is_silent(const Plan& plan);
 // Whether the session's lead-out starts past the disc's nominal capacity.
 bool past_capacity(const Json& media, const Plan& plan);
 void check_media(const Json& media, const Json& request, const Plan* plan);
-std::int64_t integer(const Json& object, const char* key,
-                     std::int64_t low, std::int64_t high);
+std::int64_t integer(const Json& object, const char* key, std::int64_t low, std::int64_t high);
 std::string text(const Json& object, const char* key, std::size_t limit = 4096);
 std::string latin1(const std::string& utf8);
 // A path given as UTF-8 text, as requests carry them.
@@ -103,6 +117,7 @@ class PcmFile {
     std::ifstream stream_;
     std::int64_t origin_, length_;
     bool silence_;
+
 public:
     explicit PcmFile(const Plan& plan);
     void read(std::int64_t position, char* destination, std::size_t bytes);
@@ -121,4 +136,4 @@ Json platform_inspect(const std::string& device);
 std::string platform_write(const Json& request, const Plan& plan);
 void platform_erase(const Json& request);
 Json platform_capacity(const Json& request);
-} // namespace oac
+}  // namespace oac

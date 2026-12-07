@@ -2,7 +2,7 @@
 
 import zlib
 
-from openaudiocopy_kernels import Syndromes, shift_syndrome
+from openaudiocopy_kernels import CTDBWindow, Syndromes
 
 from .crc import apply, shift_matrix
 from .disc import MAX_OFFSET, STRIDE_FRAMES, CTDBDisc
@@ -29,6 +29,7 @@ class CTDBAccumulator:
         self._tail = bytearray()
         self._last = b""
         self._invalid_offsets = 0
+        self._window: CTDBWindow | None = None
         blocks = disc.window_end // STRIDE_FRAMES - 1
         self._boundary_powers = tuple(
             (power(index), power(-index), power(index * (blocks - 1)))
@@ -92,6 +93,16 @@ class CTDBAccumulator:
                 self._last = block
         self.position = end
 
+    def complete_offsets(self) -> tuple[int, ...]:
+        """Every offset whose shifted checksum window was fully observed."""
+        if self.position != self.disc.frames:
+            return ()
+        return tuple(
+            offset
+            for offset in range(-MAX_OFFSET, MAX_OFFSET + 1)
+            if not self._invalid_offsets >> (offset + MAX_OFFSET) & 1
+        )
+
     def complete(self, offset: int) -> bool:
         if not -MAX_OFFSET <= offset <= MAX_OFFSET:
             raise ValueError("CTDB offset is outside the supported search window")
@@ -114,17 +125,19 @@ class CTDBAccumulator:
             raise ValueError("CTDB syndrome window is incomplete")
         if not 0 <= lane < STRIDE_FRAMES * 2:
             raise ValueError("Invalid CTDB word lane")
-        shift, source_lane = divmod(lane + offset * 2, STRIDE_FRAMES * 2)
-        values = self._syndromes.column(source_lane)
-        if shift == 0:
-            return values
+        return self.window().column(offset, lane)
 
-        byte = source_lane * 2
-        if shift == 1:
-            first = int.from_bytes(self._interior_first[byte : byte + 2], "little")
-            last = int.from_bytes(self._tail[byte : byte + 2], "little")
-            return shift_syndrome(values, first, last, self._boundary_powers, True)
-
-        first = int.from_bytes(self._first[byte : byte + 2], "little")
-        last = int.from_bytes(self._last[byte : byte + 2], "little")
-        return shift_syndrome(values, first, last, self._boundary_powers, False)
+    def window(self) -> CTDBWindow:
+        """The complete window's syndromes, which every read offset shifts."""
+        if self.position != self.disc.frames:
+            raise ValueError("CTDB syndrome window is incomplete")
+        if self._window is None:
+            self._window = CTDBWindow(
+                self._syndromes,
+                before=bytes(self._first),
+                first=bytes(self._interior_first),
+                last=self._last,
+                after=bytes(self._tail),
+                powers=self._boundary_powers,
+            )
+        return self._window

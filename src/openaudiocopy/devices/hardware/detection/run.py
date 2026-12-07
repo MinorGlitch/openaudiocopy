@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
-from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.control import CancellationToken, ReadClock
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode, EdgeReadSession
 from openaudiocopy.core.extraction.drive_control import DriveControl
 from openaudiocopy.core.layout.edges import edge_regions
@@ -70,7 +70,7 @@ def detect(
             session,
             SpeedSettings(requested_kbps=restore_speed),
             lambda _: None,
-            clock=clock,
+            clock=ReadClock(clock),
         )
         try:
             # The read tests run in the drive's automatic mode, which the

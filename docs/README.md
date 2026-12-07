@@ -132,6 +132,7 @@ Window layouts compared with EAC, keyboard shortcuts and the parity audit.
 Building packages and testing without a drive.
 
 - [Application packaging](development/PACKAGING.md)
+- [Native code checks](development/NATIVE_CODE.md)
 - [Virtual CD workspace](development/VIRTUAL_DISC.md)
 
 [Acknowledgements](ACKNOWLEDGEMENTS.md) lists the sources that the About window

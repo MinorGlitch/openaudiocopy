@@ -1,0 +1,54 @@
+# Static analysis for every first-party native package. scripts/check_native.py
+# runs it on each package's compiled sources; vendored code is never analyzed.
+#
+# The set favors defects over taste: the clang analyzer, bug-prone patterns,
+# performance and portability, and the modernize and readability checks that
+# prevent mistakes. clang-format owns layout.
+#
+# Left out on purpose: signed-bitwise, since byte and flag packing would need a
+# cast per expression and -Wconversion and the undefined-behavior sanitizer
+# catch the harmful cases; const-correctness and enum-size, which are taste;
+# and swappable parameters and narrowing, which -Wconversion already covers.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  -bugprone-signed-bitwise,
+  clang-analyzer-*,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  concurrency-*,
+  misc-*,
+  -misc-const-correctness,
+  -misc-include-cleaner,
+  -misc-no-recursion,
+  -misc-non-private-member-variables-in-classes,
+  -misc-use-internal-linkage,
+  modernize-make-shared,
+  modernize-make-unique,
+  modernize-redundant-void-arg,
+  modernize-use-emplace,
+  modernize-use-equals-default,
+  modernize-use-equals-delete,
+  modernize-use-nullptr,
+  modernize-use-override,
+  modernize-use-using,
+  performance-*,
+  -performance-enum-size,
+  portability-*,
+  -portability-avoid-pragma-once,
+  readability-container-size-empty,
+  readability-delete-null-pointer,
+  readability-duplicate-include,
+  readability-misleading-indentation,
+  readability-redundant-control-flow,
+  readability-redundant-declaration,
+  readability-redundant-smartptr-get,
+  readability-redundant-string-cstr,
+  readability-simplify-boolean-expr,
+  readability-static-definition-in-anonymous-namespace,
+  readability-string-compare
+WarningsAsErrors: "*"
+# Report findings in first-party headers too, never in vendored or system ones.
+HeaderFilterRegex: "native/[^/]+/(src|tests)/"
+SystemHeaders: false

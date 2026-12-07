@@ -12,20 +12,6 @@ from openaudiocopy.core.models.units import SampleFramePosition, SampleRange
 from .source import FileSource
 
 
-class _ReadCancellation(CancellationToken):
-    def __init__(self, parent: CancellationToken) -> None:
-        super().__init__()
-        self.parent = parent
-
-    @property
-    def cancelled(self) -> bool:
-        return super().cancelled or self.parent.cancelled
-
-    def check(self) -> None:
-        self.parent.check()
-        super().check()
-
-
 @dataclass(frozen=True, slots=True)
 class _End:
     error: Exception | None = None
@@ -36,7 +22,7 @@ def audio_blocks(
     source: FileSource, cancel: CancellationToken
 ) -> Iterator[Iterator[bytes]]:
     """Own one decoder until EOF or cancellation, including early consumer exit."""
-    token = _ReadCancellation(cancel)
+    token = CancellationToken(cancel)
     pending: Queue[bytes | _End] = Queue(maxsize=4)
 
     def send(item: bytes | _End) -> None:

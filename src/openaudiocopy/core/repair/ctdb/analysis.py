@@ -7,11 +7,13 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.models.units import SampleRange
 from openaudiocopy.core.verification.ctdb.accumulator import CTDBAccumulator
 from openaudiocopy.core.verification.ctdb.crc import shift
-from openaudiocopy.core.verification.ctdb.disc import MAX_OFFSET, STRIDE_FRAMES
+from openaudiocopy.core.verification.ctdb.disc import STRIDE_FRAMES
 
-from .decoder import decode
 from .erasures import ErasureHints
 from .records import LANES, RecoveryRecord
+
+# Offsets searched per native call; cancellation is checked between calls.
+SEARCH_BATCH = 256
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,7 +75,6 @@ def candidate_offsets(
     erasures: tuple[SampleRange, ...] = (),
     uncertain: tuple[SampleRange, ...] = (),
 ) -> tuple[int, ...]:
-    count = len(recovery.planes)
     blocks = audio.disc.window_end // STRIDE_FRAMES - 1
     # The lookup signature covers only lane zero. It carries no alignment
     # information when that channel is silent. Fixed extra positions can also
@@ -85,86 +86,35 @@ def candidate_offsets(
             lane = informative[index]
             selected.extend((lane, lane ^ 1))
     probes = tuple((lane, recovery.column(lane)) for lane in dict.fromkeys(selected))
-    anchors = tuple((lane, reference) for lane, reference in probes if any(reference))
+    # An offset remains eligible if any complete hint set supports it. A broad
+    # order dispute must not hide alignment found with precise positioned-value
+    # hints. Full matrix and CRC validation follow later.
     hint_sets = tuple(
-        ErasureHints(ranges) for ranges in _hint_sets(erasures, uncertain)
+        ErasureHints(ranges).intervals for ranges in _hint_sets(erasures, uncertain)
     )
 
-    offsets = []
-    for offset in range(-MAX_OFFSET, MAX_OFFSET + 1):
-        if offset % 64 == 0:
-            cancel.check()
-        if not audio.complete(offset):
-            continue
-        start_word = (audio.disc.start_sector * 588 + STRIDE_FRAMES + offset) * 2
-        # An offset remains eligible if any complete hint set supports it.
-        # A broad order dispute must not hide alignment found with precise
-        # positioned-value hints. Full matrix and CRC validation follow later.
-        for hints in hint_sets:
-            if offset != 0:
-                for lane, reference in anchors:
-                    difference = tuple(
-                        left ^ right
-                        for left, right in zip(
-                            audio.column(offset, lane)[:count], reference, strict=True
-                        )
-                    )
-                    try:
-                        _decode_lane(
-                            difference,
-                            blocks,
-                            hints,
-                            start_word,
-                            lane,
-                            search_offset=True,
-                        )
-                    except ValueError:
-                        continue
-                    break
-                else:
-                    continue
-            try:
-                for lane, reference in probes:
-                    difference = tuple(
-                        left ^ right
-                        for left, right in zip(
-                            audio.column(offset, lane)[:count], reference, strict=True
-                        )
-                    )
-                    _decode_lane(difference, blocks, hints, start_word, lane)
-            except ValueError:
-                continue
-            offsets.append(offset)
-            break
+    cancel.check()
+    eligible = audio.complete_offsets()
+    if not eligible:
+        return ()
+    window = audio.window()
+    offsets: list[int] = []
+    for first in range(0, len(eligible), SEARCH_BATCH):
+        cancel.check()
+        offsets.extend(
+            window.search(
+                eligible[first : first + SEARCH_BATCH],
+                probes,
+                hint_sets,
+                _start_word(audio),
+                blocks,
+            )
+        )
         if len(offsets) > 64:
             raise ValueError(
                 "CTDB offset search is inconclusive for this repetitive audio"
             )
     return tuple(offsets)
-
-
-def _decode_lane(
-    difference: tuple[int, ...],
-    blocks: int,
-    hints: ErasureHints,
-    start_word: int,
-    lane: int,
-    *,
-    search_offset: bool = False,
-) -> tuple[tuple[int, int], ...]:
-    if any(difference):
-        positions = hints.column(start_word, lane, blocks, len(difference))
-        if positions:
-            try:
-                return decode(
-                    difference,
-                    blocks,
-                    search_offset=search_offset,
-                    erasures=positions,
-                )
-            except ValueError:
-                pass
-    return decode(difference, blocks, search_offset=search_offset)
 
 
 def plan_at_offset(
@@ -206,26 +156,23 @@ def _plan_at_offset(
         raise ValueError("Repair requires a positive-confidence database entry")
     if not audio.complete(offset):
         raise ValueError("Repair needs observed audio throughout its checksum window")
+
     blocks = audio.disc.window_end // STRIDE_FRAMES - 1
-    start = (audio.disc.start_sector * 588 + STRIDE_FRAMES + offset) * 2
-    changes = []
-    count = len(recovery.planes)
-    hints = ErasureHints(erasures)
-    for lane in range(LANES):
-        if lane % 64 == 0:
-            cancel.check()
-        difference = tuple(
-            left ^ right
-            for left, right in zip(
-                audio.column(offset, lane)[:count], recovery.column(lane), strict=True
-            )
-        )
-        for block, value in _decode_lane(difference, blocks, hints, start, lane):
-            changes.append(
-                WordCorrection(word=start + block * LANES + lane, xor_value=value)
-            )
-    ordered = tuple(sorted(changes, key=lambda change: change.word))
+    probes = tuple((lane, recovery.column(lane)) for lane in range(LANES))
+    cancel.check()
+    corrections = audio.window().corrections(
+        offset,
+        probes,
+        ErasureHints(erasures).intervals,
+        _start_word(audio),
+        blocks,
+    )
+    ordered = tuple(
+        WordCorrection(word=word, xor_value=value) for word, value in corrections
+    )
+
     crc = audio.crc(offset)
+    start = _start_word(audio) + offset * 2
     repaired = corrected_crc(crc, ordered, start, blocks * LANES, cancel)
     if repaired != recovery.entry.crc32:
         raise ValueError("Recovered samples do not match the CTDB CRC")
@@ -238,6 +185,11 @@ def _plan_at_offset(
         recovery_sha256=recovery.source_sha256,
         corrections=ordered,
     )
+
+
+def _start_word(audio: CTDBAccumulator) -> int:
+    """The first checksum-window word at offset zero; each frame of offset adds two."""
+    return (audio.disc.start_sector * 588 + STRIDE_FRAMES) * 2
 
 
 def analyze(

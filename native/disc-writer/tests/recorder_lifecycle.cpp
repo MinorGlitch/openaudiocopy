@@ -9,14 +9,16 @@ namespace oac {
 namespace {
 class Recorder {
     std::ofstream journal_;
+
 public:
-    explicit Recorder(const Json& request)
-        : journal_(utf8_path(text(request, "journal"))) {
-        if (!journal_) throw std::runtime_error("Cannot open test journal");
+    explicit Recorder(const Json& request) : journal_(utf8_path(text(request, "journal"))) {
+        if (!journal_) {
+            throw std::runtime_error("Cannot open test journal");
+        }
         record("active");
     }
     ~Recorder() { record("cleanup"); }
-    void record(const char* state) { journal_ << state << std::endl; }
+    void record(const char* state) { journal_ << state << '\n' << std::flush; }
 };
 
 void run(const Json& request, bool abortable) {
@@ -30,8 +32,9 @@ void run(const Json& request, bool abortable) {
         // The parent first closes the intended pipe, then releases the loop.
         // Keep stdin open in the stdout-only case to isolate output failure.
         while (!std::filesystem::exists(release)) {
-            if (std::chrono::steady_clock::now() >= deadline)
+            if (std::chrono::steady_clock::now() >= deadline) {
                 throw std::runtime_error("Test parent did not release recorder");
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
 
@@ -39,16 +42,19 @@ void run(const Json& request, bool abortable) {
         // Where the parent sent none, a grace period passes instead: a closed
         // pipe must not turn into a cancellation within it.
         const bool expect_cancel = request.at("expect_cancel").get<bool>();
-        const auto grace = expect_cancel ? deadline
-            : std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+        const auto grace = expect_cancel
+                               ? deadline
+                               : std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
         while (!cancelled.load() && std::chrono::steady_clock::now() < grace) {
             progress(stage);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-        if (expect_cancel && !cancelled.load())
+        if (expect_cancel && !cancelled.load()) {
             throw std::runtime_error("Recorder did not receive cancellation");
-        if (cancelled.load())
+        }
+        if (cancelled.load()) {
             recorder.record(abortable ? "abort requested" : "erase continues");
+        }
 
         // Progress must remain safe while a burn completes, an abort settles or
         // a non-abortable erase finishes. Returning or throwing at the first
@@ -59,23 +65,37 @@ void run(const Json& request, bool abortable) {
         }
         recorder.record("settled");
     }
-    if (abortable) check_cancel();
+    if (abortable) {
+        check_cancel();
+    }
 }
-} // namespace
+}  // namespace
 
 #ifdef __linux__
-Json platform_text_packs(const Plan&) { return Json::array(); }
+Json platform_text_packs(const Plan&) {
+    return Json::array();
+}
 #endif
-Json platform_discover() { return Json::array(); }
-Json platform_inspect(const std::string&) { return Json::object(); }
+Json platform_discover() {
+    return Json::array();
+}
+Json platform_inspect(const std::string&) {
+    return Json::object();
+}
 void platform_validate(const Plan&) {}
 std::string platform_write(const Json& request, const Plan&) {
     run(request, true);
     return completed_generation([&]() -> std::string {
-        if (request.value("generation_failure", false))
+        if (request.value("generation_failure", false)) {
             throw std::runtime_error("Injected insertion query failure");
+        }
         return "fixture-insertion";
     });
 }
-void platform_erase(const Json& request) { run(request, false); }
-} // namespace oac
+void platform_erase(const Json& request) {
+    run(request, false);
+}
+Json platform_capacity(const Json&) {
+    return Json::object();
+}
+}  // namespace oac

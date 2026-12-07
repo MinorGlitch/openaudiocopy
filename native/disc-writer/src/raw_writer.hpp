@@ -37,4 +37,4 @@ Json with_raw_capacity(Json capabilities, const mmc::Mastering& mastering);
 // write exactly. `numbers` says whether that writer can start the track
 // numbers elsewhere.
 bool raw_required(const Plan& plan, bool numbers);
-} // namespace oac
+}  // namespace oac

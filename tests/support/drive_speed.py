@@ -2,12 +2,13 @@
 
 import ctypes
 import struct
+import time
 import wave
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.control import CancellationToken, ReadClock
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode, ReadBlock
 from openaudiocopy.core.extraction.drive_control import DriveControl
 from openaudiocopy.core.jobs.model import JobResult
@@ -354,6 +355,18 @@ class SimulatedTimeToken(CancellationToken):
         self.check()
 
 
+class FastForwardClock(ReadClock):
+    """Real elapsed time, with scheduled pauses skipped instead of slept."""
+
+    def __init__(self) -> None:
+        self.skipped = 0.0
+        super().__init__(lambda: time.monotonic() + self.skipped)
+
+    def pause(self, seconds: float, cancel: CancellationToken) -> None:
+        cancel.check()
+        self.skipped += seconds
+
+
 class ScratchReader:
     def __init__(self, *, fault: str = "") -> None:
         backend = SpeedBackend()
@@ -397,7 +410,7 @@ def warm_up(
         reader,
         SpeedSettings(spin_up=True),
         warnings.append,
-        clock=lambda: token.now,
+        clock=ReadClock(lambda: token.now),
     )
     control.warm_up(
         reader, SectorAddress(1), SectorCount(3), token, end=SectorAddress(8)

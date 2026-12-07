@@ -14,12 +14,16 @@ namespace {
 Json disc_details(const std::string& path) {
     Json details = {{"status", nullptr}, {"used", nullptr}, {"disc_type", nullptr},
         {"atip_lead_in", nullptr}, {"sessions", 0}, {"last_track", 0}, {"next_lead_in", nullptr}};
-    try {
+    // The details are optional: a drive that cannot report them still writes,
+    // and the fields it could not report stay null.
+    best_effort([&] {
         LinuxTransport transport(path, LinuxTransport::Access::inspect);
         mmc::Drive drive(transport);
         details = mmc::disc_details(drive.disc_information());
-        if (auto atip = drive.atip()) details["atip_lead_in"] = mmc::msf_text(atip->lead_in);
-    } catch (const std::exception&) {}
+        if (auto atip = drive.atip()) {
+            details["atip_lead_in"] = mmc::msf_text(atip->lead_in);
+        }
+    });
     return details;
 }
 
@@ -27,10 +31,13 @@ Json describe_media(const std::string& path) {
     auto details = disc_details(path);
     auto media = libburn::inspect(path);
     auto mastering = media.at("mastering").get<int>();
-    if (mastering >= 0)
-        media["capabilities"] = with_raw(media["capabilities"],
-            mmc::parse_mastering(static_cast<std::uint8_t>(mastering)));
-    if (details["used"].is_null() && details["status"] != nullptr) details["used"] = media["used"];
+    if (mastering >= 0) {
+        media["capabilities"] = with_raw(
+            media["capabilities"], mmc::parse_mastering(static_cast<std::uint8_t>(mastering)));
+    }
+    if (details["used"].is_null() && details["status"] != nullptr) {
+        details["used"] = media["used"];
+    }
     media.erase("mastering");
     media.erase("used");
     media["details"] = details;
@@ -40,7 +47,7 @@ Json describe_media(const std::string& path) {
 std::string approved_generation(const Json& request) {
     return request.at("generation").get<std::string>();
 }
-} // namespace
+}  // namespace
 
 Json platform_discover() {
     libburn::Library library;
@@ -72,8 +79,9 @@ std::string platform_write(const Json& request, const Plan& plan) {
     // libburn starts the track numbers wherever it is asked to.
     if (raw_required(plan, true)) {
         LinuxTransport transport(path, LinuxTransport::Access::exclusive);
-        if (linux_device::generation(path) != generation)
+        if (linux_device::generation(path) != generation) {
             throw std::runtime_error("The disc was removed or replaced; inspect it again");
+        }
         write_raw(transport, plan, raw_write_request(request));
     } else {
         libburn::Library library;
@@ -94,4 +102,4 @@ void platform_erase(const Json& request) {
     check_media(describe_media(path), request, nullptr);
     libburn::erase(path, request.at("quick").get<bool>());
 }
-} // namespace oac
+}  // namespace oac

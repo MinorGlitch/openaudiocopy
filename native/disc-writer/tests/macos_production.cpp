@@ -10,7 +10,9 @@ std::uint64_t produced = 0;
 bool consumer_failed = false;
 
 void require(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
 }
 
 OSStatus checked_produce(DRTrackRef track, DRTrackMessage message, void* parameter) {
@@ -19,9 +21,9 @@ OSStatus checked_produce(DRTrackRef track, DRTrackMessage message, void* paramet
         const auto& output = *static_cast<DRTrackProductionInfo*>(parameter);
         const auto* bytes = static_cast<char*>(output.buffer);
         consumer_failed |= result != noErr || output.actCount > output.reqCount ||
-            output.actCount % 2352 ||
-            !std::equal(bytes, bytes + output.actCount,
-                pcm.begin() + 225 * 2352 + output.requestedAddress);
+                           output.actCount % 2352 ||
+                           !std::equal(bytes, bytes + output.actCount,
+                               pcm.begin() + 225 * 2352 + output.requestedAddress);
         produced += output.actCount;
     }
     return result;
@@ -38,18 +40,22 @@ void transfers(DRTrackRef track, DRTrackMessage message, UInt32 capacity) {
         require(oac::produce(track, message, &output) == noErr, "Production rejected capacity");
         require(output.actCount > 0 && output.actCount <= capacity && output.actCount % 2352 == 0,
             "Production did not return whole sectors within capacity");
-        require(std::equal(buffer.begin(), buffer.begin() + output.actCount, pcm.begin() + start + address),
+        require(std::equal(buffer.begin(), buffer.begin() + output.actCount,
+                    pcm.begin() + start + address),
             "Produced audio differs from the requested PCM");
-        require(std::all_of(buffer.begin() + output.actCount, buffer.end(), [](char c) { return c == 0x5a; }),
+        require(std::all_of(buffer.begin() + output.actCount, buffer.end(),
+                    [](char c) { return c == 0x5a; }),
             "Production wrote beyond the returned audio");
         address += output.actCount;
-        require(bool(output.flags & kDRFlagNoMoreData) == (address == length), "Incorrect end-of-data flag");
+        require(bool(output.flags & kDRFlagNoMoreData) == (address == length),
+            "Incorrect end-of-data flag");
     }
     DRTrackProductionInfo eof{buffer.data(), capacity, 1, 0, 2352, address};
     require(oac::produce(track, message, &eof) == noErr && eof.actCount == 0 &&
-        (eof.flags & kDRFlagNoMoreData), "Incorrect EOF response");
+                (eof.flags & kDRFlagNoMoreData),
+        "Incorrect EOF response");
 }
-} // namespace
+}  // namespace
 
 int main(int argc, char** argv) {
     try {
@@ -57,11 +63,15 @@ int main(int argc, char** argv) {
         const std::filesystem::path path(argv[1]);
         struct Cleanup {
             std::filesystem::path path;
-            ~Cleanup() { oac::audio.clear(); std::filesystem::remove(path); }
+            ~Cleanup() {
+                oac::audio.clear();
+                std::filesystem::remove(path);
+            }
         } cleanup{path};
         pcm.resize(525 * 2352);
-        for (std::size_t i = 150 * 2352; i < pcm.size(); ++i)
+        for (std::size_t i = 150 * 2352; i < pcm.size(); ++i) {
             pcm[i] = static_cast<char>((i * 13 + (i >> 8)) % 256);
+        }
         {
             std::ofstream file(path, std::ios::binary);
             file.write(pcm.data(), pcm.size());
@@ -93,12 +103,14 @@ int main(int argc, char** argv) {
         for (auto capacity : {0u, 1u, 2351u}) {
             char buffer[2352]{};
             DRTrackProductionInfo output{buffer, capacity, 99, 0, 2352, 0};
-            require(oac::produce(native, kDRTrackMessageProduceData, &output) != noErr && output.actCount == 0,
+            require(oac::produce(native, kDRTrackMessageProduceData, &output) != noErr &&
+                        output.actCount == 0,
                 "Insufficient capacity did not fail explicitly");
         }
         oac::audio.at(native)->error.clear();
         const auto speed = DRTrackSpeedTest(native, 5000, 300 * 2352);
-        require(speed > 0 && produced >= 300 * 2352 && !consumer_failed && oac::audio.at(native)->error.empty(),
+        require(speed > 0 && produced >= 300 * 2352 && !consumer_failed &&
+                    oac::audio.at(native)->error.empty(),
             "DiscRecording's production cycle failed");
         return 0;
     } catch (const std::exception& error) {

@@ -1,8 +1,9 @@
 """Full CTDB recovery syndromes, in coefficient-major little-endian word order."""
 
 import hashlib
-import struct
-from dataclasses import dataclass
+import sys
+from array import array
+from dataclasses import dataclass, field
 
 from openaudiocopy.core.verification.ctdb.disc import STRIDE_FRAMES
 from openaudiocopy.core.verification.ctdb.model import CTDBEntry
@@ -16,11 +17,20 @@ class RecoveryRecord:
     entry: CTDBEntry
     planes: tuple[bytes, ...]
     source_sha256: str
+    # Every word lane's syndromes, transposed once from the coefficient planes.
+    columns: tuple[tuple[int, ...], ...] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        words = []
+        for plane in self.planes:
+            values = array("H", plane)
+            if sys.byteorder == "big":
+                values.byteswap()
+            words.append(values)
+        object.__setattr__(self, "columns", tuple(zip(*words, strict=True)))
 
     def column(self, lane: int) -> tuple[int, ...]:
-        return tuple(
-            struct.unpack_from("<H", plane, lane * 2)[0] for plane in self.planes
-        )
+        return self.columns[lane]
 
 
 def parse_recovery(data: bytes, entry: CTDBEntry) -> RecoveryRecord:

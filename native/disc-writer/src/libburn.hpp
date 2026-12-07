@@ -27,8 +27,8 @@ Json text_packs(const Plan& plan);
 
 // Writes a first session at once. `generation` is the insertion the request
 // was approved for.
-void write(const std::string& path, const std::string& generation, const Json& request,
-           const Plan& plan);
+void write(
+    const std::string& path, const std::string& generation, const Json& request, const Plan& plan);
 Json capacity(const std::string& path, const std::string& generation, const Json& request);
 void erase(const std::string& path, bool quick);
-} // namespace oac::libburn
+}  // namespace oac::libburn

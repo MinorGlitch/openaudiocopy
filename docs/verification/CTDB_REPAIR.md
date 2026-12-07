@@ -39,7 +39,8 @@ output and its final replacement use the persistent encoding queue's
 
 | Component | Responsibility |
 | --- | --- |
-| `core/repair/ctdb` | Recovery-record framing, finite-field equations, bounded error correction, offset search, CRC validation and addressed PCM patches. |
+| `core/repair/ctdb` | Recovery-record framing, the repair policy (probe lanes, hint sets, offset limits), CRC validation and addressed PCM patches. |
+| `native/audio-kernels` | Finite-field equations, bounded error correction, the shifted checksum window and the offset search. |
 | `external/ctdb/provider.py` | Download recovery bytes through the shared HTTP/cache service; validate before caching. |
 | `outputs/repair_audio.py` | Temporary source ownership, exact coverage, overlapping-read agreement and original PCM hash. |
 | `application/repair_prepare.py` | Freeze the reference, source and current output hashes; assess the selected reference. |

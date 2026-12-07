@@ -13,23 +13,31 @@
 
 namespace oac::optical {
 
-template <class T> class CFHandle {
+template <class T>
+class CFHandle {
 public:
     CFHandle() = default;
     explicit CFHandle(T value) : value_(value) {}
-    ~CFHandle() { if (value_) CFRelease(value_); }
+    ~CFHandle() {
+        if (value_) {
+            CFRelease(value_);
+        }
+    }
     CFHandle(const CFHandle&) = delete;
     CFHandle& operator=(const CFHandle&) = delete;
     CFHandle(CFHandle&& other) noexcept : value_(std::exchange(other.value_, nullptr)) {}
     CFHandle& operator=(CFHandle&& other) noexcept {
         if (this != &other) {
-            if (value_) CFRelease(value_);
+            if (value_) {
+                CFRelease(value_);
+            }
             value_ = std::exchange(other.value_, nullptr);
         }
         return *this;
     }
     T get() const { return value_; }
     explicit operator bool() const { return value_ != nullptr; }
+
 private:
     T value_{};
 };
@@ -37,11 +45,16 @@ private:
 class IOHandle {
 public:
     explicit IOHandle(io_object_t value = IO_OBJECT_NULL) : value_(value) {}
-    ~IOHandle() { if (value_) IOObjectRelease(value_); }
+    ~IOHandle() {
+        if (value_) {
+            IOObjectRelease(value_);
+        }
+    }
     IOHandle(const IOHandle&) = delete;
     IOHandle& operator=(const IOHandle&) = delete;
     IOHandle(IOHandle&& other) noexcept : value_(std::exchange(other.value_, IO_OBJECT_NULL)) {}
     io_object_t get() const { return value_; }
+
 private:
     io_object_t value_;
 };
@@ -61,10 +74,11 @@ public:
     void obtain();
     IOReturn release() noexcept;
     void close() noexcept;
-    Reply command(std::span<const std::uint8_t> cdb, std::size_t capacity,
-                  std::uint32_t timeout_ms);
+    Reply command(
+        std::span<const std::uint8_t> cdb, std::size_t capacity, std::uint32_t timeout_ms);
     void guard();
     std::vector<std::uint8_t> toc();
+
 private:
     std::uint64_t registry_id_;
     IOHandle service_;
@@ -99,6 +113,7 @@ public:
     void drain();
     bool settled() const;
     void finish() noexcept;
+
 private:
     struct State;
     std::shared_ptr<State> state_;

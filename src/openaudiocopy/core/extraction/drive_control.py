@@ -1,9 +1,8 @@
 """Session-scoped drive preparation and bounded recovery speed changes."""
 
-import time
 from collections.abc import Callable
 
-from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.control import CancellationToken, ReadClock
 from openaudiocopy.core.devices import (
     DeviceError,
     DeviceErrorCode,
@@ -46,7 +45,7 @@ class DriveControl:
         settings: SpeedSettings,
         notice: Callable[[str], None],
         *,
-        clock: Callable[[], float] = time.monotonic,
+        clock: ReadClock | None = None,
         policy_factory: Callable[
             [int, tuple[int, ...], bool], SpeedPolicy
         ] = RecoverySpeedPolicy,
@@ -54,7 +53,7 @@ class DriveControl:
         self.session = session
         self.settings = settings
         self.notice = notice
-        self.clock = clock
+        self.clock = clock if clock is not None else ReadClock()
         self._policy_factory = policy_factory
         self.initial: DriveSpeed | None = None
         self.current: int | None = None
@@ -105,7 +104,7 @@ class DriveControl:
                     self.current,
                     self._probe,
                     cancel,
-                    clock=self.clock,
+                    clock=self.clock.now,
                     candidates=self._selectable_rates,
                 )
                 self._available_rates = choices.rates
@@ -260,7 +259,7 @@ class DriveControl:
             return
         if count <= 0 or end <= start:
             raise ValueError("Spin-up needs a nonempty readable audio interval")
-        started = self.clock()
+        started = self.clock.now()
         position = start
         reads = 0
         detail = ""
@@ -268,7 +267,7 @@ class DriveControl:
         try:
             for _ in range(SPIN_UP_READS):
                 cancel.check()
-                if reads and self.clock() - started >= SPIN_UP_SECONDS:
+                if reads and self.clock.now() - started >= SPIN_UP_SECONDS:
                     break
                 length = SectorCount(min(count, end - position))
                 try:
@@ -290,15 +289,17 @@ class DriveControl:
                 position = SectorAddress(position + length)
                 if position == end:
                     position = start
-                remaining = SPIN_UP_SECONDS - (self.clock() - started)
+                remaining = SPIN_UP_SECONDS - (self.clock.now() - started)
                 if remaining <= 0:
                     break
-                cancel.wait(min(SPIN_UP_SECONDS / SPIN_UP_READS, remaining))
+                self.clock.pause(
+                    min(SPIN_UP_SECONDS / SPIN_UP_READS, remaining), cancel
+                )
             completed = True
         finally:
             self.spin_up = SpinUpResult(
                 reads=reads,
-                seconds=self.clock() - started,
+                seconds=self.clock.now() - started,
                 completed=completed,
                 detail=detail,
             )

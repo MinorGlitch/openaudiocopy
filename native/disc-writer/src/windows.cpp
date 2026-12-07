@@ -1,17 +1,21 @@
-#include "windows_common.hpp"
 #include "mmc.hpp"
 #include "raw_writer.hpp"
-#include <ocidl.h>
-#include <winioctl.h>
+#include "windows_common.hpp"
 #include <algorithm>
 #include <functional>
+#include <ocidl.h>
 #include <optional>
 #include <set>
+#include <winioctl.h>
 
 namespace oac {
 namespace {
 WindowsRecorder open_device(const std::string& identifier) {
-    for (auto& item : windows_recorders()) if (item.identifier == identifier) return std::move(item);
+    for (auto& item : windows_recorders()) {
+        if (item.identifier == identifier) {
+            return std::move(item);
+        }
+    }
     throw std::runtime_error("Optical recorder disconnected");
 }
 Json describe(const WindowsRecorder& device) {
@@ -42,25 +46,26 @@ Com<IDiscRecorder2Ex> commands(const WindowsRecorder& device) {
 // pass-through or device lock of its own.
 class ImapiTransport final : public mmc::Transport {
     Com<IDiscRecorder2Ex> recorder_;
+
 public:
     explicit ImapiTransport(const WindowsRecorder& device) : recorder_(commands(device)) {}
     void execute(const mmc::Bytes& cdb, mmc::Direction direction, std::uint8_t* data,
-                 std::size_t size, std::chrono::milliseconds timeout,
-                 const char* operation) override {
+        std::size_t size, std::chrono::milliseconds timeout, const char* operation) override {
         BYTE sense[18]{};
         auto command = const_cast<BYTE*>(cdb.data());
         auto length = static_cast<ULONG>(cdb.size());
         // IMAPI takes whole seconds.
-        auto seconds = static_cast<ULONG>(std::max<std::int64_t>(1, (timeout.count() + 999) / 1000));
+        auto seconds =
+            static_cast<ULONG>(std::max<std::int64_t>(1, (timeout.count() + 999) / 1000));
         auto bytes = static_cast<ULONG>(size);
         HRESULT result;
         if (direction == mmc::Direction::in) {
             ULONG fetched = 0;
-            result = recorder_->SendCommandGetDataFromDevice(command, length, sense, seconds,
-                data, bytes, &fetched);
+            result = recorder_->SendCommandGetDataFromDevice(
+                command, length, sense, seconds, data, bytes, &fetched);
         } else if (direction == mmc::Direction::out) {
-            result = recorder_->SendCommandSendDataToDevice(command, length, sense, seconds,
-                data, bytes);
+            result = recorder_->SendCommandSendDataToDevice(
+                command, length, sense, seconds, data, bytes);
         } else {
             result = recorder_->SendCommandNoData(command, length, sense, seconds);
         }
@@ -100,14 +105,21 @@ std::optional<mmc::Atip> atip(const WindowsRecorder& device) {
 Json details(const WindowsRecorder& device) {
     Json result = {{"status", nullptr}, {"used", nullptr}, {"disc_type", nullptr},
         {"atip_lead_in", nullptr}, {"sessions", 0}, {"last_track", 0}, {"next_lead_in", nullptr}};
-    try { result = mmc::disc_details(disc_information(device)); } catch (const std::exception&) {}
     try {
-        if (auto value = atip(device)) result["atip_lead_in"] = mmc::msf_text(value->lead_in);
-    } catch (const std::exception&) {}
+        result = mmc::disc_details(disc_information(device));
+    } catch (const std::exception&) {
+    }
+    try {
+        if (auto value = atip(device)) {
+            result["atip_lead_in"] = mmc::msf_text(value->lead_in);
+        }
+    } catch (const std::exception&) {
+    }
     return result;
 }
 
-Json inspect(const WindowsRecorder& device, IDiscFormat2RawCD* format, const std::string& generation) {
+Json inspect(
+    const WindowsRecorder& device, IDiscFormat2RawCD* format, const std::string& generation) {
     IMAPI_MEDIA_PHYSICAL_TYPE type;
     checked(format->get_CurrentPhysicalMediaType(&type), "Reading disc type");
     VARIANT_BOOL blank;
@@ -116,34 +128,44 @@ Json inspect(const WindowsRecorder& device, IDiscFormat2RawCD* format, const std
     std::int64_t capacity = 0;
     if (type == IMAPI_MEDIA_TYPE_CDR || type == IMAPI_MEDIA_TYPE_CDRW) {
         auto information = disc_information(device);
-        if (information.status != mmc::DiscInformation::Status::finished)
+        if (information.status != mmc::DiscInformation::Status::finished) {
             capacity = information.last_lead_out;
+        }
     }
     std::set<int> speeds;
-    for (auto rate : sectors_per_second(format)) if (rate > 0) speeds.insert(static_cast<int>(static_cast<std::int64_t>(rate) * 2352 / 1000));
+    for (auto rate : sectors_per_second(format)) {
+        if (rate > 0) {
+            speeds.insert(static_cast<int>(static_cast<std::int64_t>(rate) * 2352 / 1000));
+        }
+    }
     SAFEARRAY* sectors = nullptr;
     checked(format->get_SupportedSectorTypes(&sectors), "Reading recording modes");
     auto types = numbers(sectors);
-    bool raw = std::find(types.begin(), types.end(), IMAPI_FORMAT2_RAW_CD_SUBCODE_IS_RAW) != types.end();
+    bool raw =
+        std::find(types.begin(), types.end(), IMAPI_FORMAT2_RAW_CD_SUBCODE_IS_RAW) != types.end();
     // IMAPI cannot test-write and stops at the capacity it reports. OAC's raw
     // writer does both on a drive that reports raw writing itself.
     auto direct = mastering(device);
     bool direct_test = direct && direct->raw && direct->test_write;
     Json result = {{"recorder", describe(device)}, {"generation", generation},
-        {"kind", type == IMAPI_MEDIA_TYPE_CDROM ? "CD-ROM" :
-            type == IMAPI_MEDIA_TYPE_CDR ? "CD-R" : type == IMAPI_MEDIA_TYPE_CDRW ? "CD-RW" : "Other"},
+        {"kind", type == IMAPI_MEDIA_TYPE_CDROM  ? "CD-ROM"
+                 : type == IMAPI_MEDIA_TYPE_CDR  ? "CD-R"
+                 : type == IMAPI_MEDIA_TYPE_CDRW ? "CD-RW"
+                                                 : "Other"},
         {"blank", blank != VARIANT_FALSE}, {"erasable", type == IMAPI_MEDIA_TYPE_CDRW},
-        {"capacity", capacity}, {"speeds", speeds}, {"capabilities", {
-            {"cd_text", raw}, {"codes", raw}, {"indices", raw},
-            {"recorded_pregaps", raw}, {"negative_prefix", false}, {"simulation", direct_test},
-            {"capacity_test", false}, {"overburn", false},
-            {"short_tracks", nullptr},
-            // The raw image holds the lead-in: its pointers leave the disc
-            // open and number the tracks. IMAPI names where a later
-            // session starts.
-            {"leave_open", raw}, {"first_track_number", raw}, {"append_session", raw}}},
+        {"capacity", capacity}, {"speeds", speeds},
+        {"capabilities",
+            {{"cd_text", raw}, {"codes", raw}, {"indices", raw}, {"recorded_pregaps", raw},
+                {"negative_prefix", false}, {"simulation", direct_test}, {"capacity_test", false},
+                {"overburn", false}, {"short_tracks", nullptr},
+                // The raw image holds the lead-in: its pointers leave the disc
+                // open and number the tracks. IMAPI names where a later
+                // session starts.
+                {"leave_open", raw}, {"first_track_number", raw}, {"append_session", raw}}},
         {"details", details(device)}};
-    if (direct) result["capabilities"] = with_raw_capacity(result["capabilities"], *direct);
+    if (direct) {
+        result["capabilities"] = with_raw_capacity(result["capabilities"], *direct);
+    }
     return result;
 }
 
@@ -153,18 +175,20 @@ struct ProtectedMedia {
     // native write/erase and IMAPI release finish. Closing releases this lock.
     Handle handle;
     std::string generation;
-    explicit ProtectedMedia(const WindowsRecorder& device) : handle(device.path, FILE_READ_ATTRIBUTES) {
+    explicit ProtectedMedia(const WindowsRecorder& device)
+        : handle(device.path, FILE_READ_ATTRIBUTES) {
         PREVENT_MEDIA_REMOVAL prevent{TRUE};
         DWORD received = 0;
-        wincheck(DeviceIoControl(handle.value, IOCTL_STORAGE_EJECTION_CONTROL,
-            &prevent, sizeof(prevent), nullptr, 0, &received, nullptr), "Locking inserted disc");
+        wincheck(DeviceIoControl(handle.value, IOCTL_STORAGE_EJECTION_CONTROL, &prevent,
+                     sizeof(prevent), nullptr, 0, &received, nullptr),
+            "Locking inserted disc");
         generation = media_generation(device);
     }
     ~ProtectedMedia() {
         PREVENT_MEDIA_REMOVAL allow{FALSE};
         DWORD received = 0;
-        DeviceIoControl(handle.value, IOCTL_STORAGE_EJECTION_CONTROL,
-            &allow, sizeof(allow), nullptr, 0, &received, nullptr);
+        DeviceIoControl(handle.value, IOCTL_STORAGE_EJECTION_CONTROL, &allow, sizeof(allow),
+            nullptr, 0, &received, nullptr);
         // Closing the handle also releases this caller's protected lock if the
         // explicit unlock failed (for example because the device disconnected).
     }
@@ -173,41 +197,72 @@ struct Exclusive {
     Com<IDiscRecorder2> device;
     explicit Exclusive(Com<IDiscRecorder2> recorder, bool dismount = false) : device(recorder) {
         BString name(L"OpenAudioCopy");
-        checked(device->AcquireExclusiveAccess(dismount ? VARIANT_TRUE : VARIANT_FALSE,
-            name.value), "Acquiring recorder exclusively");
+        checked(device->AcquireExclusiveAccess(dismount ? VARIANT_TRUE : VARIANT_FALSE, name.value),
+            "Acquiring recorder exclusively");
     }
     ~Exclusive() { device->ReleaseExclusiveAccess(); }
 };
 struct Awake {
     EXECUTION_STATE previous = SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
-    Awake() { if (!previous) wincheck(FALSE, "Preventing sleep during writing"); }
+    Awake() {
+        if (!previous) {
+            wincheck(FALSE, "Preventing sleep during writing");
+        }
+    }
     ~Awake() { SetThreadExecutionState(previous); }
 };
 
 class Events final : public IDispatch {
     std::atomic<ULONG> references_{1};
     IID id_;
+
 public:
     std::function<void(DISPPARAMS&)> update;
     std::string failure;
     explicit Events(IID id) : id_(id) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** value) override {
-        if (!value) return E_POINTER;
+        if (!value) {
+            return E_POINTER;
+        }
         *value = nullptr;
-        if (id != IID_IUnknown && id != IID_IDispatch && id != id_) return E_NOINTERFACE;
-        *value = static_cast<IDispatch*>(this); AddRef(); return S_OK;
+        if (id != IID_IUnknown && id != IID_IDispatch && id != id_) {
+            return E_NOINTERFACE;
+        }
+        *value = static_cast<IDispatch*>(this);
+        AddRef();
+        return S_OK;
     }
     ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
-    ULONG STDMETHODCALLTYPE Release() override { auto n = --references_; if (!n) delete this; return n; }
-    HRESULT STDMETHODCALLTYPE GetTypeInfoCount(UINT* value) override { if (!value) return E_POINTER; *value = 0; return S_OK; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        auto n = --references_;
+        if (!n) {
+            delete this;
+        }
+        return n;
+    }
+    HRESULT STDMETHODCALLTYPE GetTypeInfoCount(UINT* value) override {
+        if (!value) {
+            return E_POINTER;
+        }
+        *value = 0;
+        return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE GetTypeInfo(UINT, LCID, ITypeInfo**) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE GetIDsOfNames(REFIID, LPOLESTR*, UINT, LCID, DISPID*) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE Invoke(DISPID, REFIID, LCID, WORD, DISPPARAMS* values, VARIANT*, EXCEPINFO*, UINT*) override {
+    HRESULT STDMETHODCALLTYPE GetIDsOfNames(REFIID, LPOLESTR*, UINT, LCID, DISPID*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(
+        DISPID, REFIID, LCID, WORD, DISPPARAMS* values, VARIANT*, EXCEPINFO*, UINT*) override {
         try {
-            if (!values) return E_POINTER;
+            if (!values) {
+                return E_POINTER;
+            }
             update(*values);
             return S_OK;
-        } catch (const std::exception& error) { failure = error.what(); return E_FAIL; }
+        } catch (const std::exception& error) {
+            failure = error.what();
+            return E_FAIL;
+        }
     }
 };
 struct Subscription {
@@ -215,24 +270,32 @@ struct Subscription {
     DWORD cookie = 0;
     Subscription(IUnknown* object, IID id, Events* events) {
         Com<IConnectionPointContainer> container;
-        checked(object->QueryInterface(IID_PPV_ARGS(container.GetAddressOf())), "Connecting writing progress");
+        checked(object->QueryInterface(IID_PPV_ARGS(container.GetAddressOf())),
+            "Connecting writing progress");
         checked(container->FindConnectionPoint(id, &point), "Connecting writing progress");
         checked(point->Advise(events, &cookie), "Connecting writing progress");
     }
-    ~Subscription() { if (cookie) point->Unadvise(cookie); }
+    ~Subscription() {
+        if (cookie) {
+            point->Unadvise(cookie);
+        }
+    }
 };
 
 // IMAPI's raw image of the first session starts at its default origin; a
 // later session's starts at the lead-in IMAPI names for it.
 LeadIn session_lead_in(IDiscFormat2RawCD* format, const Plan& plan, bool leave_open) {
     LONG last_lead_out;
-    checked(format->get_LastPossibleStartOfLeadout(&last_lead_out), "Checking prepared disc capacity");
+    checked(
+        format->get_LastPossibleStartOfLeadout(&last_lead_out), "Checking prepared disc capacity");
     LeadIn lead_in{imapi_lead_in, leave_open, last_lead_out};
     if (!plan.session.first()) {
         LONG next;
         checked(format->get_StartOfNextSession(&next), "Finding the next session");
-        if (next != plan.session.lead_in())
-            throw std::runtime_error("The disc's next session is no longer where it was; inspect it again");
+        if (next != plan.session.lead_in()) {
+            throw std::runtime_error(
+                "The disc's next session is no longer where it was; inspect it again");
+        }
         lead_in.start = next;
     }
     return lead_in;
@@ -250,10 +313,12 @@ void write(IDiscFormat2RawCD* format, const Plan& plan, const LeadIn& lead_in) {
     events.Attach(new Events(__uuidof(DDiscFormat2RawCDEvents)));
     bool abort_sent = false;
     events->update = [format, &abort_sent](DISPPARAMS& args) {
-        if (args.cArgs != 2 || args.rgvarg[0].vt != VT_DISPATCH || !args.rgvarg[0].pdispVal)
+        if (args.cArgs != 2 || args.rgvarg[0].vt != VT_DISPATCH || !args.rgvarg[0].pdispVal) {
             throw std::runtime_error("Invalid writing progress response");
+        }
         Com<IDiscFormat2RawCDEventArgs> state;
-        checked(args.rgvarg[0].pdispVal->QueryInterface(IID_PPV_ARGS(state.GetAddressOf())), "Reading writing progress");
+        checked(args.rgvarg[0].pdispVal->QueryInterface(IID_PPV_ARGS(state.GetAddressOf())),
+            "Reading writing progress");
         LONG start, written, count;
         IMAPI_FORMAT2_RAW_CD_WRITE_ACTION action;
         checked(state->get_StartLba(&start), "Reading progress start");
@@ -268,22 +333,28 @@ void write(IDiscFormat2RawCD* format, const Plan& plan, const LeadIn& lead_in) {
         LONG used = 0, capacity = 0;
         int buffer = -1;
         if (SUCCEEDED(state->get_UsedSystemBuffer(&used)) &&
-            SUCCEEDED(state->get_TotalSystemBuffer(&capacity)) && capacity > 0 && used >= 0)
+            SUCCEEDED(state->get_TotalSystemBuffer(&capacity)) && capacity > 0 && used >= 0) {
             buffer = static_cast<int>(100LL * std::min(used, capacity) / capacity);
-        progress(abort_sent ? "Cancelling" : action == IMAPI_FORMAT2_RAW_CD_WRITE_ACTION_WRITING ?
-            "Writing" : "Finishing disc", std::max<LONG>(0, written - start + 1), std::max<LONG>(0, count),
-            0, buffer);
+        }
+        progress(abort_sent                                            ? "Cancelling"
+                 : action == IMAPI_FORMAT2_RAW_CD_WRITE_ACTION_WRITING ? "Writing"
+                                                                       : "Finishing disc",
+            std::max<LONG>(0, written - start + 1), std::max<LONG>(0, count), 0, buffer);
     };
     Subscription subscription(format, __uuidof(DDiscFormat2RawCDEvents), events.Get());
     check_cancel();
     HRESULT result = plan.session.first()
-        ? format->WriteMedia(stream.Get())
-        : format->WriteMedia2(stream.Get(), static_cast<LONG>(lead_in.start));
-    if (FAILED(result) && abort_sent) throw Cancelled();
+                         ? format->WriteMedia(stream.Get())
+                         : format->WriteMedia2(stream.Get(), static_cast<LONG>(lead_in.start));
+    if (FAILED(result) && abort_sent) {
+        throw Cancelled();
+    }
     checked(result, "Writing audio CD");
-    if (!events->failure.empty()) emit({{"event", "warning"}, {"message", events->failure}});
+    if (!events->failure.empty()) {
+        emit({{"event", "warning"}, {"message", events->failure}});
+    }
 }
-} // namespace
+}  // namespace
 
 Json platform_discover() {
     Apartment apartment;
@@ -291,8 +362,11 @@ Json platform_discover() {
     for (const auto& device : windows_recorders()) {
         auto raw = format(device);
         VARIANT_BOOL supported;
-        checked(raw->IsRecorderSupported(device.recorder.Get(), &supported), "Reading recorder support");
-        if (supported) result.push_back(describe(device));
+        checked(raw->IsRecorderSupported(device.recorder.Get(), &supported),
+            "Reading recorder support");
+        if (supported) {
+            result.push_back(describe(device));
+        }
     }
     return result;
 }
@@ -302,8 +376,9 @@ Json platform_inspect(const std::string& identifier) {
     auto raw = format(device);
     auto generation = media_generation(device);
     auto result = inspect(device, raw.Get(), generation);
-    if (media_generation(device) != generation)
+    if (media_generation(device) != generation) {
         throw std::runtime_error("The inserted disc changed during inspection");
+    }
     return result;
 }
 void platform_validate(const Plan& plan) {
@@ -325,19 +400,29 @@ std::string platform_write(const Json& request, const Plan& plan) {
         return completed_generation([&] { return media_generation(device); });
     }
     checked(raw->PrepareMedia(), "Preparing recorder");
-    struct Release { IDiscFormat2RawCD* value; ~Release() { if (value) value->ReleaseMedia(); } } release{raw.Get()};
+    struct Release {
+        IDiscFormat2RawCD* value;
+        ~Release() {
+            if (value) {
+                value->ReleaseMedia();
+            }
+        }
+    } release{raw.Get()};
     auto lead_in = session_lead_in(raw.Get(), plan, request.at("leave_open").get<bool>());
-    if (plan.lead_out > lead_in.last_lead_out)
+    if (plan.lead_out > lead_in.last_lead_out) {
         throw std::runtime_error("The disc project exceeds the prepared medium's capacity");
-    checked(raw->put_RequestedSectorType(IMAPI_FORMAT2_RAW_CD_SUBCODE_IS_RAW), "Selecting full subchannel recording");
+    }
+    checked(raw->put_RequestedSectorType(IMAPI_FORMAT2_RAW_CD_SUBCODE_IS_RAW),
+        "Selecting full subchannel recording");
     checked(raw->put_BufferUnderrunFreeDisabled(VARIANT_FALSE), "Enabling buffer protection");
     auto speed = integer(request, "speed_kbps", 0, 1000000);
     if (speed) {
         auto rates = sectors_per_second(raw.Get());
-        auto found = std::find_if(rates.begin(), rates.end(), [speed](LONG rate) {
-            return static_cast<std::int64_t>(rate) * 2352 / 1000 == speed;
-        });
-        if (found == rates.end()) throw std::runtime_error("The writing speed is no longer available");
+        auto found = std::find_if(rates.begin(), rates.end(),
+            [speed](LONG rate) { return static_cast<std::int64_t>(rate) * 2352 / 1000 == speed; });
+        if (found == rates.end()) {
+            throw std::runtime_error("The writing speed is no longer available");
+        }
         checked(raw->SetWriteSpeed(*found, VARIANT_FALSE), "Selecting writing speed");
     }
     write(raw.Get(), plan, lead_in);
@@ -354,13 +439,15 @@ Json platform_capacity(const Json& request) {
     Apartment apartment;
     auto device = open_device(text(request, "device"));
     ProtectedMedia media(device);
-    if (media.generation != text(request, "generation"))
+    if (media.generation != text(request, "generation")) {
         throw std::runtime_error("The disc was removed or replaced; inspect it again");
+    }
     Exclusive ownership(device.recorder);
     Awake awake;
     auto raw = format(device);
-    if (!inspect(device, raw.Get(), media.generation).at("blank").get<bool>())
+    if (!inspect(device, raw.Get(), media.generation).at("blank").get<bool>()) {
         throw std::runtime_error("Insert a blank CD-R or CD-RW to test its capacity");
+    }
     ImapiTransport transport(device);
     return test_capacity_raw(transport, request);
 }
@@ -386,8 +473,9 @@ void platform_erase(const Json& request) {
     Com<Events> events;
     events.Attach(new Events(__uuidof(DDiscFormat2EraseEvents)));
     events->update = [](DISPPARAMS& args) {
-        if (args.cArgs != 3 || args.rgvarg[0].vt != VT_I4 || args.rgvarg[1].vt != VT_I4)
+        if (args.cArgs != 3 || args.rgvarg[0].vt != VT_I4 || args.rgvarg[1].vt != VT_I4) {
             throw std::runtime_error("Invalid erasing progress response");
+        }
         progress("Erasing", args.rgvarg[1].lVal, args.rgvarg[0].lVal);
     };
     Subscription subscription(erase.Get(), __uuidof(DDiscFormat2EraseEvents), events.Get());
@@ -395,4 +483,4 @@ void platform_erase(const Json& request) {
     // IMAPI exposes no cancel method for an erase. Wait for it to settle.
     checked(erase->EraseMedia(), "Erasing CD-RW");
 }
-} // namespace oac
+}  // namespace oac

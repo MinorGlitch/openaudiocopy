@@ -43,6 +43,11 @@ class RecorderLifecycleTests(unittest.TestCase):
                         "generation_failure": generation_failure,
                         "plan": {
                             "pcm": str(pcm),
+                            "session": {
+                                "number": 1,
+                                "first_track": 1,
+                                "program": -150,
+                            },
                             "lead_out": 300,
                             "short_tracks": False,
                             "title": "",

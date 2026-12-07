@@ -57,7 +57,12 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "clang-format==23.1.5",
+    "clang-tidy==23.1.6",
+    "cmake>=4.2,<5",
+    "ninja>=1.13",
     "pre-commit>=4.7.0",
+    "pybind11>=3.0,<4",
     "pyrefly>=1.4.0",
     "pytest>=9.1.1",
     "pytest-qt>=4.5.0",

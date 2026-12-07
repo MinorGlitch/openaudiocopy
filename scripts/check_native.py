@@ -1,47 +1,269 @@
-"""Run C++ kernel arithmetic and bounds checks under address/undefined sanitizers."""
+"""Check the first-party native code: format, warnings, tests, analysis, sanitizers.
 
+`check_native.py` runs every step this platform supports. Name steps to run only
+those: `format` checks formatting (`--fix` rewrites the files), `build` builds each
+package with warnings as errors and runs its tests, `tidy` runs clang-tidy on the
+built sources, and `sanitize` runs the arithmetic tests under address and
+undefined-behavior sanitizers. Vendored code under */vendor is never checked.
+"""
+
+import argparse
+import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+NATIVE = ROOT / "native"
+BUILD = ROOT / "build" / "native"
+SOURCE_SUFFIXES = {".c", ".cpp", ".h", ".hpp", ".mm"}
+STEPS = ("format", "build", "tidy", "sanitize")
+WINDOWS = sys.platform == "win32"
 
-def main() -> None:
-    root = Path(__file__).resolve().parents[1] / "native" / "audio-kernels"
+
+@dataclass(frozen=True, slots=True)
+class Package:
+    name: str
+    # The platform the package builds on, or None for every platform.
+    platform: str | None = None
+
+    @property
+    def source(self) -> Path:
+        return NATIVE / self.name
+
+    @property
+    def build(self) -> Path:
+        return BUILD / self.name
+
+    @property
+    def supported(self) -> bool:
+        return self.platform is None or sys.platform == self.platform
+
+
+PACKAGES = (
+    Package("audio-kernels"),
+    Package("disc-writer"),
+    Package("optical-access", platform="darwin"),
+)
+
+
+class CheckFailed(Exception):
+    pass
+
+
+def tool(name: str) -> str:
+    """A tool from this environment's dev dependencies, else from PATH."""
+    scripts = Path(sys.executable).parent
+    for candidate in (scripts / name, scripts / f"{name}.exe"):
+        if candidate.exists():
+            return str(candidate)
+    found = shutil.which(name)
+    if found is None:
+        raise CheckFailed(f"{name} is not installed; run uv sync")
+    return found
+
+
+def run(command: list[str], *, cwd: Path = ROOT) -> None:
+    print("Running", " ".join(command), flush=True)
+    if subprocess.run(command, cwd=cwd, check=False).returncode:
+        raise CheckFailed(f"{Path(command[0]).name} failed")
+
+
+def first_party_sources() -> list[Path]:
+    listed = subprocess.run(
+        ["git", "ls-files", "--", "native"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    return [
+        ROOT / path
+        for path in listed
+        if Path(path).suffix in SOURCE_SUFFIXES and "/vendor/" not in path
+    ]
+
+
+def check_format(*, fix: bool) -> None:
+    sources = [str(path) for path in first_party_sources()]
+    mode = ["-i"] if fix else ["--dry-run", "--Werror"]
+    print(f"Running clang-format on {len(sources)} files", flush=True)
+    if subprocess.run([tool("clang-format"), *mode, *sources], check=False).returncode:
+        raise CheckFailed(
+            "Native sources need formatting: run check_native.py format --fix"
+        )
+
+
+def configure(package: Package, *options: str) -> None:
+    import pybind11
+
+    command = [
+        tool("cmake"),
+        "-S",
+        str(package.source),
+        "-B",
+        str(package.build),
+        "-DOAC_NATIVE_TESTS=ON",
+        "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON",
+        f"-Dpybind11_DIR={pybind11.get_cmake_dir()}",
+        f"-DPython_EXECUTABLE={sys.executable}",
+        f"-DPython3_EXECUTABLE={sys.executable}",
+        *options,
+    ]
+    # Visual Studio generators write no compile commands, so clang-tidy runs
+    # only where Ninja builds.
+    if not WINDOWS:
+        command += [
+            "-G",
+            "Ninja",
+            f"-DCMAKE_MAKE_PROGRAM={tool('ninja')}",
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+        ]
+    run(command)
+
+
+def build_and_test(package: Package) -> None:
+    configure(package)
+    run([tool("cmake"), "--build", str(package.build), "--config", "Release"])
+    run(
+        [
+            tool("ctest"),
+            "--test-dir",
+            str(package.build),
+            "--build-config",
+            "Release",
+            "--output-on-failure",
+        ]
+    )
+
+
+def tidy(package: Package) -> None:
+    database = package.build / "compile_commands.json"
+    if not database.exists():
+        raise CheckFailed(f"Build {package.name} before running clang-tidy")
+    first_party = {path.resolve() for path in first_party_sources()}
+    sources = sorted(
+        {
+            str(path)
+            for entry in json.loads(database.read_text())
+            if (path := Path(entry["directory"], entry["file"]).resolve())
+            in first_party
+        }
+    )
+
+    def analyze(source: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [tool("clang-tidy"), "--quiet", "-p", str(package.build), source],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    print(f"Running clang-tidy on {len(sources)} {package.name} files", flush=True)
+    with ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
+        results = list(pool.map(analyze, sources))
+    failed = [result for result in results if result.returncode]
+    for result in failed:
+        print(result.stdout, result.stderr, sep="", flush=True)
+    if failed:
+        raise CheckFailed(f"clang-tidy reported problems in {package.name}")
+
+
+def sanitizers_available() -> bool:
+    """Whether this compiler links address and undefined-behavior sanitizers."""
     compiler = shutil.which(os.environ.get("CXX", "c++"))
     if compiler is None:
-        raise RuntimeError("A C++20 compiler is required for native sanitizer checks")
-    with tempfile.TemporaryDirectory(prefix="oac-native-check-") as directory:
-        executable = Path(directory) / "kernel-check"
-        subprocess.run(
+        return False
+    with tempfile.TemporaryDirectory(prefix="oac-sanitizer-probe-") as directory:
+        program = Path(directory) / "probe.cpp"
+        program.write_text("int main() { return 0; }\n")
+        probe = subprocess.run(
             [
                 compiler,
-                "-std=c++20",
-                "-O1",
-                "-g",
-                "-Wall",
-                "-Wextra",
-                "-Wconversion",
                 "-fsanitize=address,undefined",
-                "-fno-sanitize-recover=all",
-                "-fno-omit-frame-pointer",
-                "-pthread",
-                "-I",
-                str(root / "src"),
-                str(root / "src" / "accuraterip.cpp"),
-                str(root / "src" / "syndromes.cpp"),
-                str(root / "src" / "repair.cpp"),
-                str(root / "src" / "pcm.cpp"),
-                str(root / "tests" / "safety.cpp"),
+                str(program),
                 "-o",
-                str(executable),
+                str(Path(directory) / "probe"),
             ],
-            check=True,
+            capture_output=True,
+            check=False,
         )
-        subprocess.run([str(executable)], check=True)
-    print("Native arithmetic and bounds checks passed with ASan and UBSan.")
+    return probe.returncode == 0
+
+
+def sanitize(*, required: bool) -> None:
+    if WINDOWS:
+        print("Sanitizer checks do not run on Windows.", flush=True)
+        return
+    if not sanitizers_available():
+        message = (
+            "This compiler cannot link the address and undefined-behavior sanitizers."
+        )
+        if required:
+            raise CheckFailed(message)
+        print(f"{message} Skipping the sanitizer step.", flush=True)
+        return
+
+    # A separate build: the instrumented tests cannot link the Python module.
+    build = BUILD / "audio-kernels-sanitize"
+    command = [
+        tool("cmake"),
+        "-S",
+        str(NATIVE / "audio-kernels"),
+        "-B",
+        str(build),
+        "-G",
+        "Ninja",
+        f"-DCMAKE_MAKE_PROGRAM={tool('ninja')}",
+        "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
+        "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON",
+        "-DOAC_NATIVE_TESTS=ON",
+        "-DOAC_PYTHON_MODULE=OFF",
+        "-DOAC_SANITIZE=ON",
+    ]
+    run(command)
+    run([tool("cmake"), "--build", str(build)])
+    run([tool("ctest"), "--test-dir", str(build), "--output-on-failure"])
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("steps", nargs="*", choices=STEPS, metavar="STEP")
+    parser.add_argument("--fix", action="store_true", help="rewrite misformatted files")
+    parser.add_argument(
+        "--require-sanitizers",
+        action="store_true",
+        help="fail instead of skipping when sanitizers cannot be linked",
+    )
+    arguments = parser.parse_args()
+    steps = arguments.steps or list(STEPS)
+    packages = [package for package in PACKAGES if package.supported]
+
+    try:
+        if "format" in steps:
+            check_format(fix=arguments.fix)
+        if "build" in steps or "tidy" in steps:
+            for package in packages:
+                build_and_test(package)
+        if "tidy" in steps and not WINDOWS:
+            for package in packages:
+                tidy(package)
+        if "sanitize" in steps:
+            sanitize(required=arguments.require_sanitizers)
+    except CheckFailed as failure:
+        print(f"Native check failed: {failure}", file=sys.stderr)
+        return 1
+
+    print("Native checks passed:", ", ".join(steps), flush=True)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

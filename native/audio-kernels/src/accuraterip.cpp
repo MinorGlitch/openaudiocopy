@@ -7,8 +7,7 @@ namespace oac {
 std::pair<std::uint32_t, std::uint32_t> accuraterip_sums(
     Bytes pcm, std::size_t first, std::size_t count) {
     const auto frames = pcm.size() / 4;
-    if (pcm.size() % 4 != 0 || first > frames || count > frames - first ||
-        count > 0x7fffffff) {
+    if (pcm.size() % 4 != 0 || first > frames || count > frames - first || count > 0x7fffffff) {
         throw std::invalid_argument("Invalid AccurateRip sum geometry");
     }
     std::uint32_t sum = 0;
@@ -26,8 +25,8 @@ std::pair<std::uint32_t, std::uint32_t> accuraterip_sums(
 std::pair<std::uint32_t, std::uint32_t> accuraterip(
     Bytes pcm, std::size_t first, std::size_t count, std::uint64_t weight) {
     const auto frames = pcm.size() / 4;
-    if (pcm.size() % 4 != 0 || first > frames || count > frames - first ||
-        weight == 0 || weight > 0x7fffffff || count > 0x80000000ULL - weight) {
+    if (pcm.size() % 4 != 0 || first > frames || count > frames - first || weight == 0 ||
+        weight > 0x7fffffff || count > 0x80000000ULL - weight) {
         throw std::invalid_argument("Invalid AccurateRip block geometry");
     }
 
@@ -40,8 +39,7 @@ std::pair<std::uint32_t, std::uint32_t> accuraterip(
                            (std::uint32_t(word[2]) << 16) | (std::uint32_t(word[3]) << 24);
         const auto product = (weight + index) * value;
         low += static_cast<std::uint32_t>(product);
-        folded += static_cast<std::uint32_t>(product) +
-                  static_cast<std::uint32_t>(product >> 32);
+        folded += static_cast<std::uint32_t>(product) + static_cast<std::uint32_t>(product >> 32);
     }
     return {low, folded};
 }

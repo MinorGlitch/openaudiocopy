@@ -3,8 +3,8 @@
 import random
 
 import pytest
+from openaudiocopy_kernels import decode
 
-from openaudiocopy.core.repair.ctdb.decoder import decode
 from openaudiocopy.core.verification.ctdb.field import multiply, power
 
 
@@ -140,6 +140,8 @@ def test_frame_hints_repair_more_than_eight_errors_without_moving_audio(
 
 
 def test_range_mapping_is_bounded_and_matches_explicit_word_positions() -> None:
+    from openaudiocopy_kernels import hint_positions
+
     from openaudiocopy.core.models.units import SampleFramePosition, SampleRange
     from openaudiocopy.core.repair.ctdb.erasures import ErasureHints
     from openaudiocopy.core.repair.ctdb.records import LANES
@@ -159,11 +161,12 @@ def test_range_mapping_is_bounded_and_matches_explicit_word_positions() -> None:
                     for span in ranges
                 )
             )
-            assert hints.column(origin, lane, 10, 16) == expected
+            positions = hint_positions(hints.intervals, origin, lane, LANES, 10, 16)
+            assert positions == expected
     huge = ErasureHints(
         (SampleRange(SampleFramePosition(0), SampleFramePosition(100000000)),)
     )
-    assert huge.column(0, 0, 36000, 16) == ()
+    assert hint_positions(huge.intervals, 0, 0, LANES, 36000, 16) == ()
 
 
 def test_false_hints_cannot_displace_a_complete_crc_valid_repair() -> None:
