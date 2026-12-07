@@ -197,6 +197,8 @@ def test_cancel_waits_for_running_setup_worker(
     qtbot.addWidget(wizard)
     wizard.show()
     wizard.next()
+    assert wizard.currentId() == SetupPage.EAC_IMPORT
+    wizard.next()
     qtbot.waitUntil(started.is_set)
     wizard.reject()
     assert wizard.busy

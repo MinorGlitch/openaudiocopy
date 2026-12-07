@@ -2,9 +2,25 @@
 
 OAC → Configuration Wizard configures drives, output presets, metadata, verification,
 filenames and the output directory. It opens on ordinary first launch until Finish
-succeeds. With `--virtual-disc` it does not open automatically. In that mode the
+succeeds. When the beta notice is shown at startup, the wizard opens after the
+user closes it. The notice appears on every launch, the virtual workspace's
+included, until the user ticks Do not show again (`general/show_beta_notice`).
+With `--virtual-disc` the wizard does not open automatically. In that mode the
 same menu command uses the virtual workspace's hardware, closed HTTP transport and
 separate drive settings.
+
+The page after Welcome, **Data from EAC**, asks whether the user has EAC profiles
+or an EAC CD database. **Import EAC Profile...** and **Import EAC Database...** run
+the same workflows as OAC → Profiles → Import Profile... and Database → Import
+Database... (`ui/persistence_controller.py`), with the wizard as their parent and a
+result line on the page. Both file pickers, from the wizard or the menus, open in
+EAC's data folder when `importing/eac/locations.py` finds it: `%APPDATA%\EAC` on
+Windows, or `AppData/Roaming/EAC` inside the Wine prefix elsewhere. The profile
+picker opens in its `Profiles` folder and the database picker selects `CDDB.sdf`. Their windows save as they close, before Finish and even
+if the wizard is cancelled. An imported profile is added to the profile list and
+is not loaded into the wizard's pages. In the virtual workspace the database goes
+into the workspace's own library. A wizard built without the main window, as in
+the setup tests, disables both buttons.
 
 Read tests require an audio CD. The user can finish the other pages with an empty
 or absent drive. The wizard shows unsupported and inconclusive tests as such.

@@ -1,7 +1,7 @@
 """Worker-driven configuration wizard with one reviewed, grouped save."""
 
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from enum import IntEnum
 
 from PySide6.QtCore import QSignalBlocker, Signal
@@ -21,26 +21,50 @@ from openaudiocopy.ui.task_runner import TaskResult, TaskRunner
 
 from .database import ProviderPage
 from .outputs import OutputPresetsPage
-from .setup_pages import DrivePage, FilenamePage, ReadingPage, ReviewPage, SetupForm
+from .setup_pages import (
+    DrivePage,
+    EacImportPage,
+    FilenamePage,
+    ReadingPage,
+    ReviewPage,
+    SetupForm,
+)
 
 
 class SetupPage(IntEnum):
     WELCOME = 0
-    DRIVES = 1
-    EXTRACTION = 2
-    ENCODER = 3
-    METADATA = 4
-    FILENAME = 5
-    FINISH = 6
+    EAC_IMPORT = 1
+    DRIVES = 2
+    EXTRACTION = 3
+    ENCODER = 4
+    METADATA = 5
+    FILENAME = 6
+    FINISH = 7
+
+
+@dataclass(frozen=True, slots=True)
+class EacImports:
+    """The main window's import commands, given the wizard as their parent and
+    a callback that reports what each import saved."""
+
+    profile: Callable[[QWidget, Callable[[str], None]], None]
+    database: Callable[[QWidget, Callable[[str], None]], None]
 
 
 class ConfigurationWizard(QWizard):
     progress = Signal(object)
     owns_drive_setup = True
 
-    def __init__(self, parent: QWidget | None = None, *, service: SetupService) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        service: SetupService,
+        eac_imports: EacImports | None = None,
+    ) -> None:
         super().__init__(parent)
         self.service = service
+        self.eac_imports = eac_imports
         self.settings = service.settings
         self.runner = TaskRunner(self)
         self._closing = False
@@ -56,6 +80,7 @@ class ConfigurationWizard(QWizard):
         self.setWindowTitle("Configuration Wizard")
         self.setWizardStyle(QWizard.WizardStyle.ClassicStyle)
         self.resize(850, 700)
+        self.eac_import = EacImportPage()
         self.drives = DrivePage()
         self.extraction = ReadingPage(self.settings)
         self.encoder = OutputPresetsPage(self.settings)
@@ -74,6 +99,7 @@ class ConfigurationWizard(QWizard):
         welcome.content.addStretch()
         for identifier, page in (
             (SetupPage.WELCOME, welcome),
+            (SetupPage.EAC_IMPORT, self.eac_import),
             (SetupPage.DRIVES, self.drives),
             (
                 SetupPage.EXTRACTION,
@@ -97,6 +123,8 @@ class ConfigurationWizard(QWizard):
         self.setOption(QWizard.WizardOption.HaveCustomButton1, True)
 
         self.currentIdChanged.connect(self._page_changed)
+        self.eac_import.import_profile.clicked.connect(self._import_profile)
+        self.eac_import.import_database.clicked.connect(self._import_database)
         self.drives.refresh.clicked.connect(self.refresh)
         self.drives.selector.currentIndexChanged.connect(self._select)
         self.drives.name.textEdited.connect(self._rename)
@@ -108,6 +136,7 @@ class ConfigurationWizard(QWizard):
         self.progress.connect(self._progress)
         self.runner.completed.connect(self._finished)
         self.drives.display(None)
+        self.eac_import.offer(eac_imports is not None)
         self._controls()
 
     @property
@@ -157,6 +186,14 @@ class ConfigurationWizard(QWizard):
         self.status.setText(status)
         self.runner.start(action)
         self._controls()
+
+    def _import_profile(self) -> None:
+        if self.eac_imports is not None and not self.busy:
+            self.eac_imports.profile(self, self.eac_import.result.setText)
+
+    def _import_database(self) -> None:
+        if self.eac_imports is not None and not self.busy:
+            self.eac_imports.database(self, self.eac_import.result.setText)
 
     def refresh(self) -> None:
         self._start("discover", self.service.discover, "Looking for drives…")

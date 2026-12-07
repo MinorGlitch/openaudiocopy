@@ -6,10 +6,15 @@ from typing import TYPE_CHECKING, Literal
 
 from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox, QWidget
 
 from openaudiocopy.application.cdplayer_ini import FILE_NAME, cdplayer_ini_location
 from openaudiocopy.application.drive_presets import preset_key
+from openaudiocopy.importing.eac.locations import (
+    database_start,
+    eac_folder,
+    profile_start,
+)
 from openaudiocopy.library.model import DiscRecord
 from openaudiocopy.library.query import LibraryRow
 from openaudiocopy.preferences import ProfileStore
@@ -78,11 +83,17 @@ class PersistenceController:
             )
         )
 
-    def import_profile(self) -> None:
+    def import_profile(
+        self,
+        parent: QWidget | None = None,
+        report: Callable[[str], None] | None = None,
+    ) -> None:
+        """Import a profile file; the setup wizard passes itself and a status line."""
+        owner = parent or self.window
         path, _ = QFileDialog.getOpenFileName(
-            self.window,
+            owner,
             "Import Profile",
-            "",
+            profile_start(eac_folder()),
             "Profiles (*.cfg *.cfd *.cfe *.cfw *.cfc)",
         )
         if not path:
@@ -98,13 +109,13 @@ class PersistenceController:
             if drive is not None and identity is not None
             else ()
         )
-        dialog = ProfileImportDialog(
-            Path(path), self.profiles, self.window, devices=devices
-        )
+        dialog = ProfileImportDialog(Path(path), self.profiles, owner, devices=devices)
 
         def finished(result: int) -> None:
             if result == QDialog.DialogCode.Accepted and dialog.saved_name is not None:
                 self.refresh_profiles(dialog.saved_name)
+                if report is not None:
+                    report(f"Imported the profile {dialog.saved_name}.")
 
         dialog.finished.connect(finished)
         self.window.show_dialog(dialog)
@@ -170,11 +181,17 @@ class PersistenceController:
         dialog.finished.connect(finished)
         self.window.show_dialog(dialog)
 
-    def import_database(self) -> None:
+    def import_database(
+        self,
+        parent: QWidget | None = None,
+        report: Callable[[str], None] | None = None,
+    ) -> None:
+        """Import EAC's CD database; the setup wizard passes itself and a status."""
+        owner = parent or self.window
         path, _ = QFileDialog.getOpenFileName(
-            self.window,
+            owner,
             "Import EAC Database",
-            "",
+            database_start(eac_folder()),
             "EAC library (*.sdf)",
         )
         if not path:
@@ -186,7 +203,7 @@ class PersistenceController:
             self._error(error)
             return
 
-        dialog = DatabaseImportDialog(Path(path), path_to_library, self.window)
+        dialog = DatabaseImportDialog(Path(path), path_to_library, owner)
 
         def finished(result: int) -> None:
             if result != QDialog.DialogCode.Accepted or dialog.import_result is None:
@@ -198,6 +215,8 @@ class PersistenceController:
                 f"unchanged {summary.unchanged}; skipped {summary.skipped}."
             )
             self.window.profiles.status.setText(message)
+            if report is not None:
+                report(f"Imported the EAC database. {message}")
 
         dialog.finished.connect(finished)
         self.window.show_dialog(dialog)

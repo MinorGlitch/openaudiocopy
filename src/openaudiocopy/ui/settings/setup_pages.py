@@ -1,6 +1,7 @@
 """Setup forms; operations and persistence belong to the setup service."""
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -57,6 +58,45 @@ class SetupForm(QWizardPage):
         label.setWordWrap(True)
         self.content.addWidget(label)
         return label
+
+
+class EacImportPage(SetupForm):
+    """Offers EAC's profiles and CD database. Each button opens the same window
+    as its menu command, which saves when it closes, before Finish."""
+
+    def __init__(self) -> None:
+        super().__init__("Data from EAC")
+        self.import_profile = QPushButton("Import EAC Profile...")
+        self.import_database = QPushButton("Import EAC Database...")
+        self.result = QLabel()
+        self.result.setObjectName("eac_import_result")
+        self.result.setWordWrap(True)
+        where = QLabel(
+            "EAC keeps profiles in %APPDATA%\\EAC\\Profiles and its CD database "
+            "in %APPDATA%\\EAC\\CDDB.sdf."
+        )
+        where.setWordWrap(True)
+        where.setForegroundRole(QPalette.ColorRole.PlaceholderText)
+        where.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.import_profile)
+        buttons.addWidget(self.import_database)
+        buttons.addStretch()
+
+        self.paragraph(
+            "Coming from Exact Audio Copy? Import your profiles and CD database, "
+            "or skip this page. Imports are saved right away."
+        )
+        self.content.addLayout(buttons)
+        self.content.addWidget(where)
+        self.content.addWidget(self.result)
+        self.content.addStretch()
+
+    def offer(self, available: bool) -> None:
+        """Without the main window's stores there is nothing to import into."""
+        self.import_profile.setEnabled(available)
+        self.import_database.setEnabled(available)
 
 
 class DrivePage(SetupForm):

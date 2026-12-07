@@ -132,6 +132,7 @@ from openaudiocopy.ui.settings.provider_options import (
     ProviderOptionsDialog,
     has_options,
 )
+from openaudiocopy.ui.settings.wizard import EacImports
 from openaudiocopy.ui.state import (
     UNTITLED_DISC,
     UNTITLED_VIRTUAL_DISC,
@@ -369,7 +370,14 @@ class WindowController(QObject):
         if self.workspaces.busy or self.window.closing:
             return
         service = self.setup_service()
-        dialog = ConfigurationWizard(self.window, service=service)
+        dialog = ConfigurationWizard(
+            self.window,
+            service=service,
+            eac_imports=EacImports(
+                profile=self.persistence.import_profile,
+                database=self.persistence.import_database,
+            ),
+        )
 
         def applied() -> None:
             self.refresh_metadata_provider()
