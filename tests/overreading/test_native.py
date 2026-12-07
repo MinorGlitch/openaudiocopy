@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from support.native_harness import MacOSMetadataHarness
 from support.overreading import LinuxEdges, WindowsEdges, audio_payload
+from support.read_cd import READ_CD_MSF_OPCODE, READ_CD_OPCODE, read_cd_range
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -21,7 +22,7 @@ from openaudiocopy.devices.hardware.session import HardwareSession
 @pytest.mark.parametrize("factory", [LinuxEdges, WindowsEdges])
 @pytest.mark.parametrize("c2", [False, True])
 @pytest.mark.parametrize("start,count", [(-2, 4), (8, 4), (-75, 64)])
-def test_native_commands_preserve_signed_addresses(
+def test_native_commands_split_at_zero_and_read_before_it_by_msf(
     factory: type[LinuxEdges] | type[WindowsEdges], start: int, count: int, c2: bool
 ) -> None:
     fixture = factory()
@@ -32,14 +33,19 @@ def test_native_commands_preserve_signed_addresses(
     assert reader.edge_audio(
         SectorAddress(start), SectorCount(count), CancellationToken(), c2=c2
     ) == audio_payload(start, count, c2)
-    audio_commands = [c for c in fixture.commands if c[0] == 0xBE]
+    audio_commands = [
+        c for c in fixture.commands if c[0] in (READ_CD_OPCODE, READ_CD_MSF_OPCODE)
+    ]
     assert all(c[1] == 4 and c[9] == (0x12 if c2 else 0x10) for c in audio_commands)
+    # Positions before zero are read as READ CD MSF, the rest as READ CD.
+    assert all(
+        (c[0] == READ_CD_MSF_OPCODE) == (read_cd_range(c)[0] < 0)
+        for c in audio_commands
+    )
     if start == -2:
-        assert int.from_bytes(audio_commands[0][2:6], "big") == 0xFFFFFFFE
-        assert int.from_bytes(audio_commands[0][6:9], "big") == 2
-        assert int.from_bytes(audio_commands[1][2:6], "big") == 0
+        assert [read_cd_range(c) for c in audio_commands[:2]] == [(-2, 2), (0, 2)]
     if isinstance(fixture, WindowsEdges):
-        assert all(int.from_bytes(c[6:9], "big") <= 6 for c in audio_commands)
+        assert all(read_cd_range(c)[1] <= 6 for c in audio_commands)
     reader.close()
 
 
@@ -171,7 +177,7 @@ def test_macos_connection_forwards_edge_reads(
 
 
 @pytest.mark.parametrize("platform", ["linux", "windows", "macos"])
-def test_known_negative_pregap_uses_native_signed_command(
+def test_known_negative_pregap_is_read_by_the_native_adapter(
     monkeypatch: pytest.MonkeyPatch,
     platform: str,
 ) -> None:

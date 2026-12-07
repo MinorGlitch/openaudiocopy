@@ -14,6 +14,7 @@ from openaudiocopy.devices.hardware.windows.scsi import (
     ScsiPassThrough,
 )
 from support.native_harness import LinuxHarness, WindowsHarness
+from support.read_cd import READ_CD_MSF_OPCODE, READ_CD_OPCODE, read_cd_range
 from support.scripted_drive import ScriptedBackend, ScriptedConnection
 
 
@@ -36,10 +37,9 @@ class LinuxEdges(LinuxHarness):
         if code == SG_IO and isinstance(argument, bytearray):
             request = SgRequest.from_buffer(argument)
             command = ctypes.string_at(request.command, request.command_length)
-            if command[0] == 0xBE:
+            if command[0] in (READ_CD_OPCODE, READ_CD_MSF_OPCODE):
                 self.commands.append(command)
-                start = int.from_bytes(command[2:6], "big", signed=True)
-                count = int.from_bytes(command[6:9], "big")
+                start, count = read_cd_range(command)
                 data = audio_payload(start, count, command[9] == 0x12)
                 assert request.data_length == len(data)
                 ctypes.memmove(request.data, data, len(data))
@@ -83,8 +83,7 @@ class WindowsEdges(WindowsHarness):
         request = ScsiPassThrough.from_buffer(response)
         cdb = bytes(request.command[: request.command_length])
         self.commands.append(cdb)
-        start = int.from_bytes(cdb[2:6], "big", signed=True)
-        count = int.from_bytes(cdb[6:9], "big")
+        start, count = read_cd_range(cdb)
         audio = audio_payload(start, count, cdb[9] == 0x12)
         assert request.data_length == len(audio) <= 16384
         assert request.data_offset % alignment == 0

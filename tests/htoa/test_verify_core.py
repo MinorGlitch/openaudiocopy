@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from support.native_harness import LinuxHarness
 from support.overreading import WindowsEdges
+from support.read_cd import read_cd_range
 from support.subchannel import QDisc, example, position_q, track
 
 from openaudiocopy.core.control import CancellationToken
@@ -277,21 +278,6 @@ def symbols(start: int, count: int) -> bytes:
     )
 
 
-def read_cd_range(cdb: bytes) -> tuple[int, int]:
-    """The start and sector count of a READ CD or READ CD MSF command."""
-    assert cdb[1] == cdb[9] == 0 and cdb[10] == 1
-    if cdb[0] == 0xBE:
-        return int.from_bytes(cdb[2:6], "big"), int.from_bytes(cdb[6:9], "big")
-
-    assert cdb[0] == 0xB9
-
-    def frames(m: int, s: int, f: int) -> int:
-        return (m * 60 + s) * 75 + f - 150
-
-    start = frames(*cdb[3:6])
-    return start, frames(*cdb[6:9]) - start
-
-
 class LinuxQ(LinuxHarness):
     def ioctl(self, fd: int, code: int, argument: int | bytearray) -> int:
         if code == SG_IO and isinstance(argument, bytearray):
@@ -299,6 +285,7 @@ class LinuxQ(LinuxHarness):
             cdb = ctypes.string_at(request.command, request.command_length)
             if cdb[0] in (0xBE, 0xB9):
                 self.commands.append(cdb)
+                assert cdb[1] == cdb[9] == 0 and cdb[10] == 1
                 start, count = read_cd_range(cdb)
                 raw = symbols(start, count)
                 assert request.data_length == len(raw)
@@ -325,6 +312,7 @@ class WindowsQ(WindowsEdges):
         request = ScsiPassThrough.from_buffer(response)
         cdb = bytes(request.command[: request.command_length])
         self.commands.append(cdb)
+        assert cdb[1] == cdb[9] == 0 and cdb[10] == 1
         start, count = read_cd_range(cdb)
         raw = symbols(start, count)
         assert request.data_length == len(raw)
