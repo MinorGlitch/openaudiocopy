@@ -52,21 +52,24 @@ extraction log and manifest stay, and the error names their folder.
 
 ## Preserved content and supported layouts
 
-Copying currently supports one audio session with consecutive tracks and indices.
-Gap/index discovery runs before extraction when needed; hidden-audio discovery
-also checks for an earlier first-track prefix. When the first track starts at
-sector zero and the drive returns no positions before it, the copy starts at
-sector zero and says so. The program area is complete, and the recorder writes
-the prefix as silence. A gap that detection leaves open inside the program area
-still stops the copy; the refusal names each open track with the reason
-detection gave. Track starts, recorded pregaps, higher indices, lead-out, PRE
-and DCP flags remain in their measured positions. CD-Text titles, artists and
-composers, MCN and ISRC use the disc metadata reader and writer. OAC reports
-additional language blocks and unsupported text fields. A failure to read
-metadata is shown, and the copy does not claim to contain that metadata. OAC
-shows what the drive reported for CD-Text, the catalog number and the ISRCs as
-disc information and saves it as `metadata_summary`. Only fields that could not
-be read, damaged text and conflicting identifiers appear among the notices. **CD Write Options** start
+Copying currently supports one audio session with consecutive tracks and
+indices. Gap/index discovery runs before extraction when needed; hidden-audio
+discovery also checks for an earlier first-track prefix. When the first track
+starts at sector zero and the drive returns no positions before it, the copy
+starts at sector zero and says so. The program area is complete, and the
+recorder writes the prefix as silence. When the drive reads only part of the
+prefix, the copy names how many of the disc's first sectors it could not check.
+Discovery passes over catalog-number and ISRC frames inside the prefix. A gap
+that detection leaves open inside the program area still stops the copy; the
+refusal names each open track with the reason detection gave. Track starts,
+recorded pregaps, higher indices, lead-out, PRE and DCP flags remain in their
+measured positions. CD-Text titles, artists and composers, MCN and ISRC use the
+disc metadata reader and writer. OAC reports additional language blocks and
+unsupported text fields. A failure to read metadata is shown, and the copy does
+not claim to contain that metadata. OAC shows what the drive reported for CD-
+Text, the catalog number and the ISRCs as disc information and saves it as
+`metadata_summary`. Only fields that could not be read, damaged text and
+conflicting identifiers appear among the notices. **CD Write Options** start
 from the Writer preferences for CD-Text and UPC/ISRC, as in the writing window.
 
 The extraction is an unchanged PCM image, with no normalization, de-emphasis,

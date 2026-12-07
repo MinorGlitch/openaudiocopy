@@ -18,7 +18,7 @@ audition use the same bounded reader.
   Only the first physical audio region can extend backwards, and only a final
   audio track ending at the disc's final lead-out can extend forwards. This
   setting never makes unknown pregaps, data tracks or inter-session space
-  readable. Already known negative INDEX 00 audio uses the signed native command
+  readable. Already known negative INDEX 00 audio is read with READ CD MSF
   and keeps the ordinary known-audio bounds. Requests extend at most 75 sectors
   beyond either edge and never below LBA −150. These limits bound resource use
   and make no claim about a drive's capability.
@@ -51,7 +51,8 @@ read or padded. OAC never infers source coverage from zero-valued audio.
 
 ## Native transports
 
-Linux uses READ CD through SG_IO. Windows uses the existing optional command
+Linux uses READ CD through SG_IO, and READ CD MSF for positions before zero.
+Windows uses the existing optional command
 handle and a shared bounded SCSI pass-through transport, which gap position
 retrieval also uses. Buffered Windows transfers stay below 16 KiB, at most six
 audio/C2 sectors, and below the adapter's maximum transfer size and page limit.
@@ -62,8 +63,11 @@ RAW_READ path.
 macOS uses DKIOCCDREAD. Apple's published implementation divides the selected-area
 byte offset into a UInt32 LBA without a media-capacity clamp on this path. The
 adapter encodes negative LBAs as `(lba & 0xffffffff) * stride`. Wrapping the byte
-offset would address the wrong sector. The stride includes C2 when requested. All
-three adapters split at the negative-to-zero wrap and validate complete transfers.
+offset would address the wrong sector. The stride includes C2 when requested. This
+path cannot address a sector by MSF, so a drive that rejects negative LBAs reads
+nothing before zero through it; the direct SCSI path sends READ CD MSF there, as
+Linux and the Windows pass-through do. All three adapters split at zero and
+validate complete transfers.
 
 Tests exercise these native command and lifetime rules with emulated OS APIs.
 Actual drive support, firmware behavior and USB bridge compatibility still need

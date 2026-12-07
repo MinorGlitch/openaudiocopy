@@ -567,7 +567,7 @@ class DemoConnection:
         if start < first_pregap:
             raise DeviceError(
                 DeviceErrorCode.OUT_OF_RANGE,
-                f"The drive returns no positions before sector {first_pregap}",
+                f"The drive cannot read before sector {first_pregap}",
             )
         result = bytearray()
         try:

@@ -16,6 +16,7 @@ from .interfaces import (
     DiscoveryPolicy,
     DiscoveryProgress,
     InconclusiveLayout,
+    NoPositionFrame,
     SubchannelSession,
 )
 from .observations import PositionReader
@@ -149,11 +150,17 @@ def discover_first_pregap(
 
     start = first.pregap_start
     reason = ""
+    unconfirmed = ""
     for address in range(start - 1, MIN_CD_LBA - 1, -1):
         try:
             position = reader.position(address, confirm=True)
             if position.track != first.number or position.index != 0:
                 raise InconclusiveLayout("Earlier position is not the first pregap")
+        except NoPositionFrame as error:
+            # A catalog-number or ISRC frame lies inside the pregap; the next
+            # position frame decides whether the pregap goes on.
+            unconfirmed = str(error)
+            continue
         except InconclusiveLayout as error:
             reason = str(error)
             break
@@ -166,7 +173,10 @@ def discover_first_pregap(
             reason = str(error)
             break
         start = SectorAddress(address)
+        unconfirmed = ""
 
+    # No position frame followed the last skipped frame before the limit.
+    reason = reason or unconfirmed
     cancel.check()
     if start != first.pregap_start:
         indices = (TrackIndex(0, start),) + tuple(

@@ -277,16 +277,29 @@ def symbols(start: int, count: int) -> bytes:
     )
 
 
+def read_cd_range(cdb: bytes) -> tuple[int, int]:
+    """The start and sector count of a READ CD or READ CD MSF command."""
+    assert cdb[1] == cdb[9] == 0 and cdb[10] == 1
+    if cdb[0] == 0xBE:
+        return int.from_bytes(cdb[2:6], "big"), int.from_bytes(cdb[6:9], "big")
+
+    assert cdb[0] == 0xB9
+
+    def frames(m: int, s: int, f: int) -> int:
+        return (m * 60 + s) * 75 + f - 150
+
+    start = frames(*cdb[3:6])
+    return start, frames(*cdb[6:9]) - start
+
+
 class LinuxQ(LinuxHarness):
     def ioctl(self, fd: int, code: int, argument: int | bytearray) -> int:
         if code == SG_IO and isinstance(argument, bytearray):
             request = SgRequest.from_buffer(argument)
             cdb = ctypes.string_at(request.command, request.command_length)
-            if cdb[0] == 0xBE:
+            if cdb[0] in (0xBE, 0xB9):
                 self.commands.append(cdb)
-                assert cdb[1] == cdb[9] == 0 and cdb[10] == 1
-                start = int.from_bytes(cdb[2:6], "big", signed=True)
-                count = int.from_bytes(cdb[6:9], "big")
+                start, count = read_cd_range(cdb)
                 raw = symbols(start, count)
                 assert request.data_length == len(raw)
                 ctypes.memmove(request.data, raw, len(raw))
@@ -312,9 +325,7 @@ class WindowsQ(WindowsEdges):
         request = ScsiPassThrough.from_buffer(response)
         cdb = bytes(request.command[: request.command_length])
         self.commands.append(cdb)
-        assert cdb[0] == 0xBE and cdb[1] == cdb[9] == 0 and cdb[10] == 1
-        start = int.from_bytes(cdb[2:6], "big", signed=True)
-        count = int.from_bytes(cdb[6:9], "big")
+        start, count = read_cd_range(cdb)
         raw = symbols(start, count)
         assert request.data_length == len(raw)
         assert request.data_offset % alignment == 0
@@ -325,7 +336,7 @@ class WindowsQ(WindowsEdges):
 
 
 @pytest.mark.parametrize("factory", [LinuxQ, WindowsQ])
-def test_native_q_commands_split_signed_zero_boundary(
+def test_native_q_commands_split_at_zero_and_read_the_pregap_by_msf(
     factory: type[LinuxQ] | type[WindowsQ],
 ) -> None:
     fixture = factory()
@@ -335,9 +346,10 @@ def test_native_q_commands_split_signed_zero_boundary(
         reader = fixture.open(fixture.devices[0])
     raw = reader.subchannel(SectorAddress(-2), SectorCount(4), CancellationToken())
     assert raw == symbols(-2, 4)
-    commands = [c for c in fixture.commands if c[0] == 0xBE]
-    assert [int.from_bytes(c[2:6], "big", signed=True) for c in commands] == [-2, 0]
-    assert [int.from_bytes(c[6:9], "big") for c in commands] == [2, 2]
+    # Drives refuse negative READ CD addresses, so the pregap is read by MSF.
+    commands = [c for c in fixture.commands if c[0] in (0xBE, 0xB9)]
+    assert [c[0] for c in commands] == [0xB9, 0xBE]
+    assert [read_cd_range(c) for c in commands] == [(-2, 2), (0, 2)]
     reader.close()
 
 

@@ -9,7 +9,14 @@ from openaudiocopy.core.models.drive_speed import DriveSpeed
 from openaudiocopy.core.models.units import SECTOR_BYTES, SectorAddress, SectorCount
 from openaudiocopy.devices.hardware.mmc_media import read_toc_or_explain
 
-from ..mmc_audio import read_cd_audio, sector_chunks, validate_sector_range
+from ..mmc_audio import (
+    ANY_SECTOR,
+    READ_CD_OPCODES,
+    read_cd_audio,
+    read_cd_command,
+    sector_chunks,
+    validate_sector_range,
+)
 from ..mmc_metadata import (
     IDENTIFIER_BYTES,
     decode_identifier,
@@ -191,7 +198,9 @@ class DirectCd:
 
         # The native call returns only after the command has settled. Its timeout
         # is a transport request, not a guaranteed wall-clock cancellation bound.
-        timeout_ms = READ_CD_TIMEOUT_MS if cdb[0] == 0xBE else COMMAND_TIMEOUT_MS
+        timeout_ms = COMMAND_TIMEOUT_MS
+        if cdb[0] in READ_CD_OPCODES:
+            timeout_ms = READ_CD_TIMEOUT_MS
         try:
             reply = self._owner.command(cdb, capacity, timeout_ms)
         except RuntimeError as error:
@@ -286,11 +295,14 @@ class DirectCd:
         stride = SECTOR_BYTES + SUBCHANNEL_BYTES
         chunks = []
         for position, amount in sector_chunks(start, count, 64):
-            cdb = bytearray(12)
-            cdb[0], cdb[9], cdb[10] = 0xBE, 0xF8, 1
-            cdb[2:6] = (position & 0xFFFFFFFF).to_bytes(4, "big")
-            cdb[6:9] = amount.to_bytes(3, "big")
-            data = self._command(bytes(cdb), amount * stride, cancel)
+            cdb = read_cd_command(
+                position,
+                amount,
+                sector_type=ANY_SECTOR,
+                main_channel=0xF8,
+                subchannel=1,
+            )
+            data = self._command(cdb, amount * stride, cancel)
             if len(data) != amount * stride:
                 raise DeviceError(
                     DeviceErrorCode.INVALID_RESPONSE,

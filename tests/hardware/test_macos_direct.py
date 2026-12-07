@@ -170,8 +170,9 @@ def test_edge_read_splits_at_zero_without_losing_sectors(c2: bool) -> None:
     )
 
     assert actual == b"a" * stride + b"b" * (2 * stride)
-    assert owner.calls[0][0][2:9] == bytes.fromhex("FF FF FF FF 00 00 01")
-    assert owner.calls[1][0][2:9] == bytes.fromhex("00 00 00 00 00 00 02")
+    # Sector -1 is 00:01:74 to 00:02:00 in READ CD MSF; zero onwards is READ CD.
+    assert owner.calls[0][0][:9] == bytes.fromhex("B9 04 00 00 01 4A 00 02 00")
+    assert owner.calls[1][0][:9] == bytes.fromhex("BE 04 00 00 00 00 00 00 02")
     assert all(timeout == 30000 for _, _, timeout in owner.calls)
 
 

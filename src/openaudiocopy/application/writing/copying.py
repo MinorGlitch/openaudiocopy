@@ -14,9 +14,10 @@ from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress
 from openaudiocopy.core.layout.discovery import LayoutIssue
+from openaudiocopy.core.layout.edges import MIN_CD_LBA
 from openaudiocopy.core.layout.requirements import without_undetermined_gaps
 from openaudiocopy.core.models.audio import MissingSamples
-from openaudiocopy.core.models.disc import TrackKind
+from openaudiocopy.core.models.disc import DiscLayout, TrackKind
 from openaudiocopy.core.models.output import OutputMode
 from openaudiocopy.core.models.units import SampleFramePosition, SampleRange
 from openaudiocopy.core.planning.plan import ExtractionSettings, make_plan
@@ -193,8 +194,7 @@ class DiscCopyService:
             return drive, (notice,)
 
         if reason:
-            notice = f"Earlier first-track audio could not be fully checked: {reason}"
-            return drive, (notice,)
+            return drive, (unchecked_prefix_notice(drive.layout, reason),)
 
         return drive, ()
 
@@ -347,3 +347,16 @@ class DiscCopyService:
             return replace(result, warnings=(*result.warnings, warning))
         note = "The image file was deleted after writing."
         return replace(result, notes=(*result.notes, note))
+
+
+def unchecked_prefix_notice(layout: DiscLayout, reason: str) -> str:
+    """Say how much of the area before sector zero went unchecked, and why."""
+    sectors = min(0, layout.tracks[0].pregap_start) - MIN_CD_LBA
+    noun = "sector" if sectors == 1 else "sectors"
+    notice = (
+        f"The first {sectors} {noun} of the disc could not be checked for hidden "
+        f"audio. {reason}"
+    )
+    if not notice.endswith("."):
+        notice += "."
+    return notice

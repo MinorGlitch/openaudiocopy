@@ -11,7 +11,7 @@ from openaudiocopy.core.layout.interfaces import DiscoveryPolicy
 from openaudiocopy.core.models.disc import TrackIndex
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.demo.catalog import album_by_key
-from openaudiocopy.demo.disc_format import subchannel
+from openaudiocopy.demo.disc_format import catalog_subchannel, subchannel
 
 
 class Positions:
@@ -33,6 +33,7 @@ class Positions:
         self.code = DeviceErrorCode.UNSUPPORTED
         self.stale = False
         self.bad_crc = False
+        self.catalog_frames: set[int] = set()
 
     def read_subchannel(
         self, start: SectorAddress, count: SectorCount, cancel: CancellationToken
@@ -42,6 +43,8 @@ class Positions:
         self.calls.append(start)
         if start <= self.stop:
             raise DeviceError(self.code, "Unavailable earlier position")
+        if start in self.catalog_frames:
+            return catalog_subchannel(start)
         raw = subchannel(self.authored, start + 1 if self.stale else start)
         if self.bad_crc:
             raw = bytes([raw[0] ^ 64]) + raw[1:]
@@ -78,6 +81,24 @@ def test_unavailable_prefix_preserves_confirmed_portion(
     result = discover_first_pregap(source, CancellationToken())
     assert result.layout.tracks[0].pregap_start == stop + 1
     assert not result.reached_limit and result.reason
+
+
+def test_catalog_frames_inside_the_pregap_do_not_end_it() -> None:
+    # A real drive returned a catalog frame at -49 and an ISRC frame at -46.
+    source = Positions()
+    source.catalog_frames = {-46, -49}
+    result = discover_first_pregap(source, CancellationToken())
+    assert result.layout.tracks[0].pregap_start == -150
+    assert result.reached_limit and not result.reason
+
+
+def test_a_catalog_frame_at_the_limit_leaves_it_unconfirmed() -> None:
+    source = Positions()
+    source.catalog_frames = {-150}
+    result = discover_first_pregap(source, CancellationToken())
+    assert result.layout.tracks[0].pregap_start == -149
+    assert not result.reached_limit
+    assert result.reason == "Sector -150 holds no position frame"
 
 
 @pytest.mark.parametrize("problem", ["stale", "bad_crc"])

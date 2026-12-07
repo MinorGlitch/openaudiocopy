@@ -205,6 +205,10 @@ def test_silence_for_unreachable_samples_is_a_notice_and_does_not_ask(
         )
         assert image.read_problems == ()
         assert notice in copier.copy_label.text()
+        assert (
+            "The first 150 sectors of the disc could not be checked for hidden "
+            "audio. The drive cannot read before sector 0."
+        ) in copier.copy_label.text()
         assert "tracks ready to copy" in copier.copy_label.text()
 
         # What was read of the disc's text and codes is not one of the notices.

@@ -12,12 +12,15 @@ from openaudiocopy.application.writing.copy_storage import (
     discard_copy,
     load_copy,
 )
-from openaudiocopy.application.writing.copying import DiscCopyService
+from openaudiocopy.application.writing.copying import (
+    DiscCopyService,
+    unchecked_prefix_notice,
+)
 from openaudiocopy.application.writing.project import open_files
 from openaudiocopy.application.writing.service import WritingService
 from openaudiocopy.core.control import CancellationToken, JobCancelled
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress
-from openaudiocopy.core.models.disc import DiscLayout, DiscTrack
+from openaudiocopy.core.models.disc import DiscLayout, DiscTrack, TrackIndex
 from openaudiocopy.core.models.recovery import ReadMode
 from openaudiocopy.core.models.units import (
     SampleFrameCount,
@@ -623,3 +626,20 @@ def test_a_gap_that_cannot_be_read_does_not_stop_the_copy(tmp_path: Path) -> Non
     assumed = [line for line in image.read_problems if "gap could not be read" in line]
     assert assumed
     assert all(line.endswith("is written as none") for line in assumed)
+
+
+def test_the_notice_counts_only_the_sectors_left_unchecked() -> None:
+    layout = album_by_key("quick").layout
+    first = replace(
+        layout.tracks[0],
+        indices=(
+            TrackIndex(0, SectorAddress(-147)),
+            *(index for index in layout.tracks[0].indices if index.number != 0),
+        ),
+    )
+    partial = replace(layout, tracks=(first, *layout.tracks[1:]))
+
+    assert unchecked_prefix_notice(partial, "Sector -148: SCSI sense 04/3e/02") == (
+        "The first 3 sectors of the disc could not be checked for hidden audio. "
+        "Sector -148: SCSI sense 04/3e/02."
+    )

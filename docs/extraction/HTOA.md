@@ -44,7 +44,9 @@ so AccurateRip and CTDB cannot establish a complete track or disc match for it.
 Regular A/B/C discovery keeps the usual first pregap starting at LBA 0. The
 hidden-audio workflow also checks sectors −150 to −1, a bounded interval.
 It extends backwards only through contiguous, confirmed first-track INDEX 00
-positions. It uses Method A's subchannel-address calibration and the saved gap
+positions. A catalog-number or ISRC frame between them carries no
+position and is passed over; the next position frame decides whether the
+pregap continues. It uses Method A's subchannel-address calibration and the saved gap
 accuracy policy. One shared work and time budget covers calibration and the
 scan that follows. Without a confirmed correction, only exact addressed Q is
 accepted. Negative probing uses raw Q. It never starts drive playback in an

@@ -21,10 +21,13 @@ tested.
   needs and leaves the extent of the intended track output unchanged. OAC
   counts samples the drive cannot supply as missing and never invents them.
 - Overread uses the ordinary MMC `READ CD` command: opcode `0xBE`, 12 command
-  bytes, the low 32 address bits in big-endian CDB bytes 2 to 5, audio
-  selection `0x10` and 2352 bytes per sector. Negative addresses therefore
-  become two's-complement LBA fields. The C2 variants use selections `0x12` and
-  `0x14` with 2646-byte and 2648-byte records respectively.
+  bytes, the address in big-endian CDB bytes 2 to 5, audio selection `0x10` and
+  2352 bytes per sector. Positions before zero use `READ CD MSF` (`0xB9`)
+  instead, with binary start and end MSF counted from 00:00:00 at LBA −150.
+  Drives reject a negative `READ CD` address; a tested USB drive answered
+  sense 05/21/00 and read the same sectors by MSF. The C2 variants use
+  selections `0x12` and `0x14` with 2646-byte and 2648-byte records
+  respectively.
 - The setting permits reading past the audio and says nothing about whether the
   drive can. OAC never extends it to data tracks or arbitrary inter-session
   holes.
