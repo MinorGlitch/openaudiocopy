@@ -16,3 +16,13 @@ wheel.packages = ["python/openaudiocopy_kernels"]
 sdist.include = ["src/**", "tests/**", "CMakeLists.txt"]
 # The submodules' sources are included; their Git links are not.
 sdist.exclude = ["vendor/kissfft/.git", "vendor/libebur128/.git"]
+
+[tool.uv]
+# uv reuses a built wheel until a cache key changes, and by default only
+# pyproject.toml is one. The C++ sources must be too, or a stale build stays.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "CMakeLists.txt" },
+    { file = "src/**/*" },
+    { file = "python/**/*.py*" },
+]

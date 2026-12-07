@@ -14,3 +14,13 @@ requires-python = ">=3.14"
 [tool.scikit-build]
 wheel.packages = ["python/openaudiocopy_optical"]
 sdist.include = ["src/**", "tests/**", "CMakeLists.txt", "README.md"]
+
+[tool.uv]
+# uv reuses a built wheel until a cache key changes, and by default only
+# pyproject.toml is one. The C++ sources must be too, or a stale build stays.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "CMakeLists.txt" },
+    { file = "src/**/*" },
+    { file = "python/**/*.py*" },
+]
