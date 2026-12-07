@@ -10,6 +10,9 @@ from pathlib import Path
 import pytest
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
+from openaudiocopy.core.devices import ReadBlock, ReadSession
+from openaudiocopy.core.models.disc import DiscLayout
+from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.demo.workspace import open_workspace
 from openaudiocopy.devices.hardware.detection.c2_examination import (
@@ -35,12 +38,44 @@ GROUPS = 94
 MARKED_GROUP_READS = 1 + AWAY_READS + 1
 
 
+class CountedReads:
+    """A read session that counts the read commands sent through it, the ones
+    the drive refuses included."""
+
+    def __init__(self, session: ReadSession) -> None:
+        self.session = session
+        self.calls = 0
+
+    @property
+    def layout(self) -> DiscLayout:
+        return self.session.layout
+
+    def read(
+        self,
+        start: SectorAddress,
+        count: SectorCount,
+        cancel: CancellationToken,
+        *,
+        bypass_cache: bool = False,
+        c2: bool = False,
+    ) -> ReadBlock:
+        self.calls += 1
+        return self.session.read(
+            start,
+            count,
+            cancel,
+            bypass_cache=bypass_cache,
+            c2=c2,
+        )
+
+
 def run_scan(drive: VirtualDrive) -> tuple[C2Examination, int]:
     """The scan's result and the number of read commands it sent."""
     token = CancellationToken()
     with drive.open(drive.layout.media_id) as session:
-        result = scan(session, token)
-        return result, session.calls
+        counted = CountedReads(session)
+        result = scan(counted, token)
+        return result, counted.calls
 
 
 def marked(call: int, *masks: tuple[int, int]) -> ReadFault:
@@ -125,7 +160,8 @@ def test_a_drive_without_c2_reads_has_no_matching_read_mode() -> None:
     source = demonstration_drive()
     drive = VirtualDrive(source.layout, GeneratedPcm(), supports_c2=False)
 
-    assert run_scan(drive) == (C2Examination.NO_C2_READS, 0)
+    # The drive refuses the first read and the scan stops there.
+    assert run_scan(drive) == (C2Examination.NO_C2_READS, 1)
 
 
 def test_progress_counts_every_scanned_sector() -> None:
@@ -147,9 +183,11 @@ def test_cancelling_stops_the_scan() -> None:
         token.cancel()
 
     with drive.open(drive.layout.media_id) as session:
+        counted = CountedReads(session)
         with pytest.raises(JobCancelled):
-            scan(session, token, progress=cancel_after_first)
-        assert session.calls == 1
+            scan(counted, token, progress=cancel_after_first)
+        # The read after the first group finds the job cancelled and ends it.
+        assert counted.calls == 2
 
 
 @pytest.mark.parametrize(
