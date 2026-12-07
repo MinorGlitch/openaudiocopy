@@ -148,8 +148,9 @@ class RepairPanel(QWidget):
         elif isinstance(result.value, RepairProposal):
             self.proposal = result.value
             count = len({item.word // 2 for item in self.proposal.repair.corrections})
+            noun = "stereo sample frame" if count == 1 else "stereo sample frames"
             self.status.setText(
-                f"Repair available: {count} stereo sample frames. "
+                f"Repair available: {count} {noun}. "
                 "Repair and replace keeps the same filenames "
                 "and records the changes in the log."
                 if count

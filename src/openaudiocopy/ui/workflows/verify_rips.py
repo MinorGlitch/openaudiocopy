@@ -130,6 +130,11 @@ class VerifyRipsDialog(TaskDialog):
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
         self.reference = QComboBox()
+        # The list is filled after the window opens, so size it for its entries.
+        self.reference.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.reference.setMinimumContentsLength(
+            len("Reference 0000000 · confidence 000")
+        )
         self.assess_button = QPushButton("Check repair")
         self.apply_button = QPushButton("Repair and replace")
         self.apply_button.hide()
@@ -400,7 +405,8 @@ class VerifyRipsDialog(TaskDialog):
             if identifier is not None:
                 self.proposal = identifier, result.value
                 frames = len({c.word // 2 for c in result.value.repair.corrections})
-                self.review.setText(f"{frames} stereo frames to correct")
+                noun = "stereo frame" if frames == 1 else "stereo frames"
+                self.review.setText(f"{frames} {noun} to correct")
                 self.apply_button.show()
         self._enable()
 
