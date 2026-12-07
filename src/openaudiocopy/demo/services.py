@@ -2,11 +2,14 @@
 
 import hashlib
 import json
+import re
 import time
 from importlib.resources import files
 
 from openaudiocopy.core.control import CancellationToken
+from openaudiocopy.core.verification.ctdb.disc import response_geometry
 from openaudiocopy.external.cache import CachedResponse, ResponseCache
+from openaudiocopy.external.ctdb.submission import SUBMIT_URL as CTDB_SUBMIT_URL
 from openaudiocopy.external.gnudb.submission import SUBMIT_ENDPOINT
 from openaudiocopy.external.http import Request, Response, TransportError
 from openaudiocopy.external.resources import ResourceClient
@@ -23,7 +26,7 @@ ACCURATERIP_VARIANTS = {
 class DemoTransport:
     """Unknown URLs fail closed: synthetic IDs must never reach public services.
 
-    A GNUDB submission gets GNUDB's frozen acceptance and is kept in
+    A GNUDB or CTDB submission gets the service's acceptance and is kept in
     `submissions`, so the virtual workspace shows what a real disc would send.
     """
 
@@ -38,12 +41,32 @@ class DemoTransport:
             self.submissions.append(request)
             root = files("openaudiocopy.demo").joinpath("data")
             return Response(200, root.joinpath("gnudb-submit.txt").read_bytes())
+        if request.method == "POST" and request.url == CTDB_SUBMIT_URL:
+            self.submissions.append(request)
+            return Response(200, ctdb_acceptance(request.body))
         response = self.responses.get(request.storage_key)
         if response is None:
             raise TransportError("No bundled response for this virtual disc request")
         if len(response.body) > request.max_bytes:
             raise TransportError("Virtual service response exceeds request limit")
         return response
+
+
+def ctdb_acceptance(body: bytes) -> bytes:
+    """CTDB's answer to a submission: confirmed, uploaded or submitted."""
+    toc = re.search(rb'name="toc"\r\n\r\n([-0-9:]+)\r\n', body)
+    disc_id = response_geometry(toc.group(1).decode()).identifier if toc else ""
+    if b'name="confirmid"' in body:
+        outcome = "confirmed"
+    elif b'name="parityfile"; filename=' in body:
+        outcome = "uploaded"
+    else:
+        outcome = "submitted"
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<ctdb xmlns="http://db.cuetools.net/ns/mmd-1.0#" status="success" '
+        f'message="{disc_id} has been {outcome}"/>'
+    ).encode()
 
 
 def resources(album: Album, scenario: Scenario, cache: ResponseCache) -> ResourceClient:

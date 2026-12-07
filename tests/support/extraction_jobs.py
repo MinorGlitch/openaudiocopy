@@ -16,6 +16,7 @@ from openaudiocopy.core.jobs.progress import ExtractionProgress, ProgressSink
 from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.core.verification.accuraterip.snapshot import AccurateRipSnapshot
 from openaudiocopy.core.verification.ctdb.model import CTDBSnapshot
+from openaudiocopy.core.verification.ctdb.submission import CTDBSubmitter
 from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
 from openaudiocopy.external.ctdb.provider import CTDBProvider
 from openaudiocopy.external.resources import FetchMode
@@ -36,6 +37,7 @@ def run_extraction(
     accuraterip: AccurateRipSnapshot | None = None,
     ctdb: CTDBSnapshot | None = None,
     clock: Callable[[], float] | None = None,
+    ctdb_submitter: CTDBSubmitter | None = None,
 ) -> JobResult:
     """Run an extraction the way the application does, through its task catalog.
 
@@ -69,6 +71,7 @@ def run_extraction(
             records,
             ctdb_provider,
             prepared=prepared,
+            ctdb_submitter=ctdb_submitter,
         )
 
 

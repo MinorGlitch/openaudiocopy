@@ -20,6 +20,9 @@ class CTDBEntry:
     recovery_url: str | None = None
     recovery_symbols: int = 0
     track_crcs: tuple[int, ...] = ()
+    # The entry's whole TOC as published. A submission confirms only an entry
+    # whose TOC is the disc's own, data tracks and first track start included.
+    toc: str = ""
 
     def __post_init__(self) -> None:
         for value, maximum in (
@@ -44,6 +47,8 @@ class CTDBEntry:
             not isinstance(self.recovery_url, str) or len(self.recovery_url) > 4096
         ):
             raise ValueError("Invalid CTDB recovery reference")
+        if not isinstance(self.toc, str) or len(self.toc) > 1024:
+            raise ValueError("Invalid CTDB entry TOC")
         if (
             not isinstance(self.track_crcs, tuple)
             or len(self.track_crcs) > 99

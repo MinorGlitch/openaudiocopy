@@ -241,6 +241,12 @@ def _result_document(result: JobResult) -> dict[str, Any]:
         ],
         "outputs": [asdict(output) for output in result.outputs],
         "ctdb": [ctdb_document(check) for check in result.ctdb],
+        "ctdb_submission": None
+        if result.ctdb_submission is None
+        else {
+            "state": result.ctdb_submission.state.value,
+            "message": result.ctdb_submission.message,
+        },
         "drive_control": asdict(result.drive_control),
     }
     if result.failure is not None:

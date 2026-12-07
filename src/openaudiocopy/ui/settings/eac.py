@@ -439,7 +439,24 @@ def audio_plugins(settings: Preferences) -> SettingsPage:
     page.check("online", "Look up verification results online", True)
     ctdb = page.check("ctdb", "Verify copied audio with CUETools DB", True)
     repair = page.check("ctdb_repair", "Offer CTDB repair when possible", True)
-    indented(page, repair)
-    enabled_by(ctdb, repair)
+    submit = page.check("ctdb_submit", "Submit whole-disc rips to CUETools DB", True)
+    submit.setToolTip(
+        "After a rip of every audio track, send its checksums, the drive model "
+        "and the album title to CUETools DB, as EAC's CTDB plugin does"
+    )
+    review = page.check(
+        "ctdb_submit_review", "Show what will be sent before sending", False
+    )
+    for box in (repair, submit):
+        indented(page, box)
+        enabled_by(ctdb, box)
+    indented(page, review, 48)
+
+    def update_review() -> None:
+        review.setEnabled(ctdb.isChecked() and submit.isChecked())
+
+    ctdb.toggled.connect(update_review)
+    submit.toggled.connect(update_review)
+    update_review()
     page.label("AccurateRip is configured in Drive Options → Offset / Speed.")
     return page.finish()

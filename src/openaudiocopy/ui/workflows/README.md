@@ -54,9 +54,10 @@ sends it to GNUDB on a worker; MusicBrainz opens its attach page instead. See
 only after acceptance. Cancel does not modify the source. Offset configuration
 likewise stages a correction for the selected drive identity.
 
-AccurateRip result submission is not implemented. Its disabled dialog does not
-submit data or create a computer identifier. This limitation does not apply to
-AccurateRip verification or published drive-offset lookup.
+AccurateRip takes results only from EAC and dBpoweramp, so its submission
+window keeps EAC's layout, sends nothing and says why. This does not affect
+AccurateRip verification or published drive-offset lookup. `ctdb_submission.py`
+shows a CTDB submission's fields before sending when the user asks for that.
 
 ## Historical presentation previews
 

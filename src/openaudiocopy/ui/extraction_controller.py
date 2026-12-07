@@ -5,6 +5,11 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QObject, QTimer
 from shiboken6 import isValid
 
+from openaudiocopy.application.ctdb_submission import (
+    CTDBSubmissionService,
+    ctdb_drive_name,
+    hardware_user_id,
+)
 from openaudiocopy.application.extraction_records import ExtractionRecords
 from openaudiocopy.application.extraction_tasks.model import ExtractionTask
 from openaudiocopy.application.power import PowerAction
@@ -12,6 +17,7 @@ from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.jobs.model import JobPhase, JobResult
 from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.demo.power import VirtualPower
+from openaudiocopy.external.ctdb.submission import CTDBSubmitClient
 from openaudiocopy.external.resources import FetchMode
 from openaudiocopy.ui.extraction_context import ExtractionContext
 from openaudiocopy.ui.workflows.engine_extraction import (
@@ -50,10 +56,46 @@ class ExtractionController(QObject):
             encoders=workspace.encoders,
             accuraterip=owner.accuraterip,
             ctdb=owner.ctdb,
+            ctdb_submitter=self._ctdb_submitter(plan, drive),
             mode=FetchMode.ONLINE
             if not plan.drive.virtual and owner.settings.get("verification/online")
             else FetchMode.OFFLINE,
             records=records,
+        )
+
+    def _ctdb_submitter(
+        self, plan: ExtractionPlan, drive: AudioDrive | None
+    ) -> CTDBSubmissionService | None:
+        """Who sends the rip to CTDB, or None when the settings say not to.
+
+        A real drive submits only when online lookups are allowed. The virtual
+        workspace's transport is closed, so its submissions stay in it.
+        """
+        owner = self.owner
+        settings = owner.settings
+        if not (
+            settings.get("verification/ctdb")
+            and settings.get("verification/ctdb_submit")
+        ):
+            return None
+        if plan.drive.virtual:
+            # Synthetic audio may only reach the virtual workspace's closed
+            # transport, never a real service.
+            if owner.virtual_workspace is None:
+                return None
+        elif not settings.get("verification/online"):
+            return None
+
+        identity = owner.drive_identity
+        model = identity.model if identity is not None else plan.drive.name
+        drive_name = ctdb_drive_name(model)
+        return CTDBSubmissionService(
+            CTDBSubmitClient(owner.resources.transport, drive_name),
+            user_id=hardware_user_id(),
+            drive_name=drive_name,
+            review=owner.ctdb_submission_review
+            if settings.get("verification/ctdb_submit_review")
+            else None,
         )
 
     def start(

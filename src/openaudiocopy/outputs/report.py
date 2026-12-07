@@ -47,8 +47,15 @@ def preset_report_text(job: JobResult, preset: OutputPreset | None) -> str:
     paths = ReportPaths.for_job(job)
     compatible = job.details is not None and job.details.eac_log_compatibility
     if job.details is None or job.details.catalog is None:
-        lines.extend(ctdb_lines(job.ctdb, compatible=compatible, paths=paths))
-        native_ctdb_notes(job.ctdb, paths, notes)
+        lines.extend(
+            ctdb_lines(
+                job.ctdb,
+                compatible=compatible,
+                paths=paths,
+                submission=job.ctdb_submission,
+            )
+        )
+        native_ctdb_notes(job.ctdb, paths, notes, job.ctdb_submission)
     closing_notes(job, notes)
     if not compatible:
         lines.extend(notes.section())

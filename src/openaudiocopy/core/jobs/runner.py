@@ -48,6 +48,13 @@ from openaudiocopy.core.verification.accuraterip.snapshot import AccurateRipSnap
 from openaudiocopy.core.verification.ctdb.localization import RecoveryLoader
 from openaudiocopy.core.verification.ctdb.model import CTDBSnapshot
 from openaudiocopy.core.verification.ctdb.service import CTDBVerifier
+from openaudiocopy.core.verification.ctdb.submission import (
+    CTDBSubmitter,
+    SubmissionRequest,
+    SubmissionResult,
+    SubmissionState,
+    submission_quality,
+)
 from openaudiocopy.encoding.batch import EncodingBatch
 from openaudiocopy.encoding.planning import extraction_encoding
 from openaudiocopy.encoding.process import EncoderError
@@ -108,6 +115,7 @@ class ExtractionJob:
         accuraterip: AccurateRipSnapshot | None = None,
         ctdb: CTDBSnapshot | None = None,
         ctdb_recovery_loader: RecoveryLoader | None = None,
+        ctdb_submitter: CTDBSubmitter | None = None,
         encoding_queue: EncodingQueue | None = None,
         preparation_notices: tuple[str, ...] = (),
         read_clock: ReadClock | None = None,
@@ -125,6 +133,8 @@ class ExtractionJob:
         self._accuraterip = accuraterip
         self._ctdb = ctdb
         self._ctdb_recovery_loader = ctdb_recovery_loader
+        self._ctdb_submitter = ctdb_submitter
+        self._ctdb_submission: SubmissionResult | None = None
         self._drive_control: DriveControl | None = None
         self._ctdb_verifier: CTDBVerifier | None = None
         self._repair_capture: RepairCapture | None = None
@@ -183,6 +193,8 @@ class ExtractionJob:
                     JobPhase.FINALIZING, "Checking CUETools DB differences"
                 )
                 self._ctdb_verifier.localize(self.cancel, self._ctdb_recovery_loader)
+            if self._ctdb_verifier is not None and self._ctdb_submitter is not None:
+                self._submit_to_ctdb(self._ctdb_verifier, self._ctdb_submitter)
         except JobCancelled:
             phase = JobPhase.CANCELLED
             self._mark_current(TrackStatus.CANCELLED)
@@ -252,6 +264,70 @@ class ExtractionJob:
                 self._encoding_queue.close()
         return result
 
+    def _submit_to_ctdb(self, verifier: CTDBVerifier, submit: CTDBSubmitter) -> None:
+        """Offer the Copy pass to CTDB, as EAC's CTDB plugin does after a rip.
+
+        Like the plugin, nothing is offered unless the Copy read every audio
+        sample of the disc in order, and a Test pass, when there was one, did
+        too. A failed submission never fails the rip.
+        """
+        planned = verifier.submissions(ReadPass.COPY, self.cancel)
+        test_matches = None
+        if ReadPass.TEST in self.plan.operation.passes:
+            test_matches = verifier.passes_agree(ReadPass.TEST, ReadPass.COPY)
+            if test_matches is None:
+                return
+        if not planned:
+            return
+
+        copy = next(r for r in verifier.results() if r.kind == ReadPass.COPY)
+        suspicious = sum(
+            len(result.recovery.suspicious_ranges)
+            for track in self._results
+            if (result := track.pass_result(ReadPass.COPY)) is not None
+        )
+        request = SubmissionRequest(
+            disc_id=copy.disc_id or "",
+            planned=planned,
+            newest_entry=verifier.newest_entry,
+            confidence=self._worst_accuraterip_confidence() + 1,
+            quality=submission_quality(
+                test_matches=test_matches,
+                secure=self.plan.settings.read_mode.secure,
+                suspicious=suspicious,
+                sectors=verifier.sectors,
+            ),
+            artist=self.plan.album.performer,
+            title=self.plan.album.title,
+            recovery=lambda offset, npar: verifier.recovery(
+                ReadPass.COPY, offset, npar
+            ),
+        )
+
+        self._events.phase(JobPhase.FINALIZING, "Submitting to CUETools DB")
+        try:
+            self._ctdb_submission = submit(request, self.cancel)
+        except JobCancelled:
+            raise
+        except Exception as error:
+            logger.exception("CTDB submission failed")
+            self._ctdb_submission = SubmissionResult(
+                SubmissionState.FAILED, f"database access error: {error}"
+            )
+
+    def _worst_accuraterip_confidence(self) -> int:
+        """The lowest AccurateRip confidence of any track's Copy, as the
+        plugin counts it; 0 when a track did not match."""
+        confidences = []
+        for track in self._results:
+            result = track.pass_result(ReadPass.COPY)
+            if result is None:
+                continue
+            confidences.append(
+                max((m.confidence for m in result.accuraterip.matches), default=0)
+            )
+        return min(confidences, default=0)
+
     def _extract_disc(self) -> None:
         if self.plan.encodings:
             if self._encoding_queue is None:
@@ -285,6 +361,8 @@ class ExtractionJob:
                 complete_selection=self.plan.complete_program,
                 snapshot=self._ctdb,
                 path=self.plan.ctdb_file,
+                collect=self._ctdb_submitter is not None
+                and ReadPass.COPY in self.plan.operation.passes,
             )
             self.cancel.check()
             self._workspace.create()
@@ -986,6 +1064,7 @@ class ExtractionJob:
             encodings=tuple(self._encoding_results),
             output_errors=tuple(self._output_errors),
             ctdb=self._ctdb_verifier.results() if self._ctdb_verifier else (),
+            ctdb_submission=self._ctdb_submission,
             repair_audio=self._repair_audio,
             file_passes=tuple(self._file_passes.values()),
             encoding_tasks=self._encoding_batch.identifiers

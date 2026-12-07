@@ -30,6 +30,7 @@ from openaudiocopy.core.planning.output_paths import OutputSet
 from openaudiocopy.core.planning.plan import ExtractionSettings
 from openaudiocopy.core.repair.model import RepairAudio
 from openaudiocopy.core.verification.ctdb.model import CTDBPassResult
+from openaudiocopy.core.verification.ctdb.submission import SubmissionResult
 
 
 class JobPhase(StrEnum):
@@ -259,6 +260,8 @@ class JobResult:
     output_errors: tuple[OutputError, ...] = ()
     encodings: tuple[EncodingOutcome, ...] = ()
     ctdb: tuple[CTDBPassResult, ...] = ()
+    # None when no submission was attempted.
+    ctdb_submission: SubmissionResult | None = None
     repair_audio: RepairAudio | None = None
     file_passes: tuple[FilePassResult, ...] = ()
     drive_control: DriveControlReport = DriveControlReport()

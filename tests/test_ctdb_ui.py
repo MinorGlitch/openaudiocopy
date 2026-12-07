@@ -16,6 +16,7 @@ from openaudiocopy.core.models.verification import VerificationStatus
 from openaudiocopy.external.ctdb.provider import CTDBProvider
 from openaudiocopy.external.http import Response
 from openaudiocopy.external.resources import FetchMode
+from openaudiocopy.outputs.logfile import read_report
 from openaudiocopy.ui.workflows.engine_extraction import EngineResultsDialog
 
 
@@ -45,7 +46,14 @@ def test_online_ctdb_runs_from_extraction_and_exports_same_log(
     assert all(r.status == VerificationStatus.VERIFIED for r in result.ctdb), (
         result.ctdb
     )
-    assert len(transport.requests) == 1
+    # A virtual drive outside the virtual workspace never submits, so the
+    # lookup is the only request; the closed workspace transport is tested
+    # separately.
+    (lookup,) = transport.requests
+    assert lookup.method == "GET"
+    assert result.ctdb_submission is None
+    assert result.log_path is not None
+    assert "Submit result:" not in read_report(result.log_path)
     assert any("CUETools DB" in line for line in lines)
     export = EngineResultsDialog(result, window)
     qtbot.addWidget(export)

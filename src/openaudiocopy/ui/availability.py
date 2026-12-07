@@ -153,6 +153,8 @@ IMPLEMENTED_SETTINGS = frozenset(
         "verification/online",
         "verification/ctdb",
         "verification/ctdb_repair",
+        "verification/ctdb_submit",
+        "verification/ctdb_submit_review",
         "extraction/fill_missing_samples",
         "encoding/keep_wave",
         "encoding/workers",
@@ -214,6 +216,8 @@ IMPLEMENTED_COMMANDS = frozenset(
         "virtual_disc",
         "hardware_drives",
         "accuraterip_configure",
+        # The window explains why AccurateRip takes no results from OAC.
+        "accuraterip_submit",
         "empty_disc",
         "about",
         "help",

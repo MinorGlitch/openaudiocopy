@@ -10,6 +10,7 @@ from openaudiocopy.core.devices import AudioDrive
 from openaudiocopy.core.jobs.model import JobResult
 from openaudiocopy.core.jobs.progress import ProgressSink
 from openaudiocopy.core.planning.plan import ExtractionPlan
+from openaudiocopy.core.verification.ctdb.submission import CTDBSubmitter
 from openaudiocopy.external.accuraterip.provider import AccurateRipProvider
 from openaudiocopy.external.ctdb.provider import CTDBProvider
 from openaudiocopy.external.resources import FetchMode
@@ -42,6 +43,7 @@ def extract(
     ctdb_provider: CTDBProvider | None = None,
     *,
     prepared: Callable[[ExtractionPlan], None] | None = None,
+    ctdb_submitter: CTDBSubmitter | None = None,
 ) -> JobResult:
     with extraction_service(plan) as tasks:
         return tasks.start(
@@ -54,4 +56,5 @@ def extract(
             ctdb_provider,
             records,
             prepared=prepared,
+            ctdb_submitter=ctdb_submitter,
         )

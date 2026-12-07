@@ -84,7 +84,8 @@ def parse_database(data: bytes, disc: CTDBDisc) -> CTDBDatabase:
         entry_count += 1
         if entry_count > 512 or list(node):
             raise ValueError("Invalid CTDB entry structure")
-        candidate = response_geometry(node.get("toc", ""))
+        toc = node.get("toc", "")
+        candidate = response_geometry(toc)
         if candidate.offsets != disc.offsets or candidate.sectors != disc.sectors:
             raise ValueError("CTDB returned a different audio TOC")
         if _integer(node.get("stride"), 65535) != STRIDE_FRAMES:
@@ -104,6 +105,7 @@ def parse_database(data: bytes, disc: CTDBDisc) -> CTDBDatabase:
                 else 8
             ),
             track_crcs=_track_crcs(node.get("trackcrcs"), len(disc.offsets)),
+            toc=toc,
         )
         if entry.identifier in entries and entries[entry.identifier] != entry:
             raise ValueError("Conflicting CTDB entry identity")

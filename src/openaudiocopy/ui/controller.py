@@ -163,6 +163,7 @@ from openaudiocopy.ui.workflows.c2_feature import C2FeatureDialog
 from openaudiocopy.ui.workflows.cdplayer_ini import import_cdplayer_ini
 from openaudiocopy.ui.workflows.clear_information import ClearInformationDialog
 from openaudiocopy.ui.workflows.cover_image import get_new_cover, save_cover_image
+from openaudiocopy.ui.workflows.ctdb_submission import CTDBSubmissionReview
 from openaudiocopy.ui.workflows.cue_export import CuePreparationDialog, CueSaveDialog
 from openaudiocopy.ui.workflows.drive_features import DriveFeaturesDialog
 from openaudiocopy.ui.workflows.drive_offset import DriveOffsetDialog
@@ -232,6 +233,7 @@ class WindowController(QObject):
         # Every web request goes through this transport and its proxy route;
         # the virtual workspace replaces the resources with a closed transport.
         self.proxy_password_prompt = ProxyPasswordPrompt(window.show_dialog, window)
+        self.ctdb_submission_review = CTDBSubmissionReview(window.show_dialog, window)
         self.proxy = ProxyRoute(self._proxy_server, self.proxy_password_prompt)
         self.resources = ResourceClient(
             HttpxTransport(self.proxy),

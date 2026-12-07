@@ -235,6 +235,10 @@ def test_submission_advanced_controls_are_local_and_submit_stays_unavailable(
     groups = [box.title() for box in dialog.advanced_panel.findChildren(QGroupBox)]
     assert groups == ["AccurateRip Database"]
     assert not dialog.submit_button.isEnabled()
+    # The window says why: AccurateRip takes results from two programs only.
+    text = dialog.action_log.toPlainText()
+    assert "only from EAC and dBpoweramp" in text
+    assert "CUETools DB" in text
 
     qtbot.mouseClick(dialog.advanced_button, Qt.MouseButton.LeftButton)
 

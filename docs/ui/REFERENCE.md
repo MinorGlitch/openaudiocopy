@@ -100,8 +100,10 @@ performs:
 Read-offset configuration presents the drive and the published correction
 first. Manual correction and offline lookup are secondary options. Drive
 selection keeps feature detection and diagnostic reads under Drive options.
-AccurateRip result submission remains unavailable. Online verification and
-offset lookup are separate features, and both are implemented.
+AccurateRip takes results only from EAC and dBpoweramp, so Send AccurateRip
+Results explains that and points to CTDB submission, which is implemented.
+Online verification and offset lookup are separate features, and both are
+implemented.
 
 ## Deliberate additions
 

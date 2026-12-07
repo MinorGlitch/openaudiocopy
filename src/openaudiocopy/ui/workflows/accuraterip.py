@@ -1,4 +1,10 @@
-"""AccurateRip submission options; submitting results remains unavailable."""
+"""EAC's Submit AccurateRip Results window, saying why nothing can be sent.
+
+AccurateRip accepts results only from EAC and dBpoweramp, which send them
+through AccurateRip's licensed library, and its submission format is not
+published. The window keeps EAC's layout and explains this; OpenAudioCopy
+sends whole-disc rips to CUETools DB instead.
+"""
 
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -17,6 +23,16 @@ from PySide6.QtWidgets import (
 )
 
 from openaudiocopy.ui.availability import mark_unimplemented
+
+UNAVAILABLE = "AccurateRip accepts results only from EAC and dBpoweramp."
+EXPLANATION = (
+    "AccurateRip accepts results only from EAC and dBpoweramp, which send "
+    "them through AccurateRip's licensed library. Its submission format is "
+    "not published, so OpenAudioCopy cannot send results to AccurateRip.\n\n"
+    "OpenAudioCopy still checks every rip against AccurateRip, and it sends "
+    "whole-disc rips to CUETools DB. OAC Options → Audio Plugins has the "
+    "settings for that."
+)
 
 
 class AccurateRipSubmissionDialog(QDialog):
@@ -38,9 +54,7 @@ class AccurateRipSubmissionDialog(QDialog):
         layout.addWidget(description)
         layout.addWidget(QLabel("Action"))
 
-        self.action_log = QPlainTextEdit(
-            "AccurateRip result submission is not available in OpenAudioCopy."
-        )
+        self.action_log = QPlainTextEdit(EXPLANATION)
         self.action_log.setReadOnly(True)
         self.action_log.setMinimumHeight(150)
         layout.addWidget(self.action_log)
@@ -65,9 +79,6 @@ class AccurateRipSubmissionDialog(QDialog):
 
         self.submit_button = QPushButton("Submit Now")
         self.submit_button.setEnabled(False)
-        self.submit_button.setToolTip(
-            "AccurateRip result submission is not implemented."
-        )
 
         self.close_button = QPushButton("Close")
         self.close_button.clicked.connect(self.accept)
@@ -92,9 +103,7 @@ class AccurateRipSubmissionDialog(QDialog):
             self.online,
             self.local,
         ):
-            mark_unimplemented(
-                control, "Not implemented: AccurateRip result submission."
-            )
+            mark_unimplemented(control, UNAVAILABLE)
 
     def _create_advanced_panel(self) -> QWidget:
         panel = QWidget()

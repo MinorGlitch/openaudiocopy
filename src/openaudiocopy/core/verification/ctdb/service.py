@@ -11,7 +11,7 @@ from openaudiocopy.core.models.verification import VerificationStatus
 from openaudiocopy.core.verification.lookup import LookupStatus
 
 from .accumulator import CTDBAccumulator
-from .disc import MAX_OFFSET, STRIDE_FRAMES, disc_geometry
+from .disc import MAX_OFFSET, STRIDE_FRAMES, CTDBDisc, disc_geometry, lookup_toc
 from .localization import (
     DEFAULT_LOCALIZATION_BUDGET,
     LocalizationBudget,
@@ -21,6 +21,7 @@ from .localization import (
 from .matching import match_disc
 from .model import CTDBDatabase, CTDBPassResult, CTDBSnapshot, CTDBTrackResult
 from .records import MAX_DATABASE_BYTES, parse_database
+from .submission import PlannedSubmission, plan_submissions, recovery_file
 from .tracks import TrackCRCs, match_tracks
 
 
@@ -35,7 +36,10 @@ class CTDBVerifier:
         complete_selection: bool = True,
         snapshot: CTDBSnapshot | None = None,
         path: Path | None = None,
+        collect: bool = False,
     ) -> None:
+        """collect keeps every syndrome and track CRC a submission sends,
+        whether or not the database knows the disc."""
         self._results = {
             kind: CTDBPassResult(
                 kind=kind, status=VerificationStatus.NOT_RUN, detail="CTDB is disabled"
@@ -47,6 +51,10 @@ class CTDBVerifier:
         self._database: CTDBDatabase | None = None
         self._finished: set[ReadPass] = set()
         self._localized: set[ReadPass] = set()
+        self._disc: CTDBDisc | None = None
+        self._toc = ""
+        # Only a live lookup tells a submission which entries exist.
+        self._submittable = False
         if not enabled:
             return
 
@@ -106,13 +114,29 @@ class CTDBVerifier:
             raise ValueError("CTDB snapshot belongs to another disc")
 
         self._database = snapshot.database if snapshot else None
+        self._disc = disc
+        self._submittable = (
+            collect
+            and path is None
+            and snapshot is not None
+            and snapshot.status in (LookupStatus.AVAILABLE, LookupStatus.ABSENT)
+        )
+        if self._submittable:
+            try:
+                self._toc = lookup_toc(layout)
+            except ValueError:
+                self._submittable = False
         count = (
             max((len(e.syndrome) for e in self._database.entries), default=0)
             if self._database
             else 0
         )
+        if self._submittable:
+            count = 16
         self._audio = {kind: CTDBAccumulator(disc, count) for kind in passes}
-        if self._database and any(entry.track_crcs for entry in self._database.entries):
+        if self._submittable or (
+            self._database and any(entry.track_crcs for entry in self._database.entries)
+        ):
             self._track_audio = {kind: TrackCRCs(disc) for kind in passes}
         self._set_status(
             VerificationStatus.ABSENT
@@ -222,6 +246,49 @@ class CTDBVerifier:
             )
         )
         self._localized.update(pending)
+
+    def submissions(
+        self, kind: ReadPass, cancel: CancellationToken
+    ) -> tuple[PlannedSubmission, ...]:
+        """What this finished pass would send, or nothing when it cannot."""
+        if (
+            not self._submittable
+            or kind not in self._finished
+            or kind not in self._audio
+            or kind not in self._track_audio
+        ):
+            return ()
+        entries = self._database.entries if self._database else ()
+        return plan_submissions(
+            self._audio[kind], self._track_audio[kind], self._toc, entries, cancel
+        )
+
+    @property
+    def newest_entry(self) -> int:
+        """The newest entry the lookup saw; the server refuses stale clients."""
+        if self._database is None:
+            return 0
+        return max((entry.identifier for entry in self._database.entries), default=0)
+
+    @property
+    def sectors(self) -> int:
+        return self._disc.sectors if self._disc else 0
+
+    def recovery(self, kind: ReadPass, offset: int, npar: int) -> bytes:
+        return recovery_file(self._audio[kind], offset, npar)
+
+    def passes_agree(self, first: ReadPass, second: ReadPass) -> bool | None:
+        """Whether two finished passes read the same whole-disc audio, or None
+        when either pass is missing or incomplete."""
+        audio = [self._audio.get(kind) for kind in (first, second)]
+        if any(
+            item is None or kind not in self._finished or not item.complete(0)
+            for item, kind in zip(audio, (first, second), strict=True)
+        ):
+            return None
+        a, b = audio
+        assert a is not None and b is not None
+        return a.crc(0) == b.crc(0) and a.syndrome(0) == b.syndrome(0)
 
     def results(self) -> tuple[CTDBPassResult, ...]:
         return tuple(

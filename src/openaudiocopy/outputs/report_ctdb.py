@@ -12,12 +12,22 @@ from openaudiocopy.core.verification.ctdb.model import (
     CTDBPassResult,
     CTDBTrackResult,
 )
+from openaudiocopy.core.verification.ctdb.submission import (
+    SubmissionResult,
+    SubmissionState,
+)
 
 from .report_native import NativeNotes
 from .report_paths import ReportPaths
 
 PLUGIN_NAME = "CUETools DB Plugin V2.2.6"
 SECTION_NAME = "CUETools DB verification"
+# The plugin logs the server's answer, or the error that stopped the request.
+SERVER_ANSWERS = (
+    SubmissionState.SENT,
+    SubmissionState.REFUSED,
+    SubmissionState.FAILED,
+)
 
 
 def _time(sector: int) -> str:
@@ -94,6 +104,7 @@ def ctdb_lines(
     *,
     compatible: bool,
     paths: ReportPaths | None = None,
+    submission: SubmissionResult | None = None,
 ) -> list[str]:
     """The copy pass's CUETools DB section, as the EAC plugin writes it.
 
@@ -117,6 +128,8 @@ def ctdb_lines(
     else:
         state = "database access error: " + paths.diagnostic(copy.detail)
     lines.append(f"[CTDB TOCID: {copy.disc_id or ''}] {state}")
+    if submission is not None and submission.state in SERVER_ANSWERS:
+        lines.append("Submit result: " + paths.diagnostic(submission.message))
 
     if state == "found" and copy.total_confidence > 0 and copy.tracks:
         lines.append("Track | CTDB Status")
@@ -133,9 +146,18 @@ def ctdb_lines(
 
 
 def native_ctdb_notes(
-    results: tuple[CTDBPassResult, ...], paths: ReportPaths, notes: NativeNotes
+    results: tuple[CTDBPassResult, ...],
+    paths: ReportPaths,
+    notes: NativeNotes,
+    submission: SubmissionResult | None = None,
 ) -> None:
-    """What the plugin's section does not say: other passes and analysis limits."""
+    """What the plugin's section does not say: other passes, analysis limits
+    and a submission that was never sent."""
+    if submission is not None and submission.state not in SERVER_ANSWERS:
+        notes.item(
+            "CUETools DB submission",
+            f"Not sent ({submission.state.value.lower()}): {submission.message}",
+        )
     for result in results:
         if result.status == VerificationStatus.NOT_RUN:
             continue

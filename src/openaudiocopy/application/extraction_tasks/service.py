@@ -23,6 +23,7 @@ from openaudiocopy.core.jobs.outputs import encoded_outputs, output_tracks
 from openaudiocopy.core.jobs.progress import ExtractionProgress, ProgressSink
 from openaudiocopy.core.jobs.runner import ExtractionJob
 from openaudiocopy.core.planning.plan import ExtractionPlan
+from openaudiocopy.core.verification.ctdb.submission import CTDBSubmitter
 from openaudiocopy.encoding.model import EncodingStatus
 from openaudiocopy.encoding.queue import EncodingQueue
 from openaudiocopy.encoding.store import JobStore
@@ -74,6 +75,7 @@ class ExtractionTasks:
         ctdb_provider: CTDBProvider | None = None,
         records: ExtractionRecords | None = None,
         prepared: Callable[[ExtractionPlan], None] | None = None,
+        ctdb_submitter: CTDBSubmitter | None = None,
     ) -> JobResult:
         with self._claim():
             JobWorkspace(plan).check_available()
@@ -122,6 +124,7 @@ class ExtractionTasks:
                     ctdb_provider,
                     records,
                     preparation_failure=preparation_failure,
+                    ctdb_submitter=ctdb_submitter,
                 ),
             )
 
@@ -373,6 +376,7 @@ class ExtractionTasks:
         records: ExtractionRecords | None,
         *,
         preparation_failure: JobFailure | None = None,
+        ctdb_submitter: CTDBSubmitter | None = None,
     ) -> JobResult:
         encoding_queue = None
         try:
@@ -401,6 +405,7 @@ class ExtractionTasks:
                 accuraterip=verification.accuraterip,
                 ctdb=verification.ctdb,
                 ctdb_recovery_loader=verification.recovery,
+                ctdb_submitter=ctdb_submitter if preparation_failure is None else None,
                 encoding_queue=encoding_queue,
                 preparation_notices=task.notices,
             ).run(preparation_failure=preparation_failure)

@@ -154,6 +154,10 @@ FIELDS = MappingProxyType(
         "verification/online": Field(True),
         "verification/ctdb": Field(True),
         "verification/ctdb_repair": Field(True),
+        # Send each eligible whole-disc rip to CTDB, as EAC's CTDB plugin does,
+        # silently or after showing what would be sent.
+        "verification/ctdb_submit": Field(True),
+        "verification/ctdb_submit_review": Field(False),
         "drive/gaps/method": Field("auto", choices=("auto", "a", "b", "c")),
         "drive/gaps/accuracy": Field(
             "accurate", choices=("inaccurate", "accurate", "secure")

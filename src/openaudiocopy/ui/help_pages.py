@@ -73,6 +73,7 @@ WINDOW_PAGES: dict[str, str] = {
     "LayoutDiscoveryDialog": "/reference/extraction-windows/#detect-gaps",
     "DriveFeaturesDialog": "/reference/drive-options/#detect-read-features",
     "C2FeatureDialog": "/reference/drive-options/#examine-c2-feature",
+    "CTDBSubmissionDialog": "/reference/oac-options/#audio-plugins",
     "OffsetDetectionDialog": (
         "/reference/drive-options/#detect-read-sample-offset-correction"
     ),

@@ -20,6 +20,53 @@ placement and image output stay independent output choices. The verifier receive
 the audio before those choices split or omit samples. A partial extraction
 reports Incomplete. It requests no further read and no online response.
 
+## Submission
+
+As EAC's bundled CTDB plugin does, OAC offers each whole-disc rip to CTDB when
+it finishes. OAC Options → Audio Plugins has **Submit whole-disc rips to
+CUETools DB** (`verification/ctdb_submit`, on by default) and **Show what will
+be sent before sending** (`verification/ctdb_submit_review`, off). With the
+second option ticked, the rip waits while a window lists every field it would
+post, and **Don't Send** leaves the rip unsent. A real drive submits only when
+online lookups are allowed. A virtual drive submits only into the virtual
+workspace's closed transport.
+
+Eligibility follows the plugin. The Copy pass must cover every audio sample of
+the disc in order, and a Test pass, when there was one, too. The lookup must have
+answered live, found or absent; a saved response file or a cache never lets a
+rip submit. An exact match with an entry whose full TOC is the disc's own
+confirms that entry at the matching offset with confidence 1, as the CUETools
+client does. With no such match, the rip is offered as a new entry at offset
+zero with confidence one more than its worst AccurateRip match.
+
+Quality is the plugin's: 100 when Test and Copy read the same audio; otherwise
+suspicious positions lower it on a logarithmic scale from 100 for a secure read,
+or from 49 for any other. The server refuses a new entry below 50, so OAC does
+not send one; a confirmation goes regardless of quality.
+
+The request copies the CUETools client field for field (`core/verification/ctdb/submission.py`):
+the TOC, the disc CRC as a signed decimal, lower-case track CRCs, the first word
+lane's 16 syndromes, the same syndromes as the older 8-word parity sample, the
+newest entry ID the lookup saw, confidence, quality, the drive as `Vendor -
+Product`, a user ID and the album artist and title. When the server answers
+`parity needed`, a second post carries the recovery file at the requested
+syndrome count, every lane's syndromes in the layout CTDB serves back. The user
+ID is a SHA-256 hash of the computer's name and its system identifier
+(`/etc/machine-id`, Windows' MachineGuid or the Mac's platform UUID), sent
+instead of the CUETools client's own hardware hash. The User-Agent names
+OpenAudioCopy, its version, the system and the drive.
+
+There is one attempt, at the end of the rip, and no queue. The log's CTDB section
+adds the plugin's `Submit result:` line with the server's answer or the error
+that stopped the request. A rip that was not sent, because the user declined or
+its quality was too low, gets a native note instead. The manifest keeps the
+outcome under `ctdb_submission`. A failed submission never fails the rip.
+
+Tests check the parity sample against all 21 reference cases and the recovery
+file byte for byte against the reference recovery record, both produced by the
+CUETools client's calculations. Live acceptance by the public server has not
+been tested.
+
 ## Ownership
 
 | Module | Responsibility |
@@ -28,6 +75,7 @@ reports Incomplete. It requests no further read and no online response.
 | `external/ctdb` | Endpoint, request parameters, response limits and lookup outcomes. Reuses `ResourceClient`, `ResponseCache` and the shared HTTP transport. |
 | `application/extraction.py` | Obtains an immutable response snapshot before opening the drive session and supplies the recovery loader with the same cache policy. |
 | `core/jobs` and `core/extraction/stream.py` | Feed offset-corrected program PCM to one accumulator per pass, with observed/missing coverage. |
+| `external/ctdb/submission.py`, `application/ctdb_submission.py` | Multipart posting outside the cache; the confirm/new sequence, recovery uploads, review and outcomes. |
 | `outputs/report_ctdb.py` | Presents the EAC plugin's per-track confidence/difference table, preserving each original pass and keeping read agreement/output status separate. |
 | `ui/workflows/engine_extraction.py` | Selects verification inputs, freezes them when starting, and displays each pass's result. |
 

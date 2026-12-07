@@ -74,6 +74,7 @@ class _JobThread(QThread):
                     self.context.ctdb,
                     self.context.records,
                     prepared=self.prepared.emit,
+                    ctdb_submitter=self.context.ctdb_submitter,
                 )
 
 

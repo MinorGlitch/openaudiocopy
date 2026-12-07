@@ -4,6 +4,14 @@ Researched on 2026-10-31. The research sent no submission requests, made no
 application changes, used no credentials and sent no messages to service
 maintainers.
 
+## Outcome
+
+CTDB submission was built on 2026-12-07; [CTDB](CTDB.md#submission) describes it.
+It differs from the plan below in two ways the owner chose: one attempt at the
+end of the rip with no durable queue or retry, as EAC's plugin does, and a user
+ID hashed from the computer's identifiers, as the CUETools client's is. The Send
+AccurateRip Results window now explains why OAC cannot submit to AccurateRip.
+
 ## Decision
 
 Implement CTDB submission first, with OpenAudioCopy's identity and the existing

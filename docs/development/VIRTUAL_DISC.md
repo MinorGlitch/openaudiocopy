@@ -273,7 +273,9 @@ edition. The demo uses synthetic account details that stay inside the closed
 transport. It never uses the GD3 account saved in GD3 Options. EAC
 compatibility mode works there too. All CTDB metadata search modes have saved
 responses. Submit CD Information works here too. A GNUDB submission gets GNUDB's
-frozen acceptance from the closed transport, which keeps what was sent. The
+frozen acceptance from the closed transport, which keeps what was sent. A
+whole-disc rip's CTDB submission gets the server's success answer the same way,
+so the log's `Submit result:` line and the review window work offline. The
 edited quick album's record goes as revision 1 of its saved GNUDB record. For
 MusicBrainz, the workspace shows the attach link and opens no browser, so the
 synthetic TOC never leaves the workspace.
