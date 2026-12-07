@@ -22,6 +22,12 @@ uv run openaudiocopy-drive-check
 uv run python -m openaudiocopy_drive_check
 ```
 
+The `Installers` workflow also builds Drive Check on its own: a tar.gz and an
+AppImage for Linux x86_64 and aarch64, a portable zip for Windows x86_64 and
+arm64, and a universal macOS disk image. Unpack it and run
+`openaudiocopy-drive-check`; nothing else needs installing. See
+[packaging](../../docs/development/PACKAGING.md).
+
 The window lists only real drives. `--virtual` adds the virtual drive and
 selects it, for a dry run of the bench without hardware. `--virtual-album` and `--virtual-condition` choose its disc and
 condition, as in OpenAudioCopy's `--virtual-disc` mode.

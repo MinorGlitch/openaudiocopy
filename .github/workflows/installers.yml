@@ -1,7 +1,13 @@
 name: Installers
 
-# Installers are built for releases, on request, and when a change can affect
+# Packages are built for releases, on request, and when a change can affect
 # what goes into them. Ordinary code changes are covered by CI.
+#
+# Every job builds OpenAudioCopy and Drive Check the same way:
+# - Linux x86_64 and aarch64: a tar.gz and an AppImage of each.
+# - Windows x86_64 and arm64: the OpenAudioCopy installer and a Drive Check zip.
+# - macOS: each architecture is frozen on its own runner, then one job fuses
+#   the two into universal app bundles and puts each in a disk image.
 on:
   push:
     tags: ["v*"]
@@ -11,8 +17,12 @@ on:
       - "packaging/**"
       - "native/**"
       - "vendor/**"
+      - "tools/drive-check/**"
       - "scripts/build_installers.py"
       - "scripts/check_installers.py"
+      - "scripts/check_frozen.py"
+      - "scripts/frozen_*.py"
+      - "scripts/macos_universal.py"
       - "scripts/build_packages.py"
       - "pyproject.toml"
       - "uv.lock"
@@ -27,11 +37,15 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  QT_QPA_PLATFORM: offscreen
+  MACOSX_DEPLOYMENT_TARGET: "14.4"
+
 jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -39,18 +53,24 @@ jobs:
           - name: Linux x86_64
             os: ubuntu-22.04
             artifact: linux-x86_64
+          # PySide6's aarch64 wheels need glibc 2.39, so this build does too.
+          - name: Linux aarch64
+            os: ubuntu-24.04-arm
+            artifact: linux-aarch64
           - name: Windows x86_64
             os: windows-2022
             artifact: windows-x86_64
-          - name: macOS Apple Silicon
+            msvc: amd64
+          - name: Windows arm64
+            os: windows-11-arm
+            artifact: windows-arm64
+            msvc: arm64
+          - name: macOS arm64 bundles
             os: macos-15
-            artifact: macos-arm64
-          - name: macOS Intel
+            artifact: macos-frozen-arm64
+          - name: macOS x86_64 bundles
             os: macos-15-intel
-            artifact: macos-x86_64
-    env:
-      QT_QPA_PLATFORM: offscreen
-      MACOSX_DEPLOYMENT_TARGET: "14.4"
+            artifact: macos-frozen-x86_64
     steps:
       - uses: actions/checkout@v7
         with:
@@ -61,6 +81,8 @@ jobs:
           enable-cache: true
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
+        with:
+          arch: ${{ matrix.msvc }}
       - name: Install Linux build and desktop dependencies
         if: runner.os == 'Linux'
         run: |
@@ -71,21 +93,33 @@ jobs:
           desktop-file-validate packaging/linux/io.github.MinorGlitch.OpenAudioCopy.desktop
       - name: Install locked build environment
         run: uv sync --locked --group packaging --no-editable --reinstall
-      - name: Build Windows installer
+
+      - name: Build Linux packages
+        if: runner.os == 'Linux'
+        run: uv run --locked --no-sync python scripts/build_installers.py
+      - name: Build Windows packages
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (!(Test-Path $iscc)) { throw "The runner must provide Inno Setup 6" }
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            if (!(Test-Path $iscc)) { throw "Inno Setup 6 could not be installed" }
+          }
           uv run --locked --no-sync python scripts/build_installers.py --iscc "$iscc"
-      - name: Build macOS installers
-        if: runner.os == 'macOS'
-        run: uv run --locked --no-sync python scripts/build_installers.py
-      - name: Build Linux installers
-        if: runner.os == 'Linux'
-        run: uv run --locked --no-sync python scripts/build_installers.py --linux-formats tar appimage
-      - name: Verify installed artifacts
+      - name: Verify installed packages
+        if: runner.os != 'macOS'
         run: uv run --locked --no-sync python scripts/check_installers.py dist/installers
+
+      # The universal job fuses these; tar keeps the bundles' links and modes.
+      - name: Freeze macOS bundles
+        if: runner.os == 'macOS'
+        run: |
+          uv run --locked --no-sync python scripts/build_installers.py --bundle-only
+          mkdir -p dist/installers
+          tar -czf dist/installers/frozen.tar.gz -C build/installers/frozen \
+            OpenAudioCopy.app "OpenAudioCopy Drive Check.app"
+
       - uses: actions/upload-artifact@v7
         with:
           name: OpenAudioCopy-${{ matrix.artifact }}-${{ github.sha }}
@@ -94,41 +128,41 @@ jobs:
           compression-level: 0
           retention-days: 14
 
-  flatpak:
-    name: Linux Flatpak
+  macos-universal:
+    name: macOS universal
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: macos-15
     timeout-minutes: 30
-    container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
-      options: --privileged
     steps:
       - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.11.31"
       - uses: actions/download-artifact@v8
         with:
-          name: OpenAudioCopy-linux-x86_64-${{ github.sha }}
-          path: build/linux-artifacts
-      - name: Prepare Flatpak sources from the tested Linux bundle
-        id: prepare
+          pattern: OpenAudioCopy-macos-frozen-*-${{ github.sha }}
+          path: build/macos-artifacts
+      - name: Unpack both architectures
         run: |
-          mkdir -p build/linux-bundle dist/installers
-          archive=$(find build/linux-artifacts -name '*.tar.gz')
-          tar -xzf "$archive" -C build/linux-bundle
-          python3 scripts/build_installers.py --prepare-flatpak build/linux-bundle/OpenAudioCopy
-          echo "bundle=$(basename "$archive" .tar.gz).flatpak" >> "$GITHUB_OUTPUT"
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
-        with:
-          manifest-path: build/installers/flatpak-source/io.github.MinorGlitch.OpenAudioCopy.json
-          bundle: dist/installers/${{ steps.prepare.outputs.bundle }}
-          upload-artifact: false
-      - name: Verify installed Flatpak
-        run: python3 scripts/check_installers.py dist/installers
-      - name: Record Flatpak checksum
-        working-directory: dist/installers
-        run: sha256sum *.flatpak > SHA256SUMS.txt
+          for architecture in arm64 x86_64; do
+            mkdir -p "build/macos/$architecture"
+            tar -xzf "build/macos-artifacts/OpenAudioCopy-macos-frozen-$architecture-${{ github.sha }}/frozen.tar.gz" \
+              -C "build/macos/$architecture"
+          done
+      # Rosetta lets the smoke test also run the fused programs' x86_64 halves.
+      - name: Install Rosetta
+        run: softwareupdate --install-rosetta --agree-to-license || true
+      # The fused bundles carry everything they run; these scripts need only
+      # the standard library.
+      - name: Fuse universal bundles and build disk images
+        run: |
+          uv run --no-project --python 3.14 python scripts/build_installers.py \
+            --macos-universal build/macos/arm64 build/macos/x86_64
+      - name: Verify installed disk images
+        run: uv run --no-project --python 3.14 python scripts/check_installers.py dist/installers
       - uses: actions/upload-artifact@v7
         with:
-          name: OpenAudioCopy-flatpak-x86_64-${{ github.sha }}
+          name: OpenAudioCopy-macos-universal-${{ github.sha }}
           path: dist/installers/
           if-no-files-found: error
           compression-level: 0

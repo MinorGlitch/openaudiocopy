@@ -1,4 +1,18 @@
-"""Build native installers on their target OS using the locked packaging group."""
+"""Build OpenAudioCopy's and Drive Check's packages on their target OS.
+
+Run it with the locked packaging group installed from wheels:
+
+    uv sync --locked --group packaging --no-editable
+    uv run --no-sync python scripts/build_installers.py
+
+Each run builds for the machine's own architecture:
+
+- Linux, x86_64 or aarch64: a tar.gz and an AppImage of each program.
+- Windows, x86_64 or arm64: OpenAudioCopy's installer and Drive Check as a
+  portable zip.
+- macOS, arm64 or x86_64: the app bundles. `--macos-universal` then fuses an
+  arm64 and an x86_64 build into universal bundles, each in a disk image.
+"""
 
 import argparse
 import hashlib
@@ -12,21 +26,81 @@ import sys
 import tarfile
 import tomllib
 import urllib.request
+import zipfile
+from dataclasses import dataclass
 from importlib.metadata import distribution
 from pathlib import Path
 
 from check_frozen import check_frozen
+from macos_universal import fuse, sign
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / "build/installers"
 FROZEN = WORK / "frozen"
 OUTPUT = ROOT / "dist/installers"
 APP_ID = "io.github.MinorGlitch.OpenAudioCopy"
-APPIMAGETOOL_URL = (
-    "https://github.com/AppImage/appimagetool/releases/download/1.9.1/"
-    "appimagetool-x86_64.AppImage"
+# appimagetool 1.9.1 for each Linux architecture, pinned by its release digest.
+APPIMAGETOOL = {
+    "x86_64": (
+        "https://github.com/AppImage/appimagetool/releases/download/1.9.1/"
+        "appimagetool-x86_64.AppImage",
+        "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0",
+    ),
+    "aarch64": (
+        "https://github.com/AppImage/appimagetool/releases/download/1.9.1/"
+        "appimagetool-aarch64.AppImage",
+        "f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158",
+    ),
+}
+# Workspace packages that must be installed as wheels, not editable checkouts.
+WHEELS = (
+    "openaudiocopy",
+    "openaudiocopy-kernels",
+    "openaudiocopy-sqlce",
+    "openaudiocopy-flac",
+    "openaudiocopy-mp3",
+    "openaudiocopy-alac",
+    "openaudiocopy-opus",
+    "openaudiocopy-writer",
+    "openaudiocopy-drive-check",
 )
-APPIMAGETOOL_SHA256 = "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+
+
+@dataclass(frozen=True, slots=True)
+class Product:
+    key: str
+    title: str
+    spec: str
+    # PyInstaller's output folder and program name.
+    folder: str
+    executable: str
+    app_bundle: str
+    # The start of every package file name.
+    prefix: str
+    desktop_id: str
+
+
+APPLICATION = Product(
+    key="app",
+    title="OpenAudioCopy",
+    spec="openaudiocopy.spec",
+    folder="OpenAudioCopy",
+    executable="openaudiocopy",
+    app_bundle="OpenAudioCopy.app",
+    prefix="OpenAudioCopy",
+    desktop_id=APP_ID,
+)
+DRIVE_CHECK = Product(
+    key="drive-check",
+    title="OpenAudioCopy Drive Check",
+    spec="drive-check.spec",
+    folder="OpenAudioCopyDriveCheck",
+    executable="openaudiocopy-drive-check",
+    app_bundle="OpenAudioCopy Drive Check.app",
+    prefix="OpenAudioCopy-DriveCheck",
+    desktop_id=f"{APP_ID}.DriveCheck",
+)
+PRODUCTS = {product.key: product for product in (APPLICATION, DRIVE_CHECK)}
 
 
 def run(*command: str | Path, env: dict[str, str] | None = None) -> None:
@@ -39,17 +113,19 @@ def fresh_directory(path: Path) -> None:
     path.mkdir(parents=True)
 
 
-def bundle() -> Path:
-    for name in (
-        "openaudiocopy",
-        "openaudiocopy-kernels",
-        "openaudiocopy-sqlce",
-        "openaudiocopy-flac",
-        "openaudiocopy-mp3",
-        "openaudiocopy-alac",
-        "openaudiocopy-opus",
-        "openaudiocopy-writer",
-    ):
+def system_and_architecture() -> tuple[str, str]:
+    """The platform and architecture names the package files carry."""
+    system = {"darwin": "macos", "win32": "windows", "linux": "linux"}[sys.platform]
+    machine = platform.machine().lower()
+    if machine in ("amd64", "x86_64"):
+        return system, "x86_64"
+    if machine in ("arm64", "aarch64"):
+        return system, "aarch64" if system == "linux" else "arm64"
+    raise RuntimeError(f"Unsupported architecture: {machine}")
+
+
+def require_wheels() -> None:
+    for name in WHEELS:
         direct_url = distribution(name).read_text("direct_url.json")
         if direct_url and json.loads(direct_url).get("dir_info", {}).get("editable"):
             raise RuntimeError(
@@ -57,6 +133,15 @@ def bundle() -> Path:
                 "--group packaging --no-editable, then use uv run --no-sync."
             )
 
+
+def frozen_program(product: Product, frozen: Path = FROZEN) -> Path:
+    if sys.platform == "darwin":
+        return frozen / product.app_bundle / "Contents/MacOS" / product.executable
+    suffix = ".exe" if sys.platform == "win32" else ""
+    return frozen / product.folder / f"{product.executable}{suffix}"
+
+
+def bundle(product: Product) -> Path:
     run(
         sys.executable,
         "-m",
@@ -66,30 +151,29 @@ def bundle() -> Path:
         "--distpath",
         FROZEN,
         "--workpath",
-        WORK / "pyinstaller",
-        ROOT / "packaging/openaudiocopy.spec",
+        WORK / "pyinstaller" / product.key,
+        ROOT / "packaging" / product.spec,
     )
-    if sys.platform == "darwin":
-        return FROZEN / "OpenAudioCopy.app/Contents/MacOS/openaudiocopy"
-    suffix = ".exe" if sys.platform == "win32" else ""
-    return FROZEN / "OpenAudioCopy" / f"openaudiocopy{suffix}"
+    return frozen_program(product)
 
 
-def macos_installer(stem: str, version: str) -> Path:
-    application = FROZEN / "OpenAudioCopy.app"
+# macOS
+
+
+def check_macos_manifest(product: Product, application: Path, version: str) -> None:
     manifest_path = application / "Contents/Info.plist"
     with manifest_path.open("rb") as stream:
         manifest = plistlib.load(stream)
-    with (ROOT / "packaging/macos/Info.plist").open("rb") as stream:
-        expected = plistlib.load(stream)
-    expected.update(CFBundleVersion=version, CFBundleShortVersionString=version)
-    for key, value in expected.items():
-        if manifest.get(key) != value:
-            raise RuntimeError(f"Incorrect macOS manifest value for {key}")
+    if manifest.get("CFBundleShortVersionString") != version:
+        raise RuntimeError(f"{product.title}'s manifest has the wrong version")
+    if manifest.get("CFBundleExecutable") != product.executable:
+        raise RuntimeError(f"{product.title}'s manifest names the wrong program")
     run("plutil", "-lint", manifest_path)
     run("codesign", "--verify", "--deep", "--strict", application)
 
-    stage = WORK / "dmg"
+
+def disk_image(product: Product, application: Path, stem: str) -> Path:
+    stage = WORK / "dmg" / product.key
     fresh_directory(stage)
     shutil.copytree(application, stage / application.name, symlinks=True)
     (stage / "Applications").symlink_to("/Applications", target_is_directory=True)
@@ -98,7 +182,7 @@ def macos_installer(stem: str, version: str) -> Path:
         "hdiutil",
         "create",
         "-volname",
-        "OpenAudioCopy",
+        product.title,
         "-srcfolder",
         stage,
         "-format",
@@ -110,55 +194,91 @@ def macos_installer(stem: str, version: str) -> Path:
     return destination
 
 
-def windows_installer(version: str, compiler: str) -> Path:
+def universal_disk_images(arm: Path, intel: Path, version: str) -> list[Path]:
+    """Fuse two frozen trees, as `--bundle-only` left them, into universal images."""
+    images = []
+    for product in PRODUCTS.values():
+        application = WORK / "universal" / product.app_bundle
+        report = fuse(arm / product.app_bundle, intel / product.app_bundle, application)
+        for name in report.one_sided:
+            print(f"{product.title}: only one architecture has {name}", flush=True)
+        for name in report.differing:
+            print(f"{product.title}: kept the arm64 copy of {name}", flush=True)
+        sign(application)
+        check_macos_manifest(product, application, version)
+        program = application / "Contents/MacOS" / product.executable
+        check_frozen([str(program)])
+        if rosetta_available():
+            check_frozen(["arch", "-x86_64", str(program)])
+        stem = f"{product.prefix}-{version}-macos-universal"
+        images.append(disk_image(product, application, stem))
+    return images
+
+
+def rosetta_available() -> bool:
+    result = subprocess.run(["arch", "-x86_64", "/usr/bin/true"], check=False)
+    return result.returncode == 0
+
+
+# Windows
+
+
+def windows_installer(version: str, architecture: str, compiler: str) -> Path:
     run(
         compiler,
         f"/DAppVersion={version}",
-        f"/DSourceDir={FROZEN / 'OpenAudioCopy'}",
+        f"/DAppArch={architecture}",
+        f"/DSourceDir={FROZEN / APPLICATION.folder}",
         f"/DOutputDir={OUTPUT}",
         ROOT / "packaging/windows/installer.iss",
     )
-    return OUTPUT / f"OpenAudioCopy-{version}-windows-x86_64-setup.exe"
+    return OUTPUT / f"OpenAudioCopy-{version}-windows-{architecture}-setup.exe"
 
 
-def desktop_files(destination: Path) -> None:
-    for suffix in ("desktop", "metainfo.xml"):
-        source = ROOT / "packaging/linux" / f"{APP_ID}.{suffix}"
-        shutil.copy2(source, destination / source.name)
+def portable_zip(product: Product, stem: str) -> Path:
+    destination = OUTPUT / f"{stem}.zip"
+    source = FROZEN / product.folder
+    with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(source.rglob("*")):
+            archive.write(path, Path(product.folder) / path.relative_to(source))
+    return destination
+
+
+# Linux
+
+
+def desktop_entry(product: Product, destination: Path) -> None:
+    """The desktop file and metadata an AppImage carries at its root."""
+    if product is APPLICATION:
+        for suffix in ("desktop", "metainfo.xml"):
+            source = ROOT / "packaging/linux" / f"{APP_ID}.{suffix}"
+            shutil.copy2(source, destination / source.name)
+    else:
+        (destination / f"{product.desktop_id}.desktop").write_text(
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            f"Name={product.title}\n"
+            "Comment=Test OpenAudioCopy's drive functions on a real drive\n"
+            f"Exec={product.executable}\n"
+            f"Icon={product.desktop_id}\n"
+            "Terminal=false\n"
+            "Categories=AudioVideo;Audio;Utility;\n",
+            encoding="utf-8",
+        )
     shutil.copy2(
         ROOT / "assets/branding/png/openaudiocopy-256.png",
-        destination / "openaudiocopy.png",
+        destination / f"{product.desktop_id}.png",
     )
 
 
-def appimage(stem: str) -> Path:
-    stage = WORK / "OpenAudioCopy.AppDir"
-    fresh_directory(stage)
-    shutil.copytree(
-        FROZEN / "OpenAudioCopy", stage / "usr/lib/openaudiocopy", symlinks=True
-    )
-    desktop_files(stage)
-    (stage / "openaudiocopy.png").rename(stage / f"{APP_ID}.png")
-    (stage / ".DirIcon").symlink_to(f"{APP_ID}.png")
-    launcher = stage / "AppRun"
-    launcher.write_text(
-        '#!/bin/sh\nHERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"\n'
-        'exec "$HERE/usr/lib/openaudiocopy/openaudiocopy" "$@"\n',
-        encoding="utf-8",
-    )
-    launcher.chmod(0o755)
-    commands = stage / "usr/bin"
-    commands.mkdir(parents=True)
-    (commands / "openaudiocopy").symlink_to("../lib/openaudiocopy/openaudiocopy")
-    metadata = stage / "usr/share/metainfo"
-    metadata.mkdir(parents=True)
-    (stage / f"{APP_ID}.metainfo.xml").rename(metadata / f"{APP_ID}.metainfo.xml")
-
-    tool = WORK / "appimagetool.AppImage"
+def appimagetool(architecture: str) -> tuple[Path, Path]:
+    """The checksum-pinned tool and the runtime it carries, for this machine."""
+    url, digest = APPIMAGETOOL[architecture]
+    tool = WORK / f"appimagetool-{architecture}.AppImage"
     if not tool.exists():
-        with urllib.request.urlopen(APPIMAGETOOL_URL, timeout=60) as response:
+        with urllib.request.urlopen(url, timeout=60) as response:
             tool.write_bytes(response.read())
-    if hashlib.sha256(tool.read_bytes()).hexdigest() != APPIMAGETOOL_SHA256:
+    if hashlib.sha256(tool.read_bytes()).hexdigest() != digest:
         raise RuntimeError("appimagetool checksum mismatch; remove the cached download")
     tool.chmod(0o755)
     # Reuse the runtime from this checksum-pinned AppImage. Without --runtime-file,
@@ -169,8 +289,37 @@ def appimage(stem: str) -> Path:
         text=True,
         check=True,
     )
-    runtime = WORK / "appimage-runtime"
+    runtime = WORK / f"appimage-runtime-{architecture}"
     runtime.write_bytes(tool.read_bytes()[: int(offset.stdout.strip())])
+    return tool, runtime
+
+
+def appimage(product: Product, stem: str, architecture: str) -> Path:
+    stage = WORK / f"{product.folder}.AppDir"
+    fresh_directory(stage)
+    library = f"usr/lib/{product.executable}"
+    shutil.copytree(FROZEN / product.folder, stage / library, symlinks=True)
+    desktop_entry(product, stage)
+    (stage / ".DirIcon").symlink_to(f"{product.desktop_id}.png")
+    launcher = stage / "AppRun"
+    launcher.write_text(
+        '#!/bin/sh\nHERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"\n'
+        f'exec "$HERE/{library}/{product.executable}" "$@"\n',
+        encoding="utf-8",
+    )
+    launcher.chmod(0o755)
+    commands = stage / "usr/bin"
+    commands.mkdir(parents=True)
+    (commands / product.executable).symlink_to(
+        f"../lib/{product.executable}/{product.executable}"
+    )
+    metainfo = stage / f"{product.desktop_id}.metainfo.xml"
+    if metainfo.exists():
+        metadata = stage / "usr/share/metainfo"
+        metadata.mkdir(parents=True)
+        metainfo.rename(metadata / metainfo.name)
+
+    tool, runtime = appimagetool(architecture)
     destination = OUTPUT / f"{stem}.AppImage"
     run(
         tool,
@@ -179,65 +328,77 @@ def appimage(stem: str) -> Path:
         runtime,
         stage,
         destination,
-        env={**os.environ, "ARCH": "x86_64"},
+        env={**os.environ, "ARCH": architecture},
     )
+    return destination
+
+
+def tar_archive(product: Product, stem: str) -> Path:
+    destination = OUTPUT / f"{stem}.tar.gz"
+    with tarfile.open(destination, "w:gz") as output:
+        output.add(FROZEN / product.folder, arcname=product.folder)
     return destination
 
 
 def prepare_flatpak(application: Path) -> Path:
+    """Stage a Linux bundle for flatpak-builder; not built in CI for now."""
     stage = WORK / "flatpak-source"
     fresh_directory(stage)
     shutil.copytree(application, stage / "bundle", symlinks=True)
-    desktop_files(stage)
+    desktop_entry(APPLICATION, stage)
+    (stage / f"{APP_ID}.png").rename(stage / "openaudiocopy.png")
     manifest = stage / f"{APP_ID}.json"
     shutil.copy2(ROOT / "packaging/linux/flatpak.json", manifest)
-
     return manifest
 
 
-def flatpak(stem: str) -> Path:
-    manifest = prepare_flatpak(FROZEN / "OpenAudioCopy")
-    run(
-        "flatpak-builder",
-        "--force-clean",
-        "--user",
-        "--disable-rofiles-fuse",
-        "--install-deps-from=flathub",
-        f"--repo={WORK / 'flatpak-repo'}",
-        WORK / "flatpak-build",
-        manifest,
-    )
-    destination = OUTPUT / f"{stem}.flatpak"
-    run(
-        "flatpak",
-        "build-bundle",
-        "--arch=x86_64",
-        "--runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo",
-        WORK / "flatpak-repo",
-        destination,
-        APP_ID,
-        "master",
-    )
-    return destination
+# Results
 
 
-def linux_installers(stem: str, formats: list[str]) -> list[Path]:
-    installers = []
-    if "tar" in formats:
-        archive = OUTPUT / f"{stem}.tar.gz"
-        with tarfile.open(archive, "w:gz") as output:
-            output.add(FROZEN / "OpenAudioCopy", arcname="OpenAudioCopy")
-        installers.append(archive)
-    if "appimage" in formats:
-        installers.append(appimage(stem))
-    if "flatpak" in formats:
-        installers.append(flatpak(stem))
-    return installers
+def record(installers: list[Path], stem: str, system: str, architecture: str) -> None:
+    """Write the checksums and a description of this build beside the packages."""
+    checksums = []
+    for installer in installers:
+        with installer.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        checksums.append(f"{digest}  {installer.name}\n")
+    (OUTPUT / f"{stem}-SHA256SUMS.txt").write_text("".join(checksums), encoding="utf-8")
+    (OUTPUT / f"{stem}-build.json").write_text(
+        json.dumps(
+            {
+                "version": version(),
+                "platform": system,
+                "architecture": architecture,
+                "python": platform.python_version(),
+                "installers": [path.name for path in installers],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def version() -> str:
+    return tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--product",
+        choices=(*PRODUCTS, "all"),
+        default="all",
+        help="Build OpenAudioCopy, Drive Check or both",
+    )
     parser.add_argument("--bundle-only", action="store_true")
+    parser.add_argument(
+        "--macos-universal",
+        nargs=2,
+        type=Path,
+        metavar=("ARM64", "X86_64"),
+        help="Fuse two frozen folders from --bundle-only into universal images",
+    )
     parser.add_argument(
         "--prepare-flatpak",
         type=Path,
@@ -248,57 +409,59 @@ def main() -> None:
     parser.add_argument(
         "--linux-formats",
         nargs="+",
-        choices=("tar", "appimage", "flatpak"),
+        choices=("tar", "appimage"),
         default=["tar", "appimage"],
     )
     args = parser.parse_args()
+    if sys.platform not in ("darwin", "win32", "linux"):
+        parser.error("Build on macOS, Windows or Linux")
     if args.prepare_flatpak:
         prepare_flatpak(args.prepare_flatpak.resolve())
         return
 
-    architecture = platform.machine().lower()
-    if architecture == "amd64":
-        architecture = "x86_64"
-    if sys.platform not in ("darwin", "win32", "linux"):
-        parser.error("Build on macOS, Windows or Linux")
-    if sys.platform != "darwin" and architecture != "x86_64":
-        parser.error("Windows and Linux packaging currently supports x86_64")
-
-    version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
-    system = {"darwin": "macos", "win32": "windows", "linux": "linux"}[sys.platform]
-    stem = f"OpenAudioCopy-{version}-{system}-{architecture}"
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    executable = bundle()
-    check_frozen([str(executable)])
+    if args.macos_universal:
+        if sys.platform != "darwin":
+            parser.error("Fuse universal bundles on macOS")
+        arm, intel = (path.resolve() for path in args.macos_universal)
+        images = universal_disk_images(arm, intel, version())
+        record(
+            images, f"OpenAudioCopy-{version()}-macos-universal", "macos", "universal"
+        )
+        return
+
+    system, architecture = system_and_architecture()
+    products = (
+        list(PRODUCTS.values()) if args.product == "all" else [PRODUCTS[args.product]]
+    )
+    require_wheels()
+    for product in products:
+        check_frozen([str(bundle(product))])
     if args.bundle_only:
         return
 
-    if sys.platform == "darwin":
-        installers = [macos_installer(stem, version)]
-    elif sys.platform == "win32":
-        installers = [windows_installer(version, args.iscc)]
-    else:
-        installers = linux_installers(stem, args.linux_formats)
-
-    checksums = []
-    for installer in installers:
-        with installer.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        checksums.append(f"{digest}  {installer.name}\n")
-    (OUTPUT / f"{stem}-SHA256SUMS.txt").write_text("".join(checksums), encoding="utf-8")
-    (OUTPUT / f"{stem}-build.json").write_text(
-        json.dumps(
-            {
-                "version": version,
-                "platform": system,
-                "architecture": architecture,
-                "python": platform.python_version(),
-                "installers": [p.name for p in installers],
-            },
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    installers: list[Path] = []
+    for product in products:
+        stem = f"{product.prefix}-{version()}-{system}-{architecture}"
+        if system == "macos":
+            application = FROZEN / product.app_bundle
+            check_macos_manifest(product, application, version())
+            installers.append(disk_image(product, application, stem))
+        elif system == "windows":
+            if product is APPLICATION:
+                installers.append(windows_installer(version(), architecture, args.iscc))
+            else:
+                installers.append(portable_zip(product, stem))
+        else:
+            if "tar" in args.linux_formats:
+                installers.append(tar_archive(product, stem))
+            if "appimage" in args.linux_formats:
+                installers.append(appimage(product, stem, architecture))
+    record(
+        installers,
+        f"OpenAudioCopy-{version()}-{system}-{architecture}",
+        system,
+        architecture,
     )
 
 

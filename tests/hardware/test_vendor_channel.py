@@ -110,6 +110,28 @@ def test_the_helper_starts_once_and_returns_the_audio() -> None:
     assert arguments[3:] == [str(vendor_channel.HELPER), "/dev/sr0", "11", "0"]
 
 
+def test_a_packaged_program_runs_its_bundled_helper(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(vendor_channel.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(vendor_channel.sys, "executable", "/opt/oac/openaudiocopy")
+    monkeypatch.delenv("APPIMAGE", raising=False)
+
+    assert vendor_channel.helper_arguments(DEVICE) == [
+        "/bin/pkexec",
+        "/opt/oac/openaudiocopy",
+        vendor_channel.FROZEN_HELPER_OPTION,
+        "/dev/sr0",
+        "11",
+        "0",
+    ]
+
+    # Inside an AppImage the executable lives in a mount only this user sees.
+    monkeypatch.setenv("APPIMAGE", "/home/user/OpenAudioCopy.AppImage")
+    arguments = vendor_channel.helper_arguments(DEVICE)
+    assert arguments[1] == "/home/user/OpenAudioCopy.AppImage"
+
+
 def test_a_dismissed_password_prompt_is_a_permission_error() -> None:
     reader = channel(FakeHelper([], code=126), [])
 

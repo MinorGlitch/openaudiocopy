@@ -4,6 +4,11 @@ import sys
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["--vendor-helper"]:
+        from frozen_vendor_helper import main as helper_main
+
+        return helper_main(sys.argv[2:])
+
     if sys.argv[1:2] == ["--database-worker"]:
         from openaudiocopy.importing.eac.worker import main as worker_main
 

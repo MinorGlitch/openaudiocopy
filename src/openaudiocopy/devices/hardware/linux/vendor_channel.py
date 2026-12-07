@@ -26,6 +26,8 @@ from ..scsi_sense import command_error
 from .discovery import LinuxDevice
 
 HELPER = Path(__file__).with_name("vendor_helper.py")
+# The option a packaged program runs the bundled helper script with.
+FROZEN_HELPER_OPTION = "--vendor-helper"
 # pkexec's exit codes when the user dismisses or fails the password prompt.
 NOT_AUTHORIZED = (126, 127)
 NOT_GRANTED = "Administrator rights were not granted for vendor read commands"
@@ -74,15 +76,13 @@ def helper_arguments(device: LinuxDevice) -> list[str]:
             "Vendor read commands need administrator rights, which the Flatpak "
             "sandbox cannot grant",
         )
-    return [
-        pkexec,
-        sys.executable,
-        "-I",
-        str(HELPER),
-        device.path,
-        str(device.major),
-        str(device.minor),
-    ]
+    drive = [device.path, str(device.major), str(device.minor)]
+    if getattr(sys, "frozen", False):
+        # A packaged build has no Python to run the script with; its own
+        # program runs the bundled script, and an AppImage runs as its file.
+        program = os.environ.get("APPIMAGE") or sys.executable
+        return [pkexec, program, FROZEN_HELPER_OPTION, *drive]
+    return [pkexec, sys.executable, "-I", str(HELPER), *drive]
 
 
 class VendorChannel:

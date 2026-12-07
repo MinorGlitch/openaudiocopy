@@ -1,23 +1,28 @@
 # Application packaging
 
-The `Installers` workflow runs on pushes, pull requests and manual dispatches.
-Each platform builds its own native payload with the locked PyInstaller version,
-then creates and tests the distribution formats below. The build artifacts stay
-on the workflow run for 14 days. The workflow publishes nothing to GitHub
-Releases or Flathub.
+The `Installers` workflow runs on tags, manual dispatches and changes that
+affect packaging. Each job freezes OpenAudioCopy and Drive Check with the
+locked PyInstaller version on its own architecture, then creates and tests the
+packages below. The build artifacts stay on the workflow run for 14 days. The
+workflow publishes nothing to GitHub Releases.
 
-| Platform | Runner | Output |
-| --- | --- | --- |
-| Windows x86_64 | `windows-2022` | Per-user Inno Setup `.exe` installer with uninstall support |
-| macOS Apple Silicon | `macos-15` | Drag-to-Applications `.dmg` |
-| macOS Intel | `macos-15-intel` | Separate Intel `.dmg` |
-| Linux x86_64 | `ubuntu-22.04` | Executable directory in `.tar.gz`, `.AppImage` |
-| Linux Flatpak | `ubuntu-latest`, Freedesktop 25.08 container | `.flatpak` |
+| Platform | Runner | OpenAudioCopy | Drive Check |
+| --- | --- | --- | --- |
+| Windows x86_64 | `windows-2022` | Inno Setup `.exe` installer | Portable `.zip` |
+| Windows arm64 | `windows-11-arm` | Inno Setup `.exe` installer | Portable `.zip` |
+| macOS universal | `macos-15` and `macos-15-intel`, fused on `macos-15` | `.dmg` | `.dmg` |
+| Linux x86_64 | `ubuntu-22.04` | `.tar.gz`, `.AppImage` | `.tar.gz`, `.AppImage` |
+| Linux aarch64 | `ubuntu-24.04-arm` | `.tar.gz`, `.AppImage` | `.tar.gz`, `.AppImage` |
 
-Files use `OpenAudioCopy-<version>-<platform>-<architecture>` names. Each
-platform also produces a SHA-256 checksum list. Native builds include a JSON
-build summary. Versions come from `pyproject.toml`. Linux and Windows ARM builds
-are not configured yet.
+OpenAudioCopy's files are named `OpenAudioCopy-<version>-<platform>-<architecture>`
+and Drive Check's `OpenAudioCopy-DriveCheck-<version>-<platform>-<architecture>`.
+Both carry the version from the root `pyproject.toml`, because Drive Check tests
+the code of that release. Each job also writes a SHA-256 checksum list and a
+JSON build summary.
+
+Flatpak is not built for now. `packaging/linux/flatpak.json` and
+`--prepare-flatpak` remain, and the manifest and its tests will be revisited
+before Flatpak returns to CI.
 
 ## Local builds
 
@@ -36,64 +41,53 @@ subsequent commands so uv does not switch them back to editable installs.
 `uv sync --locked` restores the usual development environment afterward.
 
 The build work directory is `build/installers/`. Distributable files go to
-`dist/installers/`. `--bundle-only` builds only the executable bundle. On
-Linux, the default formats are `tar appimage`. The standalone Linux
-executable is `OpenAudioCopy/openaudiocopy` after unpacking the tarball. Keep its
-`_internal` directory beside it. Python does not need to be installed.
+`dist/installers/`. `--product app` or `--product drive-check` builds one
+program; both are built by default. `--bundle-only` stops after freezing and
+smoke-testing the bundles. On Linux, the default formats are `tar appimage`.
+After unpacking a tarball the programs are `OpenAudioCopy/openaudiocopy` and
+`OpenAudioCopyDriveCheck/openaudiocopy-drive-check`. Keep each `_internal`
+directory beside its program. Python does not need to be installed.
 
-Windows requires MSVC C++ build tools and Inno Setup 6. Supply
+Windows requires MSVC C++ build tools for the machine's architecture and Inno
+Setup 6. The arm64 installer runs only on ARM Windows. soxr publishes no
+Windows arm64 wheel, so that build compiles it from source. Supply
 `--iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"` if the compiler is not
 on PATH. The installer includes a Start menu shortcut and uninstaller, installs
 under the user's local application-data directory and does not request elevation.
 
-macOS requires Xcode Command Line Tools. The DMG contains `OpenAudioCopy.app`
-and an Applications shortcut. `packaging/macos/Info.plist` declares the bundle
+macOS requires Xcode Command Line Tools. A plain build makes a disk image for
+the machine's own architecture. Releases are universal. Not every wheel ships
+universal binaries, so each architecture is frozen with `--bundle-only`, and
+
+```sh
+python scripts/build_installers.py --macos-universal ARM64_FROZEN X86_64_FROZEN
+```
+
+fuses the two `build/installers/frozen` folders. `scripts/macos_universal.py`
+copies identical files once, joins differing Mach-O files with `lipo`, signs the
+result ad hoc again and lists every file the two builds did not share. The
+universal programs are smoke-tested natively and, where Rosetta is installed,
+as x86_64. Each DMG holds its app bundle and an Applications shortcut. Drive
+Check's bundle is `OpenAudioCopy Drive Check.app`. `packaging/macos/Info.plist` declares the bundle
 identity, executable, icon, music category, Retina support and system appearance.
 The build inserts both version keys and checks the generated manifest and ad-hoc
 signature before creating the DMG. The minimum macOS version is 14.4, matching
 [Qt 6.12's supported target](https://doc.qt.io/qt-6/macos.html).
 
 Linux requires a C++ toolchain and Qt's desktop libraries. The apt package list
-is in `.github/workflows/installers.yml`. CI builds the portable bundles on
-Ubuntu 22.04, and they require glibc 2.35 or newer. They do not run on musl
-systems such as Alpine. AppImage construction uses checksum-pinned appimagetool
-1.9.1 and reuses that tool's embedded runtime. It does not fetch a moving
-runtime release. CI tests AppImages with `--appimage-extract-and-run`, so the
-CI runner needs no FUSE.
+is in `.github/workflows/installers.yml`. The x86_64 bundles are built on Ubuntu
+22.04 and require glibc 2.35 or newer. PySide6's aarch64 wheels need glibc 2.39,
+so the aarch64 bundles are built on Ubuntu 24.04 and require glibc 2.39 or
+newer. Neither runs on musl systems such as Alpine. AppImage construction uses
+checksum-pinned appimagetool 1.9.1 for the build machine's architecture and
+reuses that tool's embedded runtime. It does not fetch a moving runtime
+release. CI tests AppImages with `--appimage-extract-and-run`, so the CI runner
+needs no FUSE.
 
-Flatpak CI uses the upstream
-[Flatpak builder action](https://github.com/flatpak/flatpak-github-actions)
-inside Flathub's `freedesktop-25.08` build container. A separate job downloads the
-tested Linux tarball, stages its frozen application with `--prepare-flatpak`,
-and builds the manifest. It installs and smoke-tests the resulting Flatpak before
-uploading it as a separate artifact. The native Linux job needs no host Flatpak
-installation.
-
-For local Flatpak builds, install `flatpak` and `flatpak-builder` 1.4 or newer,
-then prepare the runtime and SDK:
-
-```sh
-flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
-uv run --locked --no-sync python scripts/build_installers.py --linux-formats flatpak
-```
-
-The manifest packages the same frozen application used by the tarball and
-AppImage, against Freedesktop 25.08. It builds a CI bundle and is not a Flathub
-submission manifest. The manifest disables ELF stripping and debug extraction
-to keep PyInstaller's appended executable archive intact. End users can install
-the bundle with `flatpak install --user <file>.flatpak` and run
-`flatpak run io.github.MinorGlitch.OpenAudioCopy`. The runtime is a separate
-download. Once it is installed, the virtual workspace works offline.
-
-The Flatpak grants network access for metadata and verification services,
-X11/Wayland and IPC for the GUI, PulseAudio for playback, device access for
-optical drives, and host filesystem access for audio, profiles and import and
-export. The current native file and drive interfaces need these broad
-permissions. The sandbox does not grant permissions the host user lacks.
-Physical drive access still depends on host device permissions, and CI has not
-validated it. Executables configured outside the Flatpak may require host
-libraries that its runtime lacks. Bundled codecs are tested and supported.
+Frozen Linux builds have no Python interpreter for the vendor-command helper.
+Both programs therefore carry the helper script and run it through their own
+executable, `pkexec <program or AppImage> --vendor-helper`, so the password
+prompt still names the packaged program.
 
 ## Validation
 
@@ -113,15 +107,17 @@ CI then checks the finished installers with:
 uv run --locked --no-sync python scripts/check_installers.py dist/installers
 ```
 
-This script is for disposable runners. It installs Windows setup executables and
-Flatpaks, mounts DMGs and copies the macOS bundles out of them, extracts
-tarballs and launches AppImages. It uninstalls the Windows build after the
-check. The Flatpak stays installed on the disposable runner. For a local
-executable check without installing anything:
+This script is for disposable runners. It installs Windows setup executables,
+mounts DMGs and copies the app bundles out of them, extracts zips and tarballs
+and launches AppImages. It uninstalls the Windows build after the check. For a
+local executable check without installing anything:
 
 ```sh
 uv run --locked --no-sync python scripts/check_frozen.py /absolute/path/to/openaudiocopy
 ```
+
+Drive Check's frozen smoke test opens its window on a virtual disc and runs the
+load, sector read, read command and CD-Text tests. It touches no real drive.
 
 The `Checks` CI workflow runs the source tests and clean wheel installation
 checks separately. Packaging smoke checks do not validate real optical hardware,

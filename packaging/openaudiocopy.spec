@@ -2,67 +2,29 @@
 
 import plistlib
 import sys
-import sysconfig
 import tomllib
-from importlib.metadata import distribution
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, copy_metadata
-
 root = Path(SPECPATH).parent
-project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
-datas = copy_metadata("openaudiocopy", recursive=True)
-for package in (
-    "openaudiocopy",
-    "openaudiocopy_kernels",
-    "openaudiocopy_flac",
-    "openaudiocopy_mp3",
-    "openaudiocopy_alac",
-    "openaudiocopy_opus",
-    "openaudiocopy_writer",
-    "sqlce",
-):
-    datas += collect_data_files(package, excludes=["bin/*"])
-
-if sys.platform == "darwin":
-    datas += collect_data_files("openaudiocopy_optical")
-
-python_license = next(
-    path
-    for path in (
-        Path(sysconfig.get_path("stdlib")) / "LICENSE.txt",
-        Path(sys.base_prefix) / "LICENSE.txt",
-    )
-    if path.is_file()
+sys.path.insert(0, str(root / "packaging"))
+from bundle_parts import (  # noqa: E402
+    EXCLUDES,
+    data_files,
+    program_binaries,
+    without_install_paths,
 )
-datas.append((str(python_license), "openaudiocopy/licenses/python"))
 
-# Executables must be analyzed as binaries, including their shared libraries.
-binaries = []
-for name, package in (
-    ("openaudiocopy-flac", "openaudiocopy_flac"),
-    ("openaudiocopy-mp3", "openaudiocopy_mp3"),
-    ("openaudiocopy-alac", "openaudiocopy_alac"),
-    ("openaudiocopy-opus", "openaudiocopy_opus"),
-    ("openaudiocopy-writer", "openaudiocopy_writer"),
-):
-    directory = Path(distribution(name).locate_file(f"{package}/bin"))
-    binaries += [(str(path), f"{package}/bin") for path in directory.iterdir()]
+project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
 
 analysis = Analysis(
     [str(root / "scripts/frozen_entry.py")],
     pathex=[str(root / "scripts")],
-    binaries=binaries,
-    datas=datas,
+    binaries=program_binaries(),
+    datas=data_files(("openaudiocopy",)),
     hiddenimports=[],
-    excludes=["pytest", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets"],
+    excludes=EXCLUDES,
 )
-# Local installation metadata can contain the developer's checkout path.
-analysis.datas = [
-    entry
-    for entry in analysis.datas
-    if not entry[0].replace("\\", "/").endswith(".dist-info/direct_url.json")
-]
+analysis.datas = without_install_paths(analysis.datas)
 pyz = PYZ(analysis.pure)
 exe = EXE(
     pyz,
