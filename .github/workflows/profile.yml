@@ -19,6 +19,9 @@ on:
         description: On Windows, leave Defender scanning the checkout and temp folders
         type: boolean
         default: true
+      workers:
+        description: Parallel pytest workers, as CI runs them ("logical"); 0 profiles one process
+        default: "0"
 
 permissions:
   contents: read
@@ -31,6 +34,7 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
       TESTS: ${{ inputs.tests }}
+      WORKERS: ${{ inputs.workers }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,15 +45,18 @@ jobs:
         shell: pwsh
         run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:TEMP
 
-      # One process, no timeout, so the numbers are the tests' own.
+      # No timeout, so the numbers are the tests' own; with workers, as loaded as
+      # in CI.
       - name: Time each test
         shell: bash
         run: |
           mkdir -p profile
-          uv run --no-sync pytest -p no:xdist -p no:cacheprovider -o timeout=0 \
+          if [ "$WORKERS" = "0" ]; then parallel="-p no:xdist"; else parallel="-n $WORKERS"; fi
+          uv run --no-sync pytest $parallel -p no:cacheprovider -o timeout=0 \
             --durations=0 -q $TESTS 2>&1 | tee profile/durations.txt
+      # The profilers follow one process, so they run only without workers.
       - name: Profile the main thread with cProfile
-        if: always()
+        if: always() && inputs.workers == '0'
         shell: bash
         run: |
           uv run --no-sync python -m cProfile -o profile/main.prof -m pytest \
@@ -57,7 +64,7 @@ jobs:
           uv run --no-sync python -c "import pstats, sys; s = pstats.Stats('profile/main.prof', stream=sys.stdout); s.sort_stats('cumulative').print_stats(80); s.sort_stats('tottime').print_stats(40)" > profile/main.txt
           head -c 60000 profile/main.txt
       - name: Sample every thread and child process with py-spy
-        if: always()
+        if: always() && inputs.workers == '0'
         shell: bash
         run: |
           uvx py-spy@0.4.0 record --subprocesses --idle --rate 50 --format speedscope \
