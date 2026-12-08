@@ -182,8 +182,12 @@ assert not any(name.startswith('PySide6') for name in sys.modules)
 from openaudiocopy.audiofiles.source import FileSource
 from openaudiocopy.audiofiles.validation import check_audio
 from openaudiocopy.core.models.codec import ValidationKind
+# Each image rip gets its own folder: the app refuses to overwrite the
+# CUE sheet an earlier image rip left in the same place.
+mp3_folder = Path.cwd() / "mp3-image"
+mp3_folder.mkdir()
 mp3_plan = make_plan(
-    drive.info, drive.layout, [1, 2, 3], {}, Path.cwd(),
+    drive.info, drive.layout, [1, 2, 3], {}, mp3_folder,
     output_mode=OutputMode.IMAGE,
     encodings=(OutputPreset(identifier='mp3', settings=Mp3Settings()),),
 )

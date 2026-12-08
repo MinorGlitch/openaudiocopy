@@ -1,6 +1,11 @@
 #include "windows_common.hpp"
-#include <devpkey.h>
+
+// initguid.h must come before devpkey.h, so that the property keys used here,
+// such as DEVPKEY_Device_LastArrivalDate, are defined in this file and not
+// only declared. The blank lines keep clang-format from sorting it after.
 #include <initguid.h>
+
+#include <devpkey.h>
 #include <setupapi.h>
 // winioctl.h supplies GUID_DEVINTERFACE_CDROM and the storage ioctls used here.
 // ntddcdrm.h must stay out: its ntddstor.h defines the same GUIDs again under

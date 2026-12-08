@@ -16,6 +16,11 @@ set(INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/upstream/flac/CMakeLists.txt")
     message(FATAL_ERROR "upstream/flac is empty: run git submodule update --init --recursive")
 endif()
+# FLAC names its version after the Git tag when it can see one, and after the
+# commit hash when it cannot, as in CI's tagless submodule checkout. The app
+# accepts only release versions, so the build ignores Git and always reports
+# the release number from FLAC's own project version.
+set(HAVE_GIT FALSE CACHE INTERNAL "FLAC's version comes from its release number")
 FetchContent_Declare(flac SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/upstream/flac")
 FetchContent_MakeAvailable(flac)
 install(TARGETS flacapp metaflac
