@@ -1,7 +1,9 @@
 # Application packaging
 
-The `Installers` workflow runs on tags, manual dispatches and changes that
-affect packaging. Each job freezes OpenAudioCopy and Drive Check with the
+The `Installers` workflow runs for release tags (`v*`) and when started by
+hand, from the Actions tab or with `gh workflow run installers.yml`. Ordinary
+commits run only CI, whose package jobs build and check the wheels. Each job
+freezes OpenAudioCopy and Drive Check with the
 locked PyInstaller version on its own architecture, then creates and tests the
 packages below. The build artifacts stay on the workflow run for 14 days. The
 workflow publishes nothing to GitHub Releases.

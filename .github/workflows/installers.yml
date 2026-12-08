@@ -1,7 +1,8 @@
 name: Installers
 
-# Packages are built for releases, on request, and when a change can affect
-# what goes into them. Ordinary code changes are covered by CI.
+# Packages are built for release tags and when started by hand, from the
+# Actions tab or with `gh workflow run installers.yml`. Ordinary commits are
+# covered by CI, whose package jobs build and check the wheels.
 #
 # Every job builds OpenAudioCopy and Drive Check the same way:
 # - Linux x86_64 and aarch64: a tar.gz and an AppImage of each.
@@ -11,23 +12,6 @@ name: Installers
 on:
   push:
     tags: ["v*"]
-    branches: [master]
-    paths: &packaging
-      - ".github/workflows/installers.yml"
-      - "packaging/**"
-      - "native/**"
-      - "vendor/**"
-      - "tools/drive-check/**"
-      - "scripts/build_installers.py"
-      - "scripts/check_installers.py"
-      - "scripts/check_frozen.py"
-      - "scripts/frozen_*.py"
-      - "scripts/macos_universal.py"
-      - "scripts/build_packages.py"
-      - "pyproject.toml"
-      - "uv.lock"
-  pull_request:
-    paths: *packaging
   workflow_dispatch:
 
 permissions:
@@ -35,7 +19,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 env:
   QT_QPA_PLATFORM: offscreen
