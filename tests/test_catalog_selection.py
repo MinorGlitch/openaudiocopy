@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
 from support.audio import read_wave
 from support.encoding import decode
-from support.jobs import wait_for_job
+from support.jobs import wait_for_completion, wait_for_job
 from support.oracles.processing import reference_fade
 from support.scripted_drive import ScriptedBackend, full_toc
 from support.windows import library_window, use_backend
@@ -161,7 +161,7 @@ def test_discovery_continuation_retains_the_selected_track_scope(
     controller.execute("catalog_compressed" if compressed else "catalog_wav")
     dialog = window.active_dialog
     assert isinstance(dialog, LayoutDiscoveryDialog)
-    qtbot.waitUntil(lambda: bool(finished), timeout=15000)
+    wait_for_completion(qtbot, finished)
 
     # The data pregap that stays open does not stop the second track. Its
     # audio ends at the assumed data boundary, 150 sectors before the data.

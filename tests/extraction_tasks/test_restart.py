@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from pytestqt.qtbot import QtBot
 from support.builders import plan_for
+from support.jobs import wait_for_completion
 from support.small_disc import LOW, PCM, drive
 
 from openaudiocopy.application.extraction_tasks.model import TaskStatus
@@ -270,7 +271,7 @@ def test_library_write_failure_does_not_hide_published_audio(
         bridge.start(
             plan, ExtractionContext(drive=source, tasks=tasks, records=records)
         )
-        qtbot.waitUntil(lambda: bool(results), timeout=10000)
+        wait_for_completion(qtbot, results)
         assert list(plan.output_directory.glob("*.wav"))
         assert results[-1].phase == JobPhase.COMPLETED, results[-1].failure
         assert results[-1].outputs

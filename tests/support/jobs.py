@@ -1,5 +1,6 @@
-"""Waiting for an extraction job to finish in the window that shows it."""
+"""Waiting for an extraction job to finish, in its window or from its engine."""
 
+from collections.abc import Sized
 from typing import Protocol
 
 from pytestqt.qtbot import QtBot
@@ -14,6 +15,11 @@ JOB_SECONDS = 120
 
 class ShowsJob(Protocol):
     job_result: JobResult | None
+
+
+def wait_for_completion(qtbot: QtBot, results: Sized) -> None:
+    """Wait until an engine's completed signal has delivered a job's result."""
+    qtbot.waitUntil(lambda: len(results) > 0, timeout=JOB_SECONDS * 1000)
 
 
 def wait_for_job(qtbot: QtBot, window: ShowsJob) -> JobResult:

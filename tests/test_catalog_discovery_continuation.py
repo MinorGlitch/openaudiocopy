@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
 from support.audio import read_wave
 from support.encoding import decode
+from support.jobs import wait_for_completion
 from support.oracles.processing import reference_fade
 from support.scripted_drive import ScriptedBackend, full_toc
 from support.windows import library_window, use_backend
@@ -132,7 +133,7 @@ def test_catalog_continues_when_its_own_layout_requirements_are_met(
             assert data.pregap_known and not data.data_boundary_assumed
 
         assert stages == ["discover", "choose"]
-        qtbot.waitUntil(lambda: bool(finished), timeout=15000)
+        wait_for_completion(qtbot, finished)
         result = finished[0]
         assert result and result.phase == JobPhase.COMPLETED, result
         assert len(result.outputs) == 2

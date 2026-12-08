@@ -16,6 +16,7 @@ from support.builders import plan_for
 from support.editor import action
 from support.encoding import pcm_input, request
 from support.encoding_restart import pending_cleanup
+from support.jobs import wait_for_completion
 from support.outputs import image_drive
 
 from openaudiocopy.application.extraction_tasks.model import TaskStatus
@@ -491,7 +492,7 @@ def test_fast_extraction_notifies_workspace_activity_without_queue_polling(
     engine.completed.connect(results.append)
     try:
         engine.start(plan, ExtractionContext(drive, tasks=workspace.extractions))
-        qtbot.waitUntil(lambda: bool(results))
+        wait_for_completion(qtbot, results)
         assert results[0].phase == JobPhase.COMPLETED
         assert activity and activity[0] and not activity[-1]
         assert not services.busy

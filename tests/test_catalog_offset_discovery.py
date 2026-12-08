@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
 from support.audio import read_wave
 from support.encoding import decode
+from support.jobs import wait_for_completion
 from support.scripted_drive import ScriptedBackend, full_toc
 from support.windows import library_window, use_backend
 
@@ -149,7 +150,7 @@ def test_catalog_discovers_offset_context_before_reading(
             assert first.pregap_start == 0
 
         assert stages == ["discover", "choose"]
-        qtbot.waitUntil(lambda: bool(finished), timeout=15000)
+        wait_for_completion(qtbot, finished)
         result = finished[0]
         assert result.phase == JobPhase.COMPLETED, result.failure
         assert len(result.outputs) == 1
