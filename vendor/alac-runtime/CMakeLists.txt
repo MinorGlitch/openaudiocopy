@@ -20,6 +20,9 @@ if(MSVC)
     list(TRANSFORM soundio_sources PREPEND "${qaac_SOURCE_DIR}/")
     set_source_files_properties(${soundio_sources}
         TARGET_DIRECTORY libsoundio PROPERTIES LANGUAGE CXX)
+    # Windows is little-endian on every processor. libsoundio's endian.h
+    # recognises MSVC's x86 macros but not arm64's, and accepts this one.
+    target_compile_definitions(libsoundio PUBLIC _LITTLE_ENDIAN)
 endif()
 
 set_target_properties(refalac PROPERTIES OUTPUT_NAME refalac)
