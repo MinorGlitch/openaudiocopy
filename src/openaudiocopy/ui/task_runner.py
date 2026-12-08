@@ -3,11 +3,12 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
+from PySide6.QtCore import QMetaObject, QObject, Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QDialog, QWidget
 
 from openaudiocopy.core.control import CancellationToken, JobCancelled
+from openaudiocopy.ui.worker_thread import WorkerThread
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,11 +19,9 @@ class TaskResult:
     cancelled: bool = False
 
 
-class _Thread(QThread):
-    def __init__(
-        self, operation: Callable[[CancellationToken], object], parent: QObject
-    ) -> None:
-        super().__init__(parent)
+class _Thread(WorkerThread):
+    def __init__(self, operation: Callable[[CancellationToken], object]) -> None:
+        super().__init__()
 
         self.operation = operation
         self.token = CancellationToken()
@@ -44,6 +43,7 @@ class TaskRunner(QObject):
         super().__init__(parent)
 
         self._thread: _Thread | None = None
+        self._cancel_on_delete: QMetaObject.Connection | None = None
 
     @property
     def busy(self) -> bool:
@@ -53,10 +53,12 @@ class TaskRunner(QObject):
         if self.busy:
             raise RuntimeError("A file operation is already running")
 
-        self._thread = _Thread(operation, self)
+        self._thread = _Thread(operation)
         self._thread.finished.connect(
             self._finished, Qt.ConnectionType.QueuedConnection
         )
+        # A runner deleted with its owner cancels the work it started.
+        self._cancel_on_delete = self.destroyed.connect(self._thread.token.cancel)
         self._thread.start()
 
     def cancel(self) -> None:
@@ -70,13 +72,12 @@ class TaskRunner(QObject):
         assert thread is not None
 
         self._thread = None
-        # finished is emitted from the thread just before it ends; Qt deletes a
-        # QThread safely only once it has ended.
-        thread.wait()
+        if self._cancel_on_delete is not None:
+            QObject.disconnect(self._cancel_on_delete)
+            self._cancel_on_delete = None
         result = thread.result
         thread.result = TaskResult()
         thread.operation = lambda _token: None
-        thread.deleteLater()
         self.completed.emit(result)
 
 

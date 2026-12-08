@@ -1,6 +1,6 @@
 """The only Qt worker boundary around the synchronous extraction engine."""
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
+from PySide6.QtCore import QMetaObject, QObject, Qt, Signal, Slot
 
 from openaudiocopy.application.extraction import extraction_service
 from openaudiocopy.core.control import JobCancelled
@@ -15,9 +15,10 @@ from openaudiocopy.core.jobs.model import (
 from openaudiocopy.core.models.operation import ReadPass
 from openaudiocopy.core.planning.plan import ExtractionPlan
 from openaudiocopy.ui.extraction_context import ExtractionContext
+from openaudiocopy.ui.worker_thread import WorkerThread
 
 
-class _JobThread(QThread):
+class _JobThread(WorkerThread):
     progress = Signal(object)
     prepared = Signal(object)
 
@@ -26,10 +27,9 @@ class _JobThread(QThread):
         plan: ExtractionPlan,
         context: ExtractionContext,
         token: ExtractionControl,
-        parent: QObject,
         resume_id: str | None = None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__()
 
         self.result: JobResult | None = None
         self.plan, self.context, self.token = plan, context, token
@@ -88,6 +88,7 @@ class EngineBridge(QObject):
         super().__init__(parent)
         self._worker: _JobThread | None = None
         self._cancel: ExtractionControl | None = None
+        self._cancel_on_delete: QMetaObject.Connection | None = None
         self._drive_finished = False
 
     @property
@@ -114,7 +115,6 @@ class EngineBridge(QObject):
             plan,
             context,
             self._cancel,
-            self,
             resume_id,
         )
         self._worker.progress.connect(
@@ -127,6 +127,8 @@ class EngineBridge(QObject):
             self._finished, Qt.ConnectionType.QueuedConnection
         )
         self.activity_changed.emit()
+        # A bridge deleted with its owner cancels the extraction it started.
+        self._cancel_on_delete = self.destroyed.connect(self._cancel.cancel)
         self._worker.start()
 
     def skip_track(self, number: int, kind: ReadPass) -> bool:
@@ -155,10 +157,9 @@ class EngineBridge(QObject):
         result = worker.result
         self._worker = None
         self._cancel = None
-        # finished is emitted from the thread just before it ends; Qt deletes a
-        # QThread safely only once it has ended.
-        worker.wait()
-        worker.deleteLater()
+        if self._cancel_on_delete is not None:
+            QObject.disconnect(self._cancel_on_delete)
+            self._cancel_on_delete = None
         # Completion reaches the UI only after the worker has actually stopped.
         self.completed.emit(result)
         self.activity_changed.emit()
