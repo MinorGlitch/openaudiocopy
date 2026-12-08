@@ -6,6 +6,7 @@ import pytest
 from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
 from support.encoding import pcm_input, request
+from support.jobs import wait_for_job
 from support.outputs import image_drive
 
 from openaudiocopy.core.control import CancellationToken
@@ -109,7 +110,7 @@ def test_compressed_commands_run_real_pipeline(
     assert isinstance(dialog, EngineExtractionDialog)
     assert dialog.plan.encodings == (OutputPreset(),)
     dialog.start()
-    qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=10000)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
     assert result is not None and result.phase == JobPhase.COMPLETED, result
     assert result.outputs and all(

@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from pytestqt.qtbot import QtBot
 from support.extraction_jobs import run_extraction, saved_manifest
+from support.jobs import wait_for_job
 from support.metadata_ui import window_for
 from support.outputs import image_drive
 
@@ -64,7 +65,7 @@ def test_commands_run_passes_persist_results_and_export_same_log(
     assert isinstance(dialog, EngineExtractionDialog)
     assert not window.menus.actions[command].property("unimplemented")
     dialog.start()
-    qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=15000)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
     assert result is not None and result.phase == JobPhase.COMPLETED, result
     # This small read-only fixture has no tray mechanism. The full virtual
@@ -110,7 +111,7 @@ def test_output_failure_remains_visible_beside_matching_reads(
         tmp_path, operation=ExtractionOperation.TEST_COPY
     )
     dialog.start()
-    qtbot.waitUntil(lambda: dialog.job_result is not None)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
     # As in EAC, a file that cannot be written ends neither its track's
     # report nor the extraction; the run completes with errors.
@@ -148,7 +149,7 @@ def test_checksum_persistence_preserves_concurrent_library_metadata(
     )
     library.save_metadata(edited, CancellationToken())
     dialog.start()
-    qtbot.waitUntil(lambda: dialog.job_result is not None)
+    wait_for_job(qtbot, dialog)
     stored = library.get(seed.identifier)
     assert stored.metadata.title == "Edited after planning"
     assert len(stored.checksums) >= 8

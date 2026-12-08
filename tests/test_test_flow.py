@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QFileDialog, QMessageBox, QPushButton
 from pytestqt.qtbot import QtBot
 from shiboken6 import isValid
+from support.jobs import wait_for_job
 from support.metadata_ui import window_for
 
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress, PassStatus
@@ -62,7 +63,7 @@ def test_f8_starts_without_setup_or_output_picker(
     assert buttons == {"Skip Track", "Cancel"}
     assert dialog.filename.isHidden()
 
-    qtbot.waitUntil(lambda: dialog.job_result is not None)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
     assert result is not None and result.phase == JobPhase.COMPLETED
     assert controller.disc.tracks[0].copy_crc == "11223344"
@@ -100,7 +101,7 @@ def test_virtual_test_uses_accuraterip_without_invoking_ctdb(
     window.controller.execute("test_tracks")
     dialog = window.active_dialog
     assert isinstance(dialog, EngineExtractionDialog)
-    qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=15000)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
     assert result is not None and result.phase == JobPhase.COMPLETED
     assert result.tracks[0].accuraterip.status == VerificationStatus.VERIFIED
@@ -125,7 +126,7 @@ def test_skip_button_runs_real_pass_skip_then_next_track(
     assert isinstance(dialog, EngineExtractionDialog)
     qtbot.waitUntil(lambda: dialog.skip_button.isEnabled())
     qtbot.mouseClick(dialog.skip_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: dialog.job_result is not None)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
     assert result is not None and result.phase == JobPhase.COMPLETED
     assert result.tracks[0].passes[0].status == PassStatus.SKIPPED

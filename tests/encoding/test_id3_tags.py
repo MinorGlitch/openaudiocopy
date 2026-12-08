@@ -8,6 +8,7 @@ from mutagen.id3 import ID3
 from openaudiocopy_mp3 import encoder
 from pytestqt.qtbot import QtBot
 from support.encoding import PNG, pcm_input
+from support.jobs import wait_for_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.encoding.command_templates import template_for
@@ -325,7 +326,7 @@ def test_extraction_writes_the_crc_comment_and_the_cover_file(
     rip = tmp_path / "rip"
     rip.mkdir()
     dialog = controller.start_extraction(rip, compressed=True)
-    qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=60000)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
     assert result is not None
     assert result.phase == JobPhase.COMPLETED, result.failure

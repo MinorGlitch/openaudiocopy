@@ -7,6 +7,7 @@ import pytest
 from PySide6.QtCore import QItemSelectionModel
 from PySide6.QtWidgets import QAbstractSlider
 from pytestqt.qtbot import QtBot
+from support.jobs import wait_for_job
 from support.playback import Source, region
 from support.playback_ui import close, window_for
 from support.windows import record_finished
@@ -127,7 +128,7 @@ def test_test_pass_waits_for_playback_then_reads_virtual_drive(
         dialog = controller.start_extraction(
             tmp_path / "test", operation=ExtractionOperation.TEST
         )
-        qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=15000)
+        wait_for_job(qtbot, dialog)
         assert outputs[0].closed
         assert dialog.job_result is not None and dialog.job_result.failure is None
         assert not controller.playback.service.busy
@@ -213,7 +214,7 @@ def test_encoding_wait_does_not_reserve_the_drive(
         qtbot.waitUntil(lambda: bool(outputs) and bool(outputs[0].pcm))
         controller.transport("stop")
         release.set()
-        qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=10000)
+        wait_for_job(qtbot, dialog)
         assert dialog.job_result is not None and dialog.job_result.failure is None
     finally:
         release.set()

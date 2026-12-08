@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.jobs import wait_for_job
 
 from openaudiocopy.application.encoder_test import run_encoder_test
 from openaudiocopy.core.control import CancellationToken
@@ -121,7 +122,7 @@ def test_extraction_adds_the_users_options_and_still_checks_the_file(
     output = tmp_path / "rip"
     output.mkdir()
     dialog = controller.start_extraction(output, compressed=True)
-    qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=60000)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
     assert result is not None
     assert result.phase == JobPhase.COMPLETED, result.failure

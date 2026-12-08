@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.jobs import wait_for_job
 
 from openaudiocopy.core.jobs.model import JobPhase, PassStatus
 from openaudiocopy.core.models.operation import ExtractionOperation
@@ -101,7 +102,7 @@ def test_known_virtual_read_features_reach_secure_extraction(
     assert dialog.plan.settings.read_mode == ReadMode.SECURE
     dialog.start()
     try:
-        qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=30000)
+        wait_for_job(qtbot, dialog)
     finally:
         controller.engine.cancel()
         qtbot.waitUntil(lambda: not controller.engine.busy)

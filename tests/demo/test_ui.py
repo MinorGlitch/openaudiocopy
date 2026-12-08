@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.jobs import wait_for_job
 from support.virtual_disc import load_virtual, opened
 
 from openaudiocopy.core.jobs.model import JobPhase, PassComparison
@@ -143,7 +144,7 @@ def test_test_copy_and_flac_use_real_engine_and_log(
         operation=ExtractionOperation.TEST_COPY,
     )
     dialog.start()
-    qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=30000)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
     assert result is not None and result.phase == JobPhase.COMPLETED, result
     assert result.tracks[0].comparison == PassComparison.MATCH

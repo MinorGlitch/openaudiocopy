@@ -10,6 +10,7 @@ from PySide6.QtCore import QStandardPaths, Qt, QTimer
 from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
 from support.extraction_window import status_lines
+from support.jobs import wait_for_job
 
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress, TrackStatus
 from openaudiocopy.core.models.audio import GapPolicy
@@ -157,7 +158,7 @@ def test_f5_route_writes_selected_track_and_presents_real_results(
     assert dialog.plan.tracks[0].title == "Edited title"
 
     # The command starts automatically on the next UI event.
-    qtbot.waitUntil(lambda: dialog.job_result is not None)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
 
     assert result is not None and result.phase == JobPhase.COMPLETED
@@ -220,7 +221,7 @@ def test_cancel_is_responsive_and_terminal_delivery_is_on_the_ui_thread(
         dialog.isVisible()
     )  # Keep the worker's owner alive until it acknowledges cancellation.
 
-    qtbot.waitUntil(lambda: dialog.job_result is not None)
+    wait_for_job(qtbot, dialog)
     timer.stop()
 
     assert (
@@ -288,7 +289,7 @@ def test_source_replacement_is_ignored_while_a_job_is_running(
         window.controller.start_extraction(tmp_path)
 
     dialog.reject()
-    qtbot.waitUntil(lambda: dialog.job_result is not None)
+    wait_for_job(qtbot, dialog)
     window.close()
 
 
@@ -357,7 +358,7 @@ def test_ui_freezes_offset_and_gap_settings_for_real_extraction(
 
     window.controller.settings.update({"drive/offset/read_samples": -1})
     dialog.start()
-    qtbot.waitUntil(lambda: dialog.job_result is not None)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
 
     assert result is not None and result.phase == JobPhase.COMPLETED
@@ -410,7 +411,7 @@ def test_saved_response_plan_displays_its_actual_verification_state(
     window.controller.settings.update({"drive/offset/accuraterip": False})
     assert dialog.plan.settings.use_accuraterip
 
-    qtbot.waitUntil(lambda: dialog.job_result is not None)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
 
     assert result is not None and result.phase == JobPhase.COMPLETED
@@ -501,7 +502,7 @@ def test_secure_preferences_drive_real_recovery_and_frozen_ui_results(
         lambda _event: recovery_messages.append(dialog.recovery_label.text())
     )
     dialog.start()
-    qtbot.waitUntil(lambda: dialog.job_result is not None)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
 
     assert result is not None and result.phase == JobPhase.COMPLETED
@@ -552,7 +553,7 @@ def test_secure_retries_remain_cancellable_from_the_ui(
     qtbot.waitUntil(lambda: "Read attempt" in dialog.recovery_label.text())
 
     dialog.cancel_button.click()
-    qtbot.waitUntil(lambda: dialog.job_result is not None)
+    wait_for_job(qtbot, dialog)
 
     result = dialog.job_result
 

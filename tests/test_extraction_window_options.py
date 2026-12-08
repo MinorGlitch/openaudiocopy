@@ -7,6 +7,7 @@ import pytest
 from PySide6.QtWidgets import QMessageBox
 from pytestqt.qtbot import QtBot
 from shiboken6 import isValid
+from support.jobs import wait_for_job
 
 from openaudiocopy.application.power import PowerAction, system_command
 from openaudiocopy.core.jobs.model import JobPhase
@@ -39,7 +40,7 @@ def window(qtbot: QtBot, tmp_path: Path) -> MainWindow:
 
 
 def finish(qtbot: QtBot, dialog: EngineExtractionDialog) -> None:
-    qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=30000)
+    wait_for_job(qtbot, dialog)
 
 
 @pytest.mark.real_timing

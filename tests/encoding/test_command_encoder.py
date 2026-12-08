@@ -7,6 +7,7 @@ import pytest
 from openaudiocopy_flac import executable
 from PySide6.QtWidgets import QMessageBox
 from pytestqt.qtbot import QtBot
+from support.jobs import wait_for_job
 
 from openaudiocopy.core.encoding.command_line import (
     CommandValues,
@@ -159,7 +160,7 @@ def extract(
     controller.settings.update({}, outputs=(preset,))
     output.mkdir()
     dialog = controller.start_extraction(output, compressed=True)
-    qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=60000)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
     assert result is not None
     return result

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
 from support.audio import read_wave
 from support.encoding import decode
+from support.jobs import wait_for_job
 from support.oracles.processing import reference_fade
 from support.scripted_drive import ScriptedBackend, full_toc
 from support.windows import library_window, use_backend
@@ -96,7 +97,7 @@ def test_unselected_audio_data_boundary_does_not_start_discovery(
     assert not discoveries
     progress = window.active_dialog
     assert isinstance(progress, EngineExtractionDialog)
-    qtbot.waitUntil(lambda: progress.job_result is not None, timeout=15000)
+    wait_for_job(qtbot, progress)
     result = progress.job_result
     assert result and result.phase == JobPhase.COMPLETED, result
     assert len(result.outputs) == 1 and result.outputs[0].track_numbers == (1,)

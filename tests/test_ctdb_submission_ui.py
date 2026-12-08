@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QCheckBox
 from pytestqt.qtbot import QtBot
+from support.jobs import wait_for_job
 
 from openaudiocopy.core.jobs.model import JobPhase, JobResult
 from openaudiocopy.core.verification.ctdb.submission import SubmissionState
@@ -42,7 +43,7 @@ def ctdb_submissions(window: MainWindow) -> list:
 def rip(qtbot: QtBot, window: MainWindow, destination: Path) -> JobResult:
     dialog = window.controller.start_extraction(destination)
     dialog.start()
-    qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=60000)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
     assert result is not None
     assert result.phase == JobPhase.COMPLETED, result.failure
@@ -84,7 +85,7 @@ def test_the_review_shows_the_fields_and_dont_send_sends_nothing(
     names = {item.text(0) for item in items if item is not None}
     assert {"toc", "crc32", "trackcrcs", "userid", "drivename"} <= names
     shown.dont_send.click()
-    qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=60000)
+    wait_for_job(qtbot, dialog)
 
     result = dialog.job_result
     assert result is not None and result.phase == JobPhase.COMPLETED

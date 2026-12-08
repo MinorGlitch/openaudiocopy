@@ -6,6 +6,7 @@ from threading import Event
 import pytest
 from pytestqt.qtbot import QtBot
 from support.indexed_disc import interval
+from support.jobs import wait_for_job
 
 from openaudiocopy.core.jobs.model import JobPhase, PassStatus
 from openaudiocopy.core.models.catalog import CatalogSettings
@@ -118,7 +119,7 @@ def test_track_results_arrive_during_job_and_are_not_repeated_at_completion(
             )
 
         source.release.set()
-        qtbot.waitUntil(lambda: dialog.job_result is not None)
+        wait_for_job(qtbot, dialog)
         result = dialog.job_result
         assert result is not None and result.phase == JobPhase.COMPLETED
         lines = status_lines(dialog)

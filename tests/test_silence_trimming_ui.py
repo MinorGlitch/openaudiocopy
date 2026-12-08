@@ -16,6 +16,7 @@ from support.extraction_jobs import run_extraction
 from support.extraction_window import status_lines
 from support.http import ScriptedTransport
 from support.indexed_disc import interval
+from support.jobs import wait_for_job
 from support.oracles.processing import reference_trim
 from support.playback import player
 from support.silence_trimming import PCM, trim_drive
@@ -60,7 +61,7 @@ def test_profile_trim_setting_reaches_extraction(
         dialog = window.active_dialog
         assert isinstance(dialog, EngineExtractionDialog) and dialog.plan.effective_trim
         messages = status_lines(dialog)
-        qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=15000)
+        wait_for_job(qtbot, dialog)
         result = dialog.job_result
         assert result and result.phase == JobPhase.COMPLETED, result
         assert (

@@ -10,6 +10,7 @@ from support.builders import plan_for
 from support.drives import UnreadableSectorsDrive
 from support.extraction_jobs import run_extraction
 from support.indexed_disc import interval
+from support.jobs import wait_for_job
 from support.playback import region
 from support.playback_ui import close, window_for
 
@@ -164,7 +165,7 @@ def test_virtual_recovery_results_open_the_possible_errors_dialog(
         window.model.check_all(False)
         window.model.tracks[0].checked = True
         progress = controller.start_extraction(tmp_path)
-        qtbot.waitUntil(lambda: progress.job_result is not None, timeout=15000)
+        wait_for_job(qtbot, progress)
         assert progress.job_result is not None and progress.job_result.failure is None
         qtbot.waitUntil(lambda: isinstance(window.active_dialog, EngineResultsDialog))
         results = window.active_dialog

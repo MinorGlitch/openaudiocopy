@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 from pytestqt.qtbot import QtBot
+from support.jobs import wait_for_job
 
 from openaudiocopy.application.cdplayer_ini import layout_key
 from openaudiocopy.core.disc_metadata.cdplayer_ini import (
@@ -76,7 +77,7 @@ def test_db_text_export_of_the_loaded_disc_uses_its_copy_crc_and_toc(
     output.mkdir()
     extraction = controller.start_extraction(output)
     extraction.start()
-    qtbot.waitUntil(lambda: extraction.job_result is not None, timeout=30000)
+    wait_for_job(qtbot, extraction)
     result = extraction.job_result
     assert result is not None and result.phase == JobPhase.COMPLETED, result
     copied = controller.disc.tracks[0].copy_crc

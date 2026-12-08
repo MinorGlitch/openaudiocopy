@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from pytestqt.qtbot import QtBot
 from support.builders import disc_layout
+from support.jobs import wait_for_job
 
 from openaudiocopy.core.jobs.model import JobPhase, JobProgress
 from openaudiocopy.core.models.operation import ExtractionOperation
@@ -109,7 +110,7 @@ def run_dialog(
     bridge.progress.connect(capture)
     dialog.start()
     try:
-        qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=5000)
+        wait_for_job(qtbot, dialog)
     finally:
         bridge.cancel()
         qtbot.waitUntil(lambda: not bridge.busy)

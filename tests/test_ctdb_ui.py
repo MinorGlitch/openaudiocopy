@@ -8,6 +8,7 @@ from pytestqt.qtbot import QtBot
 from support.ctdb import drive, response
 from support.extraction_window import status_lines
 from support.http import ScriptedTransport
+from support.jobs import wait_for_job
 from support.metadata_ui import window_for
 
 from openaudiocopy.core.jobs.model import JobPhase
@@ -40,7 +41,7 @@ def test_online_ctdb_runs_from_extraction_and_exports_same_log(
     dialog.context = replace(dialog.context, mode=FetchMode.ONLINE)
     lines = status_lines(dialog)
     dialog.start()
-    qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=15000)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
     assert result and result.phase == JobPhase.COMPLETED
     assert all(r.status == VerificationStatus.VERIFIED for r in result.ctdb), (
@@ -80,7 +81,7 @@ def test_local_response_precedes_network_and_disabled_ctdb_does_not_read_it(
     dialog = controller.start_extraction(tmp_path)
     dialog.context = replace(dialog.context, mode=FetchMode.ONLINE)
     dialog.start()
-    qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=15000)
+    wait_for_job(qtbot, dialog)
     assert (
         dialog.job_result
         and dialog.job_result.ctdb[0].status == VerificationStatus.VERIFIED
@@ -93,7 +94,7 @@ def test_local_response_precedes_network_and_disabled_ctdb_does_not_read_it(
     plan = replace(original(second), ctdb_file=tmp_path / "does-not-exist.xml")
     dialog = controller.start_extraction(second)
     dialog.start()
-    qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=15000)
+    wait_for_job(qtbot, dialog)
     assert dialog.job_result and dialog.job_result.phase == JobPhase.COMPLETED
     assert dialog.job_result.ctdb[0].status == VerificationStatus.NOT_RUN
     assert not transport.requests

@@ -9,6 +9,7 @@ from pytestqt.qtbot import QtBot
 from support.audio import read_wave
 from support.encoding import decode
 from support.indexed_disc import PCM, indexed_drive
+from support.jobs import wait_for_job
 from support.oracles.processing import reference_fade
 from support.playback import Output
 from support.windows import BlockingAudio, make_window
@@ -40,7 +41,7 @@ def test_catalog_menu_extracts_without_cue_or_changing_track_crcs(
         assert dialog.plan.output_mode == OutputMode.CATALOG
         assert dialog.skip_button.isVisible()
         assert dialog.total_progress.isVisible()
-        qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=15000)
+        wait_for_job(qtbot, dialog)
         result = dialog.job_result
         assert result and result.phase == JobPhase.COMPLETED, result
         assert not result.cue_sheets
@@ -117,7 +118,7 @@ def test_catalog_waits_for_playback_before_choosing_output(
         )
         dialog = window.active_dialog
         assert isinstance(dialog, EngineExtractionDialog)
-        qtbot.waitUntil(lambda: dialog.job_result is not None)
+        wait_for_job(qtbot, dialog)
         assert choices == [True]
         assert dialog.job_result and dialog.job_result.phase == JobPhase.COMPLETED
     finally:
@@ -160,7 +161,7 @@ def test_catalog_skip_discards_only_current_file_and_finishes_next(
         qtbot.waitUntil(dialog.skip_button.isEnabled)
         dialog.skip_track()
         audio.released.set()
-        qtbot.waitUntil(lambda: dialog.job_result is not None)
+        wait_for_job(qtbot, dialog)
         result = dialog.job_result
         assert result and result.phase == JobPhase.COMPLETED
         assert result.tracks[0].passes[0].status == PassStatus.SKIPPED

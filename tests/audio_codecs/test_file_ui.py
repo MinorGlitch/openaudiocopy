@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
 from support.codecs import ALAC, OPUS, decode
 from support.indexed_disc import PCM
+from support.jobs import wait_for_job
 from support.splitting import fixture
 from support.windows import make_window
 
@@ -44,7 +45,7 @@ def test_range_publishes_the_selected_filename(
         )
         dialog = window.active_dialog
         assert isinstance(dialog, EngineExtractionDialog)
-        qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=15000)
+        wait_for_job(qtbot, dialog)
         assert dialog.job_result is not None
         assert dialog.job_result.phase == "Completed", dialog.job_result.failure
         assert str(calls[0][2]).endswith("Range" + preset.extension)

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from pytestqt.qtbot import QtBot
 from support.drive_speed import FastForwardClock
+from support.jobs import wait_for_job
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -155,7 +156,7 @@ def test_virtual_ui_drive_control_and_verification(
     assert dialog.plan.settings.speed.spin_up
     dialog.start()
     try:
-        qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=60000)
+        wait_for_job(qtbot, dialog)
     finally:
         controller.engine.cancel()
         qtbot.waitUntil(lambda: not controller.engine.busy)

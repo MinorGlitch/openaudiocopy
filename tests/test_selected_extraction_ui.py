@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QDialogButtonBox, QFileDialog
 from pytestqt.qtbot import QtBot
 from support.audio import read_wave
 from support.indexed_disc import PCM, indexed_drive, interval
+from support.jobs import wait_for_job
 from support.playback import Output
 from support.windows import BlockingAudio, make_window
 
@@ -82,7 +83,7 @@ def test_range_save_as_starts_real_job_without_overwriting_track_crcs(
         progress = window.active_dialog
         assert isinstance(progress, EngineExtractionDialog)
         assert not progress.skip_button.isVisible()
-        qtbot.waitUntil(lambda: progress.job_result is not None, timeout=15000)
+        wait_for_job(qtbot, progress)
         assert (
             progress.job_result is not None
             and progress.job_result.phase == JobPhase.COMPLETED
@@ -142,7 +143,7 @@ def test_indices_command_discovers_then_extracts_selected_track(
         )
         progress = window.active_dialog
         assert isinstance(progress, EngineExtractionDialog)
-        qtbot.waitUntil(lambda: progress.job_result is not None, timeout=15000)
+        wait_for_job(qtbot, progress)
         result = progress.job_result
         assert result is not None and result.phase == JobPhase.COMPLETED
         assert [o.path.name[:5] for o in result.outputs] == ["03.01", "03.02"]
@@ -184,7 +185,7 @@ def test_accept_waits_for_audition_to_release_before_save_as(
         )
         progress = window.active_dialog
         assert isinstance(progress, EngineExtractionDialog)
-        qtbot.waitUntil(lambda: progress.job_result is not None)
+        wait_for_job(qtbot, progress)
         assert saved == [True]
         assert read_wave(tmp_path / "Accepted.wav") == PCM[3 * 2352 : 4 * 2352]
     finally:

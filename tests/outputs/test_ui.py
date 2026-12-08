@@ -7,6 +7,7 @@ import pytest
 from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
 from support.extraction_jobs import run_extraction
+from support.jobs import wait_for_job
 from support.outputs import image_drive
 
 from openaudiocopy.application.cue_export import standalone_cue_sheets
@@ -47,7 +48,7 @@ def test_image_command_ignores_track_checkboxes_and_writes_real_pair(
     assert [track.source.number for track in dialog.plan.tracks] == [1, 2]
     assert dialog.plan.create_cue and dialog.plan.output.cue_sheets
     dialog.start()
-    qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=10000)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
     assert result is not None and result.phase == JobPhase.COMPLETED
     assert len(result.outputs) == len(result.cue_sheets) == 1

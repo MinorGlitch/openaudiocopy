@@ -7,6 +7,7 @@ import pytest
 from PySide6.QtWidgets import QDialog, QFileDialog
 from pytestqt.qtbot import QtBot
 from support.audio import write_audio
+from support.jobs import wait_for_job
 from support.media import poll, window_for
 
 from openaudiocopy.application.comparison import FileComparison
@@ -89,7 +90,7 @@ def test_automatic_eject_keeps_completed_results_open(
         destination = tmp_path / "output"
         destination.mkdir()
         progress = controller.start_extraction(destination)
-        qtbot.waitUntil(lambda: progress.job_result is not None, timeout=15000)
+        wait_for_job(qtbot, progress)
         result = progress.job_result
         assert result is not None and result.phase == JobPhase.COMPLETED
         assert workspace.backend.removed

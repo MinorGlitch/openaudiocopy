@@ -12,6 +12,7 @@ from support.ctdb_repair import ORIGINAL
 from support.encoding import decode
 from support.extraction_jobs import run_extraction, saved_manifest
 from support.indexed_disc import PCM
+from support.jobs import wait_for_job
 from support.oracles.processing import reference_fade, reference_normalize
 from support.windows import make_window
 
@@ -42,7 +43,7 @@ def test_saved_normalization_settings_apply_to_extraction(
         dialog = window.active_dialog
         assert isinstance(dialog, EngineExtractionDialog)
         assert dialog.plan.normalization.enabled
-        qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=15000)
+        wait_for_job(qtbot, dialog)
         result = dialog.job_result
         assert result and result.phase == JobPhase.COMPLETED, result
         for item, shown in zip(

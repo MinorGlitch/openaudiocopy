@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QLineEdit, QMessageBox
 from pytestqt.qtbot import QtBot
+from support.jobs import wait_for_job
 
 from openaudiocopy.core.jobs.model import JobPhase
 from openaudiocopy.core.models.naming import NamingSettings
@@ -169,7 +170,7 @@ def test_extraction_writes_into_the_schemes_folders(
     rip = tmp_path / "rip"
     rip.mkdir()
     dialog = controller.start_extraction(rip)
-    qtbot.waitUntil(lambda: dialog.job_result is not None, timeout=30000)
+    wait_for_job(qtbot, dialog)
     result = dialog.job_result
     assert result is not None and result.phase == JobPhase.COMPLETED
 
