@@ -70,6 +70,9 @@ class TaskRunner(QObject):
         assert thread is not None
 
         self._thread = None
+        # finished is emitted from the thread just before it ends; Qt deletes a
+        # QThread safely only once it has ended.
+        thread.wait()
         result = thread.result
         thread.result = TaskResult()
         thread.operation = lambda _token: None

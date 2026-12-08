@@ -155,6 +155,9 @@ class EngineBridge(QObject):
         result = worker.result
         self._worker = None
         self._cancel = None
+        # finished is emitted from the thread just before it ends; Qt deletes a
+        # QThread safely only once it has ended.
+        worker.wait()
         worker.deleteLater()
         # Completion reaches the UI only after the worker has actually stopped.
         self.completed.emit(result)
