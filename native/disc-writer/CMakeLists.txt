@@ -86,7 +86,7 @@ if(OAC_NATIVE_TESTS)
     add_test(NAME writer-raw-contract COMMAND writer-raw-tests)
 
     if(APPLE)
-        oac_writer_test(writer-macos-tests tests/macos_production.cpp)
+        oac_writer_test(writer-macos-tests tests/macos_production.cpp src/macos_scsi.cpp)
         target_link_libraries(writer-macos-tests PRIVATE
             "-framework DiscRecording" "-framework CoreFoundation" "-framework IOKit")
         add_test(NAME writer-macos-production
