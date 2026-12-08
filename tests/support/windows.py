@@ -11,10 +11,22 @@ from pytestqt.qtbot import QtBot
 from shiboken6 import isValid
 
 from openaudiocopy.core.models.units import SampleFrameCount, SampleFramePosition
+from openaudiocopy.devices.hardware.interfaces import HardwareBackend
+from openaudiocopy.devices.hardware.service import HardwareService
 from openaudiocopy.preferences import Preferences
+from openaudiocopy.ui.controller import WindowController
 from openaudiocopy.ui.main_window import MainWindow
 from support.indexed_disc import PCM, indexed_drive
 from support.outputs import image_drive
+
+
+def use_backend(controller: WindowController, backend: HardwareBackend) -> None:
+    """Let the window check the scripted drive a test loads, as it would a real one.
+
+    Against the tests' default computer without drives, a drive check finds
+    the loaded drive gone and clears it.
+    """
+    controller.hardware = HardwareService(backend)
 
 
 @pytest.fixture

@@ -92,7 +92,9 @@ def test_source_button_applies_current_read_policy(
             }
         )
         copier.read.click()
-        qtbot.waitUntil(lambda: not copier.busy, timeout=30000)
+        # The read starts once the drive is handed over, which can wait for a
+        # drive check in progress. Until then the window is not yet busy.
+        qtbot.waitUntil(lambda: bool(requests) and not copier.busy, timeout=30000)
 
         assert requests == [
             ReadPolicy(

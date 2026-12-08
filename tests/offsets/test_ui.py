@@ -6,6 +6,7 @@ from pytestqt.qtbot import QtBot
 from support.accuraterip_service import offset_bytes, provider
 from support.http import ScriptedTransport
 from support.scripted_drive import CachedBackend
+from support.windows import use_backend
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.devices.hardware import HardwareService
@@ -84,6 +85,7 @@ def test_saved_hardware_offset_overrides_profile_in_plan(
     window.controller.drive_offsets.save(
         DriveOffset(drive.identity, -6, OffsetOrigin.MANUAL)
     )
+    use_backend(window.controller, backend)
     window.controller.load_drive(drive)
     extraction = window.controller.start_extraction(tmp_path)
     assert extraction.plan.settings.read_offset_frames == -6

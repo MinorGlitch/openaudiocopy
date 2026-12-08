@@ -11,7 +11,7 @@ from support.audio import read_wave
 from support.encoding import decode
 from support.oracles.processing import reference_fade
 from support.scripted_drive import ScriptedBackend, full_toc
-from support.windows import library_window
+from support.windows import library_window, use_backend
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobResult
@@ -59,6 +59,7 @@ def test_catalog_continues_when_its_own_layout_requirements_are_met(
             "general/show_status": False,
         },
     )
+    use_backend(controller, backend)
     controller.load_drive(drive)
     if outcome == "needs-audio-gap":
         controller.gap_handling = GapHandling.NEXT

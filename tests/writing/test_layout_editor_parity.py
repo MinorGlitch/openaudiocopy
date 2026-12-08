@@ -350,7 +350,9 @@ def test_layout_plays_in_the_virtual_workspace(qtbot: QtBot, tmp_path: Path) -> 
         main.controller.execute("write_disc")
         window = main.document_windows[-1]
         assert isinstance(window, WritingWindow)
-        qtbot.waitUntil(lambda: not window.busy)
+        # Finding the recorder is followed by checking its disc, and the window
+        # is briefly idle in between. Edits made while it is busy are ignored.
+        qtbot.waitUntil(lambda: not window.busy and window.media is not None)
         assert not window.play_button.isEnabled()
 
         window.set_project(tracks(tmp_path, 3, seconds=6))

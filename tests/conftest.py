@@ -98,6 +98,27 @@ def no_real_drives(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def drive_checks_without_timer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check a window's drive only when the test's own actions do.
+
+    A window checks its drive every two seconds, and a command given during a
+    check waits for it to finish. On a timer, a slow machine would sometimes
+    defer a test's command past the assertion that follows it. The tests of
+    drive checks and of that wait start the checks themselves.
+    """
+    from openaudiocopy.ui.controller import WindowController
+    from openaudiocopy.ui.media_controller import MediaController
+
+    original = MediaController.__init__
+
+    def without_timer(self: MediaController, controller: WindowController) -> None:
+        original(self, controller)
+        self.timer.stop()
+
+    monkeypatch.setattr(MediaController, "__init__", without_timer)
+
+
+@pytest.fixture(autouse=True)
 def isolated_extraction_library(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

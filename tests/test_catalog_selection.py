@@ -12,7 +12,7 @@ from support.audio import read_wave
 from support.encoding import decode
 from support.oracles.processing import reference_fade
 from support.scripted_drive import ScriptedBackend, full_toc
-from support.windows import library_window
+from support.windows import library_window, use_backend
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobResult
@@ -63,6 +63,7 @@ def catalog_source(
             "general/show_status": False,
         }
     )
+    use_backend(window.controller, backend)
     window.controller.load_drive(drive)
     window.show()
     try:
@@ -164,9 +165,6 @@ def test_discovery_continuation_retains_the_selected_track_scope(
     # The data pregap that stays open does not stop the second track. Its
     # audio ends at the assumed data boundary, 150 sectors before the data.
     assert stages == ["discover", "choose"]
-    # The window gets the drive back once the run's result has been handled,
-    # which on a slow machine comes a moment after the engine reports.
-    qtbot.waitUntil(lambda: controller.audio_drive is not None)
     updated = controller.audio_drive
     assert updated is not None
     assert updated.layout.tracks[2].data_boundary_assumed == (selected == 2)

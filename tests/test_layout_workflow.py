@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QDialog, QFileDialog, QPushButton
 from pytestqt.qtbot import QtBot
 from support.scripted_drive import ScriptedBackend
 from support.subchannel import example
-from support.windows import library_window
+from support.windows import library_window, use_backend
 
 from openaudiocopy.application.layout import discover_drive_layout
 from openaudiocopy.core.control import CancellationToken, JobCancelled
@@ -124,6 +124,7 @@ def test_real_discovery_runs_off_ui_thread_and_applies_without_losing_metadata(
 
     monkeypatch.setattr("openaudiocopy.application.layout.detect_layout", discover)
     window = library_window(qtbot, tmp_path)
+    use_backend(window.controller, backend)
     window.controller.load_drive(drive)
     disc = window.controller.disc
     disc.title = "Edited album"
@@ -207,6 +208,7 @@ def test_completed_results_cannot_apply_to_a_newly_loaded_source(
 
     monkeypatch.setattr("openaudiocopy.application.layout.detect_layout", discover)
     window = library_window(qtbot, tmp_path)
+    use_backend(window.controller, backend)
     window.controller.load_drive(first)
     window.controller._detect_gaps()
     qtbot.waitUntil(entered.is_set)

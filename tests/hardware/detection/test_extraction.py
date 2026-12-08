@@ -7,6 +7,7 @@ import pytest
 from pytestqt.qtbot import QtBot
 from support.detection import record_for
 from support.scripted_drive import CachedBackend, DetectionBackend
+from support.windows import use_backend
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase
@@ -106,6 +107,7 @@ def test_hardware_strategy_takes_precedence_over_global_profile_flags(
     )
     window = MainWindow(settings=settings, library_path=tmp_path / "library.sqlite")
     qtbot.addWidget(window)
+    use_backend(window.controller, backend)
     window.controller.load_drive(drive)
     dialog = window.controller.start_extraction(tmp_path)
     assert dialog.plan.settings.secure.bypass_cache
@@ -132,6 +134,7 @@ def test_secure_command_offers_detection_then_resumes_with_configured_drive(
     window = MainWindow(settings=settings, library_path=tmp_path / "library.sqlite")
     qtbot.addWidget(window)
     controller = window.controller
+    use_backend(controller, backend)
     controller.load_drive(drive)
     controller.disc.title = "Unsaved album edit"
     starts = []
@@ -179,6 +182,7 @@ def test_uncleared_cache_or_cancelled_setup_never_starts_secure_read(
     window = MainWindow(settings=settings, library_path=tmp_path / "library.sqlite")
     qtbot.addWidget(window)
     controller = window.controller
+    use_backend(controller, backend)
     controller.load_drive(drive)
     resumed = []
     assert not controller.prepare_secure_read(lambda: resumed.append(True))
@@ -219,6 +223,7 @@ def test_inconclusive_cache_setup_resumes_secure_read_with_the_assumed_rule(
     window = MainWindow(settings=settings, library_path=tmp_path / "library.sqlite")
     qtbot.addWidget(window)
     controller = window.controller
+    use_backend(controller, backend)
     controller.load_drive(drive)
     resumed = []
     assert not controller.prepare_secure_read(lambda: resumed.append(True))

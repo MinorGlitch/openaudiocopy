@@ -9,6 +9,7 @@ from pytestqt.qtbot import QtBot
 from support.drives import gap_drive
 from support.playback import player
 from support.scripted_drive import ScriptedBackend, full_toc
+from support.windows import use_backend
 
 from openaudiocopy.application.gaps import analyze_drive_gaps
 from openaudiocopy.core.analysis.gaps import GapStatus
@@ -301,6 +302,7 @@ def test_f3_discovers_data_boundary_needed_for_known_audio_gap(
     window = MainWindow(settings=preferences)
     qtbot.addWidget(window)
     window.show()
+    use_backend(window.controller, backend)
     window.controller.load_drive(drive)
     window.controller.execute("test_gaps")
 

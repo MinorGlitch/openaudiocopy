@@ -158,9 +158,12 @@ def test_create_offset_test_cd_writes_eacs_disc_with_the_typed_offset(
 ) -> None:
     window, _ = window_for(qtbot, tmp_path)
     messages: list[str] = []
-    monkeypatch.setattr(
-        QMessageBox, "information", lambda _parent, _title, text: messages.append(text)
-    )
+    # A failed write reports its error in a warning box; record it, so the test
+    # shows the error instead of waiting behind an open box.
+    for box in ("information", "warning"):
+        monkeypatch.setattr(
+            QMessageBox, box, lambda _parent, _title, text: messages.append(text)
+        )
     questions: list[str] = []
     answer = QMessageBox.StandardButton.Cancel
 

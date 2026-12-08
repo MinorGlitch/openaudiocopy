@@ -9,7 +9,7 @@ from pytestqt.qtbot import QtBot
 from support.audio import read_wave
 from support.encoding import decode
 from support.scripted_drive import ScriptedBackend, full_toc
-from support.windows import library_window
+from support.windows import library_window, use_backend
 
 from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.jobs.model import JobPhase, JobResult
@@ -71,6 +71,7 @@ def test_catalog_discovers_offset_context_before_reading(
     controller.drive_offsets.save(
         DriveOffset(backend.identity, frames=offset, origin=OffsetOrigin.MANUAL)
     )
+    use_backend(controller, backend)
     controller.load_drive(drive)
     for track in controller.disc.tracks:
         track.checked = track.number == 1
