@@ -4,6 +4,7 @@ import argparse
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -50,7 +51,22 @@ def check_windows_installer(product: Product, package: Path, root: Path) -> None
     try:
         check_frozen([str(destination / f"{product.executable}.exe")])
     finally:
-        run(destination / "unins000.exe", "/VERYSILENT", "/NORESTART")
+        uninstall(destination)
+
+
+def uninstall(destination: Path) -> None:
+    """Uninstall, and wait until the uninstaller has removed the installation.
+
+    Inno Setup's uninstaller copies itself to a temporary file, starts that copy
+    and returns at once; the copy then removes the files.
+    """
+    run(destination / "unins000.exe", "/VERYSILENT", "/NORESTART")
+    deadline = time.monotonic() + 120
+    while destination.exists():
+        if time.monotonic() > deadline:
+            left = sorted(path.name for path in destination.iterdir())
+            raise RuntimeError(f"The uninstaller left {destination}: {left}")
+        time.sleep(0.5)
 
 
 def check_package(package: Path) -> None:
