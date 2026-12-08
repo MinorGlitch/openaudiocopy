@@ -18,10 +18,11 @@ class EncoderError(Exception):
     pass
 
 
-# Windows limits ordinary paths to 260 characters. A drive path this long or
-# longer is passed in its extended-length form, which the bundled tools open
-# through the wide-character file functions.
-LONG_PATH = 240
+# Windows limits ordinary paths to 259 characters. A drive path longer than
+# that is passed in its extended-length form, which tools that open files
+# with the wide-character functions accept, such as FLAC. LAME opens files
+# with the narrow functions and cannot use such a path in either form.
+LONG_PATH = 260
 DRIVE_PATH = re.compile(r"[A-Za-z]:\\")
 
 
