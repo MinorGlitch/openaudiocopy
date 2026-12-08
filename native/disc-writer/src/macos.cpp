@@ -210,7 +210,7 @@ std::unordered_map<DRTrackRef, std::unique_ptr<Audio>> audio;
 OSStatus produce(DRTrackRef track, DRTrackMessage message, void* parameter) {
     auto found = audio.find(track);
     if (found == audio.end()) {
-        return kDRFunctionNotSupportedErr;
+        return static_cast<OSStatus>(kDRFunctionNotSupportedErr);
     }
     auto& data = *found->second;
     std::lock_guard<std::mutex> guard(data.mutex);
@@ -219,11 +219,12 @@ OSStatus produce(DRTrackRef track, DRTrackMessage message, void* parameter) {
             return noErr;
         }
         if (message == kDRTrackMessageEstimateLength) {
-            *static_cast<UInt64*>(parameter) = data.track.end - data.track.index_one;
+            *static_cast<UInt64*>(parameter) =
+                static_cast<UInt64>(data.track.end - data.track.index_one);
             return noErr;
         }
         if (message != kDRTrackMessageProduceData && message != kDRTrackMessageProducePreGap) {
-            return kDRFunctionNotSupportedErr;
+            return static_cast<OSStatus>(kDRFunctionNotSupportedErr);
         }
         auto& output = *static_cast<DRTrackProductionInfo*>(parameter);
         output.actCount = 0;
@@ -244,7 +245,8 @@ OSStatus produce(DRTrackRef track, DRTrackMessage message, void* parameter) {
         auto count = static_cast<UInt32>(
             std::min<std::uint64_t>(capacity, length - output.requestedAddress));
         if (count) {
-            data.source.read((start + session_pregap) * sector_bytes + output.requestedAddress,
+            data.source.read((start + session_pregap) * sector_bytes +
+                                 static_cast<std::int64_t>(output.requestedAddress),
                 static_cast<char*>(output.buffer), count);
         }
         output.actCount = count;
@@ -254,7 +256,7 @@ OSStatus produce(DRTrackRef track, DRTrackMessage message, void* parameter) {
         return noErr;
     } catch (const std::exception& error) {
         data.error = error.what();
-        return kDRInternalErr;
+        return static_cast<OSStatus>(kDRInternalErr);
     }
 }
 

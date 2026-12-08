@@ -179,7 +179,8 @@ int read_stream(burn_source* source, unsigned char* buffer, int bytes) {
         }
         auto count = static_cast<int>(std::min<std::int64_t>(bytes, stream.remaining));
         if (stream.file) {
-            stream.file->read(stream.position, reinterpret_cast<char*>(buffer), count);
+            stream.file->read(
+                stream.position, reinterpret_cast<char*>(buffer), static_cast<std::size_t>(count));
         } else {
             std::memset(buffer, 0, static_cast<std::size_t>(count));
         }

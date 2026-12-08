@@ -14,7 +14,7 @@ function(oac_warnings target)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /EHsc /utf-8)
     else()
-        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
     endif()
 endfunction()
 

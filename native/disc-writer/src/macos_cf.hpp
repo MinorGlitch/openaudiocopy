@@ -27,8 +27,9 @@ public:
 };
 
 inline CF<CFStringRef> string(const std::string& value) {
-    return CF<CFStringRef>(CFStringCreateWithBytes(nullptr,
-        reinterpret_cast<const UInt8*>(value.data()), value.size(), kCFStringEncodingUTF8, false));
+    return CF<CFStringRef>(
+        CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8*>(value.data()),
+            static_cast<CFIndex>(value.size()), kCFStringEncodingUTF8, false));
 }
 
 inline std::string utf8(CFTypeRef value) {
@@ -36,9 +37,12 @@ inline std::string utf8(CFTypeRef value) {
         return {};
     }
     auto s = static_cast<CFStringRef>(value);
-    std::string result(
-        CFStringGetMaximumSizeForEncoding(CFStringGetLength(s), kCFStringEncodingUTF8) + 1, '\0');
-    if (!CFStringGetCString(s, result.data(), result.size(), kCFStringEncodingUTF8)) {
+    std::string result(static_cast<std::size_t>(CFStringGetMaximumSizeForEncoding(
+                           CFStringGetLength(s), kCFStringEncodingUTF8)) +
+                           1,
+        '\0');
+    if (!CFStringGetCString(
+            s, result.data(), static_cast<CFIndex>(result.size()), kCFStringEncodingUTF8)) {
         throw std::runtime_error("Invalid recorder string");
     }
     result.resize(std::char_traits<char>::length(result.c_str()));
@@ -81,8 +85,8 @@ inline void set_data(CFMutableDictionaryRef p, CFStringRef key, const std::strin
     if (value.empty()) {
         return;
     }
-    CF<CFDataRef> data(
-        CFDataCreate(nullptr, reinterpret_cast<const UInt8*>(value.data()), value.size()));
+    CF<CFDataRef> data(CFDataCreate(
+        nullptr, reinterpret_cast<const UInt8*>(value.data()), static_cast<CFIndex>(value.size())));
     CFDictionarySetValue(p, key, data);
 }
 inline void status_check(OSStatus status, const char* operation) {

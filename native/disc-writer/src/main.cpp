@@ -105,7 +105,8 @@ int serve(int argc, Character** argv) {
                 std::array<char, RawImage::block_bytes> block;
                 image.read_sectors(sector, 1, block.data());
                 std::string bytes;
-                for (unsigned char value : block) {
+                for (char byte : block) {
+                    auto value = static_cast<unsigned char>(byte);
                     bytes += hex[value >> 4];
                     bytes += hex[value & 15];
                 }

@@ -64,7 +64,7 @@ void add_text(std::vector<TextPack>& packs, int type, const std::vector<std::str
         pack[1] = static_cast<unsigned char>(number(item));
         pack[2] = static_cast<unsigned char>(packs.size());
         pack[3] = static_cast<unsigned char>(std::min<std::size_t>(position, 15));
-        for (int i = 4; i < 16 && item < values.size(); ++i) {
+        for (std::size_t i = 4; i < 16 && item < values.size(); ++i) {
             if (position == values[item].size()) {
                 ++item;
                 position = 0;
@@ -84,19 +84,19 @@ void identification(std::array<unsigned char, 12>& q, const std::string& code, b
     if (isrc) {
         // Five six-bit letters/digits, two reserved bits, then seven BCD digits.
         std::uint32_t prefix = 0;
-        for (int i = 0; i < 5; ++i) {
+        for (std::size_t i = 0; i < 5; ++i) {
             auto c = code[i];
             prefix = (prefix << 6) | static_cast<unsigned>(c >= 'A' ? c - 'A' + 17 : c - '0');
         }
         prefix <<= 2;
-        for (int i = 0; i < 4; ++i) {
+        for (std::size_t i = 0; i < 4; ++i) {
             q[1 + i] = (prefix >> (24 - 8 * i)) & 255;
         }
-        for (int i = 0; i < 7; ++i) {
+        for (std::size_t i = 0; i < 7; ++i) {
             q[5 + i / 2] |= static_cast<unsigned char>((code[5 + i] - '0') << (i % 2 ? 0 : 4));
         }
     } else {
-        for (int i = 0; i < 13; ++i) {
+        for (std::size_t i = 0; i < 13; ++i) {
             q[1 + i / 2] |= static_cast<unsigned char>((code[i] - '0') << (i % 2 ? 0 : 4));
         }
     }
@@ -258,7 +258,7 @@ void RawImage::text_subcode(std::int64_t sector, unsigned char* output) const {
         auto index = (static_cast<std::size_t>(sector - lead_in_.start) * 4 + i) % packs_.size();
         std::copy(packs_[index].begin(), packs_[index].end(), bytes.begin() + i * 18);
     }
-    for (int i = 0; i < 96; ++i) {
+    for (std::size_t i = 0; i < 96; ++i) {
         auto bit = i * 6;
         unsigned pair = static_cast<unsigned>(bytes[bit / 8]) << 8;
         if (bit / 8 + 1 < 72) {
@@ -280,7 +280,7 @@ void RawImage::subchannels(std::int64_t sector, unsigned char* output) const {
         pause = program_q(sector, q);
     }
     crc(q.data(), 10);
-    for (int i = 0; i < 96; ++i) {
+    for (std::size_t i = 0; i < 96; ++i) {
         output[i] |=
             static_cast<unsigned char>((pause ? 0x80 : 0) | (((q[i / 8] >> (7 - i % 8)) & 1) << 6));
     }
@@ -293,7 +293,7 @@ void RawImage::read(std::int64_t position, char* output, std::size_t bytes) {
     }
     while (bytes) {
         auto sector = first_sector() + position / block_bytes;
-        auto offset = static_cast<int>(position % block_bytes);
+        auto offset = static_cast<std::size_t>(position % block_bytes);
         auto count = std::min<std::size_t>(bytes, block_bytes - offset);
         std::array<unsigned char, block_bytes> block{};
         if (sector >= plan_.session.program && sector < plan_.lead_out) {
@@ -302,7 +302,7 @@ void RawImage::read(std::int64_t position, char* output, std::size_t bytes) {
         subchannels(sector, block.data() + sector_bytes);
         std::memcpy(output, block.data() + offset, count);
         output += count;
-        position += count;
+        position += static_cast<std::int64_t>(count);
         bytes -= count;
     }
 }

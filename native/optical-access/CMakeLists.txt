@@ -17,7 +17,7 @@ option(OAC_NATIVE_TESTS "Build the offline optical-contract tests" OFF)
 # The same warning set as the other first-party native packages. Configure with
 # -DCMAKE_COMPILE_WARNING_AS_ERROR=ON to make them errors.
 function(oac_warnings target)
-    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
 endfunction()
 
 if(OAC_PYTHON_MODULE)

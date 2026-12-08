@@ -188,7 +188,7 @@ DiscInformation Drive::disc_information() {
     Bytes cdb(10);
     cdb[0] = 0x51;
     std::array<std::uint8_t, 34> data{};
-    put16(cdb, 7, data.size());
+    put16(cdb, 7, static_cast<std::uint32_t>(data.size()));
     transport_.execute(
         cdb, Direction::in, data.data(), data.size(), ordinary_timeout, "READ DISC INFORMATION");
     return parse_disc_information(data.data(), data.size());
@@ -201,7 +201,7 @@ std::optional<Atip> Drive::atip() {
     cdb[1] = 0x02;
     cdb[2] = 0x04;
     std::array<std::uint8_t, 28> data{};
-    put16(cdb, 7, data.size());
+    put16(cdb, 7, static_cast<std::uint32_t>(data.size()));
     transport_.execute(cdb, Direction::in, data.data(), data.size(), ordinary_timeout, "READ ATIP");
     return parse_atip(data.data(), data.size());
 }
@@ -214,7 +214,7 @@ Mastering Drive::mastering() {
     cdb[1] = 0x02;
     put16(cdb, 2, 0x002e);
     std::array<std::uint8_t, 16> data{};
-    put16(cdb, 7, data.size());
+    put16(cdb, 7, static_cast<std::uint32_t>(data.size()));
     transport_.execute(
         cdb, Direction::in, data.data(), data.size(), ordinary_timeout, "GET CONFIGURATION");
     bool listed = data[8] == 0x00 && data[9] == 0x2e && data[11] >= 4;
@@ -239,7 +239,8 @@ Bytes Drive::mode_sense(int page) {
     if (offset + page_length > length) {
         throw std::runtime_error("Incomplete write parameters");
     }
-    return Bytes(data.begin() + offset, data.begin() + offset + page_length);
+    auto start = data.begin() + static_cast<std::ptrdiff_t>(offset);
+    return Bytes(start, start + static_cast<std::ptrdiff_t>(page_length));
 }
 
 void Drive::mode_select(const Bytes& page) {

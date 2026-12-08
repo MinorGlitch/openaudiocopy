@@ -199,7 +199,8 @@ Plan parse_plan(const Json& input) {
         throw std::runtime_error("Invalid media catalog number");
     }
     const auto& tracks = input.at("tracks");
-    if (!tracks.is_array() || tracks.empty() || plan.session.first_track + tracks.size() - 1 > 99) {
+    if (!tracks.is_array() || tracks.empty() ||
+        plan.session.first_track + static_cast<std::int64_t>(tracks.size()) - 1 > 99) {
         throw std::runtime_error("Invalid track list");
     }
     std::int64_t cursor = plan.session.program;
