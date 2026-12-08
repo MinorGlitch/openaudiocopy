@@ -1,6 +1,7 @@
 """Bounded binary process I/O and cancellable process-tree ownership."""
 
 import os
+import re
 import signal
 import subprocess
 from collections.abc import Callable, Sequence
@@ -15,6 +16,20 @@ from openaudiocopy.core.control import CancellationToken, ChangeSignal, wait_unt
 
 class EncoderError(Exception):
     pass
+
+
+# Windows limits ordinary paths to 260 characters. A drive path this long or
+# longer is passed in its extended-length form, which the bundled tools open
+# through the wide-character file functions.
+LONG_PATH = 240
+DRIVE_PATH = re.compile(r"[A-Za-z]:\\")
+
+
+def windows_argument(argument: str) -> str:
+    """The argument, with a long absolute drive path in extended-length form."""
+    if len(argument) < LONG_PATH or not DRIVE_PATH.match(argument):
+        return argument
+    return "\\\\?\\" + argument
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,8 +54,11 @@ def run_process(
     if os.name == "nt" and Path(arguments[0]).suffix.lower() != ".exe":
         raise ValueError("Select an encoder executable (.exe), not a shell script")
     flags = 0x08000000 | 0x00000004 if os.name == "nt" else 0
+    command = list(arguments)
+    if os.name == "nt":
+        command = [command[0], *(windows_argument(item) for item in command[1:])]
     process = subprocess.Popen(
-        list(arguments),
+        command,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

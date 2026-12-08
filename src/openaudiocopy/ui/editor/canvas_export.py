@@ -5,7 +5,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray
+from PySide6.QtCore import QByteArray, QFile, QIODevice
 from PySide6.QtGui import QFont, QImage, QImageWriter, QPainter
 
 from openaudiocopy.core.control import CancellationToken
@@ -74,11 +74,17 @@ def write_export(snapshot: CanvasExport, path: Path, cancel: CancellationToken) 
     os.close(descriptor)
     staging = Path(temporary)
     try:
-        writer = QImageWriter(str(staging), QByteArray(b"png"))
-        if not writer.write(image):
-            raise OSError(
-                "Could not save the spectrogram image: " + writer.errorString()
-            )
+        # Close the file before moving it: Windows cannot move a file that is
+        # still open, and the writer would hold it until it is collected.
+        file = QFile(str(staging))
+        if not file.open(QIODevice.OpenModeFlag.WriteOnly):
+            raise OSError("Could not save the spectrogram image: " + file.errorString())
+        writer = QImageWriter(file, QByteArray(b"png"))
+        written = writer.write(image)
+        problem = writer.errorString()
+        file.close()
+        if not written:
+            raise OSError("Could not save the spectrogram image: " + problem)
         cancel.check()
         os.replace(staging, path)
     finally:

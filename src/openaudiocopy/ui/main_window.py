@@ -245,8 +245,14 @@ class MainWindow(QMainWindow):
         self.document_windows.append(window)
         window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         window.setWindowModality(Qt.WindowModality.NonModal)
-        window.finished.connect(lambda: self.document_windows.remove(window))
+        window.finished.connect(lambda: self._document_closed(window))
         window.show()
+
+    def _document_closed(self, window: QDialog) -> None:
+        # Closing the application can finish a window twice: once when its
+        # work ends and again when the window itself closes.
+        if window in self.document_windows:
+            self.document_windows.remove(window)
 
     def _dialog_finished(self, dialog: QDialog) -> None:
         previous, media_id = self._previous_dialogs.pop(dialog, (None, None))
