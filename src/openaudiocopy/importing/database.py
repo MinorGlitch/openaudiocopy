@@ -1,5 +1,6 @@
 """Run an isolated legacy reader, then retain only validated native records."""
 
+import contextlib
 import json
 import os
 import subprocess
@@ -130,10 +131,30 @@ def _run_reader(source: Path, directory: Path, token: CancellationToken) -> None
             )
             raise ValueError(message)
     finally:
-        if process.poll() is None:
-            process.kill()
+        _stop(process, monitor)
 
-        process.wait()
+
+def _stop(process: subprocess.Popen[bytes], monitor: psutil.Process | None) -> None:
+    """Stop the reader and every process it started, and wait for all of them.
+
+    A Python launcher, such as a virtual environment's python.exe on Windows,
+    runs the interpreter as its child. Until that child has exited too, it keeps
+    the staging folder open as its working directory, and Windows refuses to
+    remove it.
+    """
+    descendants: list[psutil.Process] = []
+    if monitor is not None:
+        with contextlib.suppress(psutil.NoSuchProcess):
+            descendants = monitor.children(recursive=True)
+
+    if process.poll() is None:
+        process.kill()
+    process.wait()
+
+    for child in descendants:
+        with contextlib.suppress(psutil.NoSuchProcess):
+            child.kill()
+    psutil.wait_procs(descendants, timeout=10)
 
 
 def _read_result(directory: Path, token: CancellationToken) -> LibraryImport:
