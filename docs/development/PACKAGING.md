@@ -39,6 +39,12 @@ time with PyInstaller's `exclude_system_libraries`. It keeps the X11 helper
 libraries Qt's X11 plugin needs, which many distributions do not install with
 the desktop (`KEPT_SYSTEM_LIBRARIES` in `packaging/bundle_parts.py`).
 
+Every library the programs link to must be installed on the Linux build
+machine, so the AppImage carries it. PyInstaller only warns about a library it
+cannot find, so `build_installers.py` checks the frozen bundle with `ldd` and
+fails, naming each missing library. The Installers workflow installs them with
+apt before building.
+
 OpenAudioCopy's files are named `OpenAudioCopy-<version>-<platform>-<architecture>`
 and Drive Check's `OpenAudioCopy-DriveCheck-<version>-<platform>-<architecture>`.
 Both carry the version from the root `pyproject.toml`, because Drive Check tests

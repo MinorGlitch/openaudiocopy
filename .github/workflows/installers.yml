@@ -71,13 +71,16 @@ jobs:
         if: runner.os == 'Windows'
         with:
           arch: ${{ matrix.msvc }}
+      # Every library the programs link to must be installed: the AppImage
+      # carries them, and build_installers.py fails when one is missing.
       - name: Install Linux build and desktop dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential patchelf desktop-file-utils appstream squashfs-tools \
             libegl1 libopengl0 libgl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libfreetype6 \
-            libpulse0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0
+            libpulse0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 \
+            libxcb-shape0
           desktop-file-validate packaging/linux/io.github.MinorGlitch.OpenAudioCopy.desktop
       - name: Install locked build environment
         run: uv sync --locked --no-dev --group packaging --no-editable --reinstall

@@ -209,6 +209,36 @@ def bundle(product: Product, *, system_libraries: bool = False) -> Path:
     return frozen_program(product, frozen)
 
 
+def check_linked_libraries(folder: Path) -> None:
+    """Fail when a packaged Linux binary links a library the bundle lacks.
+
+    PyInstaller only warns when it cannot find a library on the build machine,
+    and the package then silently depends on the user's system having it. The
+    build machine must have every library the programs link to installed.
+    """
+    environment = os.environ.copy()
+    environment["LD_LIBRARY_PATH"] = str(folder / "_internal")
+    missing: set[str] = set()
+    for path in sorted(folder.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        with path.open("rb") as stream:
+            if stream.read(4) != b"\x7fELF":
+                continue
+        linked = subprocess.run(
+            ["ldd", str(path)], capture_output=True, text=True, env=environment
+        )
+        for line in linked.stdout.splitlines():
+            if "not found" in line:
+                library = line.split()[0]
+                missing.add(f"{library}, linked by {path.relative_to(folder)}")
+    if missing:
+        raise RuntimeError(
+            "Install these libraries on the build machine:\n"
+            + "\n".join(sorted(missing))
+        )
+
+
 # macOS
 
 
@@ -499,6 +529,8 @@ def main() -> None:
     write_build_info()
     for product in products:
         check_frozen([str(bundle(product))])
+        if system == "linux":
+            check_linked_libraries(FROZEN / product.folder)
         if system == "linux" and "tar" in args.linux_formats and not args.bundle_only:
             check_frozen([str(bundle(product, system_libraries=True))])
     if args.bundle_only:
