@@ -182,9 +182,11 @@ class ExtractionController(QObject):
                 and result.phase != JobPhase.CANCELLED
             )
             # As in EAC, the progress window closes when the run ends and the
-            # status report, when it is shown, follows.
+            # status report, when it is shown, follows. Both happen in this one
+            # step: work waiting for an idle window, such as the lookup for a
+            # just-inserted CD, must not open its window in between.
             close_progress(dialog)
-            self._present(
+            self._show_results(
                 result, plan, context, automatic=True, show_status=show_status
             )
             if power:
@@ -231,30 +233,48 @@ class ExtractionController(QObject):
         automatic: bool,
         show_status: bool = True,
     ) -> None:
+        """Show a saved result after the window that asked for it has settled."""
         owner = self.owner
         if owner.window.closing:
             return
 
         def present() -> None:
-            if owner.window.closing or owner.workspaces.closed:
-                return
-            visible = not automatic or (show_status and owner.window.isVisible())
-            dialog = EngineResultsDialog(
-                result,
-                owner.window,
-                plan=plan,
-                provider=context.ctdb,
-                mode=context.mode,
-                playback=owner.playback.service,
-                encoders=context.encoders,
+            self._show_results(
+                result, plan, context, automatic=automatic, show_status=show_status
             )
-            dialog.cleanup_failed.connect(
-                lambda _error: owner.window.show_cleanup_problem(dialog)
-            )
-            owner.window.show_dialog(dialog, visible=visible)
-            if not visible:
-                dialog.reject()
 
         # The window owns deferred delivery, so destruction cancels it. All service
         # references above belong to the operation that produced this result.
         QTimer.singleShot(0, owner.window, present)
+
+    def _show_results(
+        self,
+        result: JobResult,
+        plan: ExtractionPlan,
+        context: ExtractionContext,
+        *,
+        automatic: bool,
+        show_status: bool = True,
+    ) -> None:
+        owner = self.owner
+        if owner.window.closing or owner.workspaces.closed:
+            return
+
+        # An unshown report still takes the window's dialog slot until it has
+        # discarded any temporary repair audio.
+        visible = not automatic or (show_status and owner.window.isVisible())
+        dialog = EngineResultsDialog(
+            result,
+            owner.window,
+            plan=plan,
+            provider=context.ctdb,
+            mode=context.mode,
+            playback=owner.playback.service,
+            encoders=context.encoders,
+        )
+        dialog.cleanup_failed.connect(
+            lambda _error: owner.window.show_cleanup_problem(dialog)
+        )
+        owner.window.show_dialog(dialog, visible=visible)
+        if not visible:
+            dialog.reject()

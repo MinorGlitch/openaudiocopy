@@ -120,8 +120,15 @@ def test_result_routes_capture_services_before_deferred_presentation(
     )
 
     if route == "view":
+        # A saved result opens once the list that asked for it has settled,
+        # still with the services of the workspace it came from.
         owner.settings.update({"general/show_status": False})
         owner.extractions.show_result(task)
+        assert not presented.called
+        replacement = owner.workspaces.select(tmp_path / "second-workspace")
+        assert replacement is not workspace
+        qtbot.waitUntil(lambda: presented.called)
+        assert presented.call_args.kwargs["encoders"] is not replacement.encoders
     else:
         if route == "fresh":
             dialog = owner.start_extraction(
@@ -135,16 +142,13 @@ def test_result_routes_capture_services_before_deferred_presentation(
         assert isinstance(dialog, EngineExtractionDialog)
         qtbot.waitUntil(lambda: started.called)
         owner.engine.completed.emit(result)
-        dialog.accept()
+        # A finished run's report replaces its progress window at once, so no
+        # other window waiting for the dialog slot can open in between.
+        assert presented.called
+        assert not isValid(dialog) or not dialog.isVisible()
 
-    assert not presented.called
-    replacement = owner.workspaces.select(tmp_path / "second-workspace")
-    assert replacement is not workspace
-    qtbot.waitUntil(lambda: presented.called)
     assert presented.call_count == 1
-    arguments = presented.call_args.kwargs
-    assert arguments["encoders"] is workspace.encoders
-    assert arguments["encoders"] is not replacement.encoders
+    assert presented.call_args.kwargs["encoders"] is workspace.encoders
     assert isinstance(window.active_dialog, EngineResultsDialog)
     assert window.active_dialog.isVisible()
 

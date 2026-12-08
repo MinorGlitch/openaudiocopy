@@ -36,7 +36,11 @@ def test_f8_starts_without_setup_or_output_picker(
     window, _ = window_for(qtbot, tmp_path)
     window.show()
     controller = window.controller
-    controller.settings.update({"general/show_status": show_status})
+    # Without a library match, the loaded CD would be looked up and reviewed
+    # once the window is idle. That review is not part of this test.
+    controller.settings.update(
+        {"general/show_status": show_status, "general/handle_unknown_cd": False}
+    )
     window.model.check_all(selected)
     controller.disc.tracks[0].copy_crc = "11223344"
 
@@ -69,14 +73,14 @@ def test_f8_starts_without_setup_or_output_picker(
     assert "CUETools DB verification" not in read_report(result.log_path)
     assert not result.outputs and not list(tmp_path.rglob("*.pcm"))
     assert all(item.status == VerificationStatus.NOT_RUN for item in result.ctdb)
+    # The report replaces the progress window in the same step, so work that
+    # waits for an idle window cannot open its own window in between. An
+    # unshown report has nothing to clean up here and closes at once.
     if show_status:
-        qtbot.waitUntil(lambda: isinstance(window.active_dialog, EngineResultsDialog))
-        assert window.active_dialog is not None
+        assert isinstance(window.active_dialog, EngineResultsDialog)
         window.active_dialog.accept()
     else:
-        # The unshown report closes after its own worker settles, which takes
-        # longer when the machine is busy; a loaded CI runner took over 15 s.
-        qtbot.waitUntil(lambda: window.active_dialog is None, timeout=60000)
+        assert window.active_dialog is None
 
 
 def test_virtual_test_uses_accuraterip_without_invoking_ctdb(
