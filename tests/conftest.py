@@ -1,5 +1,6 @@
 """Portable test identifiers and isolated application state."""
 
+import faulthandler
 import hashlib
 import ipaddress
 import os
@@ -10,7 +11,7 @@ import tempfile
 import time
 from collections.abc import Buffer, Generator
 from pathlib import Path
-from typing import NoReturn
+from typing import NoReturn, TextIO
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QStandardPaths
@@ -51,7 +52,35 @@ pytest_plugins = [
 ]
 
 
+# Each xdist worker's crash log, open while the worker runs.
+CRASH_LOG = pytest.StashKey[TextIO]()
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_configure(config: pytest.Config) -> None:
+    """Keep a crashing xdist worker's stack trace.
+
+    A worker's own output is lost when its process dies, so Python's fault
+    handler writes each worker's crash to build/test-crashes, which CI prints
+    when tests fail.
+    """
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    if worker is None:
+        return
+    folder = Path(__file__).resolve().parents[1] / "build/test-crashes"
+    folder.mkdir(parents=True, exist_ok=True)
+    # A replacement for a crashed worker takes its name; the process ID keeps
+    # the crashed worker's log.
+    stream = (folder / f"{worker}-{os.getpid()}.log").open("w", encoding="utf-8")
+    config.stash[CRASH_LOG] = stream
+    faulthandler.enable(file=stream, all_threads=True)
+
+
 def pytest_unconfigure(config: pytest.Config) -> None:
+    stream = config.stash.get(CRASH_LOG, None)
+    if stream is not None:
+        faulthandler.disable()
+        stream.close()
     shutil.rmtree(TEST_HOME, ignore_errors=True)
 
 

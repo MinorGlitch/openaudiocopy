@@ -57,6 +57,14 @@ jobs:
           submodules: recursive
       - uses: ./.github/actions/setup-project
       - run: uv run --no-sync python scripts/check.py test --shard ${{ matrix.shard }}
+      # A test worker that crashed left its stack trace here (tests/conftest.py).
+      - name: Show crashed test workers
+        if: failure()
+        shell: bash
+        run: |
+          for log in build/test-crashes/*.log; do
+            if [ -s "$log" ]; then echo "== $log"; cat "$log"; fi
+          done
 
   native:
     name: Native (${{ matrix.os }})
