@@ -143,6 +143,20 @@ def build_and_test(package: Package) -> None:
     )
 
 
+def sdk_arguments() -> list[str]:
+    """Point clang-tidy at the macOS SDK, where its C++ library headers are.
+
+    The clang-tidy installed from PyPI does not know where Xcode keeps them, so
+    without this it cannot even find <array>.
+    """
+    if sys.platform != "darwin":
+        return []
+    sdk = subprocess.run(
+        ["xcrun", "--show-sdk-path"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    return [f"--extra-arg=-isysroot{sdk}"]
+
+
 def tidy(package: Package) -> None:
     database = package.build / "compile_commands.json"
     if not database.exists():
@@ -157,9 +171,11 @@ def tidy(package: Package) -> None:
         }
     )
 
+    extra = sdk_arguments()
+
     def analyze(source: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [tool("clang-tidy"), "--quiet", "-p", str(package.build), source],
+            [tool("clang-tidy"), "--quiet", "-p", str(package.build), *extra, source],
             cwd=ROOT,
             capture_output=True,
             text=True,
