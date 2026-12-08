@@ -1,0 +1,71 @@
+name: Profile
+
+# Run chosen tests on one runner and record where their time goes: pytest's
+# own timings, cProfile for the main thread and py-spy sampling every thread
+# and child process. Start it by hand from the Actions tab or with
+# `gh workflow run profile.yml`.
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: Runner
+        type: choice
+        options: [windows-latest, ubuntu-latest, macos-latest]
+        default: windows-latest
+      tests:
+        description: pytest paths or node IDs, separated by spaces
+        default: tests/htoa/test_notice.py
+      defender:
+        description: On Windows, leave Defender scanning the checkout and temp folders
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  profile:
+    name: Profile (${{ inputs.os }}, Defender ${{ inputs.defender }})
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 60
+    env:
+      QT_QPA_PLATFORM: offscreen
+      TESTS: ${{ inputs.tests }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/setup-project
+      - name: Exclude the checkout and temp folders from Defender
+        if: runner.os == 'Windows' && !inputs.defender
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:TEMP
+
+      # One process, no timeout, so the numbers are the tests' own.
+      - name: Time each test
+        shell: bash
+        run: |
+          mkdir -p profile
+          uv run --no-sync pytest -p no:xdist -p no:cacheprovider -o timeout=0 \
+            --durations=0 -q $TESTS 2>&1 | tee profile/durations.txt
+      - name: Profile the main thread with cProfile
+        if: always()
+        shell: bash
+        run: |
+          uv run --no-sync python -m cProfile -o profile/main.prof -m pytest \
+            -p no:xdist -p no:cacheprovider -o timeout=0 -q $TESTS || true
+          uv run --no-sync python -c "import pstats, sys; s = pstats.Stats('profile/main.prof', stream=sys.stdout); s.sort_stats('cumulative').print_stats(80); s.sort_stats('tottime').print_stats(40)" > profile/main.txt
+          head -c 60000 profile/main.txt
+      - name: Sample every thread and child process with py-spy
+        if: always()
+        shell: bash
+        run: |
+          uvx py-spy@0.4.0 record --subprocesses --idle --rate 50 --format speedscope \
+            -o profile/threads.speedscope.json -- \
+            uv run --no-sync python -m pytest -p no:xdist -p no:cacheprovider -o timeout=0 -q $TESTS || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: profile-${{ inputs.os }}-defender-${{ inputs.defender }}-${{ github.run_id }}
+          path: profile/
+          retention-days: 7
