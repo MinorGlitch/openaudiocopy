@@ -95,6 +95,8 @@ def resources(album: Album, scenario: Scenario, cache: ResponseCache) -> Resourc
     # Some demo editions share an audio TOC. Preserve the active album's frozen
     # answer when their request keys overlap, as before library-wide lookup.
     items.extend(manifest["responses"])
+    cached: list[tuple[str, str, CachedResponse]] = []
+    now = time.time()
     for item in items:
         body = root.joinpath(item["file"]).read_bytes()
         if hashlib.sha256(body).hexdigest() != item["sha256"]:
@@ -126,5 +128,8 @@ def resources(album: Album, scenario: Scenario, cache: ResponseCache) -> Resourc
         key = item.get("cache_key", item["url"])
         responses[key] = response
         if status in (200, 404):
-            cache.save(item["namespace"], key, CachedResponse(response, time.time()))
+            cached.append((item["namespace"], key, CachedResponse(response, now)))
+    # One transaction for the whole disc: a commit per response took most of a
+    # second per disc on Windows, where each commit flushes to disk.
+    cache.save_many(cached)
     return ResourceClient(DemoTransport(responses), cache)
