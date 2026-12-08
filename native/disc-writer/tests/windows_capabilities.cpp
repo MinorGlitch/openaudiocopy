@@ -26,11 +26,11 @@ SAFEARRAY* values(VARTYPE container, VARTYPE element, ULONG number) {
     return result;
 }
 int main() {
-    for (auto type : {VT_I4, VT_UI4}) {
+    for (VARTYPE type : {VARTYPE{VT_I4}, VARTYPE{VT_UI4}}) {
         require(oac::numbers(values(type, type, 705)) == std::vector<LONG>{705});
         require(oac::numbers(values(VT_VARIANT, type, 3)) == std::vector<LONG>{3});
     }
-    for (auto container : {VT_UI4, VT_VARIANT}) {
+    for (VARTYPE container : {VARTYPE{VT_UI4}, VARTYPE{VT_VARIANT}}) {
         bool rejected = false;
         try {
             oac::numbers(values(container, VT_UI4, std::numeric_limits<ULONG>::max()));

@@ -20,10 +20,10 @@ OSStatus checked_produce(DRTrackRef track, DRTrackMessage message, void* paramet
     if (message == kDRTrackMessageProduceData) {
         const auto& output = *static_cast<DRTrackProductionInfo*>(parameter);
         const auto* bytes = static_cast<char*>(output.buffer);
-        consumer_failed |= result != noErr || output.actCount > output.reqCount ||
-                           output.actCount % 2352 ||
-                           !std::equal(bytes, bytes + output.actCount,
-                               pcm.begin() + 225 * 2352 + output.requestedAddress);
+        consumer_failed |=
+            result != noErr || output.actCount > output.reqCount || output.actCount % 2352 ||
+            !std::equal(bytes, bytes + output.actCount,
+                pcm.begin() + 225 * 2352 + static_cast<std::ptrdiff_t>(output.requestedAddress));
         produced += output.actCount;
     }
     return result;
@@ -41,7 +41,7 @@ void transfers(DRTrackRef track, DRTrackMessage message, UInt32 capacity) {
         require(output.actCount > 0 && output.actCount <= capacity && output.actCount % 2352 == 0,
             "Production did not return whole sectors within capacity");
         require(std::equal(buffer.begin(), buffer.begin() + output.actCount,
-                    pcm.begin() + start + address),
+                    pcm.begin() + start + static_cast<std::ptrdiff_t>(address)),
             "Produced audio differs from the requested PCM");
         require(std::all_of(buffer.begin() + output.actCount, buffer.end(),
                     [](char c) { return c == 0x5a; }),
@@ -74,7 +74,7 @@ int main(int argc, char** argv) {
         }
         {
             std::ofstream file(path, std::ios::binary);
-            file.write(pcm.data(), pcm.size());
+            file.write(pcm.data(), static_cast<std::streamsize>(pcm.size()));
             require(bool(file), "Cannot create test PCM");
         }
         oac::Track track{};
