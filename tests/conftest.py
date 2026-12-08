@@ -8,14 +8,16 @@ import shutil
 import socket
 import sys
 import tempfile
+import threading
 import time
-from collections.abc import Buffer, Generator
+from collections.abc import Buffer, Callable, Generator
 from pathlib import Path
 from typing import NoReturn, TextIO
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QStandardPaths
 from PySide6.QtWidgets import QApplication, QWidget
+from pytestqt.exceptions import TimeoutError as WaitTimeout
 
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.shortcuts import current_platform
@@ -58,11 +60,11 @@ CRASH_LOG = pytest.StashKey[TextIO]()
 
 @pytest.hookimpl(trylast=True)
 def pytest_configure(config: pytest.Config) -> None:
-    """Keep a crashing xdist worker's stack trace.
+    """Keep the stacks of a crashing or stalled xdist worker.
 
     A worker's own output is lost when its process dies, so Python's fault
     handler writes each worker's crash to build/test-crashes, which CI prints
-    when tests fail.
+    when tests fail. Stalled tests record their threads there too.
     """
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     if worker is None:
@@ -82,6 +84,62 @@ def pytest_unconfigure(config: pytest.Config) -> None:
         faulthandler.disable()
         stream.close()
     shutil.rmtree(TEST_HOME, ignore_errors=True)
+
+
+# A test still running after this long has its threads recorded, before
+# pytest-timeout ends the worker at 300 s and its own report is lost.
+STALL_SECONDS = 240
+
+
+def record_stacks(config: pytest.Config, reason: str) -> None:
+    """Write every thread's stack to the worker's crash log."""
+    stream = config.stash.get(CRASH_LOG, None)
+    if stream is None:
+        return
+    stream.write(f"\n{reason}\n")
+    stream.flush()
+    faulthandler.dump_traceback(file=stream, all_threads=True)
+    stream.flush()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item: pytest.Item) -> Generator[None, object, object]:
+    timer = threading.Timer(
+        STALL_SECONDS,
+        record_stacks,
+        (item.config, f"Threads after {STALL_SECONDS} s in {item.nodeid}"),
+    )
+    timer.daemon = True
+    timer.start()
+    try:
+        return (yield)
+    finally:
+        timer.cancel()
+
+
+@pytest.fixture(autouse=True)
+def stacks_of_timed_out_waits(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Record every thread when a wait times out, while the work it waited for
+    is still running; the test's own clean-up would end it first."""
+    from pytestqt.qtbot import QtBot
+
+    wait_until = QtBot.waitUntil
+
+    def recorded(
+        self: QtBot, callback: Callable[[], bool | None], *, timeout: int = 5000
+    ) -> None:
+        try:
+            wait_until(self, callback, timeout=timeout)
+        except WaitTimeout:
+            record_stacks(
+                request.config,
+                f"Threads when a wait timed out in {request.node.nodeid}",
+            )
+            raise
+
+    monkeypatch.setattr(QtBot, "waitUntil", recorded)
 
 
 def pytest_make_parametrize_id(val: object) -> str | None:
