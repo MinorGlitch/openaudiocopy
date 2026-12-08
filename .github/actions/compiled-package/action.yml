@@ -1,0 +1,33 @@
+name: Compiled package
+description: >-
+  Restore one compiled workspace package's wheel, or build it when that
+  package's own files changed. Each package is cached on its own, so a change
+  to one rebuilds only that one.
+
+inputs:
+  name:
+    description: A short name for the wheel folder and cache key.
+    required: true
+  path:
+    description: The package's folder in the workspace.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Restore the ${{ inputs.name }} wheel
+      id: wheel
+      uses: actions/cache/restore@v6
+      with:
+        path: .wheels/${{ inputs.name }}
+        key: wheel-${{ runner.os }}-${{ runner.arch }}-uv0.11.31-${{ hashFiles('.python-version') }}-${{ inputs.name }}-${{ hashFiles(format('{0}/**', inputs.path)) }}
+    - name: Build the ${{ inputs.name }} wheel
+      if: steps.wheel.outputs.cache-hit != 'true'
+      shell: bash
+      run: uv build --wheel --out-dir ".wheels/${{ inputs.name }}" "${{ inputs.path }}"
+    - name: Save the ${{ inputs.name }} wheel
+      if: steps.wheel.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: .wheels/${{ inputs.name }}
+        key: ${{ steps.wheel.outputs.cache-primary-key }}

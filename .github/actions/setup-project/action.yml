@@ -2,12 +2,19 @@ name: Set up the project
 description: >-
   Install uv, a uv-managed Python and the locked environment. A fresh checkout
   resets file times, so uv would rebuild every compiled workspace package on
-  every run. The finished environment is therefore cached under a hash of
-  everything that goes into it and reused while none of that changes.
+  every run. The environment is therefore cached without them, under a hash of
+  the lock and the project files, and each compiled package is cached as a
+  wheel under a hash of its own folder.
 
 inputs:
   qt-libraries:
     description: Install the Qt system libraries on Linux.
+    required: false
+    default: "true"
+  compiled:
+    description: >-
+      Install the compiled workspace packages. Jobs that build them on purpose
+      or only type-check them leave them out.
     required: false
     default: "true"
 
@@ -30,13 +37,60 @@ runs:
     - name: Install Python
       shell: bash
       run: uv python install
+
     - name: Restore the environment
       id: environment
-      uses: actions/cache@v6
+      uses: actions/cache/restore@v6
       with:
         path: .venv
-        key: venv-${{ runner.os }}-${{ runner.arch }}-uv0.11.31-${{ hashFiles('.python-version', 'uv.lock', '**/pyproject.toml', 'native/**', 'vendor/**') }}
-    - name: Install the locked environment
+        key: environment-${{ runner.os }}-${{ runner.arch }}-uv0.11.31-${{ hashFiles('.python-version', 'uv.lock', '**/pyproject.toml') }}
+    # Saved straight away, so the cached environment never holds compiled
+    # packages from one particular commit.
+    - name: Install the locked environment without compiled packages
       if: steps.environment.outputs.cache-hit != 'true'
       shell: bash
-      run: uv sync --locked
+      run: |
+        uv sync --locked \
+          --no-install-package openaudiocopy-sqlce \
+          --no-install-package openaudiocopy-flac \
+          --no-install-package openaudiocopy-mp3 \
+          --no-install-package openaudiocopy-alac \
+          --no-install-package openaudiocopy-opus \
+          --no-install-package openaudiocopy-kernels \
+          --no-install-package openaudiocopy-writer \
+          --no-install-package openaudiocopy-optical
+    - name: Save the environment
+      if: steps.environment.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: .venv
+        key: ${{ steps.environment.outputs.cache-primary-key }}
+
+    - if: inputs.compiled == 'true'
+      uses: ./.github/actions/compiled-package
+      with: { name: sqlce, path: vendor/sqlce }
+    - if: inputs.compiled == 'true'
+      uses: ./.github/actions/compiled-package
+      with: { name: flac, path: vendor/flac-runtime }
+    - if: inputs.compiled == 'true'
+      uses: ./.github/actions/compiled-package
+      with: { name: mp3, path: vendor/mp3-runtime }
+    - if: inputs.compiled == 'true'
+      uses: ./.github/actions/compiled-package
+      with: { name: alac, path: vendor/alac-runtime }
+    - if: inputs.compiled == 'true'
+      uses: ./.github/actions/compiled-package
+      with: { name: opus, path: vendor/opus-runtime }
+    - if: inputs.compiled == 'true'
+      uses: ./.github/actions/compiled-package
+      with: { name: kernels, path: native/audio-kernels }
+    - if: inputs.compiled == 'true'
+      uses: ./.github/actions/compiled-package
+      with: { name: writer, path: native/disc-writer }
+    - if: inputs.compiled == 'true' && runner.os == 'macOS'
+      uses: ./.github/actions/compiled-package
+      with: { name: optical, path: native/optical-access }
+    - name: Install the compiled packages
+      if: inputs.compiled == 'true'
+      shell: bash
+      run: uv pip install --no-deps .wheels/*/*.whl

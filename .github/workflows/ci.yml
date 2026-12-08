@@ -19,7 +19,8 @@ env:
   QT_QPA_PLATFORM: offscreen
 
 # The setup action installs the locked environment or restores it from the
-# cache, so later steps run with --no-sync and never rebuild it.
+# cache, so later steps run with --no-sync and never rebuild it. Only the tests
+# install the compiled packages; each is cached on its own as a wheel.
 jobs:
   lint:
     name: Lint and types
@@ -32,6 +33,7 @@ jobs:
       - uses: ./.github/actions/setup-project
         with:
           qt-libraries: "false"
+          compiled: "false"
       - run: uv run --no-sync python scripts/check.py lint
 
   test:
@@ -68,9 +70,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+      # check_native.py builds the native packages itself.
       - uses: ./.github/actions/setup-project
         with:
           qt-libraries: "false"
+          compiled: "false"
       - name: Check native formatting, warnings, tests, static analysis and sanitizers
         run: uv run --no-sync python scripts/check_native.py --require-sanitizers
       - name: Check Linux optical ioctl ABI
@@ -95,7 +99,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+      # These build every package from source on purpose: that is what they
+      # check. The environment only needs the tools.
       - uses: ./.github/actions/setup-project
-      # These build every package from source on purpose: that is what they check.
+        with:
+          compiled: "false"
       - run: uv run --no-sync python scripts/build_packages.py
       - run: uv run --no-sync python scripts/check_package.py

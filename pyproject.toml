@@ -133,11 +133,20 @@ project-includes = [
     "scripts/**/*.py",
     "tools/drive-check/src/**/*.py",
 ]
+# The compiled packages' Python sources and stubs, so type checking needs no
+# native build.
 search-path = [
     "src",
     "tests",
     "scripts",
+    "native/audio-kernels/python",
+    "native/disc-writer/python",
     "native/optical-access/python",
+    "vendor/sqlce/python",
+    "vendor/flac-runtime/python",
+    "vendor/mp3-runtime/python",
+    "vendor/alac-runtime/python",
+    "vendor/opus-runtime/python",
     "tools/drive-check/src",
 ]
 python-version = "3.14"
