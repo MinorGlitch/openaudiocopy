@@ -2,7 +2,9 @@ name: Installers
 
 # Packages are built for release tags and when started by hand, from the
 # Actions tab or with `gh workflow run installers.yml`. Ordinary commits are
-# covered by CI, whose package jobs build and check the wheels.
+# covered by CI, whose package jobs build and check the wheels. A release tag
+# also gathers the packages into a draft GitHub release, with the notes in
+# packaging/release-notes/<version>.md.
 #
 # Every job builds OpenAudioCopy and Drive Check the same way:
 # - Linux x86_64 and aarch64: a tar.gz and an AppImage of each.
@@ -151,3 +153,43 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  # A release tag gathers every package into a draft release. Publishing it
+  # stays a person's decision, after reading its notes.
+  release:
+    name: Draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, macos-universal]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.11.31"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: OpenAudioCopy-*-${{ github.sha }}
+          path: build/artifacts
+      - name: Collect the packages
+        id: collect
+        run: |
+          uv run --no-project --python 3.14 python scripts/collect_release.py \
+            build/artifacts build/release --tag "$TAG"
+      - name: Create the draft release
+        run: |
+          notes="packaging/release-notes/${TAG#v}.md"
+          if [ ! -f "$notes" ]; then
+            echo "Write the release notes in $notes first" >&2
+            exit 1
+          fi
+          flags=(--draft --verify-tag --title "OpenAudioCopy ${TAG#v}" --notes-file "$notes")
+          if [ "${{ steps.collect.outputs.prerelease }}" = "true" ]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$TAG" "${flags[@]}" build/release/*

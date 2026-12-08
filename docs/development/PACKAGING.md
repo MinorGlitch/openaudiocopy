@@ -5,8 +5,21 @@ hand, from the Actions tab or with `gh workflow run installers.yml`. Ordinary
 commits run only CI, whose package jobs build and check the wheels. Each job
 freezes OpenAudioCopy and Drive Check with the
 locked PyInstaller version on its own architecture, then creates and tests the
-packages below. The build artifacts stay on the workflow run for 14 days. The
-workflow publishes nothing to GitHub Releases.
+packages below. The build artifacts stay on the workflow run for 14 days.
+
+For a release tag, a last job gathers every package and one combined
+`SHA256SUMS.txt` into a draft GitHub release, with the notes from
+`packaging/release-notes/<version>.md`. `scripts/collect_release.py` refuses a
+tag that differs from the version in `pyproject.toml` and a release that lacks a
+platform. Alphas, betas and release candidates are marked as pre-releases. The
+draft is published by hand after its notes are read.
+
+To release, write the notes, update the version if needed, then tag the commit:
+
+```sh
+git tag v0.1.0b1
+git push origin v0.1.0b1
+```
 
 | Platform | Runner | OpenAudioCopy | Drive Check |
 | --- | --- | --- | --- |
