@@ -163,7 +163,9 @@ python-version = "3.14"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 qt_api = "pyside6"
-addopts = ["-ra", "--strict-config", "--strict-markers", "-m", "not perf"]
+# tests/conftest.py shows Qt's messages with each test and keeps its fatal ones,
+# so pytest-qt's own capture of them is off.
+addopts = ["-ra", "--strict-config", "--strict-markers", "-m", "not perf", "--no-qt-log"]
 markers = [
     "perf: measures responsiveness on a full album; excluded unless selected with -m perf",
     "process: starts a separate Python or helper process, often to end it abruptly",
@@ -171,6 +173,6 @@ markers = [
 ]
 # A full run writes several gigabytes of audio; keep only what failing tests wrote.
 tmp_path_retention_policy = "failed"
-# Dump every thread's stack when a test hangs, before pytest-timeout ends it.
-faulthandler_timeout = 120
+# tests/conftest.py records every thread of a test that runs past 120 s, before
+# pytest-timeout ends it here.
 timeout = 300

@@ -56,14 +56,19 @@ jobs:
         with:
           submodules: recursive
       - uses: ./.github/actions/setup-project
+      # A step limit below the job's, so a hang fails this step and the crash
+      # logs below are still shown.
       - run: uv run --no-sync python scripts/check.py test --shard ${{ matrix.shard }}
-      # Crashed workers and stalled tests leave their threads here (tests/conftest.py).
+        timeout-minutes: 30
+      # Each test worker logs the tests it starts, its crashes, stalls and Qt's
+      # critical messages (tests/conftest.py). Show the logs that report one.
       - name: Show crashed or stalled test workers
         if: failure()
         shell: bash
         run: |
+          pattern='Fatal Python error|Windows fatal exception|Current thread|Thread 0x|Qt QtCriticalMsg|Qt QtFatalMsg'
           for log in build/test-crashes/*.log; do
-            if [ -s "$log" ]; then echo "== $log"; cat "$log"; fi
+            if grep -Eq "$pattern" "$log"; then echo "== $log"; tail -n 300 "$log"; fi
           done
 
   native:

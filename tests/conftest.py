@@ -8,7 +8,6 @@ import shutil
 import socket
 import sys
 import tempfile
-import threading
 import time
 from collections.abc import Buffer, Callable, Generator
 from pathlib import Path
@@ -56,39 +55,63 @@ pytest_plugins = [
 
 # Each xdist worker's crash log, open while the worker runs.
 CRASH_LOG = pytest.StashKey[TextIO]()
+QT_MESSAGES = pytest.StashKey[Callable[..., None]]()
+# A test still running after this long has every thread recorded. The dump
+# comes from faulthandler's own thread, so it works even while a hung call
+# holds the interpreter lock.
+STALL_SECONDS = 120
 
 
 @pytest.hookimpl(trylast=True)
 def pytest_configure(config: pytest.Config) -> None:
-    """Keep the stacks of a crashing or stalled xdist worker.
+    """Keep the reason a test worker crashed or stalled.
 
-    A worker's own output is lost when its process dies, so Python's fault
-    handler writes each worker's crash to build/test-crashes, which CI prints
-    when tests fail. Stalled tests record their threads there too.
+    A worker's own output is lost when its process dies, so each xdist worker
+    writes its crash and stall reports to build/test-crashes, which CI prints
+    when tests fail.
     """
     worker = os.environ.get("PYTEST_XDIST_WORKER")
-    if worker is None:
-        return
-    folder = Path(__file__).resolve().parents[1] / "build/test-crashes"
-    folder.mkdir(parents=True, exist_ok=True)
-    # A replacement for a crashed worker takes its name; the process ID keeps
-    # the crashed worker's log.
-    stream = (folder / f"{worker}-{os.getpid()}.log").open("w", encoding="utf-8")
-    config.stash[CRASH_LOG] = stream
-    faulthandler.enable(file=stream, all_threads=True)
+    if worker is not None:
+        folder = Path(__file__).resolve().parents[1] / "build/test-crashes"
+        folder.mkdir(parents=True, exist_ok=True)
+        # A replacement for a crashed worker takes its name; the process ID
+        # keeps the crashed worker's log.
+        stream = (folder / f"{worker}-{os.getpid()}.log").open("w", encoding="utf-8")
+        config.stash[CRASH_LOG] = stream
+        faulthandler.enable(file=stream, all_threads=True)
+    install_qt_messages(config)
+
+
+def install_qt_messages(config: pytest.Config) -> None:
+    """Show Qt's messages with the test, and keep its fatal ones.
+
+    Qt reports a fatal error and then ends the process; on Windows it does so
+    at once, without a signal Python's fault handler could catch. Critical and
+    fatal messages therefore also go to the crash log, before Qt exits.
+    """
+    from PySide6.QtCore import QMessageLogContext, QtMsgType, qInstallMessageHandler
+
+    def handle(mode: QtMsgType, _context: QMessageLogContext, message: str) -> None:
+        sys.stderr.write(f"Qt {mode.name}: {message}\n")
+        stream = config.stash.get(CRASH_LOG, None)
+        if stream is not None and mode in (
+            QtMsgType.QtCriticalMsg,
+            QtMsgType.QtFatalMsg,
+        ):
+            stream.write(f"Qt {mode.name}: {message}\n")
+            stream.flush()
+
+    config.stash[QT_MESSAGES] = handle
+    qInstallMessageHandler(handle)
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
     stream = config.stash.get(CRASH_LOG, None)
     if stream is not None:
+        faulthandler.cancel_dump_traceback_later()
         faulthandler.disable()
         stream.close()
     shutil.rmtree(TEST_HOME, ignore_errors=True)
-
-
-# A test still running after this long has its threads recorded, before
-# pytest-timeout ends the worker at 300 s and its own report is lost.
-STALL_SECONDS = 240
 
 
 def record_stacks(config: pytest.Config, reason: str) -> None:
@@ -103,18 +126,20 @@ def record_stacks(config: pytest.Config, reason: str) -> None:
 
 
 @pytest.hookimpl(wrapper=True)
-def pytest_runtest_call(item: pytest.Item) -> Generator[None, object, object]:
-    timer = threading.Timer(
-        STALL_SECONDS,
-        record_stacks,
-        (item.config, f"Threads after {STALL_SECONDS} s in {item.nodeid}"),
-    )
-    timer.daemon = True
-    timer.start()
+def pytest_runtest_protocol(
+    item: pytest.Item, nextitem: pytest.Item | None
+) -> Generator[None, object, object]:
+    """Record every thread when a test, its setup or its clean-up stalls."""
+    stream = item.config.stash.get(CRASH_LOG, None)
+    if stream is None:
+        return (yield)
+    stream.write(f"\nRunning {item.nodeid}\n")
+    stream.flush()
+    faulthandler.dump_traceback_later(STALL_SECONDS, file=stream)
     try:
         return (yield)
     finally:
-        timer.cancel()
+        faulthandler.cancel_dump_traceback_later()
 
 
 @pytest.fixture(autouse=True)
