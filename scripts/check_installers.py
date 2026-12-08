@@ -89,10 +89,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     args = parser.parse_args()
+    # Each program's packages are in a folder of their own.
     packages = sorted(
         path
-        for path in args.directory.resolve().iterdir()
-        if path.name.endswith(FORMATS)
+        for path in args.directory.resolve().rglob("*")
+        if path.is_file() and path.name.endswith(FORMATS)
     )
     if not packages:
         parser.error("No packages found")

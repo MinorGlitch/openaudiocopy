@@ -1,10 +1,10 @@
 """Gather the packages of every Installers build into one release folder.
 
-Each build job leaves a `*-build.json` record and a checksum list beside its
+Each program's build leaves a `*-build.json` record and a checksum list beside its
 packages. This copies the packages listed in those records into one folder,
 checks each against its job's checksum, and writes one SHA256SUMS.txt for the
 release. It refuses a tag that names another version than the builds carry,
-and a release that lacks one of the platforms.
+and a release that lacks either program on one of the platforms.
 
     python scripts/collect_release.py ARTIFACTS RELEASE --tag v0.1.0b1
 
@@ -19,7 +19,8 @@ import re
 import shutil
 from pathlib import Path
 
-# Every release carries these builds, as (platform, architecture).
+# Every release carries both programs, each built for these platforms.
+PRODUCTS = ("app", "drive-check")
 PLATFORMS = {
     ("linux", "x86_64"),
     ("linux", "aarch64"),
@@ -65,7 +66,7 @@ def collect(artifacts: Path, release: Path, tag: str) -> list[Path]:
             raise ReleaseError(
                 f"{record.name} is version {build['version']}, but the tag is {tag}"
             )
-        built.add((build["platform"], build["architecture"]))
+        built.add((build["product"], build["platform"], build["architecture"]))
 
         checksums = job_checksums(record)
         for name in build["installers"]:
@@ -78,9 +79,10 @@ def collect(artifacts: Path, release: Path, tag: str) -> list[Path]:
             shutil.copy2(source, target)
             packages[name] = target
 
-    missing = PLATFORMS - built
+    expected = {(product, *build) for product in PRODUCTS for build in PLATFORMS}
+    missing = expected - built
     if missing:
-        names = ", ".join(f"{system} {machine}" for system, machine in sorted(missing))
+        names = ", ".join(" ".join(build) for build in sorted(missing))
         raise ReleaseError(f"No build for {names}")
 
     ordered = [packages[name] for name in sorted(packages)]

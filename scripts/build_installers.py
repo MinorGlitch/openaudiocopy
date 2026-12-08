@@ -111,6 +111,13 @@ DRIVE_CHECK = Product(
 PRODUCTS = {product.key: product for product in (APPLICATION, DRIVE_CHECK)}
 
 
+def output(product: Product) -> Path:
+    """Each program's packages, checksums and build record have their own folder."""
+    folder = OUTPUT / product.key
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
 def run(*command: str | Path, env: dict[str, str] | None = None) -> None:
     subprocess.run([str(item) for item in command], cwd=ROOT, env=env, check=True)
 
@@ -222,7 +229,7 @@ def disk_image(product: Product, application: Path, stem: str) -> Path:
     fresh_directory(stage)
     shutil.copytree(application, stage / application.name, symlinks=True)
     (stage / "Applications").symlink_to("/Applications", target_is_directory=True)
-    destination = OUTPUT / f"{stem}.dmg"
+    destination = output(product) / f"{stem}.dmg"
     run(
         "hdiutil",
         "create",
@@ -239,7 +246,9 @@ def disk_image(product: Product, application: Path, stem: str) -> Path:
     return destination
 
 
-def universal_disk_images(arm: Path, intel: Path, version: str) -> list[Path]:
+def universal_disk_images(
+    arm: Path, intel: Path, version: str
+) -> list[tuple[Product, Path]]:
     """Fuse two frozen trees, as `--bundle-only` left them, into universal images."""
     images = []
     for product in PRODUCTS.values():
@@ -256,7 +265,7 @@ def universal_disk_images(arm: Path, intel: Path, version: str) -> list[Path]:
         if rosetta_available():
             check_frozen(["arch", "-x86_64", str(program)])
         stem = f"{product.prefix}-{version}-macos-universal"
-        images.append(disk_image(product, application, stem))
+        images.append((product, disk_image(product, application, stem)))
     return images
 
 
@@ -275,14 +284,17 @@ def windows_installer(version: str, architecture: str, compiler: str) -> Path:
         f"/DAppNumber={apple_version(version)}",
         f"/DAppArch={architecture}",
         f"/DSourceDir={FROZEN / APPLICATION.folder}",
-        f"/DOutputDir={OUTPUT}",
+        f"/DOutputDir={output(APPLICATION)}",
         ROOT / "packaging/windows/installer.iss",
     )
-    return OUTPUT / f"OpenAudioCopy-{version}-windows-{architecture}-setup.exe"
+    return (
+        output(APPLICATION)
+        / f"OpenAudioCopy-{version}-windows-{architecture}-setup.exe"
+    )
 
 
 def portable_zip(product: Product, stem: str) -> Path:
-    destination = OUTPUT / f"{stem}.zip"
+    destination = output(product) / f"{stem}.zip"
     source = FROZEN / product.folder
     with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(source.rglob("*")):
@@ -366,7 +378,7 @@ def appimage(product: Product, stem: str, architecture: str) -> Path:
         metainfo.rename(metadata / metainfo.name)
 
     tool, runtime = appimagetool(architecture)
-    destination = OUTPUT / f"{stem}.AppImage"
+    destination = output(product) / f"{stem}.AppImage"
     run(
         tool,
         "--appimage-extract-and-run",
@@ -380,9 +392,9 @@ def appimage(product: Product, stem: str, architecture: str) -> Path:
 
 
 def tar_archive(product: Product, stem: str) -> Path:
-    destination = OUTPUT / f"{stem}.tar.gz"
-    with tarfile.open(destination, "w:gz") as output:
-        output.add(FROZEN_FOR_SYSTEM / product.folder, arcname=product.folder)
+    destination = output(product) / f"{stem}.tar.gz"
+    with tarfile.open(destination, "w:gz") as archive:
+        archive.add(FROZEN_FOR_SYSTEM / product.folder, arcname=product.folder)
     return destination
 
 
@@ -401,17 +413,22 @@ def prepare_flatpak(application: Path) -> Path:
 # Results
 
 
-def record(installers: list[Path], stem: str, system: str, architecture: str) -> None:
-    """Write the checksums and a description of this build beside the packages."""
+def record(
+    product: Product, installers: list[Path], system: str, architecture: str
+) -> None:
+    """Write one program's checksums and a description of its build beside it."""
+    stem = f"{product.prefix}-{version()}-{system}-{architecture}"
     checksums = []
     for installer in installers:
         with installer.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         checksums.append(f"{digest}  {installer.name}\n")
-    (OUTPUT / f"{stem}-SHA256SUMS.txt").write_text("".join(checksums), encoding="utf-8")
-    (OUTPUT / f"{stem}-build.json").write_text(
+    folder = output(product)
+    (folder / f"{stem}-SHA256SUMS.txt").write_text("".join(checksums), encoding="utf-8")
+    (folder / f"{stem}-build.json").write_text(
         json.dumps(
             {
+                "product": product.key,
                 "version": version(),
                 "platform": system,
                 "architecture": architecture,
@@ -470,10 +487,8 @@ def main() -> None:
         if sys.platform != "darwin":
             parser.error("Fuse universal bundles on macOS")
         arm, intel = (path.resolve() for path in args.macos_universal)
-        images = universal_disk_images(arm, intel, version())
-        record(
-            images, f"OpenAudioCopy-{version()}-macos-universal", "macos", "universal"
-        )
+        for product, image in universal_disk_images(arm, intel, version()):
+            record(product, [image], "macos", "universal")
         return
 
     system, architecture = system_and_architecture()
@@ -489,8 +504,8 @@ def main() -> None:
     if args.bundle_only:
         return
 
-    installers: list[Path] = []
     for product in products:
+        installers: list[Path] = []
         stem = f"{product.prefix}-{version()}-{system}-{architecture}"
         if system == "macos":
             application = FROZEN / product.app_bundle
@@ -506,12 +521,7 @@ def main() -> None:
                 installers.append(tar_archive(product, stem))
             if "appimage" in args.linux_formats:
                 installers.append(appimage(product, stem, architecture))
-    record(
-        installers,
-        f"OpenAudioCopy-{version()}-{system}-{architecture}",
-        system,
-        architecture,
-    )
+        record(product, installers, system, architecture)
 
 
 if __name__ == "__main__":

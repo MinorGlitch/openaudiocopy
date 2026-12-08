@@ -42,8 +42,11 @@ the desktop (`KEPT_SYSTEM_LIBRARIES` in `packaging/bundle_parts.py`).
 OpenAudioCopy's files are named `OpenAudioCopy-<version>-<platform>-<architecture>`
 and Drive Check's `OpenAudioCopy-DriveCheck-<version>-<platform>-<architecture>`.
 Both carry the version from the root `pyproject.toml`, because Drive Check tests
-the code of that release. Each job also writes a SHA-256 checksum list and a
-JSON build summary.
+the code of that release. Each program's packages go to their own folder,
+`dist/installers/app` or `dist/installers/drive-check`, with a SHA-256 checksum
+list and a JSON build record, and each job uploads them as two artifacts. The
+macOS jobs upload their frozen halves under `macos-half-*` names for a day; the
+universal job deletes them once it has fused them.
 
 ## Version and build date
 
@@ -94,7 +97,7 @@ subsequent commands so uv does not switch them back to editable installs.
 `uv sync --locked` restores the usual development environment afterward.
 
 The build work directory is `build/installers/`. Distributable files go to
-`dist/installers/`. `--product app` or `--product drive-check` builds one
+`dist/installers/app/` and `dist/installers/drive-check/`. `--product app` or `--product drive-check` builds one
 program; both are built by default. `--bundle-only` stops after freezing and
 smoke-testing the bundles. On Linux, the default formats are `tar appimage`.
 After unpacking a tarball the programs are `OpenAudioCopy/openaudiocopy` and

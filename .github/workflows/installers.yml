@@ -6,11 +6,13 @@ name: Installers
 # also gathers the packages into a draft GitHub release, with the notes in
 # packaging/release-notes/<version>.md.
 #
-# Every job builds OpenAudioCopy and Drive Check the same way:
+# Every job builds OpenAudioCopy and Drive Check the same way, and uploads each
+# program as its own artifact:
 # - Linux x86_64 and aarch64: a tar.gz and an AppImage of each.
 # - Windows x86_64 and arm64: the OpenAudioCopy installer and a Drive Check zip.
-# - macOS: each architecture is frozen on its own runner, then one job fuses
-#   the two into universal app bundles and puts each in a disk image.
+# - macOS: a universal disk image of each. Not every dependency ships universal
+#   binaries, so each architecture is frozen on its own runner as a half; one
+#   job fuses the halves, then deletes them.
 on:
   push:
     tags: ["v*"]
@@ -51,12 +53,12 @@ jobs:
             os: windows-11-arm
             artifact: windows-arm64
             msvc: arm64
-          - name: macOS arm64 bundles
+          - name: macOS arm64 half
             os: macos-15
-            artifact: macos-frozen-arm64
-          - name: macOS x86_64 bundles
+            artifact: macos-half-arm64
+          - name: macOS x86_64 half
             os: macos-15-intel
-            artifact: macos-frozen-x86_64
+            artifact: macos-half-x86_64
     steps:
       - uses: actions/checkout@v7
         with:
@@ -97,28 +99,51 @@ jobs:
         if: runner.os != 'macOS'
         run: uv run --locked --no-sync python scripts/check_installers.py dist/installers
 
-      # The universal job fuses these; tar keeps the bundles' links and modes.
-      - name: Freeze macOS bundles
-        if: runner.os == 'macOS'
-        run: |
-          uv run --locked --no-sync python scripts/build_installers.py --bundle-only
-          mkdir -p dist/installers
-          tar -czf dist/installers/frozen.tar.gz -C build/installers/frozen \
-            OpenAudioCopy.app "OpenAudioCopy Drive Check.app"
-
-      - uses: actions/upload-artifact@v7
+      - name: Upload OpenAudioCopy
+        if: runner.os != 'macOS'
+        uses: actions/upload-artifact@v7
         with:
           name: OpenAudioCopy-${{ matrix.artifact }}-${{ github.sha }}
-          path: dist/installers/
+          path: dist/installers/app/
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+      - name: Upload Drive Check
+        if: runner.os != 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: OpenAudioCopy-DriveCheck-${{ matrix.artifact }}-${{ github.sha }}
+          path: dist/installers/drive-check/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      # The universal job fuses the halves; tar keeps the bundles' links and modes.
+      - name: Freeze macOS half
+        if: runner.os == 'macOS'
+        run: |
+          uv run --locked --no-sync python scripts/build_installers.py --bundle-only
+          tar -czf build/macos-half.tar.gz -C build/installers/frozen \
+            OpenAudioCopy.app "OpenAudioCopy Drive Check.app"
+      - name: Upload macOS half
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}-${{ github.sha }}
+          path: build/macos-half.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
 
   macos-universal:
     name: macOS universal
     needs: build
     runs-on: macos-15
     timeout-minutes: 30
+    permissions:
+      contents: read
+      # Deletes the halves once they are fused.
+      actions: write
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.0
@@ -126,13 +151,13 @@ jobs:
           version: "0.11.31"
       - uses: actions/download-artifact@v8
         with:
-          pattern: OpenAudioCopy-macos-frozen-*-${{ github.sha }}
+          pattern: macos-half-*-${{ github.sha }}
           path: build/macos-artifacts
-      - name: Unpack both architectures
+      - name: Unpack both halves
         run: |
           for architecture in arm64 x86_64; do
             mkdir -p "build/macos/$architecture"
-            tar -xzf "build/macos-artifacts/OpenAudioCopy-macos-frozen-$architecture-${{ github.sha }}/frozen.tar.gz" \
+            tar -xzf "build/macos-artifacts/macos-half-$architecture-${{ github.sha }}/macos-half.tar.gz" \
               -C "build/macos/$architecture"
           done
       # Rosetta lets the smoke test also run the fused programs' x86_64 halves.
@@ -146,13 +171,31 @@ jobs:
             --macos-universal build/macos/arm64 build/macos/x86_64
       - name: Verify installed disk images
         run: uv run --no-project --python 3.14 python scripts/check_installers.py dist/installers
-      - uses: actions/upload-artifact@v7
+      - name: Upload OpenAudioCopy
+        uses: actions/upload-artifact@v7
         with:
           name: OpenAudioCopy-macos-universal-${{ github.sha }}
-          path: dist/installers/
+          path: dist/installers/app/
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+      - name: Upload Drive Check
+        uses: actions/upload-artifact@v7
+        with:
+          name: OpenAudioCopy-DriveCheck-macos-universal-${{ github.sha }}
+          path: dist/installers/drive-check/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Delete the macOS halves
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" \
+            --jq '.artifacts[] | select(.name | startswith("macos-half-")) | .id' |
+          while read -r artifact; do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$artifact"
+          done
 
   # A release tag gathers every package into a draft release. Publishing it
   # stays a person's decision, after reading its notes.
