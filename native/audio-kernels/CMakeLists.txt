@@ -40,6 +40,9 @@ target_include_directories(oac_ebur128 SYSTEM PUBLIC vendor/libebur128/ebur128)
 target_include_directories(oac_ebur128 SYSTEM PRIVATE vendor/libebur128/ebur128/queue)
 if(MSVC)
     target_compile_definitions(oac_ebur128 PRIVATE _USE_MATH_DEFINES)
+    # Without SSE, as on arm64, upstream announces its manual denormal flushing
+    # with #warning, which MSVC accepts only from C23 on.
+    target_compile_options(oac_ebur128 PRIVATE /std:clatest)
 endif()
 add_library(oac_kissfft STATIC vendor/kissfft/kiss_fft.c vendor/kissfft/kiss_fftr.c)
 target_include_directories(oac_kissfft SYSTEM PUBLIC vendor/kissfft)
