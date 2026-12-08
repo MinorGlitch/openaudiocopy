@@ -192,6 +192,18 @@ def tidy(package: Package) -> None:
         raise CheckFailed(f"clang-tidy reported problems in {package.name}")
 
 
+def tidy_all(packages: list[Package]) -> None:
+    """Analyze every package, so one run reports all of their findings."""
+    failures = []
+    for package in packages:
+        try:
+            tidy(package)
+        except CheckFailed as failure:
+            failures.append(str(failure))
+    if failures:
+        raise CheckFailed("; ".join(failures))
+
+
 def sanitizers_available() -> bool:
     """Whether this compiler links address and undefined-behavior sanitizers."""
     compiler = shutil.which(os.environ.get("CXX", "c++"))
@@ -269,8 +281,7 @@ def main() -> int:
             for package in packages:
                 build_and_test(package)
         if "tidy" in steps and not WINDOWS:
-            for package in packages:
-                tidy(package)
+            tidy_all(packages)
         if "sanitize" in steps:
             sanitize(required=arguments.require_sanitizers)
     except CheckFailed as failure:
