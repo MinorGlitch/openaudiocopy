@@ -63,12 +63,22 @@ Run these commands on the OS and architecture you intend to distribute:
 
 ```sh
 git submodule update --init --recursive
-uv sync --locked --group packaging --no-editable --reinstall
+uv sync --locked --no-dev --group packaging --no-editable --reinstall
 uv run --locked --no-sync python scripts/build_installers.py
 ```
 
 The build needs installed wheels, because PyInstaller cannot reliably discover
-the import hooks that editable native packages use. Keep `--no-sync` on
+the import hooks that editable native packages use. `--no-dev` leaves the
+development tools out of the environment, so PyInstaller cannot follow optional
+imports into them; the `packaging` group brings PyInstaller and Drive Check.
+
+The project's hooks in `packaging/hooks` replace PyInstaller's own for four
+PySide6 modules. They leave out what the programs never use: Qt's translations,
+the on-screen keyboard and GTK theme plugins, Qt's TLS backends and
+QtMultimedia's media backends. A plugin that is not collected brings none of
+its libraries, so Qt Quick, QML, FFmpeg and the build machine's GTK stay out.
+The programs depend on `pyside6-essentials` and `pyside6-addons` directly,
+because the `pyside6` package would also install Qt WebEngine and Qt Pdf. Keep `--no-sync` on
 subsequent commands so uv does not switch them back to editable installs.
 `--reinstall` prevents a cached workspace wheel from hiding source changes.
 `uv sync --locked` restores the usual development environment afterward.

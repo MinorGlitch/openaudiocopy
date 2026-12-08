@@ -14,7 +14,7 @@ sys.path.insert(0, str(root / "packaging"))
 sys.path.insert(0, str(root / "scripts"))
 from build_installers import apple_version  # noqa: E402
 from bundle_parts import (  # noqa: E402
-    EXCLUDES,
+    HOOKS,
     data_files,
     program_binaries,
     without_install_paths,
@@ -28,7 +28,7 @@ analysis = Analysis(
     binaries=program_binaries(),
     datas=data_files(("openaudiocopy", "openaudiocopy-drive-check")),
     hiddenimports=[],
-    excludes=EXCLUDES,
+    hookspath=[str(HOOKS)],
 )
 analysis.datas = without_install_paths(analysis.datas)
 pyz = PYZ(analysis.pure)

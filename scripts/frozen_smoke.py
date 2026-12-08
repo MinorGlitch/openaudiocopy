@@ -156,6 +156,36 @@ def check_payload(root: Path) -> None:
     window.close()
     app.processEvents()
 
+    check_qt_devices()
+
+
+def check_qt_devices() -> None:
+    """Playback, recording and label printing work with the Qt parts packaged.
+
+    The bundles leave out Qt's media backends, so QtMultimedia offers only its
+    device list and raw PCM input and output, which is all the program uses.
+    A build machine without audio hardware lists no devices.
+    """
+    from PySide6.QtMultimedia import (
+        QAudioFormat,
+        QAudioSink,
+        QAudioSource,
+        QMediaDevices,
+    )
+    from PySide6.QtPrintSupport import QPrinter
+
+    audio = QAudioFormat()
+    audio.setSampleRate(44100)
+    audio.setChannelCount(2)
+    audio.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+    QMediaDevices.audioOutputs()
+    QMediaDevices.audioInputs()
+    QAudioSink(QMediaDevices.defaultAudioOutput(), audio)
+    QAudioSource(QMediaDevices.defaultAudioInput(), audio)
+
+    printer = QPrinter()
+    printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+
 
 def main() -> int:
     report = Path(sys.argv[2])

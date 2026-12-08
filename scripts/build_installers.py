@@ -2,7 +2,7 @@
 
 Run it with the locked packaging group installed from wheels:
 
-    uv sync --locked --group packaging --no-editable
+    uv sync --locked --no-dev --group packaging --no-editable
     uv run --no-sync python scripts/build_installers.py
 
 Each run builds for the machine's own architecture:
@@ -131,7 +131,7 @@ def require_wheels() -> None:
         direct_url = distribution(name).read_text("direct_url.json")
         if direct_url and json.loads(direct_url).get("dir_info", {}).get("editable"):
             raise RuntimeError(
-                "Packaging requires installed wheels. Run uv sync --locked "
+                "Packaging requires installed wheels. Run uv sync --locked --no-dev "
                 "--group packaging --no-editable, then use uv run --no-sync."
             )
 

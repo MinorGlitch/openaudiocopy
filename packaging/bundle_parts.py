@@ -36,7 +36,9 @@ VENDOR_HELPER = Path("openaudiocopy/devices/hardware/linux/vendor_helper.py")
 # The build day, which scripts/build_installers.py writes before freezing;
 # openaudiocopy.release reads it for the title bar.
 BUILD_INFO = Path(__file__).resolve().parents[1] / "build/installers/build-info.json"
-EXCLUDES = ["pytest", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets"]
+# The project's PyInstaller hooks, which replace PyInstaller's own for the
+# PySide6 modules whose plugins or translations the programs do not use.
+HOOKS = Path(__file__).resolve().parent / "hooks"
 
 
 def data_files(metadata: tuple[str, ...]) -> list[tuple[str, str]]:
@@ -74,6 +76,38 @@ def program_binaries() -> list[tuple[str, str]]:
         directory = Path(distribution(name).locate_file(f"{package}/bin"))
         binaries += [(str(path), f"{package}/bin") for path in directory.iterdir()]
     return binaries
+
+
+def qt_module(
+    module: str,
+    *,
+    unused_plugins: tuple[str, ...] = (),
+    translations: bool = True,
+) -> tuple[list, list, list]:
+    """PyInstaller's collection for a PySide6 module, less what the programs skip.
+
+    `unused_plugins` names plugin folders, such as "tls", or single plugins,
+    such as "platformthemes/qgtk3". A plugin that is not collected brings none
+    of the libraries it links to.
+    """
+    from PyInstaller.utils.hooks.qt import get_qt_library_info
+
+    library = get_qt_library_info("PySide6")
+    hiddenimports, binaries, datas = library.collect_module(module)
+    plugins = Path(library.qt_rel_dir, "plugins")
+
+    def unused(source: str, destination: str) -> bool:
+        folder = Path(destination)
+        if not folder.is_relative_to(plugins):
+            return False
+        kind = folder.relative_to(plugins).as_posix()
+        name = Path(source).name.removeprefix("lib").split(".")[0]
+        return kind in unused_plugins or f"{kind}/{name}" in unused_plugins
+
+    binaries = [entry for entry in binaries if not unused(*entry)]
+    if not translations:
+        datas = [entry for entry in datas if Path(entry[1]).name != "translations"]
+    return hiddenimports, binaries, datas
 
 
 def without_install_paths(datas: list[tuple]) -> list[tuple]:

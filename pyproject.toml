@@ -35,8 +35,11 @@ classifiers = [
     "Topic :: Multimedia :: Sound/Audio :: CD Audio :: CD Writing",
     "Topic :: Multimedia :: Sound/Audio :: Conversion",
 ]
+# Qt comes as PySide6's two parts: Essentials, and Addons for QtMultimedia. The
+# pyside6 package would also install Qt WebEngine and Qt Pdf, which are unused.
 dependencies = [
-    "pyside6>=6.12.0",
+    "pyside6-essentials>=6.12.0",
+    "pyside6-addons>=6.12.0",
     "openaudiocopy-sqlce==0.3.1.post1",
     "openaudiocopy-flac==1.5.0.post1",
     "openaudiocopy-mp3==0.1.0",
@@ -105,11 +108,17 @@ dev = [
     "pytest-timeout>=2.4.0",
     "pytest-xdist>=3.8.0",
     "ruff>=0.17.2",
-    # Drive Check, the test bench for real drives: `uv run openaudiocopy-drive-check`.
+    { include-group = "drive-check" },
+]
+# Drive Check, the test bench for real drives: `uv run openaudiocopy-drive-check`.
+drive-check = [
     "openaudiocopy-drive-check",
 ]
+# Package builds install this with --no-dev, so the bundles hold only what the
+# programs use.
 packaging = [
     "pyinstaller==6.22.3",
+    { include-group = "drive-check" },
 ]
 
 [tool.ruff]

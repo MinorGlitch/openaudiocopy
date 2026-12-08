@@ -78,7 +78,7 @@ jobs:
             libpulse0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0
           desktop-file-validate packaging/linux/io.github.MinorGlitch.OpenAudioCopy.desktop
       - name: Install locked build environment
-        run: uv sync --locked --group packaging --no-editable --reinstall
+        run: uv sync --locked --no-dev --group packaging --no-editable --reinstall
 
       - name: Build Linux packages
         if: runner.os == 'Linux'
