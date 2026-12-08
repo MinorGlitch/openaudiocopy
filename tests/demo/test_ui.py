@@ -54,7 +54,8 @@ def test_metadata_candidates_artwork_library_and_eject(
     assert Library(workspace.library_path).find_by_toc(workspace.drive.layout.toc_hash)
 
     controller.clear_disc()
-    assert controller.virtual_workspace is None
+    # Clearing waits for workspace work, like loading.
+    qtbot.waitUntil(lambda: controller.virtual_workspace is None)
     assert controller.persistence.library_location() != workspace.library_path
     assert controller.resources is controller._normal_resources
     assert controller.accuraterip.resources is controller.resources
@@ -156,7 +157,7 @@ def test_test_copy_and_flac_use_real_engine_and_log(
 
 
 def test_faulted_disc_is_reinserted_and_normal_settings_restored(
-    window: MainWindow,
+    window: MainWindow, qtbot: QtBot
 ) -> None:
     controller = window.controller
     load_virtual(controller, "quick", Scenario.MEDIA_CHANGE)
@@ -164,6 +165,7 @@ def test_faulted_disc_is_reinserted_and_normal_settings_restored(
     load_virtual(controller, "quick", Scenario.CLEAN)
     assert controller.audio_drive is not first
     controller.clear_disc()
+    qtbot.waitUntil(lambda: controller.virtual_workspace is None)
     assert controller.drive_offsets is controller._normal_offsets
     assert controller.drive_capabilities is controller._normal_capabilities
 

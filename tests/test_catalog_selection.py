@@ -164,6 +164,9 @@ def test_discovery_continuation_retains_the_selected_track_scope(
     # The data pregap that stays open does not stop the second track. Its
     # audio ends at the assumed data boundary, 150 sectors before the data.
     assert stages == ["discover", "choose"]
+    # The window gets the drive back once the run's result has been handled,
+    # which on a slow machine comes a moment after the engine reports.
+    qtbot.waitUntil(lambda: controller.audio_drive is not None)
     updated = controller.audio_drive
     assert updated is not None
     assert updated.layout.tracks[2].data_boundary_assumed == (selected == 2)

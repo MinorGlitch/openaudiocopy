@@ -6,6 +6,7 @@ one folder share its log, CUE sheet and playlist. Every rip runs in the virtual
 workspace through the application's task catalog.
 """
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -232,6 +233,12 @@ def test_two_output_sets_writing_one_file_are_refused_before_reading(
     assert not any((tmp_path / "output").iterdir())
 
 
+@pytest.mark.xfail(
+    sys.platform == "win32",
+    reason="LAME cannot open its files at the depth of Windows' temporary folders "
+    "on CI, where these paths exceed 260 characters",
+    strict=False,
+)
 def test_an_additional_preset_in_its_own_folder_has_its_own_log_and_sheet(
     tmp_path: Path,
 ) -> None:
