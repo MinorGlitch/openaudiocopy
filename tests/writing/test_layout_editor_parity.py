@@ -163,7 +163,8 @@ def test_duplicate_files_are_confirmed_and_unreadable_files_listed(
 
     monkeypatch.setattr(QMessageBox, "question", no)
     # Record the error box when it opens: macOS shows a window-modal box as a
-    # sheet, which is not found as a visible child window.
+    # sheet, which is not found as a visible child window, and ignores message
+    # box titles, so the box is known by its text.
     opened_boxes: list[QMessageBox] = []
     monkeypatch.setattr(QMessageBox, "open", lambda box: opened_boxes.append(box))
     window.add.click()
@@ -173,8 +174,7 @@ def test_duplicate_files_are_confirmed_and_unreadable_files_listed(
     assert titles(window) == ["T0"] and not window.modified
 
     qtbot.waitUntil(lambda: bool(opened_boxes))
-    (error,) = [box for box in opened_boxes if box.windowTitle() == "File open error"]
-    assert error.text().startswith(NOT_ACCEPTED)
+    (error,) = [box for box in opened_boxes if box.text().startswith(NOT_ACCEPTED)]
     assert str(broken) in error.text()
     error.accept()
 

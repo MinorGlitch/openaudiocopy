@@ -1,11 +1,13 @@
-"""Load a virtual disc in a main window and wait until it is in the drive."""
+"""Load a virtual disc in a main window and wait for the window to act on it."""
 
 import time
 
 from PySide6.QtTest import QTest
+from pytestqt.qtbot import QtBot
 
 from openaudiocopy.demo.catalog import Scenario
 from openaudiocopy.ui.controller import WindowController
+from openaudiocopy.ui.main_window import MainWindow
 
 
 def load_virtual(
@@ -39,3 +41,15 @@ def load_virtual(
         if time.monotonic() > deadline:
             raise AssertionError(f"The virtual disc {album} ({scenario}) did not load")
         QTest.qWait(10)
+
+
+def opened[T](qtbot: QtBot, window: MainWindow, kind: type[T]) -> T:
+    """Wait for a command's window to open and return it.
+
+    A command waits for a drive poll in progress before it opens its window,
+    and slow machines poll for longer.
+    """
+    qtbot.waitUntil(lambda: isinstance(window.active_dialog, kind), timeout=15000)
+    dialog = window.active_dialog
+    assert isinstance(dialog, kind)
+    return dialog

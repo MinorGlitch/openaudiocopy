@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
 from support.setup_service import make_setup
-from support.virtual_disc import load_virtual
+from support.virtual_disc import load_virtual, opened
 
 from openaudiocopy.importing.database import LibraryImport
 from openaudiocopy.library.model import AlbumMetadata, DiscRecord, TrackRecord
@@ -35,8 +35,7 @@ def window(qtbot: QtBot, tmp_path: Path) -> MainWindow:
 
 def open_eac_page(window: MainWindow, qtbot: QtBot) -> ConfigurationWizard:
     window.controller.execute("wizard")
-    wizard = window.active_dialog
-    assert isinstance(wizard, ConfigurationWizard)
+    wizard = opened(qtbot, window, ConfigurationWizard)
     wizard.next()
     assert wizard.currentId() == SetupPage.EAC_IMPORT
     return wizard

@@ -75,8 +75,8 @@ def test_f8_starts_without_setup_or_output_picker(
         window.active_dialog.accept()
     else:
         # The unshown report closes after its own worker settles, which takes
-        # longer when the machine is busy.
-        qtbot.waitUntil(lambda: window.active_dialog is None, timeout=15000)
+        # longer when the machine is busy; a loaded CI runner took over 15 s.
+        qtbot.waitUntil(lambda: window.active_dialog is None, timeout=60000)
 
 
 def test_virtual_test_uses_accuraterip_without_invoking_ctdb(

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
-from support.virtual_disc import load_virtual
+from support.virtual_disc import load_virtual, opened
 
 from openaudiocopy.core.jobs.model import JobPhase, PassComparison
 from openaudiocopy.core.models.operation import ExtractionOperation
@@ -116,8 +116,7 @@ def test_drive_offset_lookup_is_available_and_persists(
     qtbot: QtBot,
 ) -> None:
     window.controller.show_drive_offset()
-    dialog = window.active_dialog
-    assert isinstance(dialog, DriveOffsetDialog)
+    dialog = opened(qtbot, window, DriveOffsetDialog)
     dialog.lookup_button.click()
     qtbot.waitUntil(lambda: dialog.record is not None and dialog.record.frames == 0)
     dialog.save()
@@ -185,7 +184,7 @@ def test_image_command_discovers_gaps_before_opening_extraction(
         QFileDialog, "getExistingDirectory", lambda *_args: str(tmp_path)
     )
     window.controller.execute("image_wav")
-    assert isinstance(window.active_dialog, LayoutDiscoveryDialog)
+    opened(qtbot, window, LayoutDiscoveryDialog)
     qtbot.waitUntil(lambda: isinstance(window.active_dialog, EngineExtractionDialog))
     dialog = window.active_dialog
     assert isinstance(dialog, EngineExtractionDialog)
