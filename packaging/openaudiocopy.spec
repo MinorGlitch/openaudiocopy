@@ -1,5 +1,6 @@
 """Native application bundle; run through scripts/build_installers.py."""
 
+import os
 import plistlib
 import sys
 import tomllib
@@ -11,6 +12,8 @@ sys.path.insert(0, str(root / "scripts"))
 from build_installers import apple_version  # noqa: E402
 from bundle_parts import (  # noqa: E402
     HOOKS,
+    KEPT_SYSTEM_LIBRARIES,
+    SYSTEM_LIBRARIES,
     data_files,
     program_binaries,
     without_install_paths,
@@ -27,6 +30,8 @@ analysis = Analysis(
     hookspath=[str(HOOKS)],
 )
 analysis.datas = without_install_paths(analysis.datas)
+if os.environ.get(SYSTEM_LIBRARIES) == "1":
+    analysis.exclude_system_libraries(list_of_exceptions=KEPT_SYSTEM_LIBRARIES)
 pyz = PYZ(analysis.pure)
 exe = EXE(
     pyz,

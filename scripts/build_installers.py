@@ -7,7 +7,9 @@ Run it with the locked packaging group installed from wheels:
 
 Each run builds for the machine's own architecture:
 
-- Linux, x86_64 or aarch64: a tar.gz and an AppImage of each program.
+- Linux, x86_64 or aarch64: a tar.gz and an AppImage of each program. The
+  AppImage carries every library it needs; the tar.gz uses the distribution's
+  own system libraries, like a distribution's package.
 - Windows, x86_64 or arm64: OpenAudioCopy's installer and Drive Check as a
   portable zip.
 - macOS, arm64 or x86_64: the app bundles. `--macos-universal` then fuses an
@@ -39,6 +41,10 @@ from macos_universal import fuse, sign
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / "build/installers"
 FROZEN = WORK / "frozen"
+# The Linux tar.gz programs, frozen without the system's libraries.
+FROZEN_FOR_SYSTEM = WORK / "frozen-system"
+# Tells the specs to leave out the system's libraries (packaging/bundle_parts.py).
+SYSTEM_LIBRARIES = "OPENAUDIOCOPY_SYSTEM_LIBRARIES"
 OUTPUT = ROOT / "dist/installers"
 APP_ID = "io.github.MinorGlitch.OpenAudioCopy"
 # appimagetool 1.9.1 for each Linux architecture, pinned by its release digest.
@@ -168,7 +174,18 @@ def apple_version(version: str) -> str:
     return match.group(0)
 
 
-def bundle(product: Product) -> Path:
+def bundle(product: Product, *, system_libraries: bool = False) -> Path:
+    """Freeze one program; with `system_libraries`, for the Linux tar.gz."""
+    frozen = FROZEN_FOR_SYSTEM if system_libraries else FROZEN
+    environment = os.environ.copy()
+    environment.pop(SYSTEM_LIBRARIES, None)
+    if system_libraries:
+        environment[SYSTEM_LIBRARIES] = "1"
+    work = (
+        WORK
+        / "pyinstaller"
+        / (f"{product.key}-system" if system_libraries else product.key)
+    )
     run(
         sys.executable,
         "-m",
@@ -176,12 +193,13 @@ def bundle(product: Product) -> Path:
         "--noconfirm",
         "--clean",
         "--distpath",
-        FROZEN,
+        frozen,
         "--workpath",
-        WORK / "pyinstaller" / product.key,
+        work,
         ROOT / "packaging" / product.spec,
+        env=environment,
     )
-    return frozen_program(product)
+    return frozen_program(product, frozen)
 
 
 # macOS
@@ -364,7 +382,7 @@ def appimage(product: Product, stem: str, architecture: str) -> Path:
 def tar_archive(product: Product, stem: str) -> Path:
     destination = OUTPUT / f"{stem}.tar.gz"
     with tarfile.open(destination, "w:gz") as output:
-        output.add(FROZEN / product.folder, arcname=product.folder)
+        output.add(FROZEN_FOR_SYSTEM / product.folder, arcname=product.folder)
     return destination
 
 
@@ -466,6 +484,8 @@ def main() -> None:
     write_build_info()
     for product in products:
         check_frozen([str(bundle(product))])
+        if system == "linux" and "tar" in args.linux_formats and not args.bundle_only:
+            check_frozen([str(bundle(product, system_libraries=True))])
     if args.bundle_only:
         return
 

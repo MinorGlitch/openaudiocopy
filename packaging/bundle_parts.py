@@ -36,6 +36,20 @@ VENDOR_HELPER = Path("openaudiocopy/devices/hardware/linux/vendor_helper.py")
 # The build day, which scripts/build_installers.py writes before freezing;
 # openaudiocopy.release reads it for the title bar.
 BUILD_INFO = Path(__file__).resolve().parents[1] / "build/installers/build-info.json"
+# The Linux tar.gz uses the distribution's own libraries; build_installers.py
+# sets this when it freezes the programs for it. These system libraries stay in
+# that package too: Qt's X11 platform plugin needs them, and many distributions
+# do not install them with the desktop.
+SYSTEM_LIBRARIES = "OPENAUDIOCOPY_SYSTEM_LIBRARIES"
+KEPT_SYSTEM_LIBRARIES = [
+    "libxcb-cursor.so*",
+    "libxcb-icccm.so*",
+    "libxcb-image.so*",
+    "libxcb-keysyms.so*",
+    "libxcb-render-util.so*",
+    "libxcb-util.so*",
+    "libxkbcommon-x11.so*",
+]
 # The project's PyInstaller hooks, which replace PyInstaller's own for the
 # PySide6 modules whose plugins or translations the programs do not use.
 HOOKS = Path(__file__).resolve().parent / "hooks"

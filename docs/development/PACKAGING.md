@@ -29,6 +29,16 @@ git push origin v0.1.0b1
 | Linux x86_64 | `ubuntu-22.04` | `.tar.gz`, `.AppImage` | `.tar.gz`, `.AppImage` |
 | Linux aarch64 | `ubuntu-24.04-arm` | `.tar.gz`, `.AppImage` | `.tar.gz`, `.AppImage` |
 
+The two Linux packages hold different libraries. The AppImage carries every
+library its programs need, so it runs on any distribution with a recent enough
+glibc. The `.tar.gz` behaves like a distribution's package: it carries Python,
+Qt, numpy, Pillow and OpenAudioCopy's own libraries, and uses the system's
+libraries for the rest, such as X11, Wayland, GLib, D-Bus, fontconfig, CUPS and
+PulseAudio. The build therefore freezes each program twice on Linux, the second
+time with PyInstaller's `exclude_system_libraries`. It keeps the X11 helper
+libraries Qt's X11 plugin needs, which many distributions do not install with
+the desktop (`KEPT_SYSTEM_LIBRARIES` in `packaging/bundle_parts.py`).
+
 OpenAudioCopy's files are named `OpenAudioCopy-<version>-<platform>-<architecture>`
 and Drive Check's `OpenAudioCopy-DriveCheck-<version>-<platform>-<architecture>`.
 Both carry the version from the root `pyproject.toml`, because Drive Check tests
