@@ -1,6 +1,7 @@
 """CUE FILE lines that name a file by another extension or letter case."""
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -46,7 +47,8 @@ def test_a_compressed_file_of_the_same_name_stands_in(tmp_path: Path) -> None:
 def test_letter_case_from_windows_is_forgiven(tmp_path: Path) -> None:
     wav = touch(tmp_path / "01 - song.WAV")
 
-    assert one(tmp_path, "01 - Song.wav") == wav.resolve()
+    # A case-insensitive file system, as on macOS, may keep the CUE's spelling.
+    assert one(tmp_path, "01 - Song.wav").samefile(wav)
 
 
 def test_renamed_files_of_a_per_track_cue_pair_by_track_number(
@@ -104,8 +106,10 @@ def test_missing_and_ambiguous_files_are_reported(tmp_path: Path) -> None:
     touch(tmp_path / "Two.mp3")
     with pytest.raises(ValueError, match=r"Two\.flac, Two\.mp3 could each be meant"):
         one(tmp_path, "Two.wav")
-    with pytest.raises(ValueError, match="unavailable Windows path"):
-        one(tmp_path, "D:\\Music\\Two.wav")
+    # Elsewhere a drive letter names a Windows disc this system cannot reach.
+    if sys.platform != "win32":
+        with pytest.raises(ValueError, match="unavailable Windows path"):
+            one(tmp_path, "D:\\Music\\Two.wav")
 
 
 def test_the_layout_editor_loads_an_eac_cue_whose_files_were_renamed(

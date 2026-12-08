@@ -1,6 +1,7 @@
 """A queue catalog holding records of another format is set aside, not loaded."""
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,7 @@ OTHER_VERSION = 5
 
 def stamp(path: Path, value: int | None = None) -> int:
     """Read a catalog's format stamp, or overwrite it."""
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         if value is not None:
             db.execute(f"PRAGMA user_version = {value}")
         (current,) = db.execute("PRAGMA user_version").fetchone()
@@ -26,7 +27,7 @@ def stamp(path: Path, value: int | None = None) -> int:
 
 
 def queued_identifiers(path: Path) -> list[str]:
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         return [identifier for (identifier,) in db.execute("SELECT id FROM tasks")]
 
 

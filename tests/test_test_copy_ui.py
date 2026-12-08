@@ -1,6 +1,7 @@
 """Real commands, history, output failures and exported extraction logs."""
 
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -282,7 +283,7 @@ def test_history_round_trip_preserves_metadata_and_reimport_identity(
     assert reopened.commit(reopened.preview([original])).unchanged == 1
     reopened.save_checksums(seed, original.checksums)
     assert reopened.get(seed.identifier) == original
-    with sqlite3.connect(records.path) as db:
+    with closing(sqlite3.connect(records.path)) as db, db:
         assert db.execute("SELECT MAX(version) FROM schema_migrations").fetchone() == (
             VERSION,
         )

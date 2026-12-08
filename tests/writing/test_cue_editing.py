@@ -1,5 +1,6 @@
 """CUE edits and saves preserve the authored layout without touching its sources."""
 
+import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -158,7 +159,10 @@ def test_source_changes_and_hardlink_destination_are_rejected(tmp_path: Path) ->
     with pytest.raises(ValueError, match="audio source"):
         save_project_cue(opened, alias, token)
     assert source.read_bytes().endswith(original)
-    source.touch()
+    # Move the time on explicitly: Windows' clock can return the same time
+    # for a touch this soon after the file was written.
+    status = source.stat()
+    os.utime(source, ns=(status.st_atime_ns, status.st_mtime_ns + 1_000_000_000))
     with pytest.raises(ValueError, match="changed"):
         render_project_cue(opened, tmp_path / "disc.cue", token)
 

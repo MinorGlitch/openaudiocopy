@@ -174,7 +174,9 @@ def test_range_preflight_refuses_encoded_files_and_playlists_before_drive_reads(
         assert not (tmp_path / f".oac-extraction-{plan.job_id}").exists()
         if symlink:
             assert collision.is_symlink()
-            assert collision.readlink() == tmp_path / "absent"
+            # Windows reports the target in its extended-length form.
+            target = str(collision.readlink()).removeprefix("\\\\?\\")
+            assert Path(target) == tmp_path / "absent"
         else:
             assert collision.read_bytes() == b"Existing user output"
     finally:

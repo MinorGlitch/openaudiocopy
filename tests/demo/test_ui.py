@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.virtual_disc import load_virtual
 
 from openaudiocopy.core.jobs.model import JobPhase, PassComparison
 from openaudiocopy.core.models.operation import ExtractionOperation
@@ -30,7 +31,7 @@ def window(qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Mai
     widget = MainWindow(settings=Preferences(tmp_path / "current.cfg"))
     qtbot.addWidget(widget)
     widget.show()
-    widget.controller.load_virtual("quick")
+    load_virtual(widget.controller, "quick")
     return widget
 
 
@@ -123,7 +124,7 @@ def test_drive_offset_lookup_is_available_and_persists(
     assert isinstance(drive, HardwareDrive)
     saved = window.controller.drive_offsets.load(drive.identity)
     assert saved is not None and saved.frames == 0
-    window.controller.load_virtual("night")
+    load_virtual(window.controller, "night")
     assert window.controller.drive_offsets.load(drive.identity) == saved
 
 
@@ -158,9 +159,9 @@ def test_faulted_disc_is_reinserted_and_normal_settings_restored(
     window: MainWindow,
 ) -> None:
     controller = window.controller
-    controller.load_virtual("quick", Scenario.MEDIA_CHANGE)
+    load_virtual(controller, "quick", Scenario.MEDIA_CHANGE)
     first = controller.audio_drive
-    controller.load_virtual("quick", Scenario.CLEAN)
+    load_virtual(controller, "quick", Scenario.CLEAN)
     assert controller.audio_drive is not first
     controller.clear_disc()
     assert controller.drive_offsets is controller._normal_offsets

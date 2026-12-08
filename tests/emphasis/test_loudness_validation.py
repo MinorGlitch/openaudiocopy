@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -54,7 +55,7 @@ def test_invalid_complete_stream_cannot_publish_or_reuse_a_loudness_scan(
 
     cache = tmp_path / "scans.sqlite"
     if cached:
-        with sqlite3.connect(cache) as db:
+        with closing(sqlite3.connect(cache)) as db, db:
             db.execute(
                 "CREATE TABLE replaygain2 "
                 "(sha256 TEXT PRIMARY KEY, measurement TEXT NOT NULL)"

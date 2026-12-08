@@ -3,6 +3,7 @@
 import csv
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -222,7 +223,7 @@ def test_invalid_or_cancelled_restore_preserves_current_library(tmp_path: Path) 
     before = library.get(library.list_discs()[0][0])
     backup = tmp_path / "backup.sqlite3"
     backup_library(library, backup, CancellationToken())
-    with sqlite3.connect(backup) as db:
+    with closing(sqlite3.connect(backup)) as db, db:
         db.execute("UPDATE discs SET title='Changed without hash'")
     with pytest.raises(ValueError, match="validation"):
         restore_library(library, backup, CancellationToken())
@@ -331,7 +332,7 @@ def test_restore_rejects_unconfirmed_early_checksum_schema(tmp_path: Path) -> No
     original = library.get(library.list_discs()[0][0])
     backup = tmp_path / "backup.sqlite3"
     backup_library(library, backup, CancellationToken())
-    with sqlite3.connect(backup) as db:
+    with closing(sqlite3.connect(backup)) as db, db:
         db.execute("PRAGMA writable_schema=ON")
         sql = db.execute(
             "SELECT sql FROM sqlite_schema WHERE name='checksum_results'"

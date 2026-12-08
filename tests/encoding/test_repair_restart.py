@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -158,7 +159,7 @@ def test_completed_repair_refuses_changed_capture_before_removing_staging(
     )
     assert result.returncode == 74
     database = tmp_path / "queue.sqlite3"
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         (raw,) = db.execute(
             "SELECT document FROM publications WHERE id LIKE 'replace:%'"
         ).fetchone()
@@ -215,7 +216,7 @@ def test_discard_committed_unsettled_repair_validates_then_cleans(
     )
     assert result.returncode == 75
     database = tmp_path / "queue.sqlite3"
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         (raw,) = db.execute(
             "SELECT document FROM publications WHERE id LIKE 'replace:%'"
         ).fetchone()
@@ -413,7 +414,7 @@ def test_restart_reconciles_cleanup_after_tasks_were_already_settled(
     )
     assert crashed.returncode == 74
     if changed_output:
-        with sqlite3.connect(tmp_path / "queue.sqlite3") as db:
+        with closing(sqlite3.connect(tmp_path / "queue.sqlite3")) as db, db:
             row = db.execute(
                 "SELECT document FROM publications WHERE id LIKE 'replace:%'"
             ).fetchone()

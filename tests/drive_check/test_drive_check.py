@@ -293,10 +293,14 @@ def test_export_writes_markdown_and_json_without_home_paths(
     assert json_path == tmp_path / "check-report.json"
     markdown = markdown_path.read_text(encoding="utf-8")
     report = json.loads(json_path.read_text(encoding="utf-8"))
-    for text in (markdown, json_path.read_text(encoding="utf-8")):
+    # The parsed JSON, since JSON text doubles each Windows backslash.
+    for text in (markdown, "\n".join(report["log"])):
         assert str(Path.home()) not in text
         assert tempfile.gettempdir() not in text
         assert "~/Music/rip.flac" in text.replace("\\", "/")
+    raw = json_path.read_text(encoding="utf-8")
+    for folder in (str(Path.home()), tempfile.gettempdir()):
+        assert json.dumps(folder)[1:-1] not in raw
     assert "| Reading | Secure extraction of one track | Read-only | Passed |" in (
         markdown
     )

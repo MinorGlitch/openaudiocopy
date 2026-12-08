@@ -135,6 +135,9 @@ def _header(lines: list[str]) -> list[str]:
     return lines[: rows + 2]
 
 
+@pytest.mark.skipif(
+    not hasattr(time, "tzset"), reason="the captured log needs the zone set to UTC"
+)
 @pytest.mark.usefixtures("utc")
 def test_header_and_toc_lines_match_the_captured_log_byte_for_byte() -> None:
     captured = _header(_captured_lines())

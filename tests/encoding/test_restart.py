@@ -3,6 +3,7 @@
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -132,7 +133,7 @@ def test_encoder_change_requires_an_explicit_new_attempt(
         assert result.status == EncodingStatus.COMPLETE, result.error
     finally:
         queue.close()
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database)) as db, db:
         identities = db.execute(
             "SELECT identity FROM attempts ORDER BY number"
         ).fetchall()

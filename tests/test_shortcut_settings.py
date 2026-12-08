@@ -146,13 +146,16 @@ def test_page_refuses_a_key_used_twice_in_one_window(
     )
     dialog, page = shortcuts_page(qtbot, settings)
     compare = BY_KEY[Scope.MAIN, "compare_wavs"]
+    # Alt+T on Windows and Linux, ⌥⌘T on macOS.
+    platform = shortcut_bindings().platform
+    (taken,) = default_keys(BY_KEY[Scope.MAIN, "extended_information"], platform)
 
-    page.set_keys(compare, ("Alt+T",))
+    page.set_keys(compare, (taken,))
 
     assert "Edit Extended Track Information" in page.items[compare].text(2)
     dialog.accept()
     assert dialog.result() != SettingsDialog.DialogCode.Accepted
-    assert "Alt+T" in warnings[0]
+    assert taken in warnings[0]
     assert settings.get(compare.setting_key) == DEFAULT
 
 

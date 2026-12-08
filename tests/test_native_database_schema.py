@@ -1,6 +1,7 @@
 """Opening partial native state must not silently install missing schema."""
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,7 @@ from openaudiocopy.persistence.schema import initialize_schema
 
 
 def schema(path: Path) -> list[tuple[str, str, str]]:
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         return db.execute(
             "SELECT type,name,sql FROM sqlite_master ORDER BY type,name"
         ).fetchall()
@@ -28,7 +29,7 @@ def test_partial_working_catalog_is_set_aside_unchanged(
     path = tmp_path / "state.sqlite3"
     factory(path).close()
     complete = schema(path)
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute(f'DROP TABLE "{table}"')
     partial = schema(path)
 
@@ -45,7 +46,7 @@ def test_partial_working_catalog_is_set_aside_unchanged(
 def test_partial_library_is_rejected_without_schema_changes(tmp_path: Path) -> None:
     path = tmp_path / "state.sqlite3"
     Library(path)
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute('DROP TABLE "metadata_queries"')
     before = schema(path)
 

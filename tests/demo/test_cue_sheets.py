@@ -39,6 +39,7 @@ from openaudiocopy.demo.catalog import Scenario, album_by_key
 from openaudiocopy.demo.workspace import DemoWorkspace, open_workspace
 from openaudiocopy.devices.hardware.drive import HardwareDrive
 from openaudiocopy.external.resources import FetchMode
+from openaudiocopy.outputs.ansi_text import ansi_code_page, ansi_text
 from openaudiocopy.outputs.cue import render_cue
 
 FIXTURES = Path(__file__).with_name("fixtures") / "cue_sheets"
@@ -334,13 +335,18 @@ def test_text_encoding_of_a_virtual_rip(tmp_path: Path, encoding: CueEncoding) -
     data = cue.read_bytes()
     assert data.startswith(UTF8_BOM) == (encoding == CueEncoding.UTF8_BOM)
     if encoding == CueEncoding.ANSI:
-        written = read_sheet(data, "cp1252")
+        # ".ód." elsewhere; Windows maps some characters to similar ones and
+        # writes "Lódz" in Windows-1252.
+        code_page = ansi_code_page()
+        stored = ansi_text("Łódź", code_page)
+        assert stored != "Łódź"
+        written = read_sheet(data, f"cp{code_page}")
         assert 'TITLE "Café"' in written.track_lines[1]
-        assert 'TITLE ".ód."' in written.track_lines[2]
+        assert f'TITLE "{stored}"' in written.track_lines[2]
         assert any("cannot represent" in line for line in written.album_lines)
         # A file name that lost characters no longer names its file.
-        assert ("02 .ód..wav", "WAVE") in written.files
-        assert not (cue.parent / "02 .ód..wav").exists()
+        assert (f"02 {stored}.wav", "WAVE") in written.files
+        assert not (cue.parent / f"02 {stored}.wav").exists()
     else:
         written = read_sheet(data)
         assert ("02 Łódź.wav", "WAVE") in written.files

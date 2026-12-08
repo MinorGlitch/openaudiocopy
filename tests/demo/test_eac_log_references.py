@@ -35,6 +35,9 @@ def _compatible(result: JobResult) -> JobResult:
     return replace(result, details=replace(result.details, eac_log_compatibility=True))
 
 
+@pytest.mark.skipif(
+    not hasattr(time, "tzset"), reason="the frozen logs need the zone set to UTC"
+)
 @pytest.mark.usefixtures("utc")
 @pytest.mark.parametrize("name", REFERENCE_CASES)
 def test_virtual_rip_log_matches_its_frozen_reference(

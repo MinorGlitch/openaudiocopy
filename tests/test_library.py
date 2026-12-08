@@ -1,6 +1,7 @@
 """Native library identity, conflicts and transaction boundaries."""
 
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -170,14 +171,14 @@ def test_cancel_rolls_back_rows_already_written(
 
     assert len(writes) == 1 and library.count() == 0
 
-    with sqlite3.connect(library.path) as db:
+    with closing(sqlite3.connect(library.path)) as db, db:
         assert db.execute("SELECT COUNT(*) FROM artwork").fetchone()[0] == 0
 
 
 def test_future_or_foreign_database_not_modified(tmp_path: Path) -> None:
     path = tmp_path / "foreign.sqlite"
 
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute("CREATE TABLE unrelated(value TEXT)")
 
     before = path.read_bytes()
@@ -190,7 +191,7 @@ def test_future_or_foreign_database_not_modified(tmp_path: Path) -> None:
     path = tmp_path / "future.sqlite"
     Library(path)
 
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute("INSERT INTO schema_migrations(version) VALUES(999)")
 
     before = path.read_bytes()
@@ -209,7 +210,7 @@ def test_old_development_checksum_schema_is_rejected_without_modification(
     library = Library(path)
     library.commit(library.preview([disc()]))
 
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute("ALTER TABLE checksum_results DROP COLUMN complete")
         if old_version == 3:
             db.execute(

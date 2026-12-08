@@ -9,6 +9,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QFileDialog, QMessageBox
 from pytestqt.qtbot import QtBot
 from shiboken6 import isValid
+from support.virtual_disc import load_virtual
 
 from openaudiocopy.application.library_files import backup_library, restore_library
 from openaudiocopy.core.control import CancellationToken
@@ -163,7 +164,7 @@ def test_queued_library_apply_is_disconnected_when_main_is_destroyed(
     # already deleted C++ object during test teardown.
     main = MainWindow(settings=Preferences(tmp_path / "current.cfg"))
     main.show()
-    main.controller.load_virtual("quick", Scenario.LIBRARY)
+    load_virtual(main.controller, "quick", Scenario.LIBRARY)
     main.controller.execute("browse_database")
     browser = main.active_dialog
     assert isinstance(browser, LibraryDialog)
@@ -178,8 +179,13 @@ def test_queued_library_apply_is_disconnected_when_main_is_destroyed(
     main.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     browser.finished.connect(lambda _result: main.close())
     browser.accept()
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    assert not isValid(main)
+
+    # The window closes once its workspace work allows, then deletes itself.
+    def deleted() -> bool:
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        return not isValid(main)
+
+    qtbot.waitUntil(deleted)
     qtbot.wait(20)
     assert applied == []
 

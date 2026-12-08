@@ -1,6 +1,7 @@
 """Explicit native replacement, removal and identifier preservation."""
 
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -155,7 +156,7 @@ def test_initial_schema_stores_ordered_native_values_without_migrations(
 
     saved = Library(path).get(record.identifier)
     assert saved == record
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         assert db.execute("SELECT version FROM schema_migrations").fetchall() == [
             (VERSION,),
         ]

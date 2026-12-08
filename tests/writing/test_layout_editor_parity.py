@@ -168,15 +168,19 @@ def test_duplicate_files_are_confirmed_and_unreadable_files_listed(
     assert "already exists in your current layout" in asked[0]
     assert titles(window) == ["T0"] and not window.modified
 
-    errors = [
-        box
-        for box in window.findChildren(QMessageBox)
-        if box.windowTitle() == "File open error" and box.isVisible()
-    ]
-    assert len(errors) == 1
-    assert errors[0].text().startswith(NOT_ACCEPTED)
-    assert str(broken) in errors[0].text()
-    errors[0].accept()
+    def errors() -> list[QMessageBox]:
+        return [
+            box
+            for box in window.findChildren(QMessageBox)
+            if box.windowTitle() == "File open error" and box.isVisible()
+        ]
+
+    # The box opens window-modal, which some platforms show a moment later.
+    qtbot.waitUntil(lambda: len(errors()) == 1)
+    (error,) = errors()
+    assert error.text().startswith(NOT_ACCEPTED)
+    assert str(broken) in error.text()
+    error.accept()
 
     answer(monkeypatch, QMessageBox.StandardButton.Yes)
     window.add.click()

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
+from support.virtual_disc import load_virtual
 
 from openaudiocopy.application.gaps import GapAnalysis
 from openaudiocopy.core.models.units import (
@@ -22,7 +23,7 @@ def window(qtbot: QtBot, tmp_path: Path) -> MainWindow:
     window = MainWindow(settings=Preferences(tmp_path / "current.cfg"))
     qtbot.addWidget(window)
     window.show()
-    window.controller.load_virtual("quick", Scenario.GAP_AUDIO)
+    load_virtual(window.controller, "quick", Scenario.GAP_AUDIO)
     return window
 
 
@@ -65,7 +66,7 @@ def test_analysis_updates_notice_and_is_not_reused_for_another_disc(
     window: MainWindow, qtbot: QtBot, scenario: Scenario, status: str
 ) -> None:
     controller = window.controller
-    controller.load_virtual("quick", scenario)
+    load_virtual(controller, "quick", scenario)
     disc = controller.disc
     disc.title = "Unsaved album"
     window.model.check_all(False)
@@ -86,7 +87,7 @@ def test_analysis_updates_notice_and_is_not_reused_for_another_disc(
 
     controller.clear_disc()
     assert window.hidden_audio.isHidden()
-    controller.load_virtual("quick", scenario)
+    load_virtual(controller, "quick", scenario)
     controller.hidden_audio.remember(disc, analysis)
     assert "not checked" in window.hidden_audio.summary.text()
 
@@ -135,7 +136,15 @@ def test_notice_agrees_with_track_and_image_plans(
 ) -> None:
     controller = window.controller
     controller._detect_gaps(include_indices=True)
-    qtbot.waitUntil(lambda: window.active_dialog is None, timeout=10000)
+    # Wait for the result: the detection dialog may not have opened yet.
+    qtbot.waitUntil(
+        lambda: (
+            controller.audio_drive is not None
+            and controller.audio_drive.layout.gaps_known
+            and window.active_dialog is None
+        ),
+        timeout=10000,
+    )
     for command, expected_start in (
         ("gaps_previous", 300 * 588),
         ("gaps_leave", 300 * 588),

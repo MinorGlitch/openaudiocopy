@@ -1,6 +1,7 @@
 """Saved extractions another version wrote are listed and removable, never fatal."""
 
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
@@ -66,7 +67,7 @@ def interrupted_publication(
 
 
 def rewrite_record(directory: Path, identifier: str, column: str, value: str) -> None:
-    with sqlite3.connect(directory / "extractions.sqlite3") as db:
+    with closing(sqlite3.connect(directory / "extractions.sqlite3")) as db, db:
         db.execute(f"UPDATE extractions SET {column}=? WHERE id=?", (value, identifier))
 
 
@@ -282,7 +283,7 @@ def test_an_unusable_database_is_set_aside_unchanged(
 ) -> None:
     path = tmp_path / "state.sqlite3"
     if content is None:
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             db.execute("CREATE TABLE earlier (value)")
             db.execute("INSERT INTO earlier VALUES ('kept')")
     else:
@@ -310,7 +311,7 @@ def test_the_workspace_reports_catalogs_it_set_aside(
     directory = tmp_path / "workspace"
     directory.mkdir()
     for name in ("extractions.sqlite3", "encoding.sqlite3"):
-        with sqlite3.connect(directory / name) as db:
+        with closing(sqlite3.connect(directory / name)) as db, db:
             db.execute("CREATE TABLE earlier (value)")
     notices: list[str] = []
     parent = QObject()
@@ -343,7 +344,7 @@ def test_a_saved_task_carries_the_columns_that_describe_it(
     finally:
         tasks.close()
 
-    with sqlite3.connect(tmp_path / "state" / "extractions.sqlite3") as db:
+    with closing(sqlite3.connect(tmp_path / "state" / "extractions.sqlite3")) as db, db:
         row = db.execute(
             "SELECT status, format, title, working, device, inode, publication "
             "FROM extractions"

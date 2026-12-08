@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -45,7 +46,7 @@ def test_queue_rejects_missing_saved_preset_identity(tmp_path: Path) -> None:
     finally:
         store.close()
 
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         payload = json.loads(db.execute("SELECT request FROM tasks").fetchone()[0])
         del payload["fields"]["preset"]["fields"]["identifier"]
         db.execute("UPDATE tasks SET request=?", (json.dumps(payload),))

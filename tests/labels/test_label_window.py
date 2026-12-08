@@ -78,6 +78,8 @@ def test_a_label_sheet_prints_on_its_next_free_label(
     printed = tmp_path / "sheet.pdf"
     monkeypatch.setattr(dialog, "_new_printer", lambda: pdf_printer(printed))
     monkeypatch.setattr(QPrintDialog, "exec", lambda _self: QDialog.DialogCode.Accepted)
+    # Print is enabled only with a printer to print on; CI machines have none.
+    dialog.printer.addItem("Test printer")
     dialog.target.setCurrentIndex(dialog.target.findData("herma-4460"))
     # The sheet's own labels: Ø 116 mm round an 18.5 mm hole.
     assert (dialog.design.media.outer, dialog.design.media.inner) == (116.0, 18.5)

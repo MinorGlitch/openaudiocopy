@@ -6,6 +6,7 @@ import pytest
 from pytestqt.qtbot import QtBot
 
 from openaudiocopy.core.models.tags import tag_text
+from openaudiocopy.core.shortcuts import Platform, current_platform
 from openaudiocopy.external.http import HttpxTransport
 from openaudiocopy.external.lrclib.search import (
     parse_search,
@@ -153,5 +154,7 @@ def test_alt_y_reaches_get_lyrics_and_copy_cd_keeps_no_key(
     window: MainWindow,
 ) -> None:
     actions = window.menus.actions
-    assert actions["get_lyrics"].shortcut().toString() == "Alt+Y"
+    # macOS moves Alt-letter shortcuts onto ⌥⌘, which Qt writes as Ctrl+Alt.
+    expected = "Ctrl+Alt+Y" if current_platform() is Platform.MACOS else "Alt+Y"
+    assert actions["get_lyrics"].shortcut().toString() == expected
     assert actions["copy_disc"].shortcut().isEmpty()

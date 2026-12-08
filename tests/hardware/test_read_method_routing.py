@@ -2,6 +2,7 @@
 forms at the disc's edges, and puts back a block mode it changed."""
 
 import ctypes
+import sys
 from pathlib import Path
 
 import pytest
@@ -160,6 +161,9 @@ def test_vendor_commands_go_through_the_root_helper(
     assert vendor.closed
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="the Linux reader opens the drive with POSIX flags"
+)
 def test_density_switches_to_audio_blocks_and_puts_the_old_mode_back(
     tmp_path: Path,
 ) -> None:

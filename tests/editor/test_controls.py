@@ -102,6 +102,25 @@ def test_peak_hold_decay_and_clip_reset(qtbot: QtBot) -> None:
 def test_footer_messages_and_actions_do_not_move_the_canvas(
     editor: EditorWindow, width: int
 ) -> None:
+    # The window is never narrower than its controls with all of them shown,
+    # which some fonts, such as Windows' own, make wider than 1120 pixels.
+    optional = (
+        editor.progress,
+        editor.cancel_button,
+        editor.pop_choices,
+        editor.original_button,
+        editor.apply_button,
+        editor.discard_button,
+        editor.context_controls,
+    )
+    shown = [widget.isVisible() for widget in optional]
+    for widget in optional:
+        widget.setVisible(True)
+    QApplication.processEvents()
+    width = max(width, editor.minimumSizeHint().width())
+    for widget, visible in zip(optional, shown, strict=True):
+        widget.setVisible(visible)
+
     editor.resize(width, 820)
     QApplication.processEvents()
     canvas_rect = editor.view.geometry()

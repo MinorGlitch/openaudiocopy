@@ -113,6 +113,15 @@ def test_virtual_extraction_keeps_runtime_paths_but_projects_saved_reports(
     assert manifest["result"]["outputs"][0]["path"] == expected_path
 
 
+def mentions(text: str, path: Path) -> bool:
+    """Whether the text names the path, as written or as an error quotes it.
+
+    An OSError quotes its file name with repr, which doubles each Windows
+    backslash.
+    """
+    return str(path) in text or str(path).replace("\\", "\\\\") in text
+
+
 @pytest.mark.parametrize("private", [False, True])
 def test_failed_write_keeps_the_error_but_hides_its_path_in_saved_reports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, private: bool
@@ -135,8 +144,8 @@ def test_failed_write_keeps_the_error_but_hides_its_path_in_saved_reports(
     assert [error.message for error in result.output_errors] == [message]
     text = result_text(result)
     assert "There were errors" in text and "     File write error\n" in text
-    assert (str(secret) in text) is not private
-    assert (str(tmp_path) in text) is not private
+    assert mentions(text, secret) is not private
+    assert mentions(text, tmp_path) is not private
     assert result.directory is not None
     manifest = report_strings(result.directory / plan.manifest_filename)
     assert (str(tmp_path) in manifest) is not private

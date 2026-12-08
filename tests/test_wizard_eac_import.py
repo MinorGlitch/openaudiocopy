@@ -6,6 +6,7 @@ import pytest
 from PySide6.QtWidgets import QFileDialog
 from pytestqt.qtbot import QtBot
 from support.setup_service import make_setup
+from support.virtual_disc import load_virtual
 
 from openaudiocopy.importing.database import LibraryImport
 from openaudiocopy.library.model import AlbumMetadata, DiscRecord, TrackRecord
@@ -28,7 +29,7 @@ def window(qtbot: QtBot, tmp_path: Path) -> MainWindow:
     )
     qtbot.addWidget(window)
     window.show()
-    window.controller.load_virtual("quick")
+    load_virtual(window.controller, "quick")
     return window
 
 

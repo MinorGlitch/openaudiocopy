@@ -1,6 +1,7 @@
 """Linux ABI responses, SCSI failure semantics and sysfs discovery."""
 
 import ctypes
+import sys
 from pathlib import Path
 
 import pytest
@@ -149,6 +150,7 @@ def usb_drive(tree: Path, *, port: int, host: int) -> str:
     return device.connection
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="sysfs names contain ':'")
 def test_a_usb_drive_is_named_by_its_bridge_not_by_its_port(tmp_path: Path) -> None:
     first = usb_drive(tmp_path / "first", port=9, host=4)
     replugged = usb_drive(tmp_path / "replugged", port=2, host=7)
@@ -156,6 +158,7 @@ def test_a_usb_drive_is_named_by_its_bridge_not_by_its_port(tmp_path: Path) -> N
     assert first == replugged == "usb:1a2b:3c4d"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="sysfs names contain ':'")
 def test_an_internal_drive_is_named_by_the_bus_of_its_controller(
     tmp_path: Path,
 ) -> None:
@@ -166,6 +169,7 @@ def test_an_internal_drive_is_named_by_the_bus_of_its_controller(
     assert device.connection == "ata"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="sysfs names contain ':'")
 def test_saved_settings_follow_a_drive_to_another_port(tmp_path: Path) -> None:
     identities = []
     for name, port, host in (("first", 9, 4), ("replugged", 2, 7)):

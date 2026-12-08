@@ -1,6 +1,7 @@
 """The extraction catalog saves each task atomically and releases its lock."""
 
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -36,7 +37,7 @@ def test_saved_task_restores_artwork_and_status(tmp_path: Path) -> None:
     finally:
         store.close()
 
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         (record,) = connection.execute("SELECT record FROM extractions").fetchone()
         assert connection.execute("SELECT count(*) FROM assets").fetchone() == (1,)
     assert '"asset"' in record and '"bytes"' not in record

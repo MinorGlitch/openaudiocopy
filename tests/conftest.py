@@ -5,6 +5,7 @@ import ipaddress
 import os
 import shutil
 import socket
+import sys
 import tempfile
 import time
 from collections.abc import Buffer, Generator
@@ -38,6 +39,9 @@ QStandardPaths.setTestModeEnabled(True)
 type SocketAddress = tuple[object, ...] | str | int | Buffer
 
 collect_ignore = ["support"]
+# Linux's vendor-command helper imports fcntl, which Windows does not have.
+if sys.platform == "win32":
+    collect_ignore.append("hardware/test_vendor_channel.py")
 # Fixtures and options shared by test modules in several directories.
 pytest_plugins = [
     "support.editor",

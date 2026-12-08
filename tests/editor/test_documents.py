@@ -2,6 +2,7 @@ import gc
 import math
 import random
 import struct
+import sys
 import wave
 from collections.abc import Iterator
 from pathlib import Path
@@ -323,6 +324,10 @@ def test_cancelled_save_leaves_original_and_document_unchanged(
     assert not list(tmp_path.glob(".oac-save-*"))
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows does not let another program replace a file that is open",
+)
 def test_source_replacement_during_open_is_rejected(tmp_path: Path) -> None:
     source = tmp_path / "input.wav"
     pcm = MemoryAudio([(n, -n) for n in range(17000)]).pcm

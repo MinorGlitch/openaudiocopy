@@ -24,7 +24,7 @@ def test_rename_updates_only_selected_cue_references(tagged_file: Path) -> None:
         "  TRACK 01 AUDIO\r\n    INDEX 01 00:00:00\r\n"
     )
     cue.write_bytes(text.encode("utf-16"))
-    other.write_text(text)
+    other.write_bytes(text.encode())
     token = CancellationToken()
     files = scan_files((tagged_file,), token)
     plan = prepare_changes(
@@ -42,7 +42,8 @@ def test_rename_updates_only_selected_cue_references(tagged_file: Path) -> None:
     assert cue.read_bytes().decode("utf-16") == text.replace(
         tagged_file.name, "Album/" + target.name
     )
-    assert other.read_text() == text.replace("\r\n", "\n")
+    # A CUE sheet that does not name the file is left byte for byte.
+    assert other.read_bytes() == text.encode()
 
 
 def test_failed_source_removal_rolls_back_tags_names_and_cue(

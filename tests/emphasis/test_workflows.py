@@ -3,6 +3,7 @@ import hashlib
 import json
 import sqlite3
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -403,7 +404,7 @@ def test_legacy_loudness_cache_is_replaced_then_reused_only_with_current_markers
     encode(path, OutputPreset(), pcm(60000), with_emphasis(AudioTags(), regions))
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     cache = tmp_path / "scans.sqlite"
-    with sqlite3.connect(cache) as connection:
+    with closing(sqlite3.connect(cache)) as connection, connection:
         connection.execute(
             "CREATE TABLE replaygain2 "
             "(sha256 TEXT PRIMARY KEY, measurement TEXT NOT NULL)"
@@ -444,7 +445,7 @@ def test_legacy_loudness_cache_is_replaced_then_reused_only_with_current_markers
     assert calls == [path]
     assert first == second
     assert first.files[0].measurement.peak > 0
-    with sqlite3.connect(cache) as connection:
+    with closing(sqlite3.connect(cache)) as connection, connection:
         (document,) = connection.execute(
             "SELECT measurement FROM replaygain2 WHERE sha256=?", (digest,)
         ).fetchone()
