@@ -148,6 +148,8 @@ struct MountSession::State {
                 return nullptr;
             }
         } catch (...) {
+            // A volume that cannot be identified is refused like any other.
+            return busy();
         }
         return busy();
     }
@@ -384,7 +386,8 @@ bool MountSession::settled() const {
 void MountSession::finish() noexcept {
     try {
         state_->sync([&] { state_->stop(); });
-    } catch (...) {
+    } catch (...) {  // NOLINT(bugprone-empty-catch)
+        // This runs from destructors and error paths, which cannot report it.
     }
 }
 

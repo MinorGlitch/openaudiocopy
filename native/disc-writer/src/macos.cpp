@@ -15,6 +15,7 @@
 #include <optional>
 #include <thread>
 #include <unordered_map>
+#include <vector>
 
 namespace oac {
 namespace {
@@ -123,7 +124,9 @@ MmcFacts mmc_facts(std::uint64_t registry_id) {
         if (auto atip = drive.atip()) {
             facts.details["atip_lead_in"] = mmc::msf_text(atip->lead_in);
         }
-    } catch (const std::exception&) {
+    } catch (const std::exception&) {  // NOLINT(bugprone-empty-catch)
+        // These facts are optional: keep whatever was read before another
+        // program took the drive or the disc stopped answering.
     }
     return facts;
 }
@@ -292,7 +295,9 @@ std::string failure(CFDictionaryRef status) {
     return "DiscRecording failed: " + utf8(description);
 }
 
-void wait_burn(DRBurnRef burn) {
+// The tracks come in disc order, so a failure names the first track that
+// could not be produced.
+void wait_burn(DRBurnRef burn, const std::vector<DRTrackRef>& tracks) {
     bool abort_sent = false;
     for (;;) {
         CF<CFDictionaryRef> status(DRBurnCopyStatus(burn));
@@ -304,10 +309,11 @@ void wait_burn(DRBurnRef burn) {
             if (abort_sent) {
                 throw Cancelled();
             }
-            for (const auto& item : audio) {
-                std::lock_guard<std::mutex> guard(item.second->mutex);
-                if (!item.second->error.empty()) {
-                    throw std::runtime_error(item.second->error);
+            for (auto track : tracks) {
+                auto& data = *audio.at(track);
+                std::lock_guard<std::mutex> guard(data.mutex);
+                if (!data.error.empty()) {
+                    throw std::runtime_error(data.error);
                 }
             }
             throw std::runtime_error(failure(status));
@@ -389,6 +395,7 @@ void write_session_at_once(DRDeviceRef device, const Json& request, const Plan& 
     DRBurnSetProperties(burn, props);
 
     CF<CFMutableArrayRef> tracks(CFArrayCreateMutable(nullptr, 0, &kCFTypeArrayCallBacks));
+    std::vector<DRTrackRef> order;
     struct Clear {
         ~Clear() { audio.clear(); }
     } clear;
@@ -419,11 +426,12 @@ void write_session_at_once(DRDeviceRef device, const Json& request, const Plan& 
         }
         CF<DRTrackRef> native(DRTrackCreate(p, produce));
         audio.emplace(native, std::make_unique<Audio>(plan, track));
+        order.push_back(native);
         CFArrayAppendValue(tracks, native);
     }
     check_cancel();
     status_check(DRBurnWriteLayout(burn, tracks), "Starting disc writing");
-    wait_burn(burn);
+    wait_burn(burn, order);
 }
 
 // DiscRecording burns only within the capacity it reports, and its test flag

@@ -73,7 +73,7 @@ inline void validate_command(
     if (cdb.size() != 6 && cdb.size() != 10 && cdb.size() != 12 && cdb.size() != 16) {
         throw std::invalid_argument("SCSI command must contain 6, 10, 12 or 16 bytes");
     }
-    if (capacity > 16 * 1024 * 1024 || timeout == 0 || timeout > 600000) {
+    if (capacity > std::size_t{16} * 1024 * 1024 || timeout == 0 || timeout > 600000) {
         throw std::invalid_argument("Invalid SCSI transfer size or command timeout");
     }
     // The ownership lock is required until the kernel has republished this disc.

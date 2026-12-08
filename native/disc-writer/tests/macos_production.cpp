@@ -1,6 +1,6 @@
 // Exercise the private production callback and Apple's real offline consumer.
 // Including the implementation avoids exporting a test-only recorder API.
-#include "../src/macos.cpp"
+#include "../src/macos.cpp"  // NOLINT(bugprone-suspicious-include)
 #include <filesystem>
 #include <iostream>
 
@@ -20,10 +20,11 @@ OSStatus checked_produce(DRTrackRef track, DRTrackMessage message, void* paramet
     if (message == kDRTrackMessageProduceData) {
         const auto& output = *static_cast<DRTrackProductionInfo*>(parameter);
         const auto* bytes = static_cast<char*>(output.buffer);
-        consumer_failed |=
-            result != noErr || output.actCount > output.reqCount || output.actCount % 2352 ||
-            !std::equal(bytes, bytes + output.actCount,
-                pcm.begin() + 225 * 2352 + static_cast<std::ptrdiff_t>(output.requestedAddress));
+        consumer_failed |= result != noErr || output.actCount > output.reqCount ||
+                           output.actCount % 2352 ||
+                           !std::equal(bytes, bytes + output.actCount,
+                               pcm.begin() + std::ptrdiff_t{225} * 2352 +
+                                   static_cast<std::ptrdiff_t>(output.requestedAddress));
         produced += output.actCount;
     }
     return result;
@@ -68,8 +69,8 @@ int main(int argc, char** argv) {
                 std::filesystem::remove(path);
             }
         } cleanup{path};
-        pcm.resize(525 * 2352);
-        for (std::size_t i = 150 * 2352; i < pcm.size(); ++i) {
+        pcm.resize(std::size_t{525} * 2352);
+        for (std::size_t i = std::size_t{150} * 2352; i < pcm.size(); ++i) {
             pcm[i] = static_cast<char>((i * 13 + (i >> 8)) % 256);
         }
         {
@@ -109,7 +110,7 @@ int main(int argc, char** argv) {
         }
         oac::audio.at(native)->error.clear();
         const auto speed = DRTrackSpeedTest(native, 5000, 300 * 2352);
-        require(speed > 0 && produced >= 300 * 2352 && !consumer_failed &&
+        require(speed > 0 && produced >= std::uint64_t{300} * 2352 && !consumer_failed &&
                     oac::audio.at(native)->error.empty(),
             "DiscRecording's production cycle failed");
         return 0;

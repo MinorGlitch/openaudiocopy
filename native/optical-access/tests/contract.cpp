@@ -87,7 +87,7 @@ void toc_checks() {
 
 void command_checks() {
     std::array<std::uint8_t, 12> read_cd{0xbe};
-    validate_command(read_cd, 64 * 2352, 10000);
+    validate_command(read_cd, std::size_t{64} * 2352, 10000);
     check(true, "Bounded READ CD must be accepted");
     rejects([&] { validate_command(std::span(read_cd).first(5), 0, 1000); },
         "Invalid CDB size must be rejected");

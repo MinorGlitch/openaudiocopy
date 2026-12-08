@@ -15,12 +15,19 @@ Reply nonexclusive(IOReturn status, SCSITaskStatus task, const SCSI_Sense_Data& 
         std::move(data)};
 }
 
+// IOKit's COM-style methods take their own interface as an untyped pointer.
+template <class Interface>
+void* self(Interface** interface) {
+    return static_cast<void*>(interface);
+}
+
 class Task {
 public:
-    explicit Task(SCSITaskDeviceInterface** device) : value_((*device)->CreateSCSITask(device)) {
+    explicit Task(SCSITaskDeviceInterface** device)
+        : value_((*device)->CreateSCSITask(self(device))) {
         require(value_ != nullptr, kIOReturnNoResources, "Cannot allocate a SCSI task");
     }
-    ~Task() { (*value_)->Release(value_); }
+    ~Task() { (*value_)->Release(self(value_)); }
     SCSITaskInterface** get() const { return value_; }
 
 private:
@@ -113,11 +120,11 @@ CommandPort::CommandPort(std::uint64_t registry_id)
             service_.get(), kIOMMCDeviceUserClientTypeID, kIOCFPlugInInterfaceID, &plugin_, &score);
         require(
             status == kIOReturnSuccess && plugin_, status, "Cannot open the MMC device interface");
-        const auto queried = (*plugin_)->QueryInterface(
-            plugin_, CFUUIDGetUUIDBytes(kIOMMCDeviceInterfaceID), reinterpret_cast<LPVOID*>(&mmc_));
+        const auto queried = (*plugin_)->QueryInterface(self(plugin_),
+            CFUUIDGetUUIDBytes(kIOMMCDeviceInterfaceID), reinterpret_cast<LPVOID*>(&mmc_));
         require(
             queried == S_OK && mmc_, kIOReturnUnsupported, "MMC device interface is unavailable");
-        device_ = (*mmc_)->GetSCSITaskDeviceInterface(mmc_);
+        device_ = (*mmc_)->GetSCSITaskDeviceInterface(self(mmc_));
         require(device_ != nullptr, kIOReturnUnsupported, "SCSI task interface is unavailable");
     } catch (...) {
         dispose();
@@ -137,11 +144,11 @@ void CommandPort::dispose() noexcept {
         release();
     }
     if (device_) {
-        (*device_)->Release(device_);
+        (*device_)->Release(self(device_));
         device_ = nullptr;
     }
     if (mmc_) {
-        (*mmc_)->Release(mmc_);
+        (*mmc_)->Release(self(mmc_));
         mmc_ = nullptr;
     }
     if (plugin_) {
@@ -159,7 +166,7 @@ bool CommandPort::active() const {
 
 void CommandPort::obtain() {
     require(!exclusive_ && active(), kIOReturnNoDevice, "Optical drive disconnected");
-    const auto status = (*device_)->ObtainExclusiveAccess(device_);
+    const auto status = (*device_)->ObtainExclusiveAccess(self(device_));
     require(status == kIOReturnSuccess, status, "Cannot obtain exclusive optical access");
     exclusive_ = true;
 }
@@ -168,7 +175,7 @@ IOReturn CommandPort::release() noexcept {
     if (!exclusive_) {
         return kIOReturnSuccess;
     }
-    const auto status = (*device_)->ReleaseExclusiveAccess(device_);
+    const auto status = (*device_)->ReleaseExclusiveAccess(self(device_));
     if (status == kIOReturnSuccess) {
         exclusive_ = false;
     }
@@ -188,13 +195,13 @@ Reply CommandPort::command(
     SCSITaskSGElement sg{static_cast<UInt64>(reinterpret_cast<std::uintptr_t>(data.data())),
         static_cast<IOByteCount>(capacity)};
     auto status = (*task)->SetCommandDescriptorBlock(
-        task, command_bytes.data(), static_cast<UInt8>(cdb.size()));
+        self(task), command_bytes.data(), static_cast<UInt8>(cdb.size()));
     if (status == kIOReturnSuccess && capacity) {
         status = (*task)->SetScatterGatherEntries(
-            task, &sg, 1, capacity, kSCSIDataTransfer_FromTargetToInitiator);
+            self(task), &sg, 1, capacity, kSCSIDataTransfer_FromTargetToInitiator);
     }
     if (status == kIOReturnSuccess) {
-        status = (*task)->SetTimeoutDuration(task, timeout_ms);
+        status = (*task)->SetTimeoutDuration(self(task), timeout_ms);
     }
 
     SCSI_Sense_Data sense{};
@@ -204,8 +211,8 @@ Reply CommandPort::command(
     if (status == kIOReturnSuccess) {
         // This returns before Task or its buffer can be destroyed. A timeout is
         // a requested transport bound, not permission to abandon an active task.
-        status = (*task)->ExecuteTaskSync(task, &sense, &task_status, &transferred);
-        const auto query = (*task)->GetSCSIServiceResponse(task, &response);
+        status = (*task)->ExecuteTaskSync(self(task), &sense, &task_status, &transferred);
+        const auto query = (*task)->GetSCSIServiceResponse(self(task), &response);
         if (status == kIOReturnSuccess && query != kIOReturnSuccess) {
             status = query;
         }
@@ -242,13 +249,13 @@ void CommandPort::guard() {
     }
     SCSITaskStatus status = kSCSITaskStatus_No_Status;
     SCSI_Sense_Data sense{};
-    const auto ready = (*mmc_)->TestUnitReady(mmc_, &status, &sense);
+    const auto ready = (*mmc_)->TestUnitReady(self(mmc_), &status, &sense);
     check_reply(nonexclusive(ready, status, sense), "confirm CD readiness");
     std::vector<std::uint8_t> data(512);
     status = kSCSITaskStatus_No_Status;
     sense = {};
     const auto result = (*mmc_)->ModeSense10(
-        mmc_, 0, 1, 0, 0x2a, data.data(), static_cast<UInt16>(data.size()), &status, &sense);
+        self(mmc_), 0, 1, 0, 0x2a, data.data(), static_cast<UInt16>(data.size()), &status, &sense);
     check_reply(nonexclusive(result, status, sense), "read the removal-lock state");
     require(locked_mode(data), kIOReturnNotPermitted,
         "Continuous CD removal protection could not be confirmed");
@@ -267,7 +274,7 @@ std::vector<std::uint8_t> CommandPort::toc() {
     SCSITaskStatus status = kSCSITaskStatus_No_Status;
     SCSI_Sense_Data sense{};
     const auto result = (*mmc_)->ReadTableOfContents(
-        mmc_, 1, 2, 0, data.data(), static_cast<UInt16>(data.size()), &status, &sense);
+        self(mmc_), 1, 2, 0, data.data(), static_cast<UInt16>(data.size()), &status, &sense);
     check_reply(nonexclusive(result, status, sense), "read the CD table of contents");
     return toc_bytes(data);
 }

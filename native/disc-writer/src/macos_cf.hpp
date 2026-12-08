@@ -22,7 +22,9 @@ public:
     CF(const CF&) = delete;
     CF& operator=(const CF&) = delete;
     CF(CF&& other) noexcept : value_(other.value_) { other.value_ = nullptr; }
-    operator T() const { return value_; }
+    // Implicit on purpose: a handle passes straight to CoreFoundation and
+    // DiscRecording calls, which take the bare reference.
+    operator T() const { return value_; }  // NOLINT(misc-explicit-constructor)
     T get() const { return value_; }
 };
 

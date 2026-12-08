@@ -5,17 +5,24 @@
 
 namespace oac {
 namespace {
+// IOKit's COM-style methods take their own interface as an untyped pointer.
+template <class Interface>
+void* self(Interface** interface) {
+    return static_cast<void*>(interface);
+}
+
 // One SCSI task, released however the command ends.
 class Task {
     SCSITaskInterface** value_;
 
 public:
-    explicit Task(SCSITaskDeviceInterface** device) : value_((*device)->CreateSCSITask(device)) {
+    explicit Task(SCSITaskDeviceInterface** device)
+        : value_((*device)->CreateSCSITask(self(device))) {
         if (!value_) {
             throw std::runtime_error("Cannot allocate a SCSI task");
         }
     }
-    ~Task() { (*value_)->Release(value_); }
+    ~Task() { (*value_)->Release(self(value_)); }
     Task(const Task&) = delete;
     SCSITaskInterface** get() const { return value_; }
 };
@@ -45,16 +52,16 @@ MacTransport::MacTransport(std::uint64_t registry_id)
             !plugin_) {
             throw std::runtime_error("Cannot open the recorder's MMC interface");
         }
-        if ((*plugin_)->QueryInterface(plugin_, CFUUIDGetUUIDBytes(kIOMMCDeviceInterfaceID),
+        if ((*plugin_)->QueryInterface(self(plugin_), CFUUIDGetUUIDBytes(kIOMMCDeviceInterfaceID),
                 reinterpret_cast<LPVOID*>(&mmc_)) != S_OK ||
             !mmc_) {
             throw std::runtime_error("The recorder's MMC interface is unavailable");
         }
-        device_ = (*mmc_)->GetSCSITaskDeviceInterface(mmc_);
+        device_ = (*mmc_)->GetSCSITaskDeviceInterface(self(mmc_));
         if (!device_) {
             throw std::runtime_error("The recorder's SCSI task interface is unavailable");
         }
-        if ((*device_)->ObtainExclusiveAccess(device_) != kIOReturnSuccess) {
+        if ((*device_)->ObtainExclusiveAccess(self(device_)) != kIOReturnSuccess) {
             throw std::runtime_error("Another program is using the recorder");
         }
         exclusive_ = true;
@@ -70,15 +77,15 @@ MacTransport::~MacTransport() {
 
 void MacTransport::dispose() noexcept {
     if (exclusive_) {
-        (*device_)->ReleaseExclusiveAccess(device_);
+        (*device_)->ReleaseExclusiveAccess(self(device_));
     }
     exclusive_ = false;
     if (device_) {
-        (*device_)->Release(device_);
+        (*device_)->Release(self(device_));
         device_ = nullptr;
     }
     if (mmc_) {
-        (*mmc_)->Release(mmc_);
+        (*mmc_)->Release(self(mmc_));
         mmc_ = nullptr;
     }
     if (plugin_) {
@@ -99,13 +106,14 @@ void MacTransport::execute(const mmc::Bytes& cdb, mmc::Direction direction, std:
     std::copy(cdb.begin(), cdb.end(), command.begin());
     SCSITaskSGElement element{static_cast<UInt64>(reinterpret_cast<std::uintptr_t>(data)),
         static_cast<IOByteCount>(size)};
-    auto status =
-        (*task)->SetCommandDescriptorBlock(task, command.data(), static_cast<UInt8>(cdb.size()));
+    auto status = (*task)->SetCommandDescriptorBlock(
+        self(task), command.data(), static_cast<UInt8>(cdb.size()));
     if (status == kIOReturnSuccess && size) {
-        status = (*task)->SetScatterGatherEntries(task, &element, 1, size, transfer(direction));
+        status =
+            (*task)->SetScatterGatherEntries(self(task), &element, 1, size, transfer(direction));
     }
     if (status == kIOReturnSuccess) {
-        status = (*task)->SetTimeoutDuration(task, static_cast<UInt32>(timeout.count()));
+        status = (*task)->SetTimeoutDuration(self(task), static_cast<UInt32>(timeout.count()));
     }
 
     SCSI_Sense_Data sense{};
@@ -113,8 +121,8 @@ void MacTransport::execute(const mmc::Bytes& cdb, mmc::Direction direction, std:
     SCSIServiceResponse response = kSCSIServiceResponse_SERVICE_DELIVERY_OR_TARGET_FAILURE;
     UInt64 transferred = 0;
     if (status == kIOReturnSuccess) {
-        status = (*task)->ExecuteTaskSync(task, &sense, &task_status, &transferred);
-        if ((*task)->GetSCSIServiceResponse(task, &response) != kIOReturnSuccess) {
+        status = (*task)->ExecuteTaskSync(self(task), &sense, &task_status, &transferred);
+        if ((*task)->GetSCSIServiceResponse(self(task), &response) != kIOReturnSuccess) {
             response = kSCSIServiceResponse_SERVICE_DELIVERY_OR_TARGET_FAILURE;
         }
     }
