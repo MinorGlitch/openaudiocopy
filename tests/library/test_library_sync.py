@@ -1,5 +1,6 @@
 """The loaded CD's library entry follows its CD information."""
 
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -116,6 +117,35 @@ def test_a_change_is_saved_before_the_disc_is_replaced(
     qtbot.waitUntil(
         lambda: library.get(library_id).metadata.comment == "Typed just before ejecting"
     )
+
+
+def test_applied_information_outlasts_an_older_save_still_being_written(
+    qtbot: QtBot, window: MainWindow
+) -> None:
+    controller = window.controller
+    sync = controller.library_sync
+    library_id = controller.disc.library_id
+    assert library_id is not None
+    library = saved(window)
+    record = library.get(library_id)
+
+    # An edit's save waits on the library thread while a lookup's result is
+    # saved and applied, as when the timer fires during Get CD Information.
+    release = threading.Event()
+    sync._worker.submit(release.wait)
+    controller.disc.title = "Typed before the lookup finished"
+    sync.check()
+
+    applied = replace(
+        record,
+        metadata=replace(record.metadata, title="From the lookup"),
+    )
+    library.update(applied, record.content_hash)
+    controller._apply_library_record(applied)
+    release.set()
+
+    qtbot.waitUntil(lambda: not sync._writing)
+    assert library.get(library_id).metadata.title == "From the lookup"
 
 
 def test_placeholders_are_not_information() -> None:

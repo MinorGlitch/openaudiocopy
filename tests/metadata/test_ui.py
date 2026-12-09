@@ -123,6 +123,8 @@ def test_review_preserves_edits_then_encodes_selected_metadata_and_artwork(
     assert controller.disc.genre == "Jazz; Fusion"
     assert controller.disc.tracks[0].title == "Lookup title 1"
     assert window.cover.data == transport.answer.image
+    # The window saves CD information in the background, too.
+    qtbot.waitUntil(lambda: not controller.library_sync._writing)
     library = Library(tmp_path / "library.sqlite3")
     identifier = library.list_discs()[0][0]
     saved = library.get(identifier)
