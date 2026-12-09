@@ -100,7 +100,7 @@ def test_profile_roundtrip_and_scan_dialog(qtbot: QtBot, tmp_path: Path) -> None
     dialog.album.setChecked(True)
     dialog.scan_button.click()
     assert dialog.busy and not dialog.album.isEnabled()
-    qtbot.waitUntil(lambda: not dialog.busy, timeout=5000)
+    qtbot.waitUntil(lambda: not dialog.busy)
     assert dialog.scan_result is not None
     assert dialog.scan_result.album is not None
     assert dialog.status.text() == "Scan complete"

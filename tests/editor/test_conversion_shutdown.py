@@ -66,20 +66,20 @@ def test_close_during_conversion_confirmation(
     timer.timeout.connect(close_when_confirming)
     timer.start(10)
     try:
-        qtbot.waitUntil(lambda: bool(closed), timeout=10000)
+        qtbot.waitUntil(lambda: bool(closed))
         assert len(prompts) == 1
         assert "Convert to CD quality" in prompts[0]
         assert not conversions
         assert not window.document_windows
         assert path.read_bytes() == original
         if quit_application:
-            qtbot.waitUntil(lambda: not window.isVisible(), timeout=10000)
+            qtbot.waitUntil(lambda: not window.isVisible())
         else:
             assert window.isVisible() and not window.closing
     finally:
         timer.stop()
         window.close()
-        qtbot.waitUntil(lambda: not window.isVisible(), timeout=10000)
+        qtbot.waitUntil(lambda: not window.isVisible())
 
 
 @pytest.mark.parametrize("suffix", [".wav", ".flac"])

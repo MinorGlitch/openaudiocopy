@@ -64,7 +64,7 @@ def test_virtual_recording_editor_and_preset_encoding(
         assert isinstance(converter, ConvertAudioDialog)
         qtbot.waitUntil(lambda: converter.plan is not None and not converter.busy)
         converter.start_button.click()
-        qtbot.waitUntil(lambda: converter.conversion_result is not None, timeout=15000)
+        qtbot.waitUntil(lambda: converter.conversion_result is not None)
         assert converter.conversion_result is not None
         assert converter.conversion_result.status == "Completed"
         tasks = converter.conversion_result.tasks

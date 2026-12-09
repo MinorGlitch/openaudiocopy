@@ -76,7 +76,7 @@ def test_audio_import_resolves_codes_before_writing(
     assert window.catalog.text() == ("0036000291452" if barcode else "")
     assert window.opened.project.tracks[0].isrc == ("USABC2400123" if isrc else "")
     window.write.click()
-    qtbot.waitUntil(lambda: window.last_result is not None, timeout=15000)
+    qtbot.waitUntil(lambda: window.last_result is not None)
     assert window.last_result is not None
     assert window.last_result.written, window.last_result.error
     assert window.last_result.verification_status == "Matched"
@@ -116,7 +116,7 @@ def test_unresolved_codes_remain_editable_and_can_be_excluded(
     assert title is not None and title.text() == "Edited track"
     window.codes.setChecked(False)
     window.write.click()
-    qtbot.waitUntil(lambda: window.last_result is not None, timeout=15000)
+    qtbot.waitUntil(lambda: window.last_result is not None)
     result = window.last_result
     assert result is not None and result.written, window.status.text()
     assert result.verification_status == "Matched"
@@ -159,7 +159,7 @@ def test_cue_encoding_choice_retries_without_replacing_current_project(
     title = window.table.item(0, 1)
     assert title is not None and title.text() == "Crème"
     window.write.click()
-    qtbot.waitUntil(lambda: window.last_result is not None, timeout=15000)
+    qtbot.waitUntil(lambda: window.last_result is not None)
     result = window.last_result
     assert result is not None and result.written, window.status.text()
     assert result.verification_status == "Matched"

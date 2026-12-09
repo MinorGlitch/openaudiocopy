@@ -122,7 +122,7 @@ def test_virtual_chooser_exports_files_offline(
     dialog.show()
     dialog.examples.click()
     assert dialog.busy and not dialog.examples.isEnabled()
-    qtbot.waitUntil(lambda: not dialog.busy, timeout=10000)
+    qtbot.waitUntil(lambda: not dialog.busy)
     assert "Examples saved" in dialog.description.text()
     assert len(tuple(tmp_path.glob("*/README.txt"))) == 1
     assert dialog.examples.isEnabled()

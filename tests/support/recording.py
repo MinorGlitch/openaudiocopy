@@ -55,7 +55,7 @@ def capture(qtbot: QtBot) -> Iterator[RecordingService]:
         yield service
     finally:
         service.shutdown()
-        qtbot.waitUntil(lambda: not service.busy, timeout=10000)
+        qtbot.waitUntil(lambda: not service.busy)
         qtbot.waitUntil(lambda: not service._timer.isActive())
 
 

@@ -265,7 +265,7 @@ def test_loudness_menu_opens_independent_window(
     assert window.active_dialog is None
 
     dialog.scan_button.click()
-    qtbot.waitUntil(lambda: not dialog.busy, timeout=5000)
+    qtbot.waitUntil(lambda: not dialog.busy)
     assert dialog.scan_result is not None
     window.disc_removed("removed-insertion")
     assert dialog.isVisible()

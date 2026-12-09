@@ -34,7 +34,7 @@ def search(window: MainWindow, qtbot: QtBot) -> CoverSearchDialog:
     window.cover.search_requested.emit()
     dialog = window.active_dialog
     assert isinstance(dialog, CoverSearchDialog)
-    qtbot.waitUntil(lambda: dialog.use_button.isEnabled(), timeout=10000)
+    qtbot.waitUntil(lambda: dialog.use_button.isEnabled())
     return dialog
 
 

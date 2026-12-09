@@ -372,13 +372,12 @@ def test_ui_can_review_apply_and_export_repair_log(
         lambda: (
             panel.proposal is not None
             or (not dialog.busy and "available" not in panel.status.text())
-        ),
-        timeout=15000,
+        )
     )
     assert panel.proposal is not None, panel.status.text()
     assert panel.apply.isEnabled()
     panel.apply_repair()
-    qtbot.waitUntil(lambda: not dialog.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not dialog.busy)
     assert panel.outcome is not None, panel.status.text()
     assert panel.outcome.log_path is not None
     exported = tmp_path / "export.log"

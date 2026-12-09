@@ -45,8 +45,7 @@ def test_shutdown_does_not_construct_deferred_extraction_results(
     dialog = window.active_dialog
     assert isinstance(dialog, EngineExtractionDialog)
     qtbot.waitUntil(
-        lambda: dialog.job_result is not None and not window.controller.engine.busy,
-        timeout=10000,
+        lambda: dialog.job_result is not None and not window.controller.engine.busy
     )
     assert dialog.job_result is not None
     assert dialog.job_result.phase == JobPhase.COMPLETED

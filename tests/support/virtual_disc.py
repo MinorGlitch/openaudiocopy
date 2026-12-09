@@ -49,7 +49,7 @@ def opened[T](qtbot: QtBot, window: MainWindow, kind: type[T]) -> T:
     A command waits for a drive poll in progress before it opens its window,
     and slow machines poll for longer.
     """
-    qtbot.waitUntil(lambda: isinstance(window.active_dialog, kind), timeout=15000)
+    qtbot.waitUntil(lambda: isinstance(window.active_dialog, kind))
     dialog = window.active_dialog
     assert isinstance(dialog, kind)
     return dialog

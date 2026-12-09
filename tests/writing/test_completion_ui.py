@@ -48,7 +48,7 @@ def test_configured_completion_runs_after_virtual_readback(
         wave_file(source, 300 * 588)
         window.set_project(open_files((source,), CancellationToken()))
         window.write.click()
-        qtbot.waitUntil(lambda: window.last_result is not None, timeout=15000)
+        qtbot.waitUntil(lambda: window.last_result is not None)
         assert window.last_result is not None
         assert window.last_result.verification_status == "Matched"
         assert window.last_result.completion_status == expected

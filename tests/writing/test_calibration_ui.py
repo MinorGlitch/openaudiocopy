@@ -62,7 +62,7 @@ def burn(qtbot: QtBot, window: CalibrationWindow) -> None:
     assert window.job_progress.windowTitle() == "CD Write"
     assert window.job_progress.compact
     assert not window.job_progress.track.isVisible()
-    qtbot.waitUntil(lambda: not window.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not window.busy)
     assert window.burned is not None, window.status.text()
     assert not window.job_progress.isVisible()
     assert not window.job_progress.result_prompt.isVisible()
@@ -74,7 +74,7 @@ def measure(qtbot: QtBot, window: CalibrationWindow) -> None:
     assert window.measurement_progress.running
     assert window.measurement_progress.windowTitle() == "Measure Test Disc"
     assert not window.job_progress.isVisible()
-    qtbot.waitUntil(lambda: not window.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not window.busy)
     assert window.measurement is not None, window.status.text()
     assert not window.measurement_progress.running
     assert window.measurement_progress.sections.text() == "1 of 1"

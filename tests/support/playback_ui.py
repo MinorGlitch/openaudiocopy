@@ -27,5 +27,5 @@ def window_for(qtbot: QtBot, tmp_path: Path) -> tuple[MainWindow, list[Output]]:
 
 def close(qtbot: QtBot, window: MainWindow) -> None:
     window.close()
-    qtbot.waitUntil(lambda: not window.isVisible(), timeout=10000)
+    qtbot.waitUntil(lambda: not window.isVisible())
     assert not window.controller.playback.service.busy

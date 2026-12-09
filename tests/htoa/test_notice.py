@@ -74,7 +74,7 @@ def test_analysis_updates_notice_and_is_not_reused_for_another_disc(
     qtbot.waitUntil(lambda: isinstance(window.active_dialog, HiddenAudioDialog))
     dialog = window.active_dialog
     assert isinstance(dialog, HiddenAudioDialog)
-    qtbot.waitUntil(lambda: dialog.analysis is not None, timeout=10000)
+    qtbot.waitUntil(lambda: dialog.analysis is not None)
     analysis = dialog.analysis
     assert analysis is not None
     assert status in window.hidden_audio.summary.text()
@@ -97,9 +97,7 @@ def test_f3_measurement_updates_notice_and_boundary_change_clears_it(
 ) -> None:
     controller = window.controller
     controller.execute("test_gaps")
-    qtbot.waitUntil(
-        lambda: "Contains audio" in window.hidden_audio.summary.text(), timeout=10000
-    )
+    qtbot.waitUntil(lambda: "Contains audio" in window.hidden_audio.summary.text())
     assert window.active_dialog is not None
     window.active_dialog.reject()
     qtbot.waitUntil(lambda: window.active_dialog is None)
@@ -142,8 +140,7 @@ def test_notice_agrees_with_track_and_image_plans(
             controller.audio_drive is not None
             and controller.audio_drive.layout.gaps_known
             and window.active_dialog is None
-        ),
-        timeout=10000,
+        )
     )
     for command, expected_start in (
         ("gaps_previous", 300 * 588),

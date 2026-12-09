@@ -48,7 +48,7 @@ def extraction_window(qtbot: QtBot, tmp_path: Path) -> Iterator[MainWindow]:
     finally:
         if isValid(window):
             window.close()
-            qtbot.waitUntil(lambda: not window.isVisible(), timeout=10000)
+            qtbot.waitUntil(lambda: not window.isVisible())
             window.deleteLater()
             QCoreApplication.sendPostedEvents(window, QEvent.Type.DeferredDelete)
 

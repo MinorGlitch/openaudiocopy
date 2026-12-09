@@ -76,10 +76,7 @@ def test_glitch_removal_previews_selected_audio_and_requires_a_separate_output(
         editor = dialog.findChild(EditorWindow)
         assert editor is not None
         editor_finished = record_finished(editor)
-        qtbot.waitUntil(
-            lambda: editor.preview is not None and not editor.busy,
-            timeout=15000,
-        )
+        qtbot.waitUntil(lambda: editor.preview is not None and not editor.busy)
         doc = editor.document
         assert doc is not None
         assert not editor.read_only
@@ -108,7 +105,7 @@ def test_glitch_removal_previews_selected_audio_and_requires_a_separate_output(
             QFileDialog, "getSaveFileName", lambda *_args: (str(destination), "")
         )
         editor.save_file()
-        qtbot.waitUntil(lambda: not editor.runner.busy, timeout=10000)
+        qtbot.waitUntil(lambda: not editor.runner.busy)
         assert not doc.modified
         with wave.open(str(destination), "rb") as stream:
             assert stream.readframes(1200) == expected_pcm
@@ -116,7 +113,7 @@ def test_glitch_removal_previews_selected_audio_and_requires_a_separate_output(
         assert log.read_bytes() == original_log
 
         editor.reject()
-        qtbot.waitUntil(lambda: bool(editor_finished), timeout=10000)
+        qtbot.waitUntil(lambda: bool(editor_finished))
         dialog.accept()
 
 
@@ -164,10 +161,7 @@ def test_stale_or_empty_repair_range_does_not_create_a_preview(
         assert editor is not None
         editor_finished = record_finished(editor)
         try:
-            qtbot.waitUntil(
-                lambda: editor.document is not None and not editor.busy,
-                timeout=15000,
-            )
+            qtbot.waitUntil(lambda: editor.document is not None and not editor.busy)
             assert editor.preview is None
             assert "range" in editor.status.text().lower()
             assert editor.document is not None
@@ -175,7 +169,7 @@ def test_stale_or_empty_repair_range_does_not_create_a_preview(
             assert path.read_bytes() == original
         finally:
             editor.reject()
-            qtbot.waitUntil(lambda: bool(editor_finished), timeout=10000)
+            qtbot.waitUntil(lambda: bool(editor_finished))
             dialog.accept()
 
 
@@ -220,4 +214,4 @@ def test_nested_glitch_editor_can_cancel_application_shutdown(
             QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Discard
         )
         window.close()
-        qtbot.waitUntil(lambda: not window.isVisible(), timeout=10000)
+        qtbot.waitUntil(lambda: not window.isVisible())

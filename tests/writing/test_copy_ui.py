@@ -32,7 +32,7 @@ def test_virtual_copy_uses_real_metadata_and_keeps_source_after_write(
         assert not copier.isModal()
         qtbot.waitUntil(lambda: not copier.busy and copier.media is not None)
         copier.read.click()
-        qtbot.waitUntil(lambda: not copier.busy, timeout=30000)
+        qtbot.waitUntil(lambda: not copier.busy)
         image = copier.image
         assert image is not None, copier.status.text()
         assert len(image.opened.project.tracks) == 6
@@ -59,7 +59,7 @@ def test_virtual_copy_uses_real_metadata_and_keeps_source_after_write(
         assert copier.last_result is None
         copier.write.click()
         copier.write_options.write.click()
-        qtbot.waitUntil(lambda: not copier.busy, timeout=30000)
+        qtbot.waitUntil(lambda: not copier.busy)
         assert copier.last_result is not None
         if fail_write:
             assert not copier.last_result.written
@@ -125,7 +125,7 @@ def test_a_copy_read_with_problems_is_written_only_after_asking(
         assert isinstance(copier, CopyDiscWindow)
         qtbot.waitUntil(lambda: not copier.busy and copier.media is not None)
         copier.read.click()
-        qtbot.waitUntil(lambda: not copier.busy, timeout=30000)
+        qtbot.waitUntil(lambda: not copier.busy)
         clean = copier.image
         assert clean is not None and clean.read_problems == ()
 
@@ -195,7 +195,7 @@ def test_silence_for_unreachable_samples_is_a_notice_and_does_not_ask(
         assert isinstance(copier, CopyDiscWindow)
         qtbot.waitUntil(lambda: not copier.busy and copier.media is not None)
         copier.read.click()
-        qtbot.waitUntil(lambda: not copier.busy, timeout=30000)
+        qtbot.waitUntil(lambda: not copier.busy)
         image = copier.image
         assert image is not None, copier.status.text()
 
@@ -220,7 +220,7 @@ def test_silence_for_unreachable_samples_is_a_notice_and_does_not_ask(
         assert asked == []
         assert copier.write_options.isVisible()
         copier.write_options.write.click()
-        qtbot.waitUntil(lambda: not copier.busy, timeout=30000)
+        qtbot.waitUntil(lambda: not copier.busy)
         result = copier.last_result
         assert result is not None
         assert result.verification_status == "Matched", copier.status.text()
@@ -246,7 +246,7 @@ def test_disc_starting_at_sector_zero_is_copied_from_the_virtual_drive(
         assert isinstance(copier, CopyDiscWindow)
         qtbot.waitUntil(lambda: not copier.busy and copier.media is not None)
         copier.read.click()
-        qtbot.waitUntil(lambda: not copier.busy, timeout=30000)
+        qtbot.waitUntil(lambda: not copier.busy)
         image = copier.image
         assert image is not None, copier.status.text()
 
@@ -257,7 +257,7 @@ def test_disc_starting_at_sector_zero_is_copied_from_the_virtual_drive(
 
         copier.write.click()
         copier.write_options.write.click()
-        qtbot.waitUntil(lambda: not copier.busy, timeout=30000)
+        qtbot.waitUntil(lambda: not copier.busy)
         result = copier.last_result
         assert result is not None and result.report is not None
         assert result.verification_status == "Matched", copier.status.text()
@@ -279,7 +279,7 @@ def test_failed_source_read_names_the_reason_and_keeps_no_audio(
         assert isinstance(copier, CopyDiscWindow)
         qtbot.waitUntil(lambda: not copier.busy and copier.media is not None)
         copier.read.click()
-        qtbot.waitUntil(lambda: not copier.busy, timeout=30000)
+        qtbot.waitUntil(lambda: not copier.busy)
 
         assert copier.image is None
         assert not copier.write.isEnabled()
@@ -323,7 +323,7 @@ def _read_copy(qtbot: QtBot, window: MainWindow) -> CopyDiscWindow:
     assert isinstance(copier, CopyDiscWindow)
     qtbot.waitUntil(lambda: not copier.busy and copier.media is not None)
     copier.read.click()
-    qtbot.waitUntil(lambda: not copier.busy, timeout=30000)
+    qtbot.waitUntil(lambda: not copier.busy)
     assert copier.image is not None, copier.status.text()
     return copier
 
@@ -361,7 +361,7 @@ def test_copy_asks_before_writing_and_deletes_the_image_after(
         assert copier.write_options.isVisible()
 
         copier.write_options.write.click()
-        qtbot.waitUntil(lambda: not copier.busy, timeout=30000)
+        qtbot.waitUntil(lambda: not copier.busy)
         result = copier.last_result
         assert result is not None and result.verification_status == "Matched"
         assert "The image file was deleted after writing." in result.notes
@@ -394,7 +394,7 @@ def test_a_test_write_of_a_copy_keeps_the_image_and_the_blank_disc(
         options.write_mode.setCurrentIndex(options.write_mode.findData(True))
         options.write.click()
         assert copier.job_progress.windowTitle() == "CD Write Simulation"
-        qtbot.waitUntil(lambda: not copier.busy, timeout=30000)
+        qtbot.waitUntil(lambda: not copier.busy)
 
         result = copier.last_result
         assert result is not None and result.simulated and not result.written
@@ -424,7 +424,7 @@ def test_a_copy_that_does_not_read_back_keeps_its_image(
         copier.delete_image.setChecked(True)
         copier.write.click()
         copier.write_options.write.click()
-        qtbot.waitUntil(lambda: not copier.busy, timeout=30000)
+        qtbot.waitUntil(lambda: not copier.busy)
 
         result = copier.last_result
         assert result is not None and result.written

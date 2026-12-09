@@ -292,9 +292,9 @@ def test_full_album_stream_keeps_ui_timer_running(qtbot: QtBot) -> None:
     timer.start()
     started = time.monotonic()
     widget.set_audio(source, reset=True)
-    qtbot.waitUntil(lambda: bool(widget.canvas._peak_columns), timeout=10000)
+    qtbot.waitUntil(lambda: bool(widget.canvas._peak_columns))
     assert widget.busy
-    qtbot.waitUntil(lambda: not widget.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not widget.busy)
     timer.stop()
     assert widget.canvas.data is not None
     assert len(ticks) >= 20

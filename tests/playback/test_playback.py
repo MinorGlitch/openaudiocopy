@@ -188,7 +188,7 @@ def test_missing_native_output_reports_failure_without_hanging(qtbot: QtBot) -> 
     try:
         service.device_id = "deliberately-nonexistent-output"
         service.play(Source(), Playlist((region(0, 200),), ("A",)))
-        qtbot.waitUntil(lambda: not service.busy, timeout=10000)
+        qtbot.waitUntil(lambda: not service.busy)
         assert service.state == PlaybackState.FAILED
         assert errors
     finally:

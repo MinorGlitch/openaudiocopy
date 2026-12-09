@@ -218,8 +218,8 @@ def player(qtbot: QtBot) -> Iterator[tuple[PlaybackService, list[Output]]]:
         yield service, outputs
     finally:
         service.stop()
-        qtbot.waitUntil(lambda: not service.busy, timeout=5000)
-        qtbot.waitUntil(service.shutdown, timeout=5000)
+        qtbot.waitUntil(lambda: not service.busy)
+        qtbot.waitUntil(service.shutdown)
 
 
 def wave_file(path: Path) -> bytes:

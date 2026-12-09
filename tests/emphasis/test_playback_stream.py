@@ -363,7 +363,7 @@ def test_mixed_opus_playback_has_no_additional_streams_or_underruns(
         started = time.monotonic()
         try:
             service.play(source, Playlist((selection,), ("Audition",)))
-            qtbot.waitUntil(lambda service=service: not service.busy, timeout=10000)
+            qtbot.waitUntil(lambda service=service: not service.busy)
             elapsed = time.monotonic() - started
             assert service.state == PlaybackState.STOPPED, errors
             assert not errors

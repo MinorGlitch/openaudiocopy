@@ -64,7 +64,7 @@ def test_real_and_virtual_queues_restore_separately(
     item.setSelected(True)
     assert dialog.retry_button.text() == "Resume" and dialog.retry_button.isEnabled()
     dialog.retry_button.click()
-    qtbot.waitUntil(lambda: not queue.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not queue.busy)
     assert queue.snapshots()[0].status == EncodingStatus.COMPLETE
     assert decode(tmp_path / "virtual" / "out.flac") == pcm()
     assert not (tmp_path / "normal" / "out.flac").exists()

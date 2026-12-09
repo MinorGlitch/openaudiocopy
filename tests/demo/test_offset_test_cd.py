@@ -56,10 +56,7 @@ def test_drive_options_measures_the_offset_test_cd(
     assert isinstance(dialog, DriveOffsetDialog)
     assert dialog.calibrate_button.text() == "Measure with offset test CD"
     dialog.calibrate_button.click()
-    qtbot.waitUntil(
-        lambda: dialog.record is not None and dialog.record.frames == 30,
-        timeout=10000,
-    )
+    qtbot.waitUntil(lambda: dialog.record is not None and dialog.record.frames == 30)
 
     assert dialog.record is not None
     assert dialog.record.origin == OffsetOrigin.TEST_CD

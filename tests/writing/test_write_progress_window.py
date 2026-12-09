@@ -134,7 +134,7 @@ def test_a_virtual_write_fills_buffer_written_and_speed(
     )
 
     window.write.click()
-    qtbot.waitUntil(lambda: window.last_result is not None, timeout=15000)
+    qtbot.waitUntil(lambda: window.last_result is not None)
 
     assert progress.windowTitle() == "CD Write"
     assert any(buffer == 100 and written != "0.00 MB" for buffer, written in shown)

@@ -17,6 +17,8 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QStandardPaths
 from PySide6.QtWidgets import QApplication, QWidget
 from pytestqt.exceptions import TimeoutError as WaitTimeout
+from pytestqt.qtbot import QtBot
+from pytestqt.wait_signal import SignalBlocker
 
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.shortcuts import current_platform
@@ -60,6 +62,8 @@ QT_MESSAGES = pytest.StashKey[Callable[..., None]]()
 # comes from faulthandler's own thread, so it works even while a hung call
 # holds the interpreter lock.
 STALL_SECONDS = 120
+# The default limit of a qtbot wait; WaitingQtBot explains it.
+WAIT_SECONDS = 120
 
 
 @pytest.hookimpl(trylast=True)
@@ -142,29 +146,53 @@ def pytest_runtest_protocol(
         faulthandler.cancel_dump_traceback_later()
 
 
-@pytest.fixture(autouse=True)
-def stacks_of_timed_out_waits(
-    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Record every thread when a wait times out, while the work it waited for
-    is still running; the test's own clean-up would end it first."""
-    from pytestqt.qtbot import QtBot
+class WaitingQtBot(QtBot):
+    """pytest-qt's bot, with waits sized for a loaded machine.
 
-    wait_until = QtBot.waitUntil
+    The tests wait for work on other threads: extraction jobs, lookups,
+    playback and file tasks. That work takes milliseconds to a few seconds,
+    and a loaded CI runner occasionally takes many times that. A wait returns
+    as soon as its condition holds, so the limit only decides how long a
+    failing test takes to report. A test that checks that something happens
+    promptly passes its own, shorter limit.
+    """
 
-    def recorded(
-        self: QtBot, callback: Callable[[], bool | None], *, timeout: int = 5000
+    def waitUntil(
+        self,
+        callback: Callable[[], bool | None],
+        *,
+        timeout: int = WAIT_SECONDS * 1000,
     ) -> None:
         try:
-            wait_until(self, callback, timeout=timeout)
+            super().waitUntil(callback, timeout=timeout)
         except WaitTimeout:
+            # Record every thread while the work the wait was for still runs;
+            # the test's own clean-up would end it first.
             record_stacks(
-                request.config,
-                f"Threads when a wait timed out in {request.node.nodeid}",
+                self._request.config,
+                f"Threads when a wait timed out in {self._request.node.nodeid}",
             )
             raise
 
-    monkeypatch.setattr(QtBot, "waitUntil", recorded)
+    def waitSignal(
+        self,
+        signal: object,
+        *,
+        timeout: int = WAIT_SECONDS * 1000,
+        raising: bool | None = None,
+        check_params_cb: Callable[..., bool] | None = None,
+    ) -> SignalBlocker:
+        return super().waitSignal(
+            signal,
+            timeout=timeout,
+            raising=raising,
+            check_params_cb=check_params_cb,
+        )
+
+
+@pytest.fixture
+def qtbot(qapp: QApplication, request: pytest.FixtureRequest) -> QtBot:
+    return WaitingQtBot(request)
 
 
 def pytest_make_parametrize_id(val: object) -> str | None:

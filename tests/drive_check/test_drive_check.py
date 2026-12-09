@@ -50,7 +50,7 @@ def open_window(
     )
     qtbot.addWidget(window)
     window.show()
-    qtbot.waitUntil(lambda: ready(window), timeout=30_000)
+    qtbot.waitUntil(lambda: ready(window))
     return window
 
 
@@ -61,7 +61,7 @@ def workspace_of(window: DriveCheckWindow) -> DemoWorkspace:
 
 def run_and_wait(qtbot: QtBot, window: DriveCheckWindow, *keys: str) -> None:
     window.run_tests([test for test in window.tests if test.key in keys])
-    qtbot.waitUntil(lambda: ready(window), timeout=120_000)
+    qtbot.waitUntil(lambda: ready(window))
 
 
 def test_window_opens_with_every_test_in_its_group(qtbot: QtBot) -> None:
@@ -170,7 +170,7 @@ def test_declined_confirmation_sends_nothing(qtbot: QtBot, key: str) -> None:
     erased_generation = workspace.writer.media.generation
 
     window.run_buttons[key].click()
-    qtbot.waitUntil(lambda: ready(window), timeout=10_000)
+    qtbot.waitUntil(lambda: ready(window))
 
     assert asked == [key]
     assert window.status(key) == Status.SKIPPED
@@ -220,11 +220,11 @@ def test_cancel_stops_the_running_test_and_the_queue(qtbot: QtBot) -> None:
     window = open_window(qtbot, start_virtual=True, tests=tests)
 
     window.run_safe_tests()
-    qtbot.waitUntil(lambda: bool(started) and window.busy, timeout=10_000)
+    qtbot.waitUntil(lambda: bool(started) and window.busy)
     assert window.status("slow") == Status.RUNNING
     assert window.cancel_button.isEnabled()
     window.cancel_button.click()
-    qtbot.waitUntil(lambda: ready(window), timeout=10_000)
+    qtbot.waitUntil(lambda: ready(window))
 
     assert window.status("slow") == Status.CANCELLED
     assert (window.records["slow"].seconds or 0) < 30
@@ -406,10 +406,10 @@ def test_skip_stops_the_running_test_and_the_queue_goes_on(qtbot: QtBot) -> None
     window = open_window(qtbot, start_virtual=True, tests=tests)
 
     window.run_safe_tests()
-    qtbot.waitUntil(lambda: bool(started) and window.busy, timeout=10_000)
+    qtbot.waitUntil(lambda: bool(started) and window.busy)
     assert window.skip_button.isEnabled()
     window.skip_button.click()
-    qtbot.waitUntil(lambda: ready(window), timeout=10_000)
+    qtbot.waitUntil(lambda: ready(window))
 
     assert window.status("slow") == Status.SKIPPED
     assert window.records["slow"].outcome.detail == "Skipped by you"
@@ -462,7 +462,7 @@ def test_drive_changing_tests_run_together_without_writing(qtbot: QtBot) -> None
 
     window.confirm = no_single
     window.run_changing_button.click()
-    qtbot.waitUntil(lambda: ready(window) and not window.queue, timeout=10_000)
+    qtbot.waitUntil(lambda: ready(window) and not window.queue)
 
     assert batches == [["speed", "tray"]]
     assert ran == ["speed", "tray"]

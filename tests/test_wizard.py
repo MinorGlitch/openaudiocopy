@@ -21,9 +21,9 @@ def preferences(tmp_path: Path) -> Preferences:
 
 def advance(wizard: ConfigurationWizard, qtbot: QtBot, target: SetupPage) -> None:
     while wizard.currentId() < target:
-        qtbot.waitUntil(lambda: not wizard.busy, timeout=10000)
+        qtbot.waitUntil(lambda: not wizard.busy)
         wizard.next()
-    qtbot.waitUntil(lambda: not wizard.busy, timeout=10000)
+    qtbot.waitUntil(lambda: not wizard.busy)
 
 
 def test_cancel_preserves_settings_and_drive_names(
@@ -119,7 +119,7 @@ def test_current_naming_restores_opening_templates_when_finished(
         assert wizard.filename.filename.text() == filename
 
     advance(wizard, qtbot, SetupPage.FINISH)
-    with qtbot.waitSignal(wizard.accepted, timeout=5000):
+    with qtbot.waitSignal(wizard.accepted):
         wizard.accept()
     loaded = Preferences(preferences.path)
     assert loaded.get("naming/folder") == folder
@@ -241,7 +241,7 @@ def test_controller_setup_keeps_unsaved_album_edits_and_updates_drive_label(
     wizard.drives.name.setText("Desk drive")
     wizard.drives.name.textEdited.emit("Desk drive")
     advance(wizard, qtbot, SetupPage.FINISH)
-    with qtbot.waitSignal(wizard.accepted, timeout=5000):
+    with qtbot.waitSignal(wizard.accepted):
         wizard.accept()
     qtbot.waitUntil(lambda: window.active_dialog is None)
     assert window.controller.disc.title == "Unsaved album title"

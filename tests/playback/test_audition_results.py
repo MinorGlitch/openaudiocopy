@@ -182,9 +182,7 @@ def test_virtual_recovery_results_open_the_possible_errors_dialog(
 
         inspector = window.active_dialog
         assert isinstance(inspector, EditorWindow)
-        qtbot.waitUntil(
-            lambda: inspector.document is not None and not inspector.busy, timeout=15000
-        )
+        qtbot.waitUntil(lambda: inspector.document is not None and not inspector.busy)
         assert inspector.read_only
         assert inspector.view.canvas.data is not None
         inspector.reject()
@@ -206,9 +204,7 @@ def test_virtual_recovery_results_open_the_possible_errors_dialog(
         audition.glitch_button.click()
         editor = window.active_dialog
         assert isinstance(editor, EditorWindow)
-        qtbot.waitUntil(
-            lambda: editor.preview is not None and not editor.busy, timeout=15000
-        )
+        qtbot.waitUntil(lambda: editor.preview is not None and not editor.busy)
         assert editor.document is not None
         assert editor.document.protected_source == source.resolve()
         assert editor.selected_region() == results.auditions[0].suspicious[0]

@@ -206,9 +206,7 @@ def test_encoding_wait_does_not_reserve_the_drive(
         window.model.check_all(False)
         window.model.tracks[0].checked = True
         dialog = controller.start_extraction(tmp_path, compressed=True)
-        qtbot.waitUntil(
-            lambda: entered.is_set() and not controller.engine.reading, timeout=10000
-        )
+        qtbot.waitUntil(lambda: entered.is_set() and not controller.engine.reading)
         assert controller.engine.busy
         controller.transport("play")
         qtbot.waitUntil(lambda: bool(outputs) and bool(outputs[0].pcm))

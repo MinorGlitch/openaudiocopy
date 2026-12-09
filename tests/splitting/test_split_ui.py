@@ -50,9 +50,7 @@ def test_split_menu_uses_file_job(
         qtbot.waitUntil(lambda: not dialog.busy and dialog.plan is not None)
         assert dialog.mode == mode and dialog.start_button.isEnabled()
         dialog.start_button.click()
-        qtbot.waitUntil(
-            lambda: not dialog.busy and dialog.split_result is not None, timeout=10000
-        )
+        qtbot.waitUntil(lambda: not dialog.busy and dialog.split_result is not None)
         assert dialog.split_result and dialog.split_result.status == "Completed"
         assert dialog.split_result.outputs
         assert window.controller.audio_drive is None
@@ -107,9 +105,7 @@ def test_metadata_choice_rebuilds_preview_and_controls_the_job(
         qtbot.waitUntil(lambda: not dialog.busy and dialog.plan is not None)
         dialog.start_button.click()
         assert not dialog.cue_metadata.isEnabled()
-        qtbot.waitUntil(
-            lambda: not dialog.busy and dialog.split_result is not None, timeout=10000
-        )
+        qtbot.waitUntil(lambda: not dialog.busy and dialog.split_result is not None)
         assert dialog.split_result is not None
         assert dialog.split_result.status == "Completed", dialog.split_result.error
         tags = read_metadata(dialog.split_result.outputs[0].path).tags

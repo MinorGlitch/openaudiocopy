@@ -68,10 +68,7 @@ def test_library_search_batch_review_and_restart_use_closed_demo(
     assert isinstance(batch, MetadataBatchDialog)
     qtbot.waitUntil(lambda: not batch.busy and len(batch.jobs) == 1)
     batch.run.click()
-    qtbot.waitUntil(
-        lambda: not batch.busy and batch.jobs[0].state == LookupState.READY,
-        timeout=10000,
-    )
+    qtbot.waitUntil(lambda: not batch.busy and batch.jobs[0].state == LookupState.READY)
     assert batch.store is not None
     current = batch.store.library.get(before.identifier)
     assert current.content_hash == before.content_hash

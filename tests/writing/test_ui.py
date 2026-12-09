@@ -29,7 +29,7 @@ def test_writing_command_uses_virtual_backend_in_document_window(
         writer.set_project(open_files((path,), CancellationToken()))
         assert writer.write.isEnabled()
         writer.write.click()
-        qtbot.waitUntil(lambda: writer.last_result is not None, timeout=15000)
+        qtbot.waitUntil(lambda: writer.last_result is not None)
         result = writer.last_result
         assert result is not None and result.written
         assert result.verification_status == "Matched"

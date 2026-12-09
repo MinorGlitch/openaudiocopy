@@ -120,7 +120,7 @@ def test_write_options_continue_an_open_disc(qtbot: QtBot, tmp_path: Path) -> No
     assert options.first_track.value() == 1 and options.close_mode.isEnabled()
     options.close_mode.setCurrentIndex(1)
     window.write.click()
-    qtbot.waitUntil(lambda: not window.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not window.busy)
     result = window.last_result
     assert result is not None and result.written, result and result.error
     window.write_progress.result_prompt.accept()

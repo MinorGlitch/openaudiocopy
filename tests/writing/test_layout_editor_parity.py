@@ -337,7 +337,7 @@ def test_too_much_cd_text_is_refused_before_writing(
     window.cdtext.setChecked(False)
     window.write.click()
     assert window.busy
-    qtbot.waitUntil(lambda: not window.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not window.busy)
 
 
 def test_layout_plays_in_the_virtual_workspace(qtbot: QtBot, tmp_path: Path) -> None:

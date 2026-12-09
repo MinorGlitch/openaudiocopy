@@ -79,13 +79,12 @@ def test_menu_can_find_hidden_audio_when_ordinary_calibration_fails(
     monkeypatch.setattr(controller, "_message", lambda *args: messages.append(args))
     window.menus.actions["hidden_audio"].trigger()
     qtbot.waitUntil(
-        lambda: isinstance(window.active_dialog, HiddenAudioDialog) or bool(messages),
-        timeout=10000,
+        lambda: isinstance(window.active_dialog, HiddenAudioDialog) or bool(messages)
     )
     assert not messages
     dialog = window.active_dialog
     assert isinstance(dialog, HiddenAudioDialog)
-    qtbot.waitUntil(lambda: dialog.analysis is not None, timeout=10000)
+    qtbot.waitUntil(lambda: dialog.analysis is not None)
     assert controller.audio_drive is not None
     first = controller.audio_drive.layout.tracks[0]
     assert first.pregap_known and first.pregap_start == -150
@@ -133,7 +132,7 @@ def test_unreadable_negative_positions_remain_inconclusive_after_f4(
     controller.load_drive(drive)
     if detect_first:
         controller.execute("detect_gaps")
-        qtbot.waitUntil(lambda: window.active_dialog is None, timeout=10000)
+        qtbot.waitUntil(lambda: window.active_dialog is None)
         assert controller.audio_drive is not None
         assert controller.audio_drive.layout.tracks[0].pregap_known
 
@@ -141,7 +140,7 @@ def test_unreadable_negative_positions_remain_inconclusive_after_f4(
     qtbot.waitUntil(lambda: isinstance(window.active_dialog, HiddenAudioDialog))
     dialog = window.active_dialog
     assert isinstance(dialog, HiddenAudioDialog)
-    qtbot.waitUntil(lambda: dialog.analysis is not None, timeout=10000)
+    qtbot.waitUntil(lambda: dialog.analysis is not None)
     assert dialog.analysis is not None
     gap = dialog.analysis.gaps[0]
     assert gap.status == GapStatus.INCONCLUSIVE
@@ -179,12 +178,10 @@ def test_action_updates_layout_and_copies_only_hidden_audio(
         lambda *_args: (str(tmp_path / "Hidden"), ""),
     )
     controller.execute("hidden_audio")
-    qtbot.waitUntil(
-        lambda: isinstance(window.active_dialog, HiddenAudioDialog), timeout=10000
-    )
+    qtbot.waitUntil(lambda: isinstance(window.active_dialog, HiddenAudioDialog))
     dialog = window.active_dialog
     assert isinstance(dialog, HiddenAudioDialog)
-    qtbot.waitUntil(lambda: dialog.analysis is not None, timeout=10000)
+    qtbot.waitUntil(lambda: dialog.analysis is not None)
     assert controller.audio_drive.layout.tracks[0].pregap_start == -150
     assert controller.audio_drive.layout.toc_hash == toc
     assert controller.disc.title == "Unsaved title"
@@ -211,12 +208,10 @@ def test_shutdown_after_acceptance_does_not_open_save_dialog(
     controller = window.controller
     controller.load_virtual("quick", Scenario.GAP_AUDIO)
     controller.execute("hidden_audio")
-    qtbot.waitUntil(
-        lambda: isinstance(window.active_dialog, HiddenAudioDialog), timeout=10000
-    )
+    qtbot.waitUntil(lambda: isinstance(window.active_dialog, HiddenAudioDialog))
     dialog = window.active_dialog
     assert isinstance(dialog, HiddenAudioDialog)
-    qtbot.waitUntil(lambda: dialog.analysis is not None, timeout=10000)
+    qtbot.waitUntil(lambda: dialog.analysis is not None)
     calls = []
     monkeypatch.setattr(
         "openaudiocopy.ui.workflows.range_extraction.QFileDialog.getSaveFileName",

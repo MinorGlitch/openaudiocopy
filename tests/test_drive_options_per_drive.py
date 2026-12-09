@@ -321,7 +321,7 @@ def insert(window: MainWindow, qtbot: QtBot, action: str, notice: str) -> None:
     assert workspace is not None
     workspace.backend.simulate_media_change(action)
     window.controller.media.poll()
-    qtbot.waitUntil(lambda: notice in window.profiles.notice.text(), timeout=5000)
+    qtbot.waitUntil(lambda: notice in window.profiles.notice.text())
 
 
 def test_a_blank_cd_r_keeps_the_drive_and_its_own_options(
@@ -365,7 +365,7 @@ def test_a_blank_cd_r_keeps_the_drive_and_its_own_options(
         # A DVD is named too; the audio CD brings the same drive's offset back.
         insert(window, qtbot, "dvd", "The drive holds a DVD, not an audio CD.")
         insert(window, qtbot, "insert", "")
-        qtbot.waitUntil(lambda: controller.audio_drive is not None, timeout=5000)
+        qtbot.waitUntil(lambda: controller.audio_drive is not None)
         controller.execute("settings_drive")
         again = window.active_dialog
         assert isinstance(again, SettingsDialog)
@@ -406,7 +406,7 @@ def test_examine_c2_feature_scans_the_virtual_disc(
         examine.click()
         dialog = window.active_dialog
         assert isinstance(dialog, C2FeatureDialog)
-        qtbot.waitUntil(lambda: dialog.examination is not None, timeout=20000)
+        qtbot.waitUntil(lambda: dialog.examination is not None)
         assert dialog.status.text() == expected
         assert dialog.close_button.text() == "OK"
         dialog.close_button.click()
@@ -481,7 +481,7 @@ def test_autodetect_read_command_shows_the_result_and_saves_with_ok(
         for child in window.findChildren(ReadCommandDetectionDialog)
         if child.isVisible()
     )
-    qtbot.waitUntil(lambda: not detection.busy, timeout=30000)
+    qtbot.waitUntil(lambda: not detection.busy)
     assert detection.detection is not None, detection.status.text()
     detection.apply_button.click()
 

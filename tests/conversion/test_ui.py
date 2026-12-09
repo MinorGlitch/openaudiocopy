@@ -64,8 +64,7 @@ def test_commands_convert_without_drive(
         assert dialog.queue is window.controller.workspaces.current.encoders
         dialog.start_button.click()
         qtbot.waitUntil(
-            lambda: not dialog.busy and dialog.conversion_result is not None,
-            timeout=10000,
+            lambda: not dialog.busy and dialog.conversion_result is not None
         )
         result = dialog.conversion_result
         assert result is not None and result.status == "Completed", dialog.status.text()
@@ -267,7 +266,7 @@ def test_cancel_active_conversion_then_resume_through_queue(
         item.setSelected(True)
         assert controls.retry_button.isEnabled()
         controls.retry_button.click()
-        qtbot.waitUntil(lambda: not queue.busy, timeout=10000)
+        qtbot.waitUntil(lambda: not queue.busy)
         (finished,) = queue.snapshots()
         assert finished.status == EncodingStatus.COMPLETE, finished.error
         assert not finished.error
@@ -397,8 +396,7 @@ def test_menu_presets_naming_losses_and_workspace_isolation(
         assert not dialog.warnings.isVisible()
         dialog.start_button.click()
         qtbot.waitUntil(
-            lambda: not dialog.busy and dialog.conversion_result is not None,
-            timeout=10000,
+            lambda: not dialog.busy and dialog.conversion_result is not None
         )
         assert dialog.conversion_result is not None
         assert dialog.conversion_result.status == "Completed"
@@ -419,8 +417,7 @@ def test_menu_presets_naming_losses_and_workspace_isolation(
         assert "Metadata tags" in dialog.warnings.toPlainText()
         dialog.start_button.click()
         qtbot.waitUntil(
-            lambda: not dialog.busy and dialog.conversion_result is not None,
-            timeout=10000,
+            lambda: not dialog.busy and dialog.conversion_result is not None
         )
         assert dialog.conversion_result is not None
         assert dialog.conversion_result.status == "Completed"

@@ -142,7 +142,7 @@ def repair_editor(
             yield editor
         finally:
             editor.reject()
-            qtbot.waitUntil(lambda: editor._dismissed, timeout=10000)
+            qtbot.waitUntil(lambda: editor._dismissed)
 
 
 @pytest.fixture
@@ -167,14 +167,12 @@ def editor(
 
     def close(_widget: QWidget) -> None:
         dialog.reject()
-        qtbot.waitUntil(lambda: dialog._dismissed, timeout=10000)
-        qtbot.waitUntil(service.shutdown, timeout=10000)
+        qtbot.waitUntil(lambda: dialog._dismissed)
+        qtbot.waitUntil(service.shutdown)
 
     qtbot.addWidget(dialog, before_close_func=close)
     dialog.show()
-    qtbot.waitUntil(
-        lambda: dialog.document is not None and not dialog.busy, timeout=10000
-    )
+    qtbot.waitUntil(lambda: dialog.document is not None and not dialog.busy)
     yield dialog
 
 

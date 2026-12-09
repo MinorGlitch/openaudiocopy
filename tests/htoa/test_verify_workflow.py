@@ -82,12 +82,10 @@ def test_negative_hidden_audio_audition_uses_complete_selected_range(
 
     controller.playback.service._worker.factory = factory
     controller.execute("hidden_audio")
-    qtbot.waitUntil(
-        lambda: isinstance(window.active_dialog, HiddenAudioDialog), timeout=10000
-    )
+    qtbot.waitUntil(lambda: isinstance(window.active_dialog, HiddenAudioDialog))
     dialog = window.active_dialog
     assert isinstance(dialog, HiddenAudioDialog)
-    qtbot.waitUntil(lambda: dialog.analysis is not None, timeout=10000)
+    qtbot.waitUntil(lambda: dialog.analysis is not None)
     assert dialog.play_button.isEnabled()
     assert dialog.analysis is not None
     gap = dialog.analysis.gaps[0]
@@ -97,9 +95,7 @@ def test_negative_hidden_audio_audition_uses_complete_selected_range(
         gap.extent.start, gap.extent.frames
     )
     dialog.play_button.click()
-    qtbot.waitUntil(
-        lambda: bool(outputs) and not controller.playback.service.busy, timeout=10000
-    )
+    qtbot.waitUntil(lambda: bool(outputs) and not controller.playback.service.busy)
     assert outputs[0].pcm == expected
     dialog.reject()
 

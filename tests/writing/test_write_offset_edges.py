@@ -109,7 +109,7 @@ def test_written_result_lists_dropped_samples_in_the_window(
     window.write_options.offsets = RecorderCorrections(write=30)
     window.write_layout.click()
     window.write.click()
-    qtbot.waitUntil(lambda: window.last_result is not None, timeout=15000)
+    qtbot.waitUntil(lambda: window.last_result is not None)
 
     assert window.last_result is not None and window.last_result.written
     assert "drops the first 30 samples" in window.status.text()

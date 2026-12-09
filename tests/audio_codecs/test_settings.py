@@ -54,10 +54,10 @@ def test_setup_wizard_saves_new_codec(qtbot: QtBot, tmp_path: Path, codec: str) 
     for _ in range(8):
         if wizard.currentId() == SetupPage.FINISH:
             break
-        qtbot.waitUntil(lambda: not wizard.busy, timeout=10000)
+        qtbot.waitUntil(lambda: not wizard.busy)
         wizard.next()
     assert wizard.currentId() == SetupPage.FINISH
-    qtbot.waitUntil(lambda: not wizard.busy, timeout=10000)
+    qtbot.waitUntil(lambda: not wizard.busy)
     wizard.accept()
-    qtbot.waitUntil(lambda: not wizard.busy, timeout=10000)
+    qtbot.waitUntil(lambda: not wizard.busy)
     assert preferences.output_presets[-1].codec == codec

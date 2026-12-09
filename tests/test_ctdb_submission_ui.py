@@ -77,7 +77,7 @@ def test_the_review_shows_the_fields_and_dont_send_sends_nothing(
 
     dialog = window.controller.start_extraction(tmp_path)
     dialog.start()
-    qtbot.waitUntil(lambda: review.dialog is not None, timeout=60000)
+    qtbot.waitUntil(lambda: review.dialog is not None)
     shown = review.dialog
     assert isinstance(shown, CTDBSubmissionDialog)
     fields = shown.fields

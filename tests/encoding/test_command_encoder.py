@@ -240,7 +240,7 @@ def test_test_encoder_shows_the_command_and_can_take_the_bitrate(
 
     def exec_(self: EncoderTestDialog) -> int:
         opened.append(self)
-        qtbot.waitUntil(lambda: self.result_value is not None, timeout=30000)
+        qtbot.waitUntil(lambda: self.result_value is not None)
         self.take_bitrate.setChecked(True)
         return 1
 

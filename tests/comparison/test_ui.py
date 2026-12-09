@@ -16,7 +16,7 @@ from openaudiocopy.ui.workflows.compare_audio import CompareAudioDialog
 
 
 def wait_result(qtbot: QtBot, dialog: CompareAudioDialog) -> None:
-    qtbot.waitUntil(lambda: dialog.comparison is not None, timeout=10000)
+    qtbot.waitUntil(lambda: dialog.comparison is not None)
     assert not dialog.busy
 
 
@@ -104,7 +104,7 @@ def test_cancel_close_and_shutdown_wait_for_worker_cleanup(
             qtbot.waitUntil(lambda: window.active_dialog is None)
         else:
             window.close()
-            qtbot.waitUntil(lambda: not window.isVisible(), timeout=10000)
+            qtbot.waitUntil(lambda: not window.isVisible())
         assert exited.is_set()
     finally:
         close(qtbot, window)

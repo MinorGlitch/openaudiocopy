@@ -232,7 +232,7 @@ def test_cd_r_information_follows_the_virtual_disc(
     window.set_project(open_files((path,), CancellationToken()))
     window.write_layout.click()
     window.write.click()
-    qtbot.waitUntil(lambda: not window.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not window.busy)
     window.write_progress.result_prompt.accept()
     window._media(backend.media)
     assert not backend.media.blank

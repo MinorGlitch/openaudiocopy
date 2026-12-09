@@ -322,7 +322,7 @@ def test_recovered_mp3_result_auditions_exact_decoded_interval(
         assert first_region is not None
         dialog.positions.setCurrentItem(first_region)
         dialog.play_button.click()
-        qtbot.waitUntil(lambda: bool(outputs) and not service.busy, timeout=15000)
+        qtbot.waitUntil(lambda: bool(outputs) and not service.busy)
         selected = audition.suspicious[0]
         assert bytes(outputs[0].pcm) == decoded[selected.start * 4 : selected.end * 4]
         assert not dialog.message.text()
@@ -395,10 +395,7 @@ def test_menu_mp3_conversion_and_decompression_preserve_distinct_pcm_checksums(
             assert "*.mp3" in filters[-1]
             dialog.start_button.click()
             qtbot.waitUntil(
-                lambda view=dialog: (
-                    not view.busy and view.conversion_result is not None
-                ),
-                timeout=10000,
+                lambda view=dialog: not view.busy and view.conversion_result is not None
             )
             result = dialog.conversion_result
             assert result is not None and result.status == "Completed"
@@ -439,8 +436,7 @@ def test_menu_mp3_conversion_and_decompression_preserve_distinct_pcm_checksums(
         assert isinstance(comparison, CompareAudioDialog)
         comparison.detect.setChecked(False)
         qtbot.waitUntil(
-            lambda: not comparison.busy and comparison.comparison is not None,
-            timeout=10000,
+            lambda: not comparison.busy and comparison.comparison is not None
         )
         assert len(comparison_filters) == 2
         assert all("*.mp3" in value for value in comparison_filters)

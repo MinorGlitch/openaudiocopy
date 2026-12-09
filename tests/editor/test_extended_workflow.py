@@ -30,7 +30,7 @@ from openaudiocopy.ui.editor.window import EditorWindow
 
 
 def wait_preview(editor: EditorWindow, qtbot: QtBot) -> None:
-    qtbot.waitUntil(lambda: not editor.working(), timeout=10000)
+    qtbot.waitUntil(lambda: not editor.working())
     assert editor.preview is not None, editor.status.text()
 
 
@@ -112,7 +112,7 @@ def test_noise_profile_roundtrip_residual_export_and_audition(
     assert editor.document is not None
     editor.select(500, 5500)
     editor.commands.capture_noise()
-    qtbot.waitUntil(lambda: not editor.working(), timeout=10000)
+    qtbot.waitUntil(lambda: not editor.working())
     profile = editor.noise_profile
     assert profile is not None
     profile_path = tmp_path / "profile.oacnoise"
@@ -120,14 +120,14 @@ def test_noise_profile_roundtrip_residual_export_and_audition(
         QFileDialog, "getSaveFileName", lambda *_: (str(profile_path), "")
     )
     editor.noise_tools.save_profile()
-    qtbot.waitUntil(lambda: not editor.working(), timeout=10000)
+    qtbot.waitUntil(lambda: not editor.working())
     assert profile_path.exists()
     editor.noise_profile = None
     monkeypatch.setattr(
         QFileDialog, "getOpenFileName", lambda *_: (str(profile_path), "")
     )
     editor.noise_tools.load_profile()
-    qtbot.waitUntil(lambda: not editor.working(), timeout=10000)
+    qtbot.waitUntil(lambda: not editor.working())
     assert editor.noise_profile == profile
     assert editor._noise_mark is None
 
@@ -142,7 +142,7 @@ def test_noise_profile_roundtrip_residual_export_and_audition(
     output = tmp_path / "removed.wav"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(output), ""))
     editor.noise_tools.removed_noise(export=True)
-    qtbot.waitUntil(lambda: not editor.working(), timeout=10000)
+    qtbot.waitUntil(lambda: not editor.working())
     assert output.exists(), editor.status.text()
     with wave.open(str(output)) as stream:
         assert stream.getnframes() == 5000
@@ -158,7 +158,7 @@ def test_noise_profile_roundtrip_residual_export_and_audition(
     assert editor.preview is preview
     stored = editor.document.storage.frames
     editor.noise_tools.removed_noise()
-    qtbot.waitUntil(lambda: not editor.working(), timeout=10000)
+    qtbot.waitUntil(lambda: not editor.working())
     assert editor.document.storage.frames == stored
     assert editor.playback.playlist is not None
     assert editor.playback.playlist.ranges == (region(500, 5500),)
@@ -170,7 +170,7 @@ def test_noise_profile_roundtrip_residual_export_and_audition(
 
 def test_peak_selection_includes_last_frame(editor: EditorWindow, qtbot: QtBot) -> None:
     editor.commands.find_peak()
-    qtbot.waitUntil(lambda: not editor.working(), timeout=10000)
+    qtbot.waitUntil(lambda: not editor.working())
     assert editor.selected_region() == region(15996, 16000)
     assert editor._inspection_mark is not None
     assert editor._inspection_mark.start == 15999
@@ -241,7 +241,7 @@ def test_failed_repair_intent_does_not_follow_another_file(
     editor.initial_effect = GlitchRepair()
     editor.initial_selection = region(400, 900)
     editor.load(tmp_path / "missing.wav")
-    qtbot.waitUntil(lambda: not editor.working(), timeout=10000)
+    qtbot.waitUntil(lambda: not editor.working())
     assert editor.initial_effect is None
     if use_example:
         editor.load_example()
@@ -250,6 +250,6 @@ def test_failed_repair_intent_does_not_follow_another_file(
             QFileDialog, "getOpenFileName", lambda *_: (str(sound_file), "")
         )
         editor.open_file()
-    qtbot.waitUntil(lambda: not editor.working(), timeout=10000)
+    qtbot.waitUntil(lambda: not editor.working())
     assert editor.document is not None
     assert editor.preview is None

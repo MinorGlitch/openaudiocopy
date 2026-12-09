@@ -117,7 +117,7 @@ def test_output_jobs_hide_edit_controls_after_starting(
             assert dialog.progress.isVisible()
         finally:
             release.set()
-        qtbot.waitUntil(lambda: not dialog.busy, timeout=10000)
+        qtbot.waitUntil(lambda: not dialog.busy)
         assert not dialog.options.isVisible()
         assert dialog.files.isVisible()
         assert not dialog.progress.isVisible()

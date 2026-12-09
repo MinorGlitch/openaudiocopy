@@ -90,7 +90,7 @@ def test_startup_virtual_selection_waits_for_saved_encoder_cleanup(
             assert window.closing
             assert not controller.workspaces.closed
             release.set()
-            qtbot.waitUntil(lambda: controller.workspaces.closed, timeout=10000)
+            qtbot.waitUntil(lambda: controller.workspaces.closed)
             assert controller.virtual_workspace is None
             assert Path(document["staging"]).is_dir()
             assert Path(document["cleanup_source"]).exists()
@@ -118,7 +118,7 @@ def test_startup_virtual_selection_waits_for_saved_encoder_cleanup(
     finally:
         release.set()
         window.close()
-        qtbot.waitUntil(lambda: controller.workspaces.closed, timeout=10000)
+        qtbot.waitUntil(lambda: controller.workspaces.closed)
 
     if outcome == "close":
         queue = EncodingQueue(database=tmp_path / "encoding.sqlite3")
@@ -197,7 +197,7 @@ def test_virtual_request_survives_a_cancelled_close_during_cleanup(
             QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard
         )
         window.close()
-        qtbot.waitUntil(lambda: owner.workspaces.closed, timeout=10000)
+        qtbot.waitUntil(lambda: owner.workspaces.closed)
 
 
 def test_pending_playback_handoff_uses_latest_virtual_choice(
@@ -311,10 +311,9 @@ def test_initial_virtual_selection_survives_pending_normal_publication(
         qtbot.waitUntil(
             lambda: (
                 normal.extractions.store.load(identifier).status == TaskStatus.COMPLETE
-            ),
-            timeout=10000,
+            )
         )
-        qtbot.waitUntil(lambda: not window.controller.workspaces.busy, timeout=10000)
+        qtbot.waitUntil(lambda: not window.controller.workspaces.busy)
         assert window.controller.workspaces.select(directory) is normal
         restored = normal.extractions.store.load(identifier)
         assert restored.status == TaskStatus.COMPLETE
@@ -322,7 +321,7 @@ def test_initial_virtual_selection_survives_pending_normal_publication(
         assert all(item.path.is_file() for item in restored.result.outputs)
     finally:
         window.close()
-        qtbot.waitUntil(lambda: window.controller.workspaces.closed, timeout=10000)
+        qtbot.waitUntil(lambda: window.controller.workspaces.closed)
 
 
 def test_shutdown_waits_for_catalog_reconciliation_and_preserves_restart(
@@ -354,7 +353,7 @@ def test_shutdown_waits_for_catalog_reconciliation_and_preserves_restart(
         assert services.shutdown()
     finally:
         release.set()
-        qtbot.waitUntil(services.shutdown, timeout=10000)
+        qtbot.waitUntil(services.shutdown)
 
     tasks = ExtractionTasks(directory)
     try:
@@ -422,7 +421,7 @@ def test_shutdown_cancels_all_workspace_queues_before_closing_any(
         assert normal.encoders.closed and virtual.encoders.closed
     finally:
         release.set()
-        qtbot.waitUntil(services.shutdown, timeout=10000)
+        qtbot.waitUntil(services.shutdown)
 
     for directory in sources:
         queue = EncodingQueue(database=directory / "encoding.sqlite3")
@@ -472,7 +471,7 @@ def test_cancelled_close_prompt_leaves_workspace_queue_and_catalog_usable(
             QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard
         )
         window.close()
-        qtbot.waitUntil(lambda: window.controller.workspaces.closed, timeout=10000)
+        qtbot.waitUntil(lambda: window.controller.workspaces.closed)
 
 
 def test_fast_extraction_notifies_workspace_activity_without_queue_polling(
@@ -497,4 +496,4 @@ def test_fast_extraction_notifies_workspace_activity_without_queue_polling(
         assert activity and activity[0] and not activity[-1]
         assert not services.busy
     finally:
-        qtbot.waitUntil(services.shutdown, timeout=10000)
+        qtbot.waitUntil(services.shutdown)

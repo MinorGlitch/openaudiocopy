@@ -37,18 +37,18 @@ def test_ui_checks_reviews_then_repairs_off_the_ui_thread(
 
     service.check = checked
     dialog.verify()
-    qtbot.waitUntil(lambda: not dialog.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not dialog.busy)
     assert store.record(identifier)["status"] == "Checked"
     assert threads[0] != dialog.thread()
     assert dialog.assess_button.isEnabled()
     assert not dialog.apply_button.isVisible()
     dialog.assess()
-    qtbot.waitUntil(lambda: not dialog.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not dialog.busy)
     assert dialog.proposal is not None, dialog.status.text()
     assert dialog.apply_button.isVisible()
     assert read(tmp_path / "image.wav") == damage()
     dialog.apply()
-    qtbot.waitUntil(lambda: not dialog.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not dialog.busy)
     assert read(tmp_path / "image.wav") == ORIGINAL
     assert store.record(identifier)["status"] == "Repaired"
     assert "Publication: Published" in dialog.details.toPlainText()

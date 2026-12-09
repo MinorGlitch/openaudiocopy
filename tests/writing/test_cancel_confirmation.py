@@ -152,7 +152,7 @@ def recording_window(
     window.set_project(open_files((source,), CancellationToken()))
     window.write_layout.click()
     window.write.click()
-    qtbot.waitUntil(lambda: window.write_progress.recording, timeout=15000)
+    qtbot.waitUntil(lambda: window.write_progress.recording)
     assert held.recording.is_set()
     return window, held
 
@@ -172,7 +172,7 @@ def test_closing_the_window_while_recording_asks_and_can_continue(
     assert window.busy and not window.write_progress.stopping
 
     held.release.set()
-    qtbot.waitUntil(lambda: window.last_result is not None, timeout=15000)
+    qtbot.waitUntil(lambda: window.last_result is not None)
     assert window.last_result is not None
     assert window.last_result.written
     assert window.last_result.verification_status == "Matched"
@@ -188,6 +188,6 @@ def test_closing_the_window_while_recording_stops_after_confirmation(
     assert window.busy
     window.write_progress.stop_writing.click()
 
-    qtbot.waitUntil(lambda: not window.busy and not window.isVisible(), timeout=15000)
+    qtbot.waitUntil(lambda: not window.busy and not window.isVisible())
     assert window.last_result is None
     assert not held.release.is_set()

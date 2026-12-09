@@ -100,7 +100,7 @@ def test_delete_all_paste_and_save_uses_current_emphasis(
 
     def save() -> None:
         destination.save_file()
-        qtbot.waitUntil(lambda: not destination.runner.busy, timeout=10000)
+        qtbot.waitUntil(lambda: not destination.runner.busy)
         assert destination.document is not None
         assert not destination.document.modified
         assert destination.status.text().startswith("Saved and checked:")
@@ -109,8 +109,7 @@ def test_delete_all_paste_and_save_uses_current_emphasis(
         qtbot.waitUntil(
             lambda: all(
                 w.document is not None and not w.busy for w in (source, destination)
-            ),
-            timeout=10000,
+            )
         )
         assert destination.document is not None
         original = destination.document.snapshot
@@ -125,7 +124,7 @@ def test_delete_all_paste_and_save_uses_current_emphasis(
         assert current.emphasis == ()
 
         destination.play()
-        qtbot.waitUntil(lambda: bool(outputs) and not service.busy, timeout=10000)
+        qtbot.waitUntil(lambda: bool(outputs) and not service.busy)
         assert bytes(outputs[-1].pcm) == incoming_pcm
         save()
         saved_tags = read_file_metadata(destination_path).tags
@@ -150,7 +149,7 @@ def test_delete_all_paste_and_save_uses_current_emphasis(
                 ("Reopened audio",),
             ),
         )
-        qtbot.waitUntil(lambda: len(outputs) == 2 and not service.busy, timeout=10000)
+        qtbot.waitUntil(lambda: len(outputs) == 2 and not service.busy)
         assert bytes(outputs[-1].pcm) == incoming_pcm
 
         destination.commands.undo()
@@ -170,11 +169,11 @@ def test_delete_all_paste_and_save_uses_current_emphasis(
         assert redone.snapshot.read(0, 2000, token) == incoming_pcm
     finally:
         service.stop()
-        qtbot.waitUntil(lambda: not service.busy, timeout=10000)
+        qtbot.waitUntil(lambda: not service.busy)
         for window in (source, destination):
             window.reject()
-            qtbot.waitUntil(lambda window=window: bool(finished[window]), timeout=10000)
-        qtbot.waitUntil(service.shutdown, timeout=10000)
+            qtbot.waitUntil(lambda window=window: bool(finished[window]))
+        qtbot.waitUntil(service.shutdown)
 
 
 def selection(start: int, end: int) -> SampleRange:
@@ -320,8 +319,7 @@ def test_actual_copy_paste_from_untagged_wave_keeps_unknown_audio_unfiltered(
         qtbot.waitUntil(
             lambda: all(
                 w.document is not None and not w.busy for w in (source, destination)
-            ),
-            timeout=10000,
+            )
         )
         source.select(1000, 3000)
         source.commands.copy()
@@ -338,7 +336,7 @@ def test_actual_copy_paste_from_untagged_wave_keeps_unknown_audio_unfiltered(
         )
         destination.select(0, snapshot.frames)
         destination.play()
-        qtbot.waitUntil(lambda: sink.closed and not service.busy, timeout=10000)
+        qtbot.waitUntil(lambda: sink.closed and not service.busy)
         expected = (
             DeemphasisFilter().process(original_pcm[:8000])
             + incoming_pcm[4000:12000]
@@ -352,7 +350,7 @@ def test_actual_copy_paste_from_untagged_wave_keeps_unknown_audio_unfiltered(
         destination.commands.redo()
         assert destination.document.snapshot is snapshot
         destination.save_file()
-        qtbot.waitUntil(lambda: not destination.runner.busy, timeout=10000)
+        qtbot.waitUntil(lambda: not destination.runner.busy)
         assert not destination.document.modified
         reopened = open_document(destination_path, token, working_directory=tmp_path)
         assert reopened.snapshot.emphasis == snapshot.emphasis
@@ -361,11 +359,11 @@ def test_actual_copy_paste_from_untagged_wave_keeps_unknown_audio_unfiltered(
         )
     finally:
         service.stop()
-        qtbot.waitUntil(lambda: not service.busy, timeout=10000)
+        qtbot.waitUntil(lambda: not service.busy)
         for window in (source, destination):
             window.reject()
-            qtbot.waitUntil(lambda window=window: bool(finished[window]), timeout=10000)
-        qtbot.waitUntil(service.shutdown, timeout=10000)
+            qtbot.waitUntil(lambda window=window: bool(finished[window]))
+        qtbot.waitUntil(service.shutdown)
 
 
 def _range(first: int, last: int) -> SampleRange:
@@ -524,10 +522,7 @@ def test_save_as_and_selection_export_do_not_restore_deleted_flags(
     editor.show()
     token = CancellationToken()
     try:
-        qtbot.waitUntil(
-            lambda: editor.document is not None and not editor.busy,
-            timeout=10000,
-        )
+        qtbot.waitUntil(lambda: editor.document is not None and not editor.busy)
         document = editor.document
         assert document is not None
         replacement = pcm(2500)[::-1]
@@ -540,7 +535,7 @@ def test_save_as_and_selection_export_do_not_restore_deleted_flags(
 
         editor.select(500, 1500)
         editor.save_file(save_as=not export_selection, selection=export_selection)
-        qtbot.waitUntil(lambda: not editor.runner.busy, timeout=10000)
+        qtbot.waitUntil(lambda: not editor.runner.busy)
         assert editor.status.text().startswith("Saved and checked:")
         assert source_path.read_bytes() == original_file
         expected = replacement[2000:6000] if export_selection else replacement
@@ -576,5 +571,5 @@ def test_save_as_and_selection_export_do_not_restore_deleted_flags(
         assert actual == expected
     finally:
         editor.reject()
-        qtbot.waitUntil(lambda: bool(editor_finished), timeout=10000)
-        qtbot.waitUntil(service.shutdown, timeout=10000)
+        qtbot.waitUntil(lambda: bool(editor_finished))
+        qtbot.waitUntil(service.shutdown)

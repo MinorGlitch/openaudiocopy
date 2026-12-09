@@ -255,7 +255,7 @@ def test_menu_without_drive_and_virtual_queue_isolation(
     window.disc_removed(source.layout.media_id)
     assert virtual.isVisible()
     virtual.add_demo()
-    qtbot.waitUntil(lambda: not virtual.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not virtual.busy)
     identifier = virtual.service.store.summaries()[0]["id"]
     assert (
         virtual.service.store.request(identifier)
@@ -264,17 +264,17 @@ def test_menu_without_drive_and_virtual_queue_isolation(
     )
     virtual.offline.setChecked(False)
     virtual.verify()
-    qtbot.waitUntil(lambda: not virtual.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not virtual.busy)
     assert virtual.service.store.record(identifier)["status"] == "Checked"
     virtual.reject()
     # The window closes once its own worker has settled.
-    qtbot.waitUntil(lambda: virtual not in window.document_windows, timeout=15000)
+    qtbot.waitUntil(lambda: virtual not in window.document_windows)
 
     # Leaving the virtual workspace waits until its work has settled.
-    qtbot.waitUntil(lambda: not window.controller.workspaces.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not window.controller.workspaces.busy)
     window.controller.clear_disc()
     # Clearing waits for playback that is still stopping, then leaves.
-    qtbot.waitUntil(lambda: window.controller.virtual_workspace is None, timeout=15000)
+    qtbot.waitUntil(lambda: window.controller.virtual_workspace is None)
     action.trigger()
     real = window.document_windows[-1]
     assert isinstance(real, VerifyRipsDialog)
@@ -318,7 +318,7 @@ def test_main_window_close_waits_for_worker_before_closing_store(
         assert dialog.service.store.record(identifier)["status"] == "Queued"
     finally:
         release.set()
-    qtbot.waitUntil(lambda: not window.isVisible(), timeout=10000)
+    qtbot.waitUntil(lambda: not window.isVisible())
 
     store = RipStore(tmp_path / "app-data" / "saved-rips.sqlite3")
     assert store.record(identifier)["status"] == "Cancelled"

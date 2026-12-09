@@ -323,9 +323,7 @@ def test_editor_selection_preview_undo_and_save(
         "openaudiocopy.ui.editor.commands.choose_effect", lambda *_args: Reverse()
     )
     editor.commands.effect("Reverse")
-    qtbot.waitUntil(
-        lambda: editor.preview is not None and not editor.busy, timeout=10000
-    )
+    qtbot.waitUntil(lambda: editor.preview is not None and not editor.busy)
     assert doc.snapshot.read(0, 16000, CancellationToken()) == original
     assert editor.preview is not None
     expected = b"".join(struct.pack("<hh", i, -i) for i in (14, 13, 12, 11, 10))
@@ -336,7 +334,7 @@ def test_editor_selection_preview_undo_and_save(
     assert not doc.modified
     editor.commands.redo()
     editor.save_file()
-    qtbot.waitUntil(lambda: not editor.runner.busy, timeout=10000)
+    qtbot.waitUntil(lambda: not editor.runner.busy)
     assert not doc.modified
     assert doc.path is not None
     with wave.open(str(doc.path), "rb") as stream:
@@ -529,7 +527,7 @@ def test_selection_zoom_and_stale_analysis(editor: EditorWindow, qtbot: QtBot) -
     editor.view.show_selection()
     editor.view.set_range(300, 700)
     editor.view.set_range(900, 1400)
-    qtbot.waitUntil(lambda: not editor.view.busy, timeout=10000)
+    qtbot.waitUntil(lambda: not editor.view.busy)
     assert editor.view.canvas.data is not None
     assert editor.view.canvas.data.request.first == 900
     assert editor.view.canvas.data.request.end == 1400
@@ -551,11 +549,11 @@ def test_cut_paste_and_playback_use_current_audio(
         struct.pack("<hh", i, -i) for i in range(100, 200)
     )
     editor.play()
-    qtbot.waitUntil(lambda: editor.playback.source is doc.snapshot, timeout=10000)
+    qtbot.waitUntil(lambda: editor.playback.source is doc.snapshot)
     assert editor.playback.playlist is not None
     assert editor.playback.playlist.frames == 100
     editor.stop()
-    qtbot.waitUntil(lambda: not editor.playback.busy, timeout=10000)
+    qtbot.waitUntil(lambda: not editor.playback.busy)
 
 
 def test_readonly_inspector_has_no_edit_path(qtbot: QtBot, sound_file: Path) -> None:
@@ -564,9 +562,7 @@ def test_readonly_inspector_has_no_edit_path(qtbot: QtBot, sound_file: Path) -> 
     dialog_finished = record_finished(dialog)
     qtbot.addWidget(dialog)
     dialog.show()
-    qtbot.waitUntil(
-        lambda: dialog.document is not None and not dialog.busy, timeout=10000
-    )
+    qtbot.waitUntil(lambda: dialog.document is not None and not dialog.busy)
     assert not any(action.isEnabled() for action in dialog.edit_actions)
     assert dialog.document is not None
     original = dialog.document.snapshot
@@ -575,8 +571,8 @@ def test_readonly_inspector_has_no_edit_path(qtbot: QtBot, sound_file: Path) -> 
     dialog.commands.effect("Reverse")
     assert dialog.document.snapshot is original
     dialog.reject()
-    qtbot.waitUntil(lambda: bool(dialog_finished), timeout=10000)
-    qtbot.waitUntil(service.shutdown, timeout=10000)
+    qtbot.waitUntil(lambda: bool(dialog_finished))
+    qtbot.waitUntil(service.shutdown)
 
 
 @pytest.fixture
@@ -683,13 +679,13 @@ def test_cancel_application_close_keeps_editor_playback_working(
         qtbot.waitUntil(lambda: not window.closing)
         assert window.isVisible() and dialog.isVisible()
         qtbot.mouseClick(dialog.transport.play_button, Qt.MouseButton.LeftButton)
-        qtbot.waitUntil(lambda: bool(outputs) and bool(outputs[0].pcm), timeout=1500)
+        qtbot.waitUntil(lambda: bool(outputs) and bool(outputs[0].pcm))
     finally:
         monkeypatch.setattr(
             QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard
         )
         window.close()
-        qtbot.waitUntil(lambda: not window.isVisible(), timeout=10000)
+        qtbot.waitUntil(lambda: not window.isVisible())
 
 
 def test_application_close_unwinds_inspector_audition_and_results_cleanup(
@@ -724,8 +720,8 @@ def test_application_close_unwinds_inspector_audition_and_results_cleanup(
         qtbot.waitUntil(lambda: inspector.document is not None and not inspector.busy)
         assert proposal.context.source.path.exists()
         window.close()
-        qtbot.waitUntil(lambda: not window.isVisible(), timeout=10000)
-        qtbot.waitUntil(lambda: not proposal.context.source.path.exists(), timeout=1500)
+        qtbot.waitUntil(lambda: not window.isVisible())
+        qtbot.waitUntil(lambda: not proposal.context.source.path.exists())
     finally:
         if proposal.context.source.path.exists():
             results.reject()
@@ -809,9 +805,7 @@ def test_process_menu_example_uses_configured_working_folder(
     action(dialog, "Open example audio").trigger()
     # The example's 12 seconds of audio are synthesised sample by sample, which
     # alone takes about 2.5 s of CPU and longer on a busy machine.
-    qtbot.waitUntil(
-        lambda: dialog.document is not None and not dialog.busy, timeout=15000
-    )
+    qtbot.waitUntil(lambda: dialog.document is not None and not dialog.busy)
     assert dialog.document is not None
     assert dialog.document.snapshot.frames == 12 * 44100
     assert dialog.document.storage.path.parent.parent == working

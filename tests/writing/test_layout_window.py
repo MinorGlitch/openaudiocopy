@@ -37,7 +37,7 @@ def test_layout_has_separate_sources_and_write_options(
     window.write.click()
     assert window.write_progress.isVisible()
     assert not window.write_options.isVisible()
-    qtbot.waitUntil(lambda: not window.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not window.busy)
     assert window.last_result is not None and window.last_result.written
     assert window.last_result.verification_status == "Matched"
     assert not window.write_progress.running

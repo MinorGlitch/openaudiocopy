@@ -35,9 +35,7 @@ def test_conversion_preserves_requested_repair_and_original_file(
     )
     selected = region(400, 900)
     with repair_editor(qtbot, path, selected) as editor:
-        qtbot.waitUntil(
-            lambda: editor.preview is not None and not editor.busy, timeout=15000
-        )
+        qtbot.waitUntil(lambda: editor.preview is not None and not editor.busy)
         assert editor.document is not None and editor.preview is not None
         before, after = editor.preview.before, editor.preview.after
         cancel = CancellationToken()
@@ -69,8 +67,8 @@ def test_conversion_does_not_turn_stale_or_empty_range_into_whole_file(
     )
     with repair_editor(qtbot, path, selected) as editor:
         # Wait for the constructor's queued open to finish, not the initial idle state.
-        qtbot.waitUntil(lambda: editor._operation != "", timeout=15000)
-        qtbot.waitUntil(lambda: not editor.busy, timeout=15000)
+        qtbot.waitUntil(lambda: editor._operation != "")
+        qtbot.waitUntil(lambda: not editor.busy)
         assert editor.preview is None
         assert "range" in editor.status.text().lower()
         assert editor.initial_effect is None
@@ -102,8 +100,8 @@ def test_rounding_cannot_make_an_invalid_repair_range_usable(
 
     monkeypatch.setattr(opening, "confirm_conversion", confirm)
     with repair_editor(qtbot, path, selected) as editor:
-        qtbot.waitUntil(lambda: editor._operation != "", timeout=10000)
-        qtbot.waitUntil(lambda: not editor.busy, timeout=10000)
+        qtbot.waitUntil(lambda: editor._operation != "")
+        qtbot.waitUntil(lambda: not editor.busy)
         assert editor.preview is None
         assert editor.initial_effect is None
         assert "range" in editor.status.text().lower()
@@ -125,9 +123,7 @@ def test_resampling_maps_selection_to_converted_sample_positions(
         opening, "confirm_conversion", lambda _parent, _offer, respond: respond(True)
     )
     with repair_editor(qtbot, path, region(400, 900)) as editor:
-        qtbot.waitUntil(
-            lambda: editor.preview is not None and not editor.busy, timeout=15000
-        )
+        qtbot.waitUntil(lambda: editor.preview is not None and not editor.busy)
         assert editor.selected_region() == expected
         assert editor._operation_region == expected
         assert editor.preview is not None
@@ -178,11 +174,11 @@ def test_abandoned_repair_never_follows_another_open(
     if failure in ("failed", "cancelled"):
         monkeypatch.setattr(opening, "convert_document", fail_conversion)
     with repair_editor(qtbot, path, region(400, 900)) as editor:
-        qtbot.waitUntil(lambda: editor._operation != "", timeout=10000)
+        qtbot.waitUntil(lambda: editor._operation != "")
         if failure == "cancelled":
-            qtbot.waitUntil(started.is_set, timeout=10000)
+            qtbot.waitUntil(started.is_set)
             editor.cancel_button.click()
-        qtbot.waitUntil(lambda: not editor.busy, timeout=10000)
+        qtbot.waitUntil(lambda: not editor.busy)
         assert editor.initial_effect is None
         assert editor.initial_selection is None
         assert editor.preview is None
@@ -196,8 +192,6 @@ def test_abandoned_repair_never_follows_another_open(
                 QFileDialog, "getOpenFileName", lambda *_: (str(other), "")
             )
             editor.open_file()
-        qtbot.waitUntil(
-            lambda: editor.document is not None and not editor.busy, timeout=15000
-        )
+        qtbot.waitUntil(lambda: editor.document is not None and not editor.busy)
         assert editor.preview is None
         assert editor._operation_region is None

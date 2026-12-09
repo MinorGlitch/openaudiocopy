@@ -163,7 +163,7 @@ def test_the_virtual_workspace_keeps_its_closed_transport_without_a_proxy(
     controller.execute("get_metadata")
     lookup = window.active_dialog
     assert isinstance(lookup, MetadataDialog)
-    qtbot.waitUntil(lambda: not lookup.busy, timeout=5000)
+    qtbot.waitUntil(lambda: not lookup.busy)
     assert lookup.candidates
     assert controller.proxy_password_prompt.dialog is None
     lookup.reject()

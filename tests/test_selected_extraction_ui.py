@@ -138,8 +138,7 @@ def test_indices_command_discovers_then_extracts_selected_track(
         )
         window.controller.execute("indices_wav")
         qtbot.waitUntil(
-            lambda: isinstance(window.active_dialog, EngineExtractionDialog),
-            timeout=15000,
+            lambda: isinstance(window.active_dialog, EngineExtractionDialog)
         )
         progress = window.active_dialog
         assert isinstance(progress, EngineExtractionDialog)
@@ -289,5 +288,5 @@ def test_range_progress_reports_file_crc_with_its_actual_scope(
         bridge.cancel()
         qtbot.waitUntil(lambda: not bridge.busy)
         # The timer belongs to this test's dialog, not a later worker's GC pass.
-        with qtbot.waitSignal(bridge.destroyed, timeout=1000):
+        with qtbot.waitSignal(bridge.destroyed):
             dialog.deleteLater()

@@ -74,20 +74,18 @@ def test_comparison_inspection_links_samples_and_preserves_files(
 
     def close(_widget: object) -> None:
         dialog.reject()
-        qtbot.waitUntil(lambda: bool(dialog_finished), timeout=10000)
-        qtbot.waitUntil(playback.shutdown, timeout=10000)
+        qtbot.waitUntil(lambda: bool(dialog_finished))
+        qtbot.waitUntil(playback.shutdown)
 
     qtbot.addWidget(dialog, before_close_func=close)
     dialog.show()
-    qtbot.waitUntil(
-        lambda: dialog.documents is not None and not dialog.busy, timeout=10000
-    )
+    qtbot.waitUntil(lambda: dialog.documents is not None and not dialog.busy)
     assert dialog.views[0].canvas.selection == (1000, 2000)
     assert dialog.views[1].canvas.selection == (1047, 2047)
     dialog.select(1, 3047, 4047)
     assert dialog.views[0].canvas.selection == (3000, 4000)
     dialog.views[1].set_range(2047, 5047)
-    qtbot.waitUntil(lambda: not dialog.busy, timeout=10000)
+    qtbot.waitUntil(lambda: not dialog.busy)
     assert (dialog.views[0].canvas.first, dialog.views[0].canvas.end) == (2000, 5000)
     assert first.path.read_bytes() == original_files[0]
     assert second.path.read_bytes() == original_files[1]

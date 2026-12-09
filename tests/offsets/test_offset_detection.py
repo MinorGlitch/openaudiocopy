@@ -95,7 +95,7 @@ def detect(
     analyzing = window.active_dialog
     assert isinstance(analyzing, OffsetDetectionDialog)
     assert analyzing.windowTitle() == "Detect Read Sample Offset"
-    qtbot.waitUntil(lambda: not analyzing.busy, timeout=30000)
+    qtbot.waitUntil(lambda: not analyzing.busy)
     return window, sheet, analyzing
 
 
@@ -168,7 +168,7 @@ def test_a_second_run_shows_the_first_one_s_result(
     again = window.active_dialog
     assert isinstance(again, OffsetDetectionDialog)
     assert again.earlier.text() == "+30"
-    qtbot.waitUntil(lambda: not again.busy, timeout=30000)
+    qtbot.waitUntil(lambda: not again.busy)
     again.reject()
     sheet.reject()
 
@@ -291,7 +291,7 @@ def test_apply_on_a_combined_result_sets_the_writer_and_the_read_offset_used(
     button.click()
     analyzing = window.active_dialog
     assert isinstance(analyzing, OffsetDetectionDialog)
-    qtbot.waitUntil(lambda: not analyzing.busy, timeout=30000)
+    qtbot.waitUntil(lambda: not analyzing.busy)
 
     assert analyzing.sample_offset.text() == "+30 (combined read/write)"
     # The sum is on screen: combined +30 minus the saved read offset +6.
@@ -336,7 +336,7 @@ def test_configure_accuraterip_keeps_the_read_offset_for_a_combined_cd(
     assert dialog.calibrate_button.text() == "Measure with offset test CD"
 
     dialog.calibrate()
-    qtbot.waitUntil(lambda: not dialog.busy, timeout=30000)
+    qtbot.waitUntil(lambda: not dialog.busy)
 
     # +30 measured on a CD burned with no write offset is the combined offset.
     assert dialog.record == record

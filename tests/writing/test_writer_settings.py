@@ -142,7 +142,7 @@ def test_changed_recorder_never_reuses_another_drives_correction(
         wave_file(source, 300 * 588)
         writer.set_project(open_files((source,), CancellationToken()))
         writer.write.click()
-        qtbot.waitUntil(lambda: not writer.busy, timeout=15000)
+        qtbot.waitUntil(lambda: not writer.busy)
         result = writer.last_result
         assert result is not None and result.written
         assert result.verification_status == "Matched", writer.status.text()
@@ -197,7 +197,7 @@ def test_create_offset_test_cd_writes_eacs_disc_with_the_typed_offset(
 
         answer = QMessageBox.StandardButton.Yes
         button.click()
-        qtbot.waitUntil(lambda: bool(messages), timeout=60000)
+        qtbot.waitUntil(lambda: bool(messages))
         assert messages == ["The offset test CD has been written."]
         assert dialog.isVisible() and spin_up.isChecked()
 

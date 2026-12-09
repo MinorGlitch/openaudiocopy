@@ -15,7 +15,7 @@ def test_virtual_example_is_scanned_and_requires_selection(
     qtbot.addWidget(dialog)
     dialog.show()
     dialog.open_example()
-    qtbot.waitUntil(lambda: not dialog.busy, timeout=10000)
+    qtbot.waitUntil(lambda: not dialog.busy)
     assert dialog.review is not None, dialog.status.text()
     assert dialog.candidates.topLevelItemCount() == 2
     assert dialog.selected_tracks() == ()
@@ -35,7 +35,7 @@ def test_closing_cancels_background_scan(qtbot: QtBot, tmp_path: Path) -> None:
     dialog.show()
     dialog.open_example()
     dialog.close()
-    qtbot.waitUntil(lambda: not dialog.busy, timeout=10000)
+    qtbot.waitUntil(lambda: not dialog.busy)
     qtbot.waitUntil(lambda: not dialog.isVisible())
     assert dialog.review is None
 

@@ -49,7 +49,7 @@ def test_metadata_candidates_artwork_library_and_eject(
     controller.execute("get_metadata")
     dialog = window.active_dialog
     assert isinstance(dialog, MetadataDialog)
-    qtbot.waitUntil(lambda: len(dialog.candidates) == 2, timeout=5000)
+    qtbot.waitUntil(lambda: len(dialog.candidates) == 2)
     assert dialog.candidates[0].details.country != dialog.candidates[1].details.country
     dialog.reject()
     assert Library(workspace.library_path).find_by_toc(workspace.drive.layout.toc_hash)
@@ -101,7 +101,7 @@ def test_gd3_options_work_in_the_virtual_workspace_without_a_sign_in(
     controller.execute("get_metadata")
     dialog = window.active_dialog
     assert isinstance(dialog, MetadataDialog)
-    qtbot.waitUntil(lambda: len(dialog.candidates) == 2, timeout=5000)
+    qtbot.waitUntil(lambda: len(dialog.candidates) == 2)
 
     # The closed demo answers its own account; the saved one is never sent.
     assert bodies

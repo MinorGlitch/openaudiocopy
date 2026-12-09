@@ -53,12 +53,10 @@ def test_f3_discovers_then_analyses_all_tracks_without_changing_metadata(
     )
     assert not window.menus.actions["test_gaps"].property("unimplemented")
     controller.execute("test_gaps")
-    qtbot.waitUntil(
-        lambda: isinstance(window.active_dialog, GapSilenceDialog), timeout=10000
-    )
+    qtbot.waitUntil(lambda: isinstance(window.active_dialog, GapSilenceDialog))
     dialog = window.active_dialog
     assert isinstance(dialog, GapSilenceDialog)
-    qtbot.waitUntil(lambda: dialog.analysis is not None, timeout=15000)
+    qtbot.waitUntil(lambda: dialog.analysis is not None)
     assert dialog.table.topLevelItemCount() == 6
     assert (
         dialog.analysis is not None

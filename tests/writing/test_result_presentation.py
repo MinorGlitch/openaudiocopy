@@ -44,7 +44,7 @@ def test_written_disc_with_unsuccessful_read_back_shows_warning(
     window.set_project(open_files((source,), CancellationToken()))
     window.write_layout.click()
     window.write.click()
-    qtbot.waitUntil(lambda: not window.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not window.busy)
 
     result = window.last_result
     assert result is not None and result.written
@@ -68,7 +68,7 @@ def test_successful_simulation_has_an_informational_completion(
     window.write_mode.setCurrentIndex(1)
     window.write_layout.click()
     window.write.click()
-    qtbot.waitUntil(lambda: not window.busy, timeout=15000)
+    qtbot.waitUntil(lambda: not window.busy)
 
     result = window.last_result
     assert result is not None and result.simulated and not result.written

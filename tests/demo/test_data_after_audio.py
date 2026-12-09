@@ -263,9 +263,7 @@ def test_a_cue_sheet_is_created_in_the_window_after_detection_leaves_the_pregap_
 
     window.controller.execute("cue_single")
 
-    qtbot.waitUntil(
-        lambda: "Saved CUE sheet" in window.profiles.notice.text(), timeout=20000
-    )
+    qtbot.waitUntil(lambda: "Saved CUE sheet" in window.profiles.notice.text())
     drive = window.controller.audio_drive
     assert isinstance(drive, HardwareDrive)
     data = drive.layout.tracks[-1]
