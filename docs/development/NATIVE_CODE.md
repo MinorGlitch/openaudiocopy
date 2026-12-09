@@ -51,8 +51,9 @@ checks them.
 Each package's `CMakeLists.txt` follows the same pattern:
 
 - One `oac_warnings()` function applies the shared warning set: `-Wall -Wextra
-  -Wpedantic -Wconversion`, or `/W4` with MSVC. `check_native.py` configures with
-  `CMAKE_COMPILE_WARNING_AS_ERROR`.
+  -Wpedantic -Wconversion`, or `/W4` with MSVC. The `build` step configures with
+  `CMAKE_COMPILE_WARNING_AS_ERROR`. The `sanitize` step does not, because GCC's
+  instrumentation adds false warnings, some inside the standard library.
 - Vendored include directories are `SYSTEM` includes, and vendored libraries set
   `COMPILE_WARNING_AS_ERROR OFF`.
 - `OAC_NATIVE_TESTS` builds the package's tests and registers them with CTest.

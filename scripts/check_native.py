@@ -118,7 +118,6 @@ def configure(package: Package, build: Path, configuration: str, *options: str) 
         "-B",
         str(build),
         "-DOAC_NATIVE_TESTS=ON",
-        "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON",
         f"-Dpybind11_DIR={pybind11.get_cmake_dir()}",
         f"-DPython_EXECUTABLE={sys.executable}",
         f"-DPython3_EXECUTABLE={sys.executable}",
@@ -152,7 +151,12 @@ def build_and_test(build: Path, configuration: str) -> None:
 
 
 def check_build(package: Package) -> None:
-    configure(package, package.build, "Release")
+    configure(
+        package,
+        package.build,
+        "Release",
+        "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON",
+    )
     build_and_test(package.build, "Release")
 
 
@@ -254,6 +258,8 @@ def sanitize(packages: list[Package], *, required: bool) -> None:
         print(f"{message} Skipping the sanitizer step.", flush=True)
         return
 
+    # Warnings stay warnings here: the build step already fails on them, and
+    # GCC's instrumentation adds false ones, even inside the standard library.
     for package in packages:
         configure(
             package,
@@ -261,6 +267,7 @@ def sanitize(packages: list[Package], *, required: bool) -> None:
             "RelWithDebInfo",
             f"-D{package.product_option}=OFF",
             "-DOAC_SANITIZE=ON",
+            "-DCMAKE_COMPILE_WARNING_AS_ERROR=OFF",
         )
         build_and_test(package.sanitized_build, "RelWithDebInfo")
 
