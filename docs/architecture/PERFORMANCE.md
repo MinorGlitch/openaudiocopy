@@ -98,12 +98,12 @@ positions, and both boundary-shift directions. Peak tests exhaust all signed
 16-bit values in both channels.
 
 `check_native.py` checks formatting, builds every native package with warnings
-as errors, runs its tests and clang-tidy, and runs the arithmetic tests under
+as errors, runs its tests and clang-tidy, and runs every package's tests under
 address and undefined-behavior sanitizers; see
 [native code checks](../development/NATIVE_CODE.md). The Python binding tests
 also exercise bad buffer geometry and lifetime restrictions. CI builds and runs
 the application and wheel checks on macOS, Linux and Windows. Native sanitizer
-checks run on macOS and Linux. Local checks cannot replace those platform runs.
+checks run on all three; Windows has only the address sanitizer. Local checks cannot replace those platform runs.
 
 Local validation on 2026-10-28 passed all 2,578 tests, the Ruff lint and format
 checks, Pyrefly, the dependency-lock check and native ASan/UBSan checks. All

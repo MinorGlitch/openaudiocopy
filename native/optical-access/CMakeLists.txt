@@ -13,11 +13,24 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(OAC_PYTHON_MODULE "Build the Python extension module" ON)
 option(OAC_NATIVE_TESTS "Build the offline optical-contract tests" OFF)
+option(OAC_SANITIZE "Instrument the optical-contract tests with address and undefined-behavior checks" OFF)
+if(OAC_SANITIZE AND OAC_PYTHON_MODULE)
+    message(FATAL_ERROR "OAC_SANITIZE instruments the native tests; configure with -DOAC_PYTHON_MODULE=OFF")
+endif()
 
 # The same warning set as the other first-party native packages. Configure with
 # -DCMAKE_COMPILE_WARNING_AS_ERROR=ON to make them errors.
 function(oac_warnings target)
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion)
+endfunction()
+
+# The same sanitizers as the other first-party native packages.
+function(oac_sanitize target)
+    if(OAC_SANITIZE)
+        target_compile_options(${target} PRIVATE
+            -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+        target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+    endif()
 endfunction()
 
 if(OAC_PYTHON_MODULE)
@@ -39,6 +52,7 @@ if(OAC_NATIVE_TESTS)
         target_include_directories(${name} PRIVATE src)
         target_link_libraries(${name} PRIVATE "-framework CoreFoundation" "-framework IOKit")
         oac_warnings(${name})
+        oac_sanitize(${name})
         add_test(NAME ${name} COMMAND ${name})
     endfunction()
 

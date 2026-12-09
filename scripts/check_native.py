@@ -3,8 +3,9 @@
 `check_native.py` runs every step this platform supports. Name steps to run only
 those: `format` checks formatting (`--fix` rewrites the files), `build` builds each
 package with warnings as errors and runs its tests, `tidy` runs clang-tidy on the
-built sources, and `sanitize` runs the arithmetic tests under address and
-undefined-behavior sanitizers. Vendored code under */vendor is never checked.
+built sources, and `sanitize` runs each package's tests under the address and
+undefined-behavior sanitizers (MSVC has only the address sanitizer). Vendored
+code under */vendor is never checked.
 """
 
 import argparse
@@ -29,6 +30,10 @@ WINDOWS = sys.platform == "win32"
 @dataclass(frozen=True, slots=True)
 class Package:
     name: str
+    # The CMake option that builds what the package ships. Sanitized builds
+    # hold only the tests and turn it off; Python cannot load an instrumented
+    # module without the sanitizer runtime preloaded.
+    product_option: str
     # The platform the package builds on, or None for every platform.
     platform: str | None = None
 
@@ -41,14 +46,18 @@ class Package:
         return BUILD / self.name
 
     @property
+    def sanitized_build(self) -> Path:
+        return BUILD / f"{self.name}-sanitize"
+
+    @property
     def supported(self) -> bool:
         return self.platform is None or sys.platform == self.platform
 
 
 PACKAGES = (
-    Package("audio-kernels"),
-    Package("disc-writer"),
-    Package("optical-access", platform="darwin"),
+    Package("audio-kernels", product_option="OAC_PYTHON_MODULE"),
+    Package("disc-writer", product_option="OAC_WRITER_PROGRAM"),
+    Package("optical-access", product_option="OAC_PYTHON_MODULE", platform="darwin"),
 )
 
 
@@ -99,7 +108,7 @@ def check_format(*, fix: bool) -> None:
         )
 
 
-def configure(package: Package, *options: str) -> None:
+def configure(package: Package, build: Path, configuration: str, *options: str) -> None:
     import pybind11
 
     command = [
@@ -107,7 +116,7 @@ def configure(package: Package, *options: str) -> None:
         "-S",
         str(package.source),
         "-B",
-        str(package.build),
+        str(build),
         "-DOAC_NATIVE_TESTS=ON",
         "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON",
         f"-Dpybind11_DIR={pybind11.get_cmake_dir()}",
@@ -122,25 +131,29 @@ def configure(package: Package, *options: str) -> None:
             "-G",
             "Ninja",
             f"-DCMAKE_MAKE_PROGRAM={tool('ninja')}",
-            "-DCMAKE_BUILD_TYPE=Release",
+            f"-DCMAKE_BUILD_TYPE={configuration}",
             "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
         ]
     run(command)
 
 
-def build_and_test(package: Package) -> None:
-    configure(package)
-    run([tool("cmake"), "--build", str(package.build), "--config", "Release"])
+def build_and_test(build: Path, configuration: str) -> None:
+    run([tool("cmake"), "--build", str(build), "--config", configuration])
     run(
         [
             tool("ctest"),
             "--test-dir",
-            str(package.build),
+            str(build),
             "--build-config",
-            "Release",
+            configuration,
             "--output-on-failure",
         ]
     )
+
+
+def check_build(package: Package) -> None:
+    configure(package, package.build, "Release")
+    build_and_test(package.build, "Release")
 
 
 def sdk_arguments() -> list[str]:
@@ -205,7 +218,12 @@ def tidy_all(packages: list[Package]) -> None:
 
 
 def sanitizers_available() -> bool:
-    """Whether this compiler links address and undefined-behavior sanitizers."""
+    """Whether this compiler links address and undefined-behavior sanitizers.
+
+    MSVC has had its address sanitizer since Visual Studio 2019.
+    """
+    if WINDOWS:
+        return True
     compiler = shutil.which(os.environ.get("CXX", "c++"))
     if compiler is None:
         return False
@@ -226,10 +244,7 @@ def sanitizers_available() -> bool:
     return probe.returncode == 0
 
 
-def sanitize(*, required: bool) -> None:
-    if WINDOWS:
-        print("Sanitizer checks do not run on Windows.", flush=True)
-        return
+def sanitize(packages: list[Package], *, required: bool) -> None:
     if not sanitizers_available():
         message = (
             "This compiler cannot link the address and undefined-behavior sanitizers."
@@ -239,26 +254,15 @@ def sanitize(*, required: bool) -> None:
         print(f"{message} Skipping the sanitizer step.", flush=True)
         return
 
-    # A separate build: the instrumented tests cannot link the Python module.
-    build = BUILD / "audio-kernels-sanitize"
-    command = [
-        tool("cmake"),
-        "-S",
-        str(NATIVE / "audio-kernels"),
-        "-B",
-        str(build),
-        "-G",
-        "Ninja",
-        f"-DCMAKE_MAKE_PROGRAM={tool('ninja')}",
-        "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
-        "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON",
-        "-DOAC_NATIVE_TESTS=ON",
-        "-DOAC_PYTHON_MODULE=OFF",
-        "-DOAC_SANITIZE=ON",
-    ]
-    run(command)
-    run([tool("cmake"), "--build", str(build)])
-    run([tool("ctest"), "--test-dir", str(build), "--output-on-failure"])
+    for package in packages:
+        configure(
+            package,
+            package.sanitized_build,
+            "RelWithDebInfo",
+            f"-D{package.product_option}=OFF",
+            "-DOAC_SANITIZE=ON",
+        )
+        build_and_test(package.sanitized_build, "RelWithDebInfo")
 
 
 def main() -> int:
@@ -279,11 +283,11 @@ def main() -> int:
             check_format(fix=arguments.fix)
         if "build" in steps or "tidy" in steps:
             for package in packages:
-                build_and_test(package)
+                check_build(package)
         if "tidy" in steps and not WINDOWS:
             tidy_all(packages)
         if "sanitize" in steps:
-            sanitize(required=arguments.require_sanitizers)
+            sanitize(packages, required=arguments.require_sanitizers)
     except CheckFailed as failure:
         print(f"Native check failed: {failure}", file=sys.stderr)
         return 1

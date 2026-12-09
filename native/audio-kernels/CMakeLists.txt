@@ -20,11 +20,29 @@ function(oac_warnings target)
     endif()
 endfunction()
 
+# The same sanitizers as the other first-party native packages. MSVC has only
+# the address sanitizer.
 function(oac_sanitize target)
-    if(OAC_SANITIZE AND NOT MSVC)
+    if(NOT OAC_SANITIZE)
+        return()
+    endif()
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /fsanitize=address)
+        target_link_options(${target} PRIVATE /INCREMENTAL:NO)
+    else()
         target_compile_options(${target} PRIVATE
             -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
         target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+    endif()
+endfunction()
+
+# MSVC's address-sanitizer runtime is a DLL in the compiler's own folder.
+function(oac_sanitizer_runtime test)
+    if(OAC_SANITIZE AND MSVC)
+        cmake_path(GET CMAKE_CXX_COMPILER PARENT_PATH compiler_folder)
+        cmake_path(NATIVE_PATH compiler_folder compiler_folder)
+        set_tests_properties(${test} PROPERTIES
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${compiler_folder}")
     endif()
 endfunction()
 
@@ -80,4 +98,5 @@ if(OAC_NATIVE_TESTS)
     oac_warnings(kernel-safety-tests)
     oac_sanitize(kernel-safety-tests)
     add_test(NAME kernel-safety COMMAND kernel-safety-tests)
+    oac_sanitizer_runtime(kernel-safety)
 endif()
