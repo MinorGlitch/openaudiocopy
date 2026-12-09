@@ -150,9 +150,9 @@ def test_damaged_tail_does_not_prevent_complete_detection() -> None:
     assert result.cache.caching.outcome == Outcome.YES
     assert result.cache.rule is not None
     assert result.accurate_stream.outcome == Outcome.YES
-    # The surroundings of 4091 and of 3754 reach into the damaged tail.
+    # The surroundings of 3455 and of 3754 reach into the damaged tail.
     failed = [attempt for attempt in backend.attempts if sum(attempt[:2]) > 4056]
-    assert failed == [(4051, 8, True), (4050, 8, True)]
+    assert failed == [(4055, 8, True), (4050, 8, True)]
     assert backend.attempts.count((3413, 1, False)) > 9
     assert backend.attempts.count((3413, 1, True)) >= 1
     assert all(connection.closed for connection in backend.connections)
@@ -161,7 +161,7 @@ def test_damaged_tail_does_not_prevent_complete_detection() -> None:
 def test_selected_targets_are_separate_per_format_and_scoped_to_one_run() -> None:
     backend = DamagedBackend()
     backend.fault = lambda start, _count, c2: (
-        DeviceErrorCode.TIMEOUT if start == (4091 if c2 else 4) else None
+        DeviceErrorCode.TIMEOUT if start == (3455 if c2 else 4) else None
     )
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
@@ -170,7 +170,7 @@ def test_selected_targets_are_separate_per_format_and_scoped_to_one_run() -> Non
         samples = Samples(
             session, token, drive.info.max_read_sectors, clock=backend.clock
         )
-        # The surroundings of 4091 are read with C2 pointers, which fails,
+        # The surroundings of 3455 are read with C2 pointers, which fails,
         # and are then unreadable for both formats.
         assert samples.probe_targets() == (341, 2048, 3754)
         assert samples.probe_targets(c2=True) == (4, 2048, 3754)
@@ -183,7 +183,7 @@ def test_selected_targets_are_separate_per_format_and_scoped_to_one_run() -> Non
         another = Samples(
             session, token, drive.info.max_read_sectors, clock=backend.clock
         )
-        assert another.probe_targets() == (4, 2048, 4091)
+        assert another.probe_targets() == (4, 2048, 3455)
 
 
 def test_unreadable_zone_does_not_authorize_cache_clearing() -> None:
@@ -223,8 +223,8 @@ def test_a_position_with_unreadable_surroundings_is_replaced() -> None:
         )
         # Sector 4 itself reads, but the reads that clear the cache around it
         # would not. 341 and 682 lie within reach of the damage as well.
-        assert samples.probe_targets() == (1023, 2048, 4091)
-        assert samples.probe_targets(c2=True) == (1023, 2048, 4091)
+        assert samples.probe_targets() == (1023, 2048, 3455)
+        assert samples.probe_targets(c2=True) == (1023, 2048, 3455)
         # Only the read that shows whether C2 pointers arrive touches sector 4.
         single_reads = [attempt for attempt in backend.attempts if attempt[1] == 1]
         assert [attempt for attempt in single_reads if attempt[0] < 1023] == [
@@ -247,7 +247,7 @@ def test_surroundings_are_read_in_commands_the_transport_delivers() -> None:
         samples = Samples(
             session, token, drive.info.max_read_sectors, clock=backend.clock
         )
-        assert samples.probe_targets() == (4, 2048, 4091)
+        assert samples.probe_targets() == (4, 2048, 3455)
 
     # After the single sector that shows C2 pointers arrive, the advertised
     # size and its half are refused once; a quarter is delivered.
@@ -330,24 +330,24 @@ def test_final_validation_never_substitutes_another_readable_position() -> None:
         result = detect_cache(samples)
         assert result.rule is not None
         backend.fault = lambda start, _count, _c2: (
-            DeviceErrorCode.READ_FAILED if start == 4091 else None
+            DeviceErrorCode.READ_FAILED if start == 3455 else None
         )
         before = len(backend.attempts)
         again = detect_cache(samples)
         assert again.rule is None
         assert again.caching.reason == "Unreadable test audio"
-        assert samples.probe_targets() == (4, 2048, 4091)
+        assert samples.probe_targets() == (4, 2048, 3455)
         assert (3754, 1, False) not in backend.attempts[before:]
 
 
-@pytest.mark.parametrize(("damaged_edges", "comparisons"), [(False, 36), (True, 54)])
+@pytest.mark.parametrize(("damaged_edges", "comparisons"), [(False, 45), (True, 54)])
 def test_timing_comparison_counts_include_each_tested_direction(
     damaged_edges: bool, comparisons: int
 ) -> None:
     backend = DamagedBackend()
     if damaged_edges:
         backend.fault = lambda start, _count, _c2: (
-            DeviceErrorCode.READ_FAILED if start in (4, 4091) else None
+            DeviceErrorCode.READ_FAILED if start in (4, 3455) else None
         )
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)
@@ -403,7 +403,7 @@ def test_a_position_with_c2_errors_around_it_is_passed_over(
         samples = Samples(
             session, token, drive.info.max_read_sectors, clock=backend.clock
         )
-        # 4091, 3754 and 3413 lie within 640 sectors of the flagged audio.
+        # 3455, 3754 and 3413 lie within 640 sectors of the flagged audio.
         assert samples.probe_targets() == (4, 2048, 3071)
         assert samples.probe_targets(c2=True) == (4, 2048, 3071)
 
@@ -420,7 +420,7 @@ def test_c2_pointers_set_everywhere_do_not_prevent_selection(
         samples = Samples(
             session, token, drive.info.max_read_sectors, clock=backend.clock
         )
-        assert samples.probe_targets() == (4, 2048, 4091)
+        assert samples.probe_targets() == (4, 2048, 3455)
 
 
 def test_surroundings_are_read_without_c2_on_a_drive_that_rejects_it() -> None:
@@ -433,7 +433,7 @@ def test_surroundings_are_read_without_c2_on_a_drive_that_rejects_it() -> None:
         samples = Samples(
             session, token, drive.info.max_read_sectors, clock=backend.clock
         )
-        assert samples.probe_targets() == (4, 2048, 4091)
+        assert samples.probe_targets() == (4, 2048, 3455)
 
     assert [c2 for _, _, c2 in backend.attempts].count(True) == 1
 

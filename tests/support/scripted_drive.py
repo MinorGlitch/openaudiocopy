@@ -526,8 +526,14 @@ class DetectionConnection(ScriptedConnection):
         seek = (
             backend.inner_seek_seconds if start < 2048 else backend.outer_seek_seconds
         )
+        # Like a USB DVD writer that reread sectors near the lead-out which it
+        # held in its cache.
+        near = backend.slow_cached_near_lead_out
+        lead_out = len(backend.raw) // 2352
+        slow_cached = near > 0 and start + count > lead_out - near
         backend.elapsed += backend.command_seconds
-        backend.elapsed += seek if fresh or backend.slow_cache else 0.0003
+        slow = fresh or backend.slow_cache or slow_cached
+        backend.elapsed += seek if slow else 0.0003
         pcm = bytearray(plain.data)
         if backend.shift and count == 5 and len(backend.log) % 2:
             offset = start * 2352 + 4
@@ -562,6 +568,8 @@ class DetectionBackend(CachedBackend):
         self.c2_fault = "clean"
         self.shift = False
         self.slow_cache = False
+        # Cached reads this close to the lead-out take as long as disc reads.
+        self.slow_cached_near_lead_out = 0
         self.command_seconds = 0.0
         self.inner_seek_seconds = 0.012
         self.outer_seek_seconds = 0.012

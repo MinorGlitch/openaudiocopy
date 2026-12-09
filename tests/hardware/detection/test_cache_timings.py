@@ -69,12 +69,13 @@ def test_passing_cache_test_records_every_comparison_behind_its_rule() -> None:
     assert rule is not None and rule.eviction_sectors == 32
     timings = result.cache.timings
 
-    # Target 4 has room only after it and 4091 only before it.
+    # Target 4 has room only after it; 2048 and 3455 have room on both sides.
     trials = [
         (CacheDirection.AFTER, 4),
         (CacheDirection.BEFORE, 2048),
         (CacheDirection.AFTER, 2048),
-        (CacheDirection.BEFORE, 4091),
+        (CacheDirection.BEFORE, 3455),
+        (CacheDirection.AFTER, 3455),
     ]
     assert [(item.stage, item.direction, item.target) for item in timings] == [
         (stage, direction, target)
@@ -129,16 +130,17 @@ def test_inconclusive_cache_test_keeps_the_times_that_could_not_be_told_apart() 
     assert result.cache.caching.outcome == Outcome.INCONCLUSIVE
     assert result.cache.rule is None
     timings = result.cache.timings
-    # One failed comparison for each extent and read-ahead margin tried.
+    # One failed calibration for each extent and read-ahead margin tried.
     assert len(timings) == 5 * 4
     assert {item.eviction_sectors for item in timings} == {16, 64, 256, 1024, 1792}
     assert {item.read_ahead_sectors for item in timings} == {0, 8, 32, 128}
     for item in timings:
         assert item.stage == CacheTimingStage.CALIBRATION and not item.passed
-        (cold,) = item.cold_seconds
-        (warm,) = item.warm_seconds
-        assert cold == pytest.approx(0.012) and warm == pytest.approx(0.012)
-        assert item.threshold_seconds == pytest.approx(3 * warm)
+        # Each read after clearing took longer than a seek, so every
+        # calibration made its three comparisons before failing them.
+        assert item.cold_seconds == pytest.approx((0.012,) * 3)
+        assert item.warm_seconds == pytest.approx((0.012,) * 3)
+        assert item.threshold_seconds == pytest.approx(3 * 0.012)
 
 
 def test_cache_timings_are_saved_and_loaded_back_equal(tmp_path: Path) -> None:

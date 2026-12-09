@@ -60,7 +60,9 @@ def test_alignment_uses_music_between_silent_disc_edges() -> None:
 def test_slow_ambiguous_cache_does_not_consume_other_stages() -> None:
     backend = DetectionBackend()
     backend.slow_cache = True
-    backend.command_seconds = 0.4
+    # Slow enough that the cache test reaches its limit, while the test
+    # positions' surroundings, 8 sectors a command, still fit their own.
+    backend.command_seconds = 0.25
     updates: list[DetectionProgress] = []
     token = CancellationToken()
     drive = HardwareService(backend).load(backend.info.identifier, token)

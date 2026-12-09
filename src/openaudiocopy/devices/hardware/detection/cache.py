@@ -1,5 +1,6 @@
 """Test repeatable cache hits and bounded displacement across three disc zones."""
 
+import statistics
 from dataclasses import dataclass, replace
 
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
@@ -20,6 +21,15 @@ from .model import (
 # Seek-latency discrimination follows the experiment described by cdparanoia.
 # Slow transfers alone cannot distinguish an uncached drive from a slow cache.
 MIN_SEEK_SECONDS = 0.006
+
+
+def _cached_seconds(warm: list[float]) -> float:
+    """How long a read the drive serves from its cache takes: the median repeat.
+
+    A drive can now and then read a sector it holds from the disc again. One
+    such repeat must not stand for the cache, or no clearing rule passes.
+    """
+    return statistics.median(warm)
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,9 +164,11 @@ def _repeat_timing(
         repeated = samples.read(target)
         cold.append(displaced.seconds)
         warm.append(repeated.seconds)
-        if displaced.seconds < threshold or displaced.seconds < 3 * repeated.seconds:
+        if displaced.seconds < threshold:
             passed = False
             break
+    if passed:
+        passed = min(cold) >= 3 * _cached_seconds(warm)
 
     return _timing(
         CacheTimingStage.REPEAT,
@@ -224,9 +236,11 @@ def _resident_window_timing(
         repeated = samples.read(target)
         cold.append(displaced.seconds)
         warm.append(repeated.seconds)
-        if displaced.seconds < threshold or displaced.seconds < 3 * repeated.seconds:
+        if displaced.seconds < threshold:
             passed = False
             break
+    if passed:
+        passed = min(cold) >= 3 * _cached_seconds(warm)
 
     return _timing(
         CacheTimingStage.RESIDENT_WINDOW,
@@ -267,7 +281,6 @@ def _calibration_timing(
     target = trial.target
     cold: list[float] = []
     warm: list[float] = []
-    threshold = MIN_SEEK_SECONDS
     passed = True
     for _ in range(3):
         samples.read(target)
@@ -275,14 +288,17 @@ def _calibration_timing(
         repeated = samples.read(target)
         cold.append(displaced.seconds)
         warm.append(repeated.seconds)
-
-        # Transport overhead affects cached reads too. Compare populations
-        # at the same disc position instead of imposing a 3 ms hit ceiling
-        # or using an inner-track seek time to judge an outer-track read.
-        threshold = max(MIN_SEEK_SECONDS, 3 * max(warm))
-        if min(cold) < threshold:
+        # A read after clearing that is quicker than any seek came from the cache.
+        if displaced.seconds < MIN_SEEK_SECONDS:
             passed = False
             break
+
+    # Transport overhead affects cached reads too. Compare populations at the
+    # same disc position instead of imposing a 3 ms hit ceiling or using an
+    # inner-track seek time to judge an outer-track read.
+    threshold = max(MIN_SEEK_SECONDS, 3 * _cached_seconds(warm))
+    if passed:
+        passed = min(cold) >= threshold
 
     return _timing(
         CacheTimingStage.CALIBRATION,

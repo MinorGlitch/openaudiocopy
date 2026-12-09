@@ -27,7 +27,14 @@ class UnreadableProbe(InconclusiveDetection):
 
 
 def _probe_candidates(region: SectorRead) -> tuple[tuple[int, ...], ...]:
-    preferred = (region.start + 4, region.start + region.count // 2, region.end - 5)
+    # The outer position keeps its surroundings inside the audio. Close to the
+    # lead-out a USB DVD writer sometimes reread a sector it held in its cache,
+    # so no cache rule could pass there and the cache test ran out of time.
+    preferred = (
+        region.start + 4,
+        region.start + region.count // 2,
+        region.end - 1 - SURROUNDING_SECTORS,
+    )
     quarters = ((1, 2, 3), (1, 3), (3, 2, 1))
     zones = []
     for index, (target, parts) in enumerate(zip(preferred, quarters, strict=True)):

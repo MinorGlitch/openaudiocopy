@@ -119,7 +119,11 @@ keep the local packet-size fallback.
 Cache detection compares immediate repeats against reads after progressively
 larger displacement windows. It requires distinct fast and slow populations at
 three audio positions, one in each third of the largest contiguous audio region.
-Selection starts at the usual inner, middle and outer positions. Detection
+Selection starts at the usual inner, middle and outer positions. The outer
+position lies 640 sectors before the end of the audio, so its surroundings fit
+inside it. On a USB DVD writer, repeated reads five sectors before the lead-out
+sometimes came from the disc although the drive held the sector in its cache.
+No cache rule could pass there, and the cache test ran out of time. Detection
 accepts a position when the 640 sectors on either side of it read without error
 and the position itself reads in the tested format. The reads that clear the
 cache land in that range, and one readable sector says little on a damaged disc.
@@ -146,7 +150,11 @@ kinds. A size below five sectors leaves the guarded accurate-stream comparison
 inconclusive. These probe reads supply no votes to extraction.
 
 Each position and displacement direction has its own timing threshold. Cached
-USB commands need not finish within 3 ms. Detection explicitly tests windows
+USB commands need not finish within 3 ms. The threshold is three times the
+median immediate repeat, and at least 6 ms. A drive can now and then read a
+sector it holds from the disc again, and one such repeat must not decide the
+result. A read after clearing that takes less than 6 ms came from the cache and
+fails the candidate at once. Detection explicitly tests windows
 before and after the target wherever the full experiment fits, and requires both
 directions across the fixed test positions. Probes of the nearest window cannot
 show this. A one-sector target may choose a following window, while a larger
