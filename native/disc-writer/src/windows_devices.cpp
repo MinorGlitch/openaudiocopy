@@ -124,10 +124,13 @@ std::vector<WindowsRecorder> windows_recorders() {
 }
 
 std::string media_generation(const WindowsRecorder& device) {
-    Handle handle(device.path);
+    // The class driver returns the count for CHECK_VERIFY on a read handle; it
+    // answers CHECK_VERIFY2 without it. A read handle stops IMAPI taking
+    // exclusive access, so this one closes before that.
+    Handle handle(device.path, GENERIC_READ);
     ULONG count = 0;
     DWORD received = 0;
-    wincheck(DeviceIoControl(handle.value, IOCTL_STORAGE_CHECK_VERIFY2, nullptr, 0, &count,
+    wincheck(DeviceIoControl(handle.value, IOCTL_STORAGE_CHECK_VERIFY, nullptr, 0, &count,
                  sizeof(count), &received, nullptr),
         "Confirming inserted disc");
     if (received != sizeof(count)) {

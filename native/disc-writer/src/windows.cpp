@@ -185,9 +185,11 @@ Json inspect(
 }
 
 struct ProtectedMedia {
-    // CHECK_VERIFY2 cannot run on another handle after IMAPI takes ownership.
-    // Pin the insertion first; this handle's protected lock survives until the
-    // native write/erase and IMAPI release finish. Closing releases this lock.
+    // While IMAPI holds the recorder exclusively, it refuses every other
+    // handle, so the media-change count is read before it takes the recorder
+    // and after it lets go. This handle only pins the insertion meanwhile:
+    // exclusive access allows its attributes-only access, and its protected
+    // lock survives the native write or erase. Closing releases the lock.
     Handle handle;
     std::string generation;
     explicit ProtectedMedia(const WindowsRecorder& device)
@@ -397,10 +399,10 @@ void platform_validate(const Plan& plan) {
     RawImage image(plan, LeadIn{plan.session.first() ? imapi_lead_in : plan.session.lead_in()});
 }
 
-std::string platform_write(const Json& request, const Plan& plan) {
-    Apartment apartment;
-    auto device = open_device(text(request, "device"));
-    ProtectedMedia media(device);
+namespace {
+// Write the disc while IMAPI holds the recorder exclusively.
+void write_owned(const WindowsRecorder& device, const ProtectedMedia& media, const Json& request,
+    const Plan& plan) {
     Exclusive ownership(device.recorder);
     Awake awake;
     auto raw = format(device);
@@ -409,7 +411,7 @@ std::string platform_write(const Json& request, const Plan& plan) {
     if (direct_write(described, request, plan)) {
         ImapiTransport transport(device);
         write_raw(transport, plan, raw_write_request(request));
-        return completed_generation([&] { return media_generation(device); });
+        return;
     }
     checked(raw->PrepareMedia(), "Preparing recorder");
     struct Release {
@@ -442,6 +444,15 @@ std::string platform_write(const Json& request, const Plan& plan) {
     HRESULT finished = raw->ReleaseMedia();
     release.value = nullptr;
     checked(finished, "Closing the audio session");
+}
+}  // namespace
+
+std::string platform_write(const Json& request, const Plan& plan) {
+    Apartment apartment;
+    auto device = open_device(text(request, "device"));
+    ProtectedMedia media(device);
+    write_owned(device, media, request, plan);
+    // IMAPI has released the recorder, so the count can be read again.
     return completed_generation([&] { return media_generation(device); });
 }
 
