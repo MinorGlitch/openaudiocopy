@@ -77,10 +77,13 @@ def test_nonzero_exit_and_timeout_are_normal_encoder_errors() -> None:
 @pytest.mark.process
 def test_cancellation_terminates_encoder_and_its_child(tmp_path: Path) -> None:
     pidfile = tmp_path / "child.pid"
+    # The ID is renamed into place, so the file exists only once it is complete:
+    # cancellation starts as soon as it appears.
     code = (
         "import subprocess,sys,time; from pathlib import Path; "
         "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
-        "Path(sys.argv[1]).write_text(str(child.pid)); time.sleep(60)"
+        "path=Path(sys.argv[1]); written=path.with_suffix('.tmp'); "
+        "written.write_text(str(child.pid)); written.replace(path); time.sleep(60)"
     )
     token = CancellationToken()
 
