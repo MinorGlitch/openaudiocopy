@@ -84,6 +84,21 @@ std::optional<mmc::Mastering> mastering(const WindowsRecorder& device) {
     }
 }
 
+// Whether the recorder writes raw CD images. IMAPI's raw-CD format judges a
+// recorder only while a disc it can write is inserted: with a pressed CD it
+// reports that disc as unsupported instead. The drive's CD Mastering feature
+// then answers, as it does for OAC's own raw writer.
+bool writes_raw(IDiscFormat2RawCD* format, const WindowsRecorder& device) {
+    VARIANT_BOOL supported;
+    HRESULT result = format->IsRecorderSupported(device.recorder.Get(), &supported);
+    if (result == E_IMAPI_DF2RAW_MEDIA_IS_NOT_SUPPORTED) {
+        auto drive = mastering(device);
+        return drive && drive->raw;
+    }
+    checked(result, "Reading recorder support");
+    return supported != VARIANT_FALSE;
+}
+
 mmc::DiscInformation disc_information(const WindowsRecorder& device) {
     struct Reply {
         BYTE* data = nullptr;
@@ -361,10 +376,7 @@ Json platform_discover() {
     Json result = Json::array();
     for (const auto& device : windows_recorders()) {
         auto raw = format(device);
-        VARIANT_BOOL supported;
-        checked(raw->IsRecorderSupported(device.recorder.Get(), &supported),
-            "Reading recorder support");
-        if (supported) {
+        if (writes_raw(raw.Get(), device)) {
             result.push_back(describe(device));
         }
     }
