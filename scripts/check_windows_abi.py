@@ -53,7 +53,7 @@ int main(void) {
         offsetof(RAW_READ_INFO, TrackMode), sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W),
         offsetof(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath),
         (unsigned long)IOCTL_CDROM_RAW_READ, (unsigned long)IOCTL_CDROM_READ_TOC_EX,
-        (unsigned long)IOCTL_STORAGE_CHECK_VERIFY2,
+        (unsigned long)IOCTL_STORAGE_CHECK_VERIFY,
         (unsigned long)IOCTL_STORAGE_QUERY_PROPERTY,
         (unsigned int)*((unsigned char *)&toc), sizeof(STORAGE_PROPERTY_QUERY),
         offsetof(STORAGE_ADAPTER_DESCRIPTOR, MaximumTransferLength),
