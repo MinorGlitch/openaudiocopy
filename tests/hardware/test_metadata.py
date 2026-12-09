@@ -227,7 +227,9 @@ def test_cd_text_rejects_bad_allocation_lengths(header: bytes) -> None:
 
 def test_cd_text_zero_packs_and_changed_header() -> None:
     assert (
-        read_cd_text(lambda _size, _token: b"\0\2\0\0", CancellationToken())
+        read_cd_text(
+            lambda _size, _token: b"\0\2\0\0", CancellationToken(), command=None
+        )
         == b"\0\2\0\0"
     )
 
@@ -237,7 +239,7 @@ def test_cd_text_zero_packs_and_changed_header() -> None:
         return CD_TEXT[:2] + b"\1\0" + CD_TEXT[4:]
 
     with pytest.raises(DeviceError) as caught:
-        read_cd_text(changed, CancellationToken())
+        read_cd_text(changed, CancellationToken(), command=None)
     assert caught.value.code == DeviceErrorCode.INVALID_RESPONSE
 
 
@@ -249,7 +251,7 @@ def test_cd_text_rejects_short_or_excess_full_payload(trailing: bytes) -> None:
         return CD_TEXT[:-1] if not trailing else CD_TEXT + trailing
 
     with pytest.raises(DeviceError) as caught:
-        read_cd_text(partial, CancellationToken())
+        read_cd_text(partial, CancellationToken(), command=None)
     assert caught.value.code == DeviceErrorCode.INVALID_RESPONSE
 
 
@@ -263,7 +265,7 @@ def test_cd_text_cancellation_between_transfers_does_not_issue_second_command() 
         return CD_TEXT[:4]
 
     with pytest.raises(JobCancelled):
-        read_cd_text(header, token)
+        read_cd_text(header, token, command=None)
     assert sizes == [4]
 
 

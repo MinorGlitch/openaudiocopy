@@ -29,18 +29,49 @@ from .read_commands import (
 
 Command = Callable[[bytes, int, CancellationToken], bytes]
 C2_BYTES = 294
+# MMC's "C2 and block error" data after each sector: the pointers, a byte that
+# is their OR, and a pad byte whose value is undefined.
+C2_BLOCK_ERROR_BYTES = C2_BYTES + 2
 
 __all__ = [
     "ANY_SECTOR",
     "CD_DA",
     "EdgeAddressing",
     "EdgeForms",
+    "pointers_from_block_error_data",
     "read_cd_audio",
     "read_cd_command",
     "read_cd_subchannel",
     "sector_chunks",
     "validate_sector_range",
 ]
+
+
+def pointers_from_block_error_data(sectors: bytes) -> bytes:
+    """Audio and C2 pointers from sectors read with C2 and block-error data.
+
+    Each sector holds its audio, the 294 pointer bytes, the block-error byte
+    and the pad byte. The result holds each sector's audio and pointers, the
+    format every reader returns. A block-error byte that disagrees with its
+    pointers makes the read invalid.
+    """
+    stride = SECTOR_BYTES + C2_BLOCK_ERROR_BYTES
+    if len(sectors) % stride:
+        raise DeviceError(
+            DeviceErrorCode.INVALID_RESPONSE, "Incomplete C2 and block-error sector"
+        )
+
+    chunks = []
+    for offset in range(0, len(sectors), stride):
+        pointers_end = offset + SECTOR_BYTES + C2_BYTES
+        pointers = sectors[offset + SECTOR_BYTES : pointers_end]
+        if bool(sectors[pointers_end]) != any(pointers):
+            raise DeviceError(
+                DeviceErrorCode.INVALID_RESPONSE,
+                "Inconsistent C2 block-error summary",
+            )
+        chunks.append(sectors[offset : offset + SECTOR_BYTES] + pointers)
+    return b"".join(chunks)
 
 
 def validate_sector_range(start: SectorAddress, count: SectorCount) -> None:

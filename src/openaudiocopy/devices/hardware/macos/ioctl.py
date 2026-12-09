@@ -27,7 +27,7 @@ from ..read_commands import (
     USER_DATA,
     WHOLE_SECTOR,
 )
-from ..toc import MAX_TOC_BYTES
+from ..toc import MAX_TOC_BYTES, declared_toc
 
 
 class ReadRequest(ctypes.Structure):
@@ -203,21 +203,7 @@ class NativeCd:
         request.format = 2
         request.as_time = 1
         request.buffer_length = MAX_TOC_BYTES
-        data = self._transfer(READ_TOC, request, cancel)
-        if len(data) < 4:
-            raise DeviceError(
-                DeviceErrorCode.INVALID_RESPONSE, "Missing full TOC header"
-            )
-
-        size = int.from_bytes(data[:2], "big") + 2
-        if not 4 <= size <= len(data):
-            raise DeviceError(
-                DeviceErrorCode.INVALID_RESPONSE, "Invalid full TOC length"
-            )
-
-        # Some drives transfer padding beyond the TOC's declared length.
-        # Only the complete declared response belongs to the shared decoder.
-        return data[:size]
+        return declared_toc(self._transfer(READ_TOC, request, cancel))
 
     def read_speed(self, cancel: CancellationToken) -> DriveSpeed:
         data = bytearray(2)
@@ -238,7 +224,9 @@ class NativeCd:
             request.buffer_length = size
             return self._transfer(READ_TOC, request, token)
 
-        return read_cd_text(read, cancel)
+        # IOKit's CD ioctls carry no MMC commands, so a refusal cannot be told
+        # apart from a drive that does not read CD-Text.
+        return read_cd_text(read, cancel, command=None)
 
     def catalog(self, cancel: CancellationToken) -> str | None:
         payload = bytearray(bytes(CatalogRequest()))

@@ -16,6 +16,7 @@ from ..capabilities import HardwareIdentity, native_identity
 from ..mmc_audio import (
     EdgeAddressing,
     EdgeForms,
+    pointers_from_block_error_data,
     read_cd_audio,
     read_cd_subchannel,
     validate_sector_range,
@@ -30,7 +31,7 @@ from ..mmc_metadata import (
 from ..mmc_position import position_samples
 from ..mmc_speed import read_speed
 from ..read_commands import BlockMode, enter_audio_blocks, restore_blocks
-from ..toc import MAX_TOC_BYTES
+from ..toc import MAX_TOC_BYTES, declared_toc
 from .abi import (
     CD_RAW_SECTOR_WITH_C2_SIZE,
     CD_RAW_SECTOR_WITH_SUBCODE_SIZE,
@@ -202,7 +203,9 @@ class NativeCd:
 
     def toc(self, cancel: CancellationToken) -> bytes:
         # CDROM_READ_TOC_EX: Format=2, Msf=1, session/track and reserved bytes zero.
-        return self._control(READ_TOC_EX, b"\x82\0\0\0", MAX_TOC_BYTES, cancel)
+        return declared_toc(
+            self._control(READ_TOC_EX, b"\x82\0\0\0", MAX_TOC_BYTES, cancel)
+        )
 
     def cd_text(self, cancel: CancellationToken) -> bytes:
         self._load_transfer_limits(cancel)
@@ -232,7 +235,12 @@ class NativeCd:
                 )
             return data[:size]
 
-        return read_cd_text(read, cancel)
+        def command(cdb: bytes, size: int, token: CancellationToken) -> bytes:
+            # Opened only after the class driver refused the request, to ask
+            # whether the drive reads CD-Text and the disc simply has none.
+            return self._command_transport(token).command(cdb, size, token)
+
+        return read_cd_text(read, cancel, command=command)
 
     def catalog(self, cancel: CancellationToken) -> str | None:
         data = self._control(READ_Q_CHANNEL, b"\x02\0", IDENTIFIER_BYTES, cancel)
@@ -302,9 +310,9 @@ class NativeCd:
                 raise DeviceError(
                     DeviceErrorCode.INVALID_RESPONSE, "Invalid storage identity string"
                 ) from error
+        # Some USB enclosures report the model in the vendor field and leave the
+        # product blank. The identity needs only the firmware, as on Linux and macOS.
         vendor, product, firmware = values
-        if not product or not firmware:
-            return None
         bus = int.from_bytes(descriptor[28:32], "little")
         return native_identity(
             model=f"{vendor} {product}".strip(),
@@ -406,18 +414,8 @@ class NativeCd:
         if not c2:
             return data
 
-        # RawWithC2 returns a block-error byte and pad before the 294
-        # pointer bytes. Normalize to the shared PCM + pointers format.
-        chunks = []
-        for offset in range(0, len(data), stride):
-            flags = data[offset + SECTOR_BYTES + 2 : offset + stride]
-            if bool(data[offset + SECTOR_BYTES]) != bool(any(flags)):
-                raise DeviceError(
-                    DeviceErrorCode.INVALID_RESPONSE,
-                    "Inconsistent C2 block-error summary",
-                )
-            chunks.append(data[offset : offset + SECTOR_BYTES] + flags)
-        return b"".join(chunks)
+        # RawWithC2 makes the class driver ask for C2 and block-error data.
+        return pointers_from_block_error_data(data)
 
     def subchannel(
         self,

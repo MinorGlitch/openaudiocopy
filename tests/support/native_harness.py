@@ -34,7 +34,6 @@ from openaudiocopy.devices.hardware.macos.ioctl import (
 )
 from openaudiocopy.devices.hardware.macos.registry import RegistryDrive
 from openaudiocopy.devices.hardware.windows.abi import (
-    CHECK_VERIFY,
     QUERY_PROPERTY,
     RAW_READ,
     READ_Q_CHANNEL,
@@ -136,6 +135,29 @@ class LinuxHarness:
         return 0
 
 
+# What the Windows CD-ROM class driver did in the recording
+# fixtures/drives/windows-usb-dvd-rw.json. The fake answers by the real control
+# codes, so a reader that sends the wrong one gets what Windows gives it.
+STORAGE_CHECK_VERIFY = 0x2D4800
+# Answered without the media-change count.
+STORAGE_CHECK_VERIFY2 = 0x2D0800
+# The transfer length reported for a full TOC, padding included.
+CLASS_DRIVER_TOC_BYTES = 513
+
+
+def identity_descriptor(vendor: str, product: str, revision: str) -> bytes:
+    """A STORAGE_DEVICE_DESCRIPTOR for an optical drive on bus type 7 (USB)."""
+    descriptor = bytearray(36)
+    descriptor[:4] = (36).to_bytes(4, "little")
+    descriptor[8] = 5
+    descriptor[28:32] = (7).to_bytes(4, "little")
+    for offset, value in ((12, vendor), (16, product), (20, revision)):
+        descriptor[offset : offset + 4] = len(descriptor).to_bytes(4, "little")
+        descriptor.extend(value.encode("ascii") + b"\0")
+    descriptor[4:8] = len(descriptor).to_bytes(4, "little")
+    return bytes(descriptor)
+
+
 class WindowsHarness:
     def __init__(self) -> None:
         self.devices = [
@@ -145,15 +167,9 @@ class WindowsHarness:
         ]
         self.raw = random.Random(747).randbytes(8 * 2352)
         self.counter = 10
-        descriptor = bytearray(36)
-        descriptor[:4] = (36).to_bytes(4, "little")
-        descriptor[8] = 5
-        descriptor[28:32] = (7).to_bytes(4, "little")
-        for offset, value in ((12, "Fixture"), (16, "Reader"), (20, "1.0")):
-            descriptor[offset : offset + 4] = len(descriptor).to_bytes(4, "little")
-            descriptor.extend(value.encode("ascii") + b"\0")
-        descriptor[4:8] = len(descriptor).to_bytes(4, "little")
-        self.identity_descriptor = bytes(descriptor)
+        self.identity_descriptor = identity_descriptor("Fixture", "Reader", "1.0")
+        self.c2_pointers = b"\x80" + bytes(292) + b"\x01"
+        self.c2_block_error = 0x81
         self.closed: list[int] = []
         self.opened: list[WindowsCd] = []
         self.requests: list[RawReadInfo] = []
@@ -191,9 +207,11 @@ class WindowsHarness:
             assert capacity == 0
             self.tray_commands.append((command, payload))
             return b""
-        if command == CHECK_VERIFY:
+        if command == STORAGE_CHECK_VERIFY:
             assert payload == b"" and capacity == 4
             return self.counter.to_bytes(4, "little")
+        if command == STORAGE_CHECK_VERIFY2:
+            return b""
         if command == QUERY_PROPERTY:
             if payload == bytes(12):
                 return self.identity_descriptor[:capacity]
@@ -201,7 +219,7 @@ class WindowsHarness:
             return self.descriptor[:capacity]
         if command == READ_TOC_EX:
             assert payload == b"\x82\0\0\0" and capacity == 4096
-            return full_toc()
+            return full_toc().ljust(CLASS_DRIVER_TOC_BYTES, b"\0")
         if command == 0x24060:
             raise DeviceError(DeviceErrorCode.UNSUPPORTED, "Read speed is unsupported")
         assert command == RAW_READ and alignment >= 4096
@@ -213,8 +231,12 @@ class WindowsHarness:
         start = request.disk_offset // 2048
         data = self.raw[start * 2352 : (start + request.sector_count) * 2352]
         if request.track_mode == 4:
+            # MMC's C2 and block-error data: 294 pointer bytes, their OR, and a
+            # pad byte that drives fill as they like.
             data = b"".join(
-                data[i * 2352 : (i + 1) * 2352] + b"\x81\xa5\x80" + bytes(292) + b"\x01"
+                data[i * 2352 : (i + 1) * 2352]
+                + self.c2_pointers
+                + bytes((self.c2_block_error, 0x20))
                 for i in range(request.sector_count)
             )
         self.after_read()

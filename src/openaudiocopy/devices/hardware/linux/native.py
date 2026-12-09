@@ -26,7 +26,7 @@ from ..mmc_position import position_samples
 from ..mmc_speed import read_speed, set_speed
 from ..read_commands import BlockMode, enter_audio_blocks, restore_blocks
 from ..scsi_sense import command_error
-from ..toc import MAX_TOC_BYTES
+from ..toc import declared_toc, declared_toc_size
 from .discovery import LinuxDevice
 from .limits import transfer_limit
 from .vendor_channel import VendorChannel, shared_channel
@@ -345,19 +345,10 @@ class NativeCd:
         command = bytearray(10)
         command[0], command[1], command[2] = 0x43, 2, 2
         command[7:9] = (4).to_bytes(2, "big")
-        header = self._read_command(bytes(command), 4, cancel)
-        if len(header) != 4:
-            raise DeviceError(
-                DeviceErrorCode.INVALID_RESPONSE, "Missing full TOC header"
-            )
-        size = int.from_bytes(header[:2], "big") + 2
-        if not 4 <= size <= MAX_TOC_BYTES:
-            raise DeviceError(
-                DeviceErrorCode.INVALID_RESPONSE, "Invalid full TOC length"
-            )
+        size = declared_toc_size(self._read_command(bytes(command), 4, cancel))
 
         command[7:9] = size.to_bytes(2, "big")
-        return self._read_command(bytes(command), size, cancel)
+        return declared_toc(self._read_command(bytes(command), size, cancel))
 
     def audio(
         self,

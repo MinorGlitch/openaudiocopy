@@ -13,7 +13,8 @@ verification algorithms contain no platform branches.
 | `interfaces.py` | Device listings, media generations, raw audio transfers and backend/connection protocols |
 | `service.py` | Platform selection, discovery validation, loading and one lock per device across refreshes |
 | `drive.py`, `session.py` | Exclusive app sessions, thread ownership, range/capability checks and media checks before and after reads |
-| `toc.py` | Full TOC validation and conversion into native immutable disc geometry |
+| `toc.py` | Where a full TOC transfer ends, TOC validation and conversion into native immutable disc geometry |
+| `mmc_audio.py`, `mmc_metadata.py` | MMC audio, C2, CD-Text and identifier requests and the rules for their replies |
 | `audio.py` | Byte-order conversion and 294-byte C2 pointer normalization |
 | `macos/registry.py` | Optical-device identities, raw device names and insertion generations from IORegistry |
 | `macos/ioctl.py` | Read-only handles, Darwin request structures, actual transfer lengths and native error mapping |
@@ -36,6 +37,18 @@ capabilities, media snapshot, `read_audio` and `close`. It only returns
 observations. Alignment, rereading, voting, offsets, gap detection and checksum
 verification happen above it. The service loads a platform's native APIs only
 when it selects that platform's adapter.
+
+Each platform reader moves bytes to and from its operating system. What the
+replies mean is decided once, in shared functions that every reader calls:
+
+- `declared_toc()` ends a full TOC transfer at the length the TOC declares.
+- `pointers_from_block_error_data()` reads C2 and block-error sector data.
+- `read_cd_text()` takes a refused CD-Text request from a drive that declares
+  CD-Text reading as a disc without CD-Text. Every reader passes the command
+  channel it uses to ask the drive, or None when it has none.
+- `native_identity()` builds a drive identity from its model and firmware.
+
+A fix to one of these rules reaches every platform at once.
 
 ## Identity, lifetime and errors
 
@@ -197,7 +210,17 @@ the insertion check stays complete. The adapter skips an interface that
 disappears from the enumeration snapshot. Other drives' active sessions stay
 valid.
 
-`IOCTL_CDROM_READ_TOC_EX` requests binary full TOC format 2.
+`IOCTL_CDROM_READ_TOC_EX` requests binary full TOC format 2. The class driver
+can report padding after the TOC as transferred, 513 bytes for a 224-byte TOC on
+the recorded drive, so the TOC ends where its length field says.
+`IOCTL_STORAGE_CHECK_VERIFY` returns the media-change count. The class driver
+answers `IOCTL_STORAGE_CHECK_VERIFY2` without it. With mode `RawWithC2` the
+class driver asks the drive for C2 and block-error data. Each sector's audio is
+followed by the 294 pointer bytes, a block-error byte and a pad byte whose value
+the drive chooses. The class driver reports a refused CD-Text request as Windows
+error 1, so the adapter asks the drive through SCSI pass-through whether it
+reads CD-Text. Some USB enclosures report the model in the vendor field and leave
+the product blank.
 `IOCTL_CDROM_RAW_READ` uses **start sector × 2048** for `DiskOffset`, mode `CDDA`,
 and expects **count × 2352** output bytes. A short successful transfer is an
 error. Before the first audio command, `StorageAdapterProperty` supplies the
@@ -262,6 +285,15 @@ below the actual adapter, at the native buffer boundary, and also feed WAV
 extraction. They cover short transfers, status errors, cancellation, generation
 changes, device reconnection, UTF-16 packing and Windows adapter limits.
 
+`tests/fixtures/drives` holds recordings of what an operating system and a real
+drive returned to each of a reader's requests. `tests/support/recordings.py`
+replays them beneath the real reader, so a reader that sends another request or
+misreads a reply fails against recorded hardware behavior. The shared fakes
+follow the same recordings. `tests/hardware/test_reply_rules.py` tests the shared
+reply rules with recorded bytes, and `tests/hardware/test_reader_conformance.py`
+gives the same recorded drive replies to every reader that can send MMC commands.
+Recordings keep no audio and no serial numbers.
+
 `scripts/check_macos_abi.py`, `scripts/check_linux_abi.py` and
 `scripts/check_windows_abi.py` compile small programs against native headers and
 compare sizes, offsets and ioctl constants with the Python declarations. CI runs
@@ -274,8 +306,9 @@ has also completed mounted-disc takeover, exact audio transfers, failed reads,
 insertion preservation and mount restoration. An audio CD that was unmounted
 before the owned read stayed unmounted after it. These results do not extend to
 other drives or USB bridges. Removal races,
-cancellation during unmount and Windows and Linux hardware behavior still need
-physical validation. Fake-transport tests and the ABI check cannot replace that
+cancellation during unmount and Linux hardware behavior still need physical
+validation. The Windows adapter has run on one USB drive in a virtual machine
+with the drive passed through, which is where its recording comes from. Fake-transport tests and the ABI check cannot replace that
 validation.
 
 Optional [drive-speed control](../drives/SPEED.md) uses session-scoped

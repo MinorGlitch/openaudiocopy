@@ -8,6 +8,32 @@ from openaudiocopy.core.models.units import SectorAddress
 MAX_TOC_BYTES = 4096
 
 
+def declared_toc_size(header: bytes) -> int:
+    """The size a full-TOC reply declares in its first two bytes, header included."""
+    if len(header) < 4:
+        raise DeviceError(DeviceErrorCode.INVALID_RESPONSE, "Missing full TOC header")
+
+    size = int.from_bytes(header[:2], "big") + 2
+    if not 4 <= size <= MAX_TOC_BYTES:
+        raise DeviceError(DeviceErrorCode.INVALID_RESPONSE, "Invalid full TOC length")
+    return size
+
+
+def declared_toc(transfer: bytes) -> bytes:
+    """The full TOC in a transfer, ending where its length field says.
+
+    Drives and drivers can report padding after the TOC as transferred: the
+    Windows CD-ROM class driver reports 513 bytes for a 224-byte TOC. A transfer
+    shorter than the TOC it declares is invalid.
+    """
+    size = declared_toc_size(transfer)
+    if size > len(transfer):
+        raise DeviceError(
+            DeviceErrorCode.INVALID_RESPONSE, "Incomplete full TOC transfer"
+        )
+    return transfer[:size]
+
+
 def _lba(msf: bytes) -> SectorAddress:
     minute, second, frame = msf
     if minute > 99 or second >= 60 or frame >= 75:

@@ -27,13 +27,15 @@ def cd_text_size(header: bytes) -> int:
 
 
 def read_cd_text(
-    reader: TocReader, cancel: CancellationToken, *, command: Command | None = None
+    reader: TocReader, cancel: CancellationToken, *, command: Command | None
 ) -> bytes:
     """The disc's CD-Text, or an empty reply when the disc has none.
 
     Drives reject the CD-Text request on a disc without CD-Text, as they do
     when they cannot read CD-Text at all. With `command`, a rejected request
     from a drive that declares CD-Text reading counts as a disc without it.
+    Every reader that can send MMC commands passes one; None is for readers
+    that cannot ask the drive.
     """
     cancel.check()
     try:

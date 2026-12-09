@@ -28,7 +28,7 @@ from ..mmc_metadata import (
 from ..mmc_speed import read_speed, set_speed
 from ..read_commands import AUDIO_READ_OPCODES
 from ..scsi_sense import sense_failure, sense_fields
-from ..toc import MAX_TOC_BYTES, decode_toc
+from ..toc import MAX_TOC_BYTES, declared_toc, decode_toc
 
 COMMAND_TIMEOUT_MS = 10_000
 AUDIO_READ_TIMEOUT_MS = 30_000
@@ -278,18 +278,7 @@ class DirectCd:
         cdb = bytearray(10)
         cdb[0], cdb[1], cdb[2] = 0x43, 2, 2
         cdb[7:9] = MAX_TOC_BYTES.to_bytes(2, "big")
-        data = self._command(bytes(cdb), MAX_TOC_BYTES, cancel)
-        if len(data) < 4:
-            raise DeviceError(
-                DeviceErrorCode.INVALID_RESPONSE, "Missing full TOC header"
-            )
-        size = int.from_bytes(data[:2], "big") + 2
-        if not 4 <= size <= len(data):
-            raise DeviceError(
-                DeviceErrorCode.INVALID_RESPONSE, "Invalid full TOC length"
-            )
-
-        data = data[:size]
+        data = declared_toc(self._command(bytes(cdb), MAX_TOC_BYTES, cancel))
         decode_toc(data, media_id="macos-direct")
         return data
 
