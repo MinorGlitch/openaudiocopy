@@ -189,6 +189,60 @@ class SectorCache(ReadBehaviour):
         return data
 
 
+class StreamingCache(SectorCache):
+    """A drive that holds the stretch it read last and reads on from there.
+
+    A read inside that stretch comes from the cache, and while the drive
+    answers it, it reads `reads_on` more sectors past the stretch's end. A read
+    that goes on from the stretch extends it. Any other read seeks, and the
+    drive then holds only what that read returned. The stretch keeps its
+    latest `capacity` sectors.
+    """
+
+    def __init__(self, capacity: int, reads_on: int) -> None:
+        super().__init__(capacity)
+        self.reads_on = reads_on
+        self.stretch: tuple[int, int] | None = None
+
+    def answer(
+        self, backend: ScriptedBackend, read: AudioRead, inner: AnswerRead
+    ) -> AudioTransfer:
+        assert not read.bypass_cache and not read.c2
+        end = read.start + read.count
+        stretch = self.stretch
+        if stretch is None or not stretch[0] <= read.start <= stretch[1]:
+            self.resident.clear()
+            transfer = inner(read)
+            self._hold(read.start, end)
+            return transfer
+        if end > stretch[1]:
+            # Reading on from the stretch streams without a seek.
+            transfer = inner(read)
+            self._hold(stretch[0], end)
+            return transfer
+
+        transfer = inner(read)
+        last = min(len(backend.raw) // 2352, stretch[1] + self.reads_on)
+        for position in range(stretch[1], last):
+            backend.sector(position)
+        self._hold(stretch[0], last)
+        return transfer
+
+    def sector(
+        self, backend: ScriptedBackend, position: int, inner: ReadSector
+    ) -> bytes:
+        if position not in self.resident:
+            self.physical_reads[position] += 1
+            self.resident[position] = inner(position)
+        return self.resident[position]
+
+    def _hold(self, start: int, end: int) -> None:
+        start = max(start, end - self.capacity)
+        for position in [item for item in self.resident if item < start]:
+            del self.resident[position]
+        self.stretch = (start, end)
+
+
 class CorruptFirstRead(ReadBehaviour):
     """Flip one bit of a sector the first time the disc itself is read there."""
 

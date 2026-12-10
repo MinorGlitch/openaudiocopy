@@ -22,6 +22,10 @@ from .model import (
 # Slow transfers alone cannot distinguish an uncached drive from a slow cache.
 MIN_SEEK_SECONDS = 0.006
 
+# Read-ahead margins tested for each displacement extent.
+READ_AHEAD_MARGINS = (0, 8, 32, 128)
+RESET_READ_AHEAD = max(READ_AHEAD_MARGINS)
+
 
 def _cached_seconds(warm: list[float]) -> float:
     """How long a read the drive serves from its cache takes: the median repeat.
@@ -345,7 +349,6 @@ def detect_cache(samples: Samples, *, c2_packets: bool = False) -> CacheDetectio
     candidates = sorted(
         {min(size, maximum) for size in (16, 64, 256, 1024, 4096, 8192)}
     )
-    ahead_values = (0, 8, 32, 128)
     detected = False
     fitted = False
     calibration_observations = 0
@@ -354,15 +357,22 @@ def detect_cache(samples: Samples, *, c2_packets: bool = False) -> CacheDetectio
         # Start small. Reading the maximum window before every timing pair
         # spends most of the run on discs whose cache needs only a short sweep.
         for extent in candidates:
-            for ahead in ahead_values:
+            for ahead in READ_AHEAD_MARGINS:
                 rule = CacheRule(
                     method=CacheMethod.DISPLACE,
                     eviction_sectors=SectorCount(extent),
                     read_ahead_sectors=SectorCount(ahead),
                     max_read_sectors=packet,
                 )
+                # The reset only prepares the resident-window test, so it keeps
+                # the largest tested margin from the target. A drive reads on
+                # past a command while the test's next short reads run; from a
+                # reset ending nearer, that fresh read-ahead can reach the
+                # target and look like a reset that left it in the cache.
                 reset = replace(
-                    rule, eviction_sectors=SectorCount(min(4 * extent, maximum))
+                    rule,
+                    eviction_sectors=SectorCount(min(4 * extent, maximum)),
+                    read_ahead_sectors=SectorCount(RESET_READ_AHEAD),
                 )
                 trials = _trials(samples, targets, reset)
                 if not trials:

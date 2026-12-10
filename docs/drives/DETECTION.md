@@ -166,10 +166,16 @@ the enlarged runtime rule after preloading one, half and all but one of its
 displacement sectors, and reads the target last. This covers FIFO caches where
 hits do not refresh insertion age and a cold scan alone would overstate
 eviction. Every adverse-state target must require a new read after
-displacement. If no safe enlarged window is available, detection produces no
-automatic rule. The resulting rule records empirical eviction and read-ahead
-bounds for the tested disc. It does not claim to measure the physical cache's
-exact capacity.
+displacement. A reset sweep clears the cache before each preload. It ends 128
+sectors from the target, the largest tested margin, whatever the candidate's
+margin. A drive reads on past a command while it answers the next ones from its
+cache. On a USB DVD writer, a reset ending 32 sectors from the target was
+followed by a short cached preload, and about a quarter of the time the drive
+had read the target by then. That target came fresh from the disc, yet it
+looked like a reset that had left it cached. If no safe enlarged window is
+available, detection produces no automatic rule. The resulting rule records
+empirical eviction and read-ahead bounds for the tested disc. It does not claim
+to measure the physical cache's exact capacity.
 
 Reading never clears with fewer than 512 sectors. When OAC builds the reading
 strategy, it raises a measured eviction bound below this floor to 512 and adds a
