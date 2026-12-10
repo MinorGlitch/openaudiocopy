@@ -29,6 +29,7 @@ from openaudiocopy.devices.hardware.interfaces import AudioTransfer
 from openaudiocopy.devices.hardware.read_history import ReadHistory
 from openaudiocopy.devices.hardware.scsi_sense import command_error
 from openaudiocopy.devices.hardware.session import HardwareSession
+from openaudiocopy.devices.hardware.windows.errors import device_error
 
 
 def test_acquisition_leaves_a_bad_window_and_still_evicts_corrupt_target() -> None:
@@ -108,6 +109,8 @@ def test_virtual_unreadable_displacement_does_not_block_neighboring_audio(
         (command_error(bytes.fromhex("7203110000000000")), False),
         (command_error(bytes.fromhex("710003000000000a00000000110500000000")), True),
         (command_error(bytes.fromhex("7303110600000000")), True),
+        # Windows reports any medium error as the current command's.
+        (device_error(23, "Optical device command"), False),
     ],
 )
 def test_cold_cache_relocates_after_both_local_windows_fail(

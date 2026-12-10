@@ -229,6 +229,15 @@ requests to those limits and uses page-aligned receive buffers. It reports
 invalid descriptors as errors. The public 64-sector limit bounds memory and the
 spacing of cancellation checks. A smaller adapter limit still applies.
 
+A failed class-driver request returns a Windows error in place of the drive's
+sense data. The class driver chooses that error from the sense key, so the
+adapter reads it as Linux reads the sense. A medium error arrives as Windows
+error 23 whatever its additional sense code, and counts as an unrecovered read
+of the failed command. The class driver does not tell deferred errors apart.
+An illegal request arrives as error 1, or as error 27 for an address out of
+range, and both mean the drive does not support the request. Commands sent
+through SCSI pass-through return the sense data itself.
+
 The implementation uses read-only shared handles and synchronous class-driver
 requests. The adapter checks cancellation before and after every native command,
 including each part of a split read. It cannot interrupt a stalled driver call.
@@ -292,7 +301,9 @@ misreads a reply fails against recorded hardware behavior. The shared fakes
 follow the same recordings. `tests/hardware/test_reply_rules.py` tests the shared
 reply rules with recorded bytes, and `tests/hardware/test_reader_conformance.py`
 gives the same recorded drive replies to every reader that can send MMC commands.
-Recordings keep no audio and no serial numbers.
+The same drive and disc are recorded on Windows and on Linux, and a failed audio
+read must mean the same to both readers. Recordings keep no audio and no serial
+numbers.
 
 `scripts/check_macos_abi.py`, `scripts/check_linux_abi.py` and
 `scripts/check_windows_abi.py` compile small programs against native headers and

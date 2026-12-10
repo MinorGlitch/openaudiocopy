@@ -10,6 +10,7 @@ from openaudiocopy.core.control import CancellationToken
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.models.units import SectorAddress, SectorCount
 from openaudiocopy.devices.hardware import HardwareService
+from openaudiocopy.devices.hardware.scsi_sense import UnrecoveredReadError
 from openaudiocopy.devices.hardware.windows.abi import CHECK_VERIFY
 from openaudiocopy.devices.hardware.windows.discovery import wide_string
 from openaudiocopy.devices.hardware.windows.errors import device_error
@@ -107,12 +108,24 @@ def test_windows_missing_media_count_is_not_a_zero_generation() -> None:
         (1167, DeviceErrorCode.DISCONNECTED),
         (121, DeviceErrorCode.TIMEOUT),
         (50, DeviceErrorCode.UNSUPPORTED),
+        # The CD-ROM class driver's errors for an illegal request, an address
+        # out of range and a hardware error.
+        (1, DeviceErrorCode.UNSUPPORTED),
+        (27, DeviceErrorCode.UNSUPPORTED),
+        (1117, DeviceErrorCode.READ_FAILED),
     ],
 )
 def test_win32_failures_have_actionable_codes(
     number: int, expected: DeviceErrorCode
 ) -> None:
     assert device_error(number, "fixture").code == expected
+
+
+def test_a_medium_error_is_an_unrecovered_read() -> None:
+    error = device_error(23, "fixture")
+
+    assert isinstance(error, UnrecoveredReadError)
+    assert error.code == DeviceErrorCode.READ_FAILED
 
 
 @pytest.mark.parametrize("data", [b"x", b"x\0", b"\0\xd8\0\0"])
