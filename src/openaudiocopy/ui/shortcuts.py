@@ -94,6 +94,7 @@ class ShortcutBindings(QObject):
                 if (
                     shiboken6.isValid(action)
                     and action.isEnabled()
+                    and action.isVisible()
                     and key in action.shortcuts()
                 ):
                     return action

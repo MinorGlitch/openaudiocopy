@@ -34,6 +34,9 @@ Three keys do something other in EAC than its menus print:
 - **Alt+I** exports CD information to CDPLAYER.INI, although EAC's menu
   prints no key for it.
 
+In [beginner mode](BEGINNER_MODE.md) the keys of the commands it hides do
+nothing, as in EAC.
+
 In EAC, the WAV editor and the CD Layout Editor have no keys of their own.
 Their defaults are OpenAudioCopy's: Ctrl+O, Ctrl+S, Ctrl+Shift+S, Ctrl+W and,
 in the editor, the usual editing keys.

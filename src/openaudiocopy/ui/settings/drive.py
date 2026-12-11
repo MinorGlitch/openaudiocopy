@@ -196,14 +196,14 @@ def offset(settings: SettingsSource) -> SettingsPage:
         group, "read_offset", "Use read sample offset correction", 0, selected
     )
     read = page.number("read_samples", 0, -999999, 999999)
-    page.row(read, "Read sample offset correction value", indent=24)
+    read_row = page.row(read, "Read sample offset correction value", indent=24)
     # EAC's detection, beside OAC's configuration of the offset.
     detect = QPushButton("Detect read sample offset correction...")
     detect.setObjectName("detect_offset")
     configure = QPushButton("Configure drive offset...")
     configure.setObjectName("configure_offset")
-    page.row(detect, configure, indent=24)
-    page.content.addSpacing(20)
+    buttons = page.row(detect, configure, indent=24)
+    space = page.spacer(20)
 
     combined_mode = page.radio(
         group,
@@ -213,13 +213,26 @@ def offset(settings: SettingsSource) -> SettingsPage:
         selected,
     )
     combined = page.number("combined_samples", 0, -999999, 999999)
-    page.row(combined, "Combined read/write sample offset correction value", indent=24)
+    combined_row = page.row(
+        combined, "Combined read/write sample offset correction value", indent=24
+    )
     enabled_by(read_mode, read)
 
     enabled_by(combined_mode, combined)
 
-    page.check("overread", "Overread into Lead-In and Lead-Out")
-    page.content.addSpacing(20)
+    overread = page.check("overread", "Overread into Lead-In and Lead-Out")
+    overread_space = page.spacer(20)
+    # Beginner mode keeps the read offset and resets the rest.
+    page.advanced(
+        read_mode,
+        read_row,
+        buttons,
+        space,
+        combined_mode,
+        combined_row,
+        overread,
+        overread_space,
+    )
 
     saved_speed = settings.get("drive/offset/speed_kbps")
     assert type(saved_speed) is int
@@ -279,8 +292,10 @@ def writer(settings: SettingsSource) -> SettingsPage:
         "Written with the correct write offset, it gives any reader's own "
         "read offset."
     )
-    page.row(offset, "Write samples offset", create)
-    page.content.addSpacing(20)
+    offset_row = page.row(offset, "Write samples offset", create)
+    space = page.spacer(20)
+    # Turning beginner mode on sets the write offset to 0.
+    page.advanced(offset_row, space)
 
     page.label("After burning finished")
     group, selected = page.radio_group("eject_mode", 1)

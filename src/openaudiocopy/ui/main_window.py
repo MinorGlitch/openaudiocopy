@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from openaudiocopy import release
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.availability import FeatureMenu
+from openaudiocopy.ui.beginner import beginner_menus
 from openaudiocopy.ui.controller import WindowController
 from openaudiocopy.ui.help_pages import HelpKey
 from openaudiocopy.ui.icons import icon
@@ -61,6 +62,7 @@ class MainWindow(QMainWindow):
         self._close_retry.timeout.connect(self.close)
 
         self.menus = MenuBar(self)
+        beginner_menus().bind(self, self.menus.set_beginner)
         # F1 in any window opens its page on the website; the menu's own
         # shortcut only reaches the main window.
         help_key = HelpKey(lambda: self.menus.actions["help"].shortcuts(), self)

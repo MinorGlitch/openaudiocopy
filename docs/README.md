@@ -126,6 +126,7 @@ Window layouts compared with EAC, keyboard shortcuts and the parity audit.
 - [File-tool UI baseline](ui/BASELINE_FILE_TOOLS.md)
 - [Editor UI baseline](ui/BASELINE_EDITOR.md)
 - [Keyboard shortcuts](ui/KEYBOARD_SHORTCUTS.md)
+- [Beginner mode](ui/BEGINNER_MODE.md)
 - [EAC parity audit](ui/EAC_PARITY_AUDIT.md)
 
 ## Development

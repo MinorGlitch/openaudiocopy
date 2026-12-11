@@ -324,13 +324,14 @@ trials could lie a few frames apart and fail the comparison of the two passes.
 The read report says whether a position came from the pass's own trial reads
 or was used again.
 
-This does the work of Exact Audio Copy's "Synchronize between tracks" with
-another mechanism. Exact Audio Copy reads two sectors beyond the end of a track
-and keeps them for an extraction that begins there. Here the next pass repeats
-the last two sectors of the previous one, as every block does within a pass.
-Exact Audio Copy takes a position for a track that begins after silence on
-every extraction. Here only the track's first pass in a drive session takes
-one.
+Going on from an earlier pass is Exact Audio Copy's "Synchronize between
+tracks", on OAC Options → Extraction and ticked by default. Unticked, every
+pass takes its own position or uses one taken for the same sectors. Exact Audio
+Copy reads two sectors beyond the end of a track and keeps them for an
+extraction that begins there. Here the next pass repeats the last two sectors
+of the previous one, as every block does within a pass. Exact Audio Copy takes
+a position for a track that begins after silence on every extraction. Here only
+the track's first pass in a drive session takes one.
 
 ### Checksum context and Burst mode
 
@@ -376,11 +377,13 @@ Drive Options → Extraction Method offers EAC's four modes under its headings.
   with the audio delivered before it by the same search as above. It issues a
   command that does not hold that audio exactly again, three times in all.
   After that it places the command's audio at the nearest match and reports
-  the block as a `Timing problem`, which counts as an error as in EAC. A
-  track's first block has nothing before it, so Fast mode takes it where the
-  drive delivered it. On a drive without accurate stream a Fast rip is
-  therefore continuous but may lie a few frames from its address as a whole.
-  Fast mode reads nothing twice for comparison.
+  the block as a `Timing problem`, which counts as an error as in EAC. With
+  Synchronize between tracks, a track that begins where the track before it
+  ended is lined up with that track's last two sectors, so the two join
+  without a pop or a gap. Any other track's first block has nothing before
+  it, and Fast mode takes it where the drive delivered it. On a drive without
+  accurate stream such a track is continuous but may lie a few frames from
+  its address as a whole. Fast mode reads nothing twice for comparison.
 - **Burst** (Burst modes) uses plain reads and lines up or compares nothing.
 
 As in EAC, ticking "Make use of C2 pointers" ticks Accurate Stream and keeps

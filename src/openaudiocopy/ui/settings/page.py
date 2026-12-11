@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from openaudiocopy.preferences.beginner import BEGINNER_MODE
 from openaudiocopy.preferences.fields import SettingValue
 from openaudiocopy.preferences.model import SettingsSource
 from openaudiocopy.preferences.schema import FIELDS
@@ -51,6 +52,22 @@ class SettingsPage(QWidget):
         self.content = QVBoxLayout(self)
         self.content.setContentsMargins(32, 25, 32, 24)
         self.content.setSpacing(9)
+
+    @property
+    def beginner(self) -> bool:
+        """Whether beginner mode was on when the page was opened."""
+        return bool(self.settings.get(BEGINNER_MODE))
+
+    def advanced(self, *widgets: QWidget) -> None:
+        """Hide options that beginner mode leaves out.
+
+        Their values stay bound, so OK saves them unchanged.
+        """
+        if not self.beginner:
+            return
+
+        for widget in widgets:
+            widget.hide()
 
     def _key(self, key: str) -> str:
         return f"{self.prefix}/{key}"
@@ -207,6 +224,13 @@ class SettingsPage(QWidget):
 
         self.content.addWidget(row)
         return row
+
+    def spacer(self, height: int) -> QWidget:
+        """Fixed space between groups that can be hidden with them."""
+        space = QWidget()
+        space.setFixedHeight(max(0, height - self.content.spacing()))
+        self.content.addWidget(space)
+        return space
 
     def indent_after(self, control: QWidget, amount: int = 24) -> None:
         """Nest the following options beneath their controlling checkbox/radio."""

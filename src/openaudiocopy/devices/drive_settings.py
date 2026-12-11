@@ -10,7 +10,7 @@ import hashlib
 import io
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict
 from pathlib import Path
 
@@ -121,6 +121,17 @@ class DriveSettingsStore:
         if saved != identity:
             raise ValueError("Saved drive settings belong to another drive or firmware")
         return values
+
+    def saved(self) -> Iterator[tuple[HardwareIdentity, dict[str, SettingValue]]]:
+        """Every drive's readable values; unreadable ones are left for load."""
+        for path in sorted(self.directory.glob("*.cfg")):
+            try:
+                with path.open("rb") as source:
+                    identity, values = decode(source.read(MAX_BYTES + 1))
+            except OSError, ValueError:
+                continue
+            if path == self.path(identity):
+                yield identity, values
 
     def prepare(
         self, identity: HardwareIdentity, values: Mapping[str, SettingValue]

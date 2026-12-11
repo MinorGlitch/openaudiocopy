@@ -21,6 +21,7 @@ NAMING_FIELDS = {
 DIRECT = {
     "Normalize": "normalization/enabled",
     "FillUpMissingSamples": "extraction/fill_missing_samples",
+    "SyncTrackJunctions": "extraction/sync_track_junctions",
     "RemoveSilence": "extraction/trim_silence",
     "SkipOnError": "extraction/skip_errors",
     "SkipAfterTime": "extraction/limit_duration",
@@ -34,6 +35,7 @@ DIRECT = {
     "BeepWhenDone": "general/beep",
     "EjectWhenDone": "general/eject",
     "AskOverwrite": "general/ask_overwrite",
+    "EasyGUI": "tools/beginner_mode",
     # Compression Options → ID3 Tag and Comment.
     "UseID3V2": "id3/v2",
     "ID3V2Padding": "id3/padding_kb",

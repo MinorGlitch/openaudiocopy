@@ -15,13 +15,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from openaudiocopy.core.models.encoding import OutputPreset
 from openaudiocopy.core.shortcuts import check_shortcuts
 from openaudiocopy.external.lrclib.search import server_address
 from openaudiocopy.library.export_lines import validate_export_line
 from openaudiocopy.preferences import Preferences
+from openaudiocopy.preferences.beginner import (
+    BEGINNER_DRIVE_VALUES,
+    BEGINNER_MODE,
+    BEGINNER_VALUES,
+    beginner_outputs,
+    turned_on,
+)
 from openaudiocopy.preferences.catalog import catalog_settings
 from openaudiocopy.preferences.id3 import check_cover_name
-from openaudiocopy.preferences.model import SettingsSource
+from openaudiocopy.preferences.model import SettingsSnapshot, SettingsSource
 from openaudiocopy.preferences.naming import check_naming
 from openaudiocopy.preferences.network import proxy_server
 from openaudiocopy.preferences.normalization import normalization_settings
@@ -39,6 +47,12 @@ from .tabs import PropertyTabs
 type SettingsCategory = Literal["eac", "drive", "compression", "database", "editor"]
 type PageFactory = Callable[[Preferences], SettingsPage]
 type DrivePageFactory = Callable[[SettingsSource], SettingsPage]
+# The drive records that turning beginner mode on changes, given the
+# preferences before the change.
+type BeginnerDriveFiles = Callable[[SettingsSnapshot], tuple[tuple[Path, bytes], ...]]
+
+# Pages beginner mode leaves out, as EAC does.
+BEGINNER_HIDDEN_PAGES = frozenset({"Catalog"})
 
 # Drive Options pages read a drive's own values over the general ones.
 DRIVE_PAGES: tuple[tuple[str, DrivePageFactory], ...] = (
@@ -95,6 +109,7 @@ class SettingsDialog(QDialog):
         *,
         settings: Preferences | None = None,
         drive: DriveSheet | None = None,
+        beginner_drive_files: BeginnerDriveFiles | None = None,
     ) -> None:
         super().__init__(parent)
 
@@ -107,6 +122,7 @@ class SettingsDialog(QDialog):
         # Drive Options: the loaded drive's records, or the general values.
         self.drive_sheet = drive if drive is not None else DriveSheet()
         self.drive_pages: DrivePages | None = None
+        self.beginner_drive_files = beginner_drive_files
 
         self.setWindowTitle(TITLES[self.category])
         self.setModal(True)
@@ -124,9 +140,11 @@ class SettingsDialog(QDialog):
             source = self.settings.snapshot.with_changes(self.drive_sheet.values)
             pages = [(title, factory(source)) for title, factory in DRIVE_PAGES]
         else:
+            beginner = bool(self.settings.get(BEGINNER_MODE))
             pages = [
                 (title, factory(self.settings))
                 for title, factory in PAGE_FACTORIES[self.category]
+                if not (beginner and title in BEGINNER_HIDDEN_PAGES)
             ]
         for title, page in pages:
             self.pages[title] = page
@@ -190,12 +208,16 @@ class SettingsDialog(QDialog):
             additional_files: tuple[tuple[Path, bytes], ...] = ()
             if self.drive_pages is not None:
                 additional_files = tuple(self.drive_pages.prepared_files(values))
+            presets = None
+            if isinstance(outputs, OutputPresetsPage):
+                presets = outputs.output_presets()
+            if turned_on(bool(self.settings.get(BEGINNER_MODE)), values):
+                presets, files = self._beginner_changes(values)
+                additional_files += files
             self.settings.update(
                 values,
                 additional_files=additional_files,
-                outputs=outputs.output_presets()
-                if isinstance(outputs, OutputPresetsPage)
-                else None,
+                outputs=presets,
             )
         except (ValueError, OSError) as exc:
             QMessageBox.warning(self, "Could not save settings", str(exc))
@@ -203,3 +225,18 @@ class SettingsDialog(QDialog):
 
         apply_preferences(self.settings)
         super().accept()
+
+    def _beginner_changes(
+        self, values: dict[str, SettingValue]
+    ) -> tuple[tuple[OutputPreset, ...], tuple[tuple[Path, bytes], ...]]:
+        """Turning beginner mode on: the options it hides take a beginner's
+        values, only the first output preset stays in use, and the drives'
+        offset choices are reset. Returns the presets and drive records."""
+        values.update(BEGINNER_VALUES)
+        values.update(BEGINNER_DRIVE_VALUES)
+        presets = beginner_outputs(self.settings.output_presets)
+
+        files: tuple[tuple[Path, bytes], ...] = ()
+        if self.beginner_drive_files is not None:
+            files = self.beginner_drive_files(self.settings.snapshot)
+        return presets, files

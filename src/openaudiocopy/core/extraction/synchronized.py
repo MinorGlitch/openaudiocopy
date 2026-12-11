@@ -5,6 +5,10 @@ delivered before it and a few guard sectors around them. Where that known
 audio lies in the command's audio shows how far from its address the drive
 began, so a drive without accurate stream still delivers continuous audio.
 
+A track's first command has no audio of its own before it. With
+Synchronize between tracks, the audio delivered last of the track before it
+stands in where that track ends at the sector this one begins.
+
 A command whose known audio is found nowhere exactly is issued again, at most
 three times in all. Then its audio is placed at the nearest match and the
 block is reported as a timing problem, as EAC's log reports it. Nothing is
@@ -37,6 +41,7 @@ from .secure.alignment import (
     holds_position,
     read_aligned,
 )
+from .secure.reader import DeliveredTail
 from .sequential import validate_read
 
 # Audio a command reads beyond its own block: EAC's 22-sector command reads a
@@ -47,8 +52,18 @@ OVERLAP_SECTORS = 2
 
 class SynchronizedReader:
     def __init__(
-        self, session: ReadSession, drive: DriveInfo, available: SampleRange
+        self,
+        session: ReadSession,
+        drive: DriveInfo,
+        available: SampleRange,
+        *,
+        earlier: tuple[DeliveredTail, ...] = (),
     ) -> None:
+        """Prepare to read within `available`.
+
+        `earlier` is what readers of earlier passes delivered last, oldest
+        first. A read that begins where one of them ends is lined up with it.
+        """
         if (
             available.start % FRAMES_PER_SECTOR
             or available.end % FRAMES_PER_SECTOR
@@ -70,6 +85,7 @@ class SynchronizedReader:
         # The end of the audio delivered last, and the sector where it ends.
         self._tail = b""
         self._tail_end: SectorAddress | None = None
+        self._earlier = earlier
         self._read_commands = 0
         self._alignment = AlignmentCounts()
         self._timing: list[SampleRange] = []
@@ -77,6 +93,18 @@ class SynchronizedReader:
     @property
     def layout(self) -> DiscLayout:
         return self._session.layout
+
+    @property
+    def delivered_tail(self) -> DeliveredTail | None:
+        """The audio delivered last, for the reader of a later pass.
+
+        Nothing compared it, so a secure reader takes no audio as confirmed
+        from it.
+        """
+        if self._tail_end is None or not self._tail:
+            return None
+
+        return DeliveredTail(end=self._tail_end, pcm=self._tail, confirmed=False)
 
     @property
     def report(self) -> RecoveryReport:
@@ -120,7 +148,7 @@ class SynchronizedReader:
         cancel: CancellationToken,
         bypass_cache: bool,
     ) -> bytes:
-        known = self._tail if self._tail_end == first else b""
+        known = self._tail if self._tail_end == first else self._earlier_tail(first)
         if known and holds_position(known):
             pcm = self._aligned(first, size, known, cancel, bypass_cache)
         else:
@@ -131,6 +159,13 @@ class SynchronizedReader:
         self._tail = pcm[-OVERLAP_SECTORS * SECTOR_BYTES :]
         self._tail_end = SectorAddress(first + size)
         return pcm
+
+    def _earlier_tail(self, first: SectorAddress) -> bytes:
+        """The end of an earlier pass's audio that ends where `first` begins."""
+        for tail in reversed(self._earlier):
+            if tail.end == first:
+                return tail.pcm[-OVERLAP_SECTORS * SECTOR_BYTES :]
+        return b""
 
     def _aligned(
         self,

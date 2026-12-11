@@ -6,6 +6,7 @@ import io
 import json
 import os
 import tempfile
+from collections.abc import Iterator
 from dataclasses import asdict
 from pathlib import Path
 
@@ -124,6 +125,17 @@ class OffsetStore:
         if record.identity != identity:
             raise ValueError("Saved offset belongs to another drive or firmware")
         return record
+
+    def saved(self) -> Iterator[DriveOffset]:
+        """Every drive's readable record; unreadable ones are left for load."""
+        for path in sorted(self.directory.glob("*.cfg")):
+            try:
+                with path.open("rb") as source:
+                    record = decode(source.read(MAX_BYTES + 1))
+            except OSError, ValueError:
+                continue
+            if path == self.path(record.identity):
+                yield record
 
     def prepare(self, record: DriveOffset) -> tuple[Path, bytes]:
         """The file that holds this record, for saving it with other settings."""

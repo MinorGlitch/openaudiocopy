@@ -162,6 +162,8 @@ IMPLEMENTED_SETTINGS = frozenset(
         "verification/ctdb_submit",
         "verification/ctdb_submit_review",
         "extraction/fill_missing_samples",
+        "extraction/sync_track_junctions",
+        "tools/beginner_mode",
         "encoding/keep_wave",
         "encoding/workers",
         "extraction/trim_silence",

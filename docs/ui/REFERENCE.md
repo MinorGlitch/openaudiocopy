@@ -74,7 +74,8 @@ output presets, provider accounts and drive detection results use the
 application's typed models. The UI marks unsupported actions individually. A
 title does not carry unavailable styling just because an earlier milestone was
 incomplete. See [Settings](../../src/openaudiocopy/ui/settings/README.md) and
-[Setup](../drives/SETUP.md).
+[Setup](../drives/SETUP.md). EAC's beginner mode hides advanced commands,
+pages and options, as [Beginner mode](BEGINNER_MODE.md) describes.
 
 The system native and OpenAudioCopy themes support Auto, Light and Dark
 appearances. Menus use the macOS global menu bar where appropriate. Independent

@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -175,6 +176,17 @@ class WriterOffsetStore:
         if record.identity != identity:
             raise ValueError("Writer offset belongs to another drive or firmware")
         return record
+
+    def saved(self) -> Iterator[WriterOffset]:
+        """Every recorder's readable record; unreadable ones are left for load."""
+        for path in sorted(self.directory.glob("*.cfg")):
+            try:
+                with path.open("rb") as source:
+                    record = decode(source.read(MAX_BYTES + 1))
+            except OSError, ValueError:
+                continue
+            if path == self.path(record.identity):
+                yield record
 
     def prepare(self, record: WriterOffset) -> tuple[Path, bytes]:
         return self.path(record.identity), encode(record)

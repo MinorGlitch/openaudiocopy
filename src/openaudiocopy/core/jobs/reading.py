@@ -248,6 +248,11 @@ def read_pass(
 
     reader: ReadSession = session
     boundary = BoundaryReader(session, track.audio.available)
+    # Synchronize between tracks: a reader goes on from the audio delivered
+    # last where it ends at the sector the track begins.
+    earlier = (
+        tuple(session.delivered_tails) if plan.settings.sync_track_junctions else ()
+    )
 
     try:
         if plan.settings.overread:
@@ -274,11 +279,13 @@ def read_pass(
                 planned=plan.read_range(track).shifted(
                     plan.settings.read_offset_frames
                 ),
-                earlier=tuple(session.delivered_tails),
+                earlier=earlier,
                 earlier_positions=tuple(session.taken_positions.values()),
             )
         elif plan.settings.read_mode == ReadMode.FAST:
-            reader = SynchronizedReader(reader, plan.drive, boundary.available)
+            reader = SynchronizedReader(
+                reader, plan.drive, boundary.available, earlier=earlier
+            )
         progress(SampleFrameCount(0))
 
         measured = MeasuredAudio(target)
@@ -379,9 +386,14 @@ def read_pass(
         raise
     finally:
         schedule.finish_pass()
+        tail = (
+            reader.delivered_tail
+            if isinstance(reader, SecureReader | SynchronizedReader)
+            else None
+        )
+        if tail is not None:
+            session.delivered_tails.append(tail)
         if isinstance(reader, SecureReader):
-            if reader.delivered_tail is not None:
-                session.delivered_tails.append(reader.delivered_tail)
             for position in reader.taken_positions:
                 session.taken_positions[position.first] = position
         result = replace(

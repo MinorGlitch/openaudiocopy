@@ -7,11 +7,13 @@ from pathlib import PurePath
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QFormLayout,
     QGridLayout,
     QGroupBox,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QWidget,
 )
 
@@ -31,9 +33,17 @@ from .page import SettingsPage, enabled_by, indented
 
 def extraction(settings: Preferences) -> SettingsPage:
     page = SettingsPage(settings, "extraction")
-    page.check(
+    fill = page.check(
         "fill_missing_samples", "Fill up missing offset samples with silence", True
     )
+    synchronize = page.check("sync_track_junctions", "Synchronize between tracks", True)
+    synchronize.setToolTip(
+        "At track junctions OpenAudioCopy lines up the first read of a track "
+        "with the end of the track before it, so that no pops or gaps occur "
+        "there. This works only when adjacent tracks are extracted."
+    )
+    # Beginner mode keeps both on.
+    page.advanced(fill, synchronize)
     page.check("trim_silence", "Delete leading and trailing silent blocks")
     page.check("skip_errors", "Skip track extraction on read or sync errors")
 
@@ -112,6 +122,8 @@ def general(settings: Preferences) -> SettingsPage:
         "Use CD frames (75 per second) instead of hundredths for pregap lengths "
         "in extraction reports."
     )
+    # Beginner mode keeps it on.
+    page.advanced(frames)
     page.check("show_status", "Show status dialog after extraction", True)
     page.check("beep", "Beep after extraction finished")
     page.check("eject", "Eject CD after extraction finished")
@@ -181,7 +193,33 @@ def tools(settings: Preferences) -> SettingsPage:
         "Filenames and album metadata are kept."
     )
 
+    page.content.addSpacing(12)
+    beginner = page.check(
+        "beginner_mode", "Activate beginner mode, disable all advanced features"
+    )
+    beginner.setToolTip(
+        "Hides advanced commands, option pages and options. Turning it on sets "
+        "the hidden options to the values a beginner needs and sets every "
+        "drive's write offset to 0."
+    )
+    beginner.toggled.connect(lambda checked: confirm_beginner(page, beginner, checked))
+
     return page.finish()
+
+
+def confirm_beginner(page: SettingsPage, control: QCheckBox, checked: bool) -> None:
+    """Ask before beginner mode is turned on, as EAC does; No clears the box."""
+    if not checked or page.beginner:
+        return
+
+    answer = QMessageBox.question(
+        page,
+        "OAC Options",
+        "Setting the beginner mode will reset some other options to their "
+        "default values. Do you want to continue?",
+    )
+    if answer != QMessageBox.StandardButton.Yes:
+        control.setChecked(False)
 
 
 def normalize(settings: Preferences) -> SettingsPage:

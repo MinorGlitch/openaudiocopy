@@ -54,11 +54,19 @@ class OutputPresetsPage(SettingsPage):
         super().__init__(settings, "encoding")
         self._presets = list(settings.output_presets)
         self._index = -1
-        self.label(
-            "Choose output presets for compressed extraction. The first enabled "
-            "preset writes its files beside the WAV files, in the album folder. "
-            "Each additional preset writes there too, or in its own folder."
-        )
+        if self.beginner:
+            self.label(
+                "Choose the output preset for compressed extraction. In beginner "
+                "mode one preset is in use at a time, and it writes its files "
+                "in the album folder."
+            )
+        else:
+            self.label(
+                "Choose output presets for compressed extraction. The first "
+                "enabled preset writes its files beside the WAV files, in the "
+                "album folder. Each additional preset writes there too, or in "
+                "its own folder."
+            )
         self.presets = QListWidget()
         self.presets.setMaximumHeight(140)
         self.content.addWidget(self.presets)
@@ -167,6 +175,8 @@ class OutputPresetsPage(SettingsPage):
         form.addRow("", self.cover)
         form.addRow("", self.deemphasis)
         form.addRow("ReplayGain", self.replay_gain)
+        # Beginner mode has no additional presets, so none has its own folder.
+        self.editor_form.setRowVisible(folder, not self.beginner)
         self.content.addWidget(self.editor)
         self.content.addSpacing(12)
         # EAC's "Delete WAV after compression", switched off.
@@ -180,6 +190,7 @@ class OutputPresetsPage(SettingsPage):
         self.content.addStretch()
 
         self.presets.currentRowChanged.connect(self._select)
+        self.enabled.toggled.connect(self._use_only)
         self.enabled.toggled.connect(self._refresh_folder)
         self.own_folder.toggled.connect(self._refresh_folder)
         self.remove.clicked.connect(self._remove)
@@ -339,6 +350,16 @@ class OutputPresetsPage(SettingsPage):
         self._refresh_folder()
         self._show_command()
 
+    def _use_only(self, enabled: bool) -> None:
+        """In beginner mode, using one preset stops using the others."""
+        if not self.beginner or not enabled:
+            return
+
+        self._presets = [
+            preset if index == self._index else replace(preset, enabled=False)
+            for index, preset in enumerate(self._presets)
+        ]
+
     def _primary(self) -> bool:
         """Whether the edited preset is the first enabled one, as now staged."""
         for index, preset in enumerate(self._presets):
@@ -381,7 +402,9 @@ class OutputPresetsPage(SettingsPage):
                 embed_cover=codec != "wav",
             )
         )
-        self._refresh(len(self._presets) - 1)
+        self._index = len(self._presets) - 1
+        self._use_only(self._presets[self._index].enabled)
+        self._refresh(self._index)
 
     def _remove(self) -> None:
         if self._index >= 0:
@@ -426,7 +449,9 @@ class OutputPresetsPage(SettingsPage):
         if not self._save_before_switch() or len(self._presets) >= 16:
             return
         self._presets.append(as_command_preset(self._presets[self._index]))
-        self._refresh(len(self._presets) - 1)
+        self._index = len(self._presets) - 1
+        self._use_only(self._presets[self._index].enabled)
+        self._refresh(self._index)
 
     def _refresh_tags(self) -> None:
         """A command-line encoder can add an ID3 tag to MP3 files only."""

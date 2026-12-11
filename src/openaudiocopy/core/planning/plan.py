@@ -75,6 +75,10 @@ class ExtractionSettings:
     read_offset_frames: SampleFrameOffset = SampleFrameOffset(0)
     gap_policy: GapPolicy = GapPolicy.PREVIOUS
     missing_samples: MissingSamples = MissingSamples.OMIT
+    # EAC's "Synchronize between tracks": a track's first read is lined up
+    # with the audio read last of the track before it, when that track ends
+    # where this one begins. Without it, each track is placed on its own.
+    sync_track_junctions: bool = True
     use_accuraterip: bool = True
     read_mode: ReadMode = ReadMode.SEQUENTIAL
     secure: SecureSettings = SecureSettings()
@@ -120,6 +124,8 @@ class ExtractionSettings:
             raise ValueError("CTDB repair selection must be boolean")
         if not isinstance(self.speed, SpeedSettings):
             raise ValueError("Expected typed drive-speed settings")
+        if type(self.sync_track_junctions) is not bool:
+            raise ValueError("Track synchronization selection must be boolean")
         if type(self.overread) is not bool:
             raise ValueError("Overreading selection must be boolean")
         if type(self.lock_tray) is not bool or type(self.eject_when_read) is not bool:

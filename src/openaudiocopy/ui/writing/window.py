@@ -72,6 +72,7 @@ from openaudiocopy.devices.writing.disc_types import (
     DiscTypeStore,
     read_eac_disc_types,
 )
+from openaudiocopy.ui.beginner import beginner_menus
 from openaudiocopy.ui.icons import icon
 from openaudiocopy.ui.shortcuts import bind_shortcuts
 from openaudiocopy.ui.task_runner import TaskDialog, TaskResult
@@ -458,7 +459,20 @@ class WritingWindow(TaskDialog):
 
         self.menu_actions["append_gap"].setCheckable(True)
         bind_shortcuts(Scope.LAYOUT, self, self.menu_actions)
+        beginner_menus().bind(self, self.set_beginner)
         return bar
+
+    def set_beginner(self, beginner: bool) -> None:
+        """Beginner mode's Layout menu, as EAC's: one way to append files, as
+        a new track starting at index 1."""
+        append = self.menu_actions["append"]
+        if append.property("fullText") is None:
+            append.setProperty("fullText", append.text())
+        append.setText(
+            "Append Files As New Track..." if beginner else append.property("fullText")
+        )
+        for key in ("append_pregaps", "append_indices"):
+            self.menu_actions[key].setVisible(not beginner)
 
     def run(
         self,

@@ -383,6 +383,14 @@ class WindowController(QObject):
         )
 
         def applied() -> None:
+            if dialog.beginner_turned_on:
+                # After the wizard saved its drives, so that an offset it
+                # found in AccurateRip keeps the drive's choices.
+                try:
+                    save_group(self.beginner_drive_files(service.original.settings))
+                except (ValueError, OSError) as error:
+                    self._message("Configuration Wizard", str(error))
+            apply_preferences(self.settings)
             self.refresh_metadata_provider()
             if isinstance(self.audio_drive, HardwareDrive):
                 # Keep the current layout and unsaved album edits intact.
@@ -564,7 +572,11 @@ class WindowController(QObject):
                     self._message("Drive Options", str(error))
                     return
             dialog = SettingsDialog(
-                category, self.window, settings=self.settings, drive=drive
+                category,
+                self.window,
+                settings=self.settings,
+                drive=drive,
+                beginner_drive_files=self.beginner_drive_files,
             )
             dialog.accepted.connect(self.refresh_metadata_provider)
             dialog.accepted.connect(self._apply_saved_read_features)
@@ -609,6 +621,23 @@ class WindowController(QObject):
             self.window.model.refresh()
         else:
             self.unavailable(command)
+
+    def beginner_drive_files(
+        self, general: SettingsSnapshot
+    ) -> tuple[tuple[Path, bytes], ...]:
+        """The drive records turning beginner mode on changes, in this workspace."""
+        from openaudiocopy.application.beginner import (
+            DriveStores,
+            beginner_drive_files,
+        )
+        from openaudiocopy.ui.workflows.recorders import writer_offsets
+
+        stores = DriveStores(
+            settings=self.drive_settings,
+            offsets=self.drive_offsets,
+            writers=writer_offsets(self),
+        )
+        return beginner_drive_files(general, stores)
 
     def load_demo(self) -> None:
         self.load_virtual()
@@ -1175,6 +1204,9 @@ class WindowController(QObject):
                 MissingSamples.PAD_SILENCE
                 if self.settings.get("extraction/fill_missing_samples")
                 else MissingSamples.OMIT
+            ),
+            sync_track_junctions=bool(
+                self.settings.get("extraction/sync_track_junctions")
             ),
             use_accuraterip=bool(
                 self.drive_snapshot(drive).get("drive/offset/accuraterip")

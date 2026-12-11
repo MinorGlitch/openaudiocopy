@@ -282,18 +282,57 @@ MENUS = (
 )
 
 
+# What beginner mode leaves out of the main menu, as EAC does: submenus by
+# their text, and commands.
+BEGINNER_HIDDEN_MENUS = frozenset(
+    {
+        "Catalog Selected Trac&ks",
+        "Copy Selected Tracks Index-&Based",
+        "&Split WAV By CUE Sheet",
+    }
+)
+BEGINNER_HIDDEN_COMMANDS = frozenset(
+    {
+        "detect_gaps",
+        "test_gaps",
+        "cue_current",
+        "cue_leftout",
+        "cue_corrected",
+        "gaps_leave",
+        "gaps_previous",
+        "gaps_next",
+    }
+)
+# Beginner mode's names for commands it keeps. Its one CUE sheet for several
+# files appends each gap to the track before it, as the default does.
+BEGINNER_TEXTS = {"cue_noncompliant": "Multiple Track WAV Files..."}
+
+
 class MenuBar:
     def __init__(self, window: QMainWindow) -> None:
         self.actions: dict[str, QAction] = {}
         self.disc_actions: list[QAction] = []
         self.window = window
         self.menus: list[FeatureMenu] = []
+        self.submenus: dict[str, FeatureMenu] = {}
+        self.beginner = False
 
         for definition in MENUS:
             menu = FeatureMenu(definition.text, window)
             window.menuBar().addMenu(menu)
             self.menus.append(menu)
             self._populate(menu, definition.items)
+
+        # Beginner mode's single Split WAV by CUE Sheet, which splits with
+        # the gaps, in place of the submenu.
+        self.split_wav = QAction("Split WAV by CUE Sheet", window)
+        self.split_wav.setObjectName("beginner_split_wav")
+        self.split_wav.setVisible(False)
+        self.split_wav.triggered.connect(self.actions["split_with_gaps"].trigger)
+        split_menu = self.submenus["&Split WAV By CUE Sheet"]
+        parent = split_menu.parent()
+        assert isinstance(parent, QMenu)
+        parent.insertAction(split_menu.menuAction(), self.split_wav)
 
         self.gaps = QActionGroup(window)
         self.gaps.setExclusive(True)
@@ -314,6 +353,7 @@ class MenuBar:
             elif isinstance(item, Menu):
                 submenu = FeatureMenu(item.text, menu)
                 menu.addMenu(submenu)
+                self.submenus[item.text] = submenu
                 self._populate(submenu, item.items)
             else:
                 action = QAction(item.text, self.window)
@@ -330,6 +370,24 @@ class MenuBar:
                     self.disc_actions.append(action)
 
                 menu.addAction(action)
+
+    def set_beginner(self, beginner: bool) -> None:
+        """Show beginner mode's menus, or all commands again.
+
+        A hidden command's keys do nothing, as in EAC's beginner mode.
+        """
+        self.beginner = beginner
+        for text in BEGINNER_HIDDEN_MENUS:
+            self.submenus[text].menuAction().setVisible(not beginner)
+        for name in BEGINNER_HIDDEN_COMMANDS:
+            self.actions[name].setVisible(not beginner)
+        self.split_wav.setVisible(beginner)
+
+        for name, text in BEGINNER_TEXTS.items():
+            action = self.actions[name]
+            if action.property("fullText") is None:
+                action.setProperty("fullText", action.text())
+            action.setText(text if beginner else action.property("fullText"))
 
     def refresh_status(self, *, demonstration: bool = False) -> None:
         for name, action in self.actions.items():

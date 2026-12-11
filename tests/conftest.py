@@ -23,6 +23,7 @@ from pytestqt.wait_signal import SignalBlocker
 from openaudiocopy.core.devices import DeviceError, DeviceErrorCode
 from openaudiocopy.core.shortcuts import current_platform
 from openaudiocopy.external.dns import AddressInfo
+from openaudiocopy.ui.beginner import beginner_menus
 from openaudiocopy.ui.shortcuts import shortcut_bindings
 
 # Qt resolves its standard locations from the home directory. Give every test
@@ -387,6 +388,14 @@ def default_shortcuts() -> Generator[None]:
         bindings = shortcut_bindings()
         bindings.platform = current_platform()
         bindings.refresh(None)
+
+
+@pytest.fixture(autouse=True)
+def full_menus() -> Generator[None]:
+    """End each test with beginner mode's menus off in every window."""
+    yield
+    if isinstance(QApplication.instance(), QApplication):
+        beginner_menus().refresh(lambda _key: False)
 
 
 def _finish_closing(widget: QWidget) -> None:

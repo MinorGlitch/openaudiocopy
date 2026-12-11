@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QProxyStyle, QStyle, QStyleOption, Q
 
 from openaudiocopy.preferences import Preferences
 from openaudiocopy.ui.availability import refresh_marker_palette
+from openaudiocopy.ui.beginner import beginner_menus
 from openaudiocopy.ui.shortcuts import shortcut_bindings
 
 
@@ -165,3 +166,4 @@ def apply_preferences(settings: Preferences) -> None:
             color_scheme=str(settings.get("general/appearance")),
         )
         shortcut_bindings().refresh(settings.get)
+        beginner_menus().refresh(settings.get)

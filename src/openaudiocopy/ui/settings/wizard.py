@@ -6,7 +6,14 @@ from enum import IntEnum
 
 from PySide6.QtCore import QSignalBlocker, Signal
 from PySide6.QtGui import QCloseEvent
-from PySide6.QtWidgets import QLabel, QProgressBar, QPushButton, QWidget, QWizard
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QLabel,
+    QProgressBar,
+    QPushButton,
+    QWidget,
+    QWizard,
+)
 
 from openaudiocopy.application.setup import SetupDrive, SetupService
 from openaudiocopy.application.setup.review import drive_title, review
@@ -15,6 +22,12 @@ from openaudiocopy.devices.hardware.detection.model import DetectionProgress
 from openaudiocopy.devices.hardware.interfaces import DeviceListing
 from openaudiocopy.devices.names import drive_key, validate_name
 from openaudiocopy.preferences import Profile
+from openaudiocopy.preferences.beginner import (
+    BEGINNER_DRIVE_VALUES,
+    BEGINNER_MODE,
+    BEGINNER_VALUES,
+    turned_on,
+)
 from openaudiocopy.preferences.fields import SettingValue
 from openaudiocopy.ui.drive_detection import progress_text
 from openaudiocopy.ui.task_runner import TaskResult, TaskRunner
@@ -87,6 +100,21 @@ class ConfigurationWizard(QWizard):
         self.metadata = ProviderPage(self.settings)
         self.filename = FilenamePage(self.settings)
         self.finish_page = ReviewPage()
+        # As in EAC, a first setup offers beginner mode already chosen.
+        self.beginner = QCheckBox(
+            "I am a beginner, make all options as easy as possible"
+        )
+        self.beginner.setChecked(
+            bool(self.settings.get(BEGINNER_MODE))
+            or not self.settings.get("general/setup_completed")
+        )
+        self.beginner.setToolTip(
+            "Beginner mode hides advanced commands, option pages and options. "
+            "It can be turned off on the Tools page of OAC Options."
+        )
+        self.finish_page.content.addWidget(self.beginner)
+        # Finish turned beginner mode on; the drives' records follow it.
+        self.beginner_turned_on = False
         welcome = SetupForm("Set up OpenAudioCopy")
         welcome.paragraph("Choose your drives, output formats and metadata provider.")
         welcome.paragraph(
@@ -369,12 +397,27 @@ class ConfigurationWizard(QWizard):
     def accept(self) -> None:
         if self.busy or self.currentId() != SetupPage.FINISH or self._reviewed is None:
             return
-        profile, drives = self._reviewed, self._reviewed_drives
+        profile = self._with_beginner_choice(self._reviewed)
+        drives = self._reviewed_drives
         self._start(
             "save",
             lambda cancel: self.service.apply(profile, drives, cancel),
             "Saving setup…",
         )
+
+    def _with_beginner_choice(self, profile: Profile) -> Profile:
+        """The reviewed profile with beginner mode as chosen on the last page.
+
+        Turning it on sets the options beginner mode hides, as the Tools page
+        does. The wizard's own output presets stay as chosen.
+        """
+        values: dict[str, SettingValue] = {BEGINNER_MODE: self.beginner.isChecked()}
+        before = bool(self.service.original.settings.get(BEGINNER_MODE))
+        self.beginner_turned_on = turned_on(before, values)
+        if self.beginner_turned_on:
+            values.update(BEGINNER_VALUES)
+            values.update(BEGINNER_DRIVE_VALUES)
+        return replace(profile, settings=profile.settings.with_changes(values))
 
     def reject(self) -> None:
         if self.busy:

@@ -20,6 +20,10 @@ OAC Options ends with a Shortcuts page for every menu command of the main
 window, WAV editor and CD Layout Editor. OK refuses a key given to two commands
 of one window. See [keyboard shortcuts](../../../../docs/ui/KEYBOARD_SHORTCUTS.md).
 
+Beginner mode, on the Tools page, hides advanced pages and options and sets
+them as EAC does when it is turned on. See
+[Beginner mode](../../../../docs/ui/BEGINNER_MODE.md).
+
 The configuration wizard stages its choices until Finish. Drive capabilities and
 sample correction belong to the selected device; virtual workspace settings stay
 separate from real-drive settings.

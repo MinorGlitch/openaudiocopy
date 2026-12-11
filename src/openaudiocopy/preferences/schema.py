@@ -22,6 +22,9 @@ FIELDS = MappingProxyType(
         "editor/general/follow_playback": Field(True),
         "editor/general/temporary_path": Field(""),
         "extraction/fill_missing_samples": Field(True),
+        # EAC's "Synchronize between tracks": a track's first read is lined up
+        # with the end of the track read before it.
+        "extraction/sync_track_junctions": Field(True),
         "extraction/trim_silence": Field(False),
         "extraction/skip_errors": Field(False),
         "extraction/limit_duration": Field(False),
@@ -58,6 +61,8 @@ FIELDS = MappingProxyType(
         "tools/report_checksum": Field(True),
         "tools/eac_log_compatibility": Field(False),
         "tools/private_report_paths": Field(True),
+        # EAC's beginner mode: fewer menu commands, pages and options.
+        "tools/beginner_mode": Field(False),
         "normalization/enabled": Field(False),
         "normalization/target": Field(98, minimum=0, maximum=100),
         "normalization/lower_threshold": Field(85, minimum=0, maximum=100),
